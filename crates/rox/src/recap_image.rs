@@ -145,9 +145,10 @@ pub fn encode_png(image: &RgbaImage) -> Result<Vec<u8>, String> {
     Ok(png)
 }
 
-/// The name the save dialog suggests.
-pub fn file_name(year: i32) -> String {
-    format!("rox-{year}.png")
+/// The name the save dialog suggests for the image of a span: a year, a month as `2026-08`, a
+/// day as `2026-08-31`, or `all-years`.
+pub fn file_name(span: &str) -> String {
+    format!("rox-{span}.png")
 }
 
 #[cfg(test)]
@@ -279,7 +280,7 @@ mod tests {
     #[test]
     fn a_saved_image_reads_back_whole() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(file_name(2025));
+        let path = dir.path().join(file_name("2025"));
         let mut image = RgbaImage::new(6, 9);
         let whole = frame(6, 9, 3);
         stitch(&mut image, &whole, Region::whole(&whole), (0, 0));

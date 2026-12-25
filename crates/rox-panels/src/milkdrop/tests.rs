@@ -477,3 +477,21 @@ fn a_saved_rotation_folder_is_found_again_under_another_root() {
         None
     );
 }
+
+#[test]
+fn a_panel_gets_its_grace_before_it_counts_as_unseen() {
+    assert_eq!(grace_left(Duration::ZERO), Some(UNSEEN_GRACE));
+    assert_eq!(
+        grace_left(Duration::from_millis(400)),
+        Some(Duration::from_millis(600))
+    );
+
+    assert_eq!(grace_left(UNSEEN_GRACE), None);
+    assert_eq!(grace_left(Duration::from_secs(60)), None);
+}
+
+#[test]
+fn the_lowest_frame_rate_limit_draws_well_inside_the_grace() {
+    let frame = Duration::from_secs(1) / visuals::FPS_MIN;
+    assert!(frame * 5 < UNSEEN_GRACE);
+}

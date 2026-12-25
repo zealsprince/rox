@@ -47,12 +47,13 @@ query-source-selection = Вибір
 
 ## Signals and routes
 signal-source = Джерело
-    .description = За чим стежить сигнал: Смуга - за одним діапазоном частот, Рівень - за всім міксом, Атака пульсує на кожному ударі в діапазоні, Біт пульсує на кожній долі в діапазоні, навіть коли музика щільна й гучна, Тригер видає імпульс, коли діапазон досягає свого порога, Сума накопичує інший сигнал із часом
+    .description = За чим стежить сигнал: Смуга - за одним діапазоном частот, Рівень - за всім міксом, Атака пульсує на кожному ударі в діапазоні, Біт пульсує на кожній долі в діапазоні, навіть коли музика щільна й гучна, Тригер видає імпульс, коли діапазон досягає свого порога, Сума накопичує інший сигнал із часом, Новий трек пульсує, коли починається новий трек
 signal-kind-band = Смуга
 signal-kind-level = Рівень
 signal-kind-onset = Атака
 signal-kind-trigger = Тригер
 signal-kind-total = Сума
+signal-kind-track = Новий трек
 
 # A signal's name until the user gives it one, worded from its source.
 # $range is a band's span in hertz, the unit written once when both ends
@@ -506,6 +507,7 @@ panel-copy-title = Копіювати назву
 panel-copy-artist = Копіювати виконавця
 panel-copy-album = Копіювати альбом
 panel-copy-artist-album = Копіювати виконавця й альбом
+panel-copy-artist-title = Копіювати виконавця й назву
 panel-copy-filename = Копіювати ім'я файлу
 panel-copy-path = Копіювати шлях
 panel-copy-link = Копіювати посилання
@@ -572,6 +574,7 @@ playback-item-loop = Повтор
 playback-item-shuffle = Перемішати
 playback-item-continue = Продовження
 playback-item-crossfade = Кросфейд
+playback-item-speed = Швидкість
 playback-item-random = Випадково
 playback-item-stop-after = Зупинити після
 playback-item-ab-repeat = Повтор A-B
@@ -665,6 +668,10 @@ library-error-playlist-remove = { $count ->
 library-error-playlist-import = Не вдалося імпортувати «{ $name }»: { $reason }
 library-error-playlist-undo = Не вдалося скасувати зміну списку відтворення: { $reason }
 library-error-playlist-redo = Не вдалося повторити зміну списку відтворення: { $reason }
+library-error-playlist-folder-create = Не вдалося створити папку «{ $name }»: { $reason }
+library-error-playlist-folder-rename = Не вдалося перейменувати папку на «{ $name }»: { $reason }
+library-error-playlist-folder-delete = Не вдалося видалити папку: { $reason }
+library-error-playlist-folder-file = Не вдалося перемістити до папки: { $reason }
 library-error-station-save = { $count ->
     [one] Не вдалося зберегти { $count } станцію: { $reason }
     [few] Не вдалося зберегти { $count } станції: { $reason }
@@ -747,6 +754,15 @@ button-state-crossfade-on = Увімк.
 button-state-crossfade-albums = Кросфейд усередині альбомів
 button-state-crossfade-albums-off = Вимк.
 button-state-crossfade-albums-on = Увімк.
+button-state-speed = Швидкість
+button-state-speed-normal = Звичайна
+button-state-speed-changed = Змінена
+button-state-speed-at = Вибрана швидкість
+button-state-speed-at-inactive = Вимк.
+button-state-speed-at-active = Увімк.
+button-state-keep-pitch = Зберігати висоту тону
+button-state-keep-pitch-off = Вимк.
+button-state-keep-pitch-on = Увімк.
 button-state-sleep = Таймер сну
 button-state-sleep-armed = Зведено
 button-state-sleep-off = Вимк.
@@ -870,6 +886,9 @@ button-editor-view = Вигляд
     .description = Вигляд, який показує клацання, у тій навігації вікна, де є вигляд із цією назвою.
 button-editor-view-none = Виберіть вигляд
 button-view-missing = У жодній навігації цього вікна немає вигляду { $name }
+button-editor-speed = Швидкість
+    .description = Швидкість відтворення після клацання.
+button-editor-speed-none = Виберіть швидкість
 button-editor-plugin-action = Дія плагіна
     .description = Яку дію плагіна виконує клацання. Дія для треку застосовується до треку, що грає
 button-editor-plugin-action-none = Виберіть дію
@@ -1278,6 +1297,13 @@ settings-appearance-margin = Зовнішній відступ
     .description = Підтягнути кожну панель усередину її комірки; панель може перекрити це у власних налаштуваннях
 settings-appearance-os-decorations = Оформлення ОС
     .description = Заголовок вікна й рамки ОС на головних вікнах; вимкнено покладається на кнопки вікна й панелі з якорем перетягування
+settings-appearance-window-background = Фон вікна
+    .description = Що є за тлом і поверхнями: колір теми, стільниця або розмита стільниця. Наскільки її видно, вирішують непрозорість поверхні та сила тла. Там, де система не вміє розмивати, матовий виглядає як прозорий
+settings-appearance-window-background-clear = Прозорий
+settings-appearance-window-background-frosted = Матовий
+settings-appearance-window-background-solid = Суцільний
+settings-appearance-window-rounding = Заокруглення вікон
+    .description = Заокруглити кути всіх вікон, рамку яких малює rox; кути біля краю екрана лишаються прямими
 settings-appearance-bare-child-windows = Дочірні вікна без рамки
     .description = З вимкненим Оформленням ОС налаштування, редактори й винесені панелі теж втрачають рамку ОС і малюють власний заголовок rox; Рамка зміни розміру діє й на них
 settings-appearance-child-titlebar = Заголовок дочірніх вікон
@@ -1408,7 +1434,9 @@ settings-audio-broadcast-mount = Точка монтування
 settings-audio-broadcast-name-placeholder = Назва потоку
 settings-audio-broadcast-password-placeholder = Пароль джерела
 settings-audio-broadcast-server = Сервер
-    .description = Хост і порт сервера icecast; протокол джерела йде звичайним сокетом
+    .description = Хост і порт сервера icecast
+settings-audio-broadcast-tls = Шифроване з'єднання
+    .description = Надсилає вхід джерела й потік через TLS. На цьому порту icecast має приймати TLS, а сертифікат має відповідати хосту й бути виданим публічним центром сертифікації, інакше rox не під'єднається. Якщо вимкнено, вхід і потік передаються без шифрування
 settings-audio-broadcast-user-placeholder = source
 settings-audio-crossfade = Кросфейд
     .description = Як довго трек накладається на наступний. Згасання потрібне саме для перемішування й перемикань, тож власні межі альбому лишаються недоторканими, поки рядок нижче не скаже інакше. Нуль вимикає це
@@ -1765,7 +1793,7 @@ settings-playback-capture-pattern-station = %station% підставляє на�
 settings-playback-capture-pattern-source = %source% позначає тип джерела, звідки йде потік, тож новий тип джерела потрапляє до власної теки.
 settings-playback-section-capture = Запис
 settings-playback-play-order = Порядок відтворення
-    .description = Як розставлені вже поставлені в чергу треки, поки ввімкнено перемішування. Кнопка перемішування в керуванні вмикає й вимикає його; тут задається, що саме воно робить, коли ввімкнене
+    .description = Як розставлені вже поставлені в чергу треки, поки ввімкнено перемішування. Кнопка перемішування в керуванні вмикає й вимикає його; тут задається, що саме воно робить, коли ввімкнене. Треки, які ви самі поставили в чергу, лишаються попереду у вашому порядку
 settings-playback-rating-scale = Шкала оцінок
     .description = Зірки для швидких кліків, півзірки для проміжного кроку, 0-10 із половинними кроками для точніших рецензій
 settings-playback-rating-scale-half-stars = Півзірки
@@ -1784,6 +1812,10 @@ settings-playback-step = Розмір кроку
     .description = Наскільки одне натискання клавіші кроку рухає позицію
 settings-playback-step-preview = Прослуховування кроку
     .description = Скільки крок звучить на паузі, щоб було чути, куди він потрапив
+settings-playback-speed = Швидкість
+    .description = З якою швидкістю грає черга. Станція завжди грає зі звичайною швидкістю
+settings-playback-keep-pitch = Зберігати висоту тону
+    .description = Грає швидше або повільніше з тією висотою тону, з якою трек записано. Якщо вимкнути, висота тону змінюється разом зі швидкістю: швидше звучить вище, повільніше нижче
 settings-playback-shuffle-random = Випадково
     .description = Те перемішування, яке всі й мають на увазі. Те, що попереду, грає без жодного порядку
 settings-playback-shuffle-similar = Схоже
@@ -2080,7 +2112,9 @@ settings-plugins-card-host-wildcard = будь-яка адреса виду на
 settings-plugins-card-host-private = комп'ютер у вашій власній мережі
 settings-plugins-card-host-plain = звичайний HTTP, без шифрування
 settings-plugins-card-gap-hosts = Звертатися до адрес, яких немає в його списку: ця система не може дати йому власну мережу
+settings-plugins-card-gap-store = Читати все в /nix/store, разом із дотфайлами, які там зберігає Home Manager: rox не вдалося дізнатися в Nix, які програми встановлено
 settings-plugins-card-gaps-windows = Windows не може йому завадити
+settings-plugins-card-gaps-system = Ця система не може йому завадити
 settings-plugins-card-gap-registry-windows = Читати реєстр, де Windows і ваші програми зберігають свої налаштування
 settings-plugins-card-gap-drives-windows = Читати й змінювати все на дисках із файловою системою FAT або exFAT, як у багатьох флешок і карт пам'яті
 settings-plugins-card-ask-network-note-windows = Будь-який комп'ютер в інтернеті або у вашій локальній мережі. Програми на цьому комп'ютері та ваша стільниця лишаються недосяжними.
@@ -2163,9 +2197,13 @@ settings-providers-itunes = iTunes
     .description = Шукати обкладинки в iTunes; пошук у редакторі обкладинок показує збіги, з яких можна вибрати, перш ніж ставити
 settings-providers-lastfm-art = Last.fm
     .description = Шукати обкладинки на Last.fm
+settings-providers-suggest-covers = Пропонувати відсутні обкладинки
+    .description = Якщо ввімкнено, rox виходить у мережу під час відтворення: коли панель «Обкладинка» показує трек з альбому без обкладинки, вона надсилає виконавця й назву альбому до сервісів вище й блідо показує найближчий збіг. Нічого не зберігається, доки ви його не підтвердите. Якщо вимкнено, панель шукає лише на ваше прохання
 settings-providers-lrclib = LRCLIB
     .description = Тягнути тексти пісень, яких бракує, з lrclib.net, синхронізовані аркуші там, де вони є
-settings-providers-lyrics-intro = Онлайн-пошук іде лише тоді, коли його просить дія в панелі; відтворення й перегляд ніколи не чіпають мережу
+settings-providers-lyrics-intro = Тексти шукаються онлайн лише на ваше прохання, якщо не ввімкнено «Шукати на початку треку»
+settings-providers-lyrics-on-start = Шукати на початку треку
+    .description = Якщо ввімкнено, rox виходить у мережу під час відтворення: коли починається трек без тексту, він шукає текст і зберігає впевнений збіг, навіть якщо панель тексту не відкрито. Якщо вимкнено, відтворення ніколи не шукає тексти
 settings-providers-musicbrainz = MusicBrainz
     .description = Шукати теги на musicbrainz.org; пошук у панелі метаданих показує збіги, які можна підтвердити поле за полем перед записом
 settings-providers-save-lyrics = Зберігати завантажені тексти
@@ -2187,6 +2225,11 @@ settings-shader-backdrop-fallback-name = Тло
 settings-shader-backdrop-run-idle = Працювати в простої
     .description = Малювати й далі, коли нічого не грає. Анімація в будь-якому разі лишається на місці
 settings-shader-compile-error-title = Цей шейдер не скомпілювався
+settings-shader-unread-title = Не вдалося прочитати файл цього шейдера
+settings-shader-eject-error-title = Не вдалося зберегти цей шейдер як файл
+settings-shader-image-error-title = Не вдалося завантажити зображення цього шейдера
+settings-shader-unapproved-title = Цей шейдер очікує схвалення
+settings-shader-unapproved-note = Натисніть «{ shader-edit-here }» вище, щоб прочитати його. Кнопка «{ workspace-dialog-approve-apply }» у редакторі схвалить шейдер і запустить його.
 settings-shader-legacy-note = Коли нічого не змаршрутовано, пул заповнює слоти у власному порядку: перший сигнал у слот 0, другий у слот 1 і так далі. Перший доданий вами маршрут перебирає на себе все зіставлення.
 settings-shader-overlay-enabled = Шейдер накладки
     .description = Пустити музично-реактивний шейдер WGSL по всьому вікну. Пропонуються лише шейдери, які лишають застосунок під собою придатним до роботи
@@ -2216,6 +2259,8 @@ settings-sources-stations-url-placeholder = URL потоку
 ## Settings: storage
 settings-storage-artist-images = Зображення виконавців
     .description = Портрети, банери й біографії, завантажені для виглядів виконавців (artists/); очищені завантажаться знову, коли вигляд відкриється наступного разу
+settings-storage-backups = Резервні копії
+    .description = Копії ваших налаштувань і бібліотеки, які rox робить перед тим, як оновлення їх змінить (backup/), по одній теці на кожну версію, з якої він оновлювався. Видаліть теку, коли повертатися до цієї версії вже не збираєтеся
 settings-storage-catalog = Каталог
     .description = Індекс треків, який будують сканування: рядок - трек із його тегами, подробицями файлу й будь-якими проміжками з cue, усередині library.db
 settings-storage-cover-thumbnails = Мініатюри обкладинок
@@ -2712,6 +2757,9 @@ tasks-window-title = rox - Завдання
 tasks-working-out-missing = З'ясовуємо, чого бракує
 
 ## Stats window
+stats-artist-chip = Виконавець: { $artist }
+stats-artist-clear = Повернутися до всього
+stats-artists-aside = натисніть на виконавця, щоб показати лише його
 stats-bars-daily = Стовпці по днях, клацніть один, щоб відкрити день
 stats-bars-days = Стовпці по { $days } дн., клацніть один, щоб відкрити період
 stats-bars-hourly = Стовпці по годинах, ближче не наблизити
@@ -2724,6 +2772,31 @@ stats-bucket-listens = { $count ->
    *[other] { $count } прослуховування, { $ago } ({ $date })
 }
 stats-bucket-time = { $time }, { $ago } ({ $date })
+stats-card-and = і { $rest }
+stats-change-against = { $period ->
+    [week] порівняно з тижнем до того
+    [month] порівняно з 30 днями до того
+    [year] порівняно з роком до того
+    [day] порівняно з днем до того
+   *[days] { $days ->
+        [one] порівняно з { $days } днем до того
+        [few] порівняно з { $days } днями до того
+        [many] порівняно з { $days } днями до того
+       *[other] порівняно з { $days } днями до того
+    }
+}
+stats-change-none = { $period ->
+    [week] за тиждень до того нічого
+    [month] за 30 днів до того нічого
+    [year] за рік до того нічого
+    [day] напередодні нічого
+   *[days] { $days ->
+        [one] за { $days } день до того нічого
+        [few] за { $days } дні до того нічого
+        [many] за { $days } днів до того нічого
+       *[other] за { $days } дня до того нічого
+    }
+}
 stats-chart-end-day = Північ
 stats-chart-start-all = Перше прослуховування
 stats-chart-start-month = 30 днів тому
@@ -2736,7 +2809,26 @@ stats-count-menu = Підрахунок
 stats-empty-all = Ще немає прослуховувань
 stats-empty-range = У цьому проміжку немає прослуховувань
 stats-empty-repeats = У цьому проміжку жоден трек не прослухано більше одного разу
+stats-headline-artist = { $artist }, { $range }
+stats-library-aside = що у вас є, але не звучить
 stats-library-held = { $tracks } треків, { $size } у пам'яті
+stats-library-never = жодного разу не прослухані
+stats-library-never-play = Перемішати
+stats-library-once = прослухані один раз
+stats-library-once-play = Дати другий шанс
+stats-library-played = { $count ->
+    [one] { $played } з { $tracks } треку прослухані хоча б раз
+    [few] { $played } з { $tracks } треків прослухані хоча б раз
+    [many] { $played } з { $tracks } треків прослухані хоча б раз
+   *[other] { $played } з { $tracks } треку прослухані хоча б раз
+}
+stats-library-quiet = { $count ->
+    [one] альбом не звучав рік
+    [few] альбоми не звучали рік
+    [many] альбомів не звучали рік
+   *[other] альбому не звучали рік
+}
+stats-library-quiet-play = Увімкнути один
 stats-measure-plays = Прослуховування
 stats-measure-time = Час
 stats-now = Зараз
@@ -2754,7 +2846,6 @@ stats-plays-count = { $count ->
 stats-range-all = За весь час
 stats-range-all-short = Усе
 stats-range-day-short = День
-stats-range-label = Проміжок
 stats-range-month = Цього місяця
 stats-range-month-short = Місяць
 stats-range-span = З { $from } по { $to }
@@ -2763,7 +2854,13 @@ stats-range-week = Цього тижня
 stats-range-week-short = Тиждень
 stats-range-year = Цього року
 stats-range-year-short = Рік
+stats-rank-new = новий
 stats-readout-section = Показник
+stats-section-albums-by = Топ альбомів виконавця { $artist }
+stats-section-alongside = Звучали поруч
+stats-section-genres-of = Топ жанрів виконавця { $artist }
+stats-section-last-listens = Останні прослуховування
+stats-section-library = Ваша медіатека
 stats-section-listens = Прослуховування
 stats-section-listens-over-time = Прослуховування з часом
 stats-section-recent-listens = Недавні прослуховування
@@ -2775,10 +2872,12 @@ stats-section-top-genres = Топ жанрів
 stats-section-top-playlists = Найкращі плейлисти
 stats-section-top-stations = Найкращі станції
 stats-section-top-tracks = Топ треків
+stats-section-tracks-by = Топ треків виконавця { $artist }
 stats-show-change = Показувати зміну
     .description = Додати позначку про те, як проміжок виглядає проти попереднього, вгору чи вниз; за весь час позаду нічого немає
 stats-show-number = Показувати число
     .description = Малювати число поруч зі значком; вимкнено лишає голий значок, а числа показує при наведенні
+stats-since = з { $date }
 stats-station-no-songs = За цей період назв пісень не прозвучало
 stats-title = Віджет статистики
 stats-tooltip-listens = Прослуховування
@@ -2787,18 +2886,99 @@ stats-window-title = rox - Статистика
 
 ## Хронологія: календарний рік слухання на одній сторінці
 
+recap-all-headline = З { $year } року музика звучала { $time }
+recap-all-rows = Одна лінія на рік
+recap-all-rows-sub = натисніть на рік, щоб відкрити його
+recap-all-years = Усі роки
+recap-arrivals = Новинки
+recap-arrivals-sub = альбоми в тому порядку, в якому вони з'явилися
+recap-breadth = Широта
+recap-breadth-albums = Альбоми
+recap-breadth-artists = Виконавці
+recap-breadth-before = { $count } у { $year }
+recap-breadth-mark = Позначка показує рівень { $year } року
+recap-breadth-songs = Пісні
+recap-breadth-sub = скільки різної музики
 recap-card-day = Найдовший день
 recap-card-hour = Найактивніша година
 recap-card-measured = Виміряно vs оцінено
 recap-card-month = Найактивніший місяць
 recap-card-new = Вперше почуте
 recap-card-weekday = Найактивніший день тижня
+recap-click-play = Натисніть, щоб відтворити
+recap-clock = Годинник прослуховування
+recap-clock-usual = Зазвичай { $hour }
+recap-colours = Кольори жанрів
+recap-colours-shift = Зсув
+recap-colours-spectrum = Спектр
+recap-colours-tonal = Тональний
 recap-copy = Копіювати зображення
+recap-day-headline = { $day }: музика звучала { $time }
+recap-day-longest = Найдовший день { $year } року
+recap-days = День за днем
+recap-days-hint = Натисніть на день, щоб відкрити його
+recap-days-sub = кожен день у кольорі того, кому він дістався
+recap-decade = { $year }-ті
+recap-decade-unknown = Невідомо
+recap-decades = Музика за десятиліттями
+recap-decades-sub = коли вийшло те, що ви слухали
 recap-empty = Ще нічого не прослухано
+recap-eras = Періоди
+recap-eras-sub = кому належав рік і коли
 recap-estimated = { $time } пораховано за довжиною треку
+recap-genres = Жанри протягом року
+recap-genres-hint = Натисніть на місяць, щоб відкрити його
+recap-genres-sub = з чого складалися місяці
+recap-habit-concentration = Концентрація
+recap-habit-concentration-means = Час на десять найпрослуховуваніших виконавців
+recap-habit-consistency = Сталість
+recap-habit-consistency-means = Дні, коли ви щось слухали
+recap-habit-discovery = Відкриття
+recap-habit-discovery-means = Час на пісні, нові для вас
+recap-habit-replay = Повтори
+recap-habit-replay-means = Прослуховування, які були повторами
+recap-habit-variance = Розкид
+recap-habit-variance-means = Наскільки нерівними були дні
+recap-habits = Відбиток
+recap-habits-hint = Сталість: дні, коли ви щось слухали. Відкриття: час на пісні, нові для вас. Розкид: наскільки нерівними були дні. Концентрація: час на десять найпрослуховуваніших виконавців. Повтори: прослуховування, які були повторами.
 recap-headline = У { $year } році музика звучала { $time }
+recap-hours = Година за годиною
 recap-image-failed = Не вдалося створити зображення: { $error }
+recap-lifelines = Лінії життя
+recap-lifelines-sub = перше прослуховування, останнє і пік
 recap-measured = { $time } виміряно під час відтворення
+recap-moment-arrival = { $songs ->
+    [one] З'являється { $artist }: { $songs } пісня за день, раніше не звучала
+    [few] З'являється { $artist }: { $songs } пісні за день, раніше жодна не звучала
+    [many] З'являється { $artist }: { $songs } пісень за день, раніше жодна не звучала
+   *[other] З'являється { $artist }: { $songs } пісні за день, раніше жодна не звучала
+}
+recap-moment-first = Перше прослуховування року: { $title }, { $artist }
+recap-moment-longest = Найдовший день: { $time }
+recap-moment-return = { $months ->
+    [one] { $artist } повертається після { $months } місяця тиші
+    [few] { $artist } повертається після { $months } місяців тиші
+    [many] { $artist } повертається після { $months } місяців тиші
+   *[other] { $artist } повертається після { $months } місяця тиші
+}
+recap-moment-return-years = { $years ->
+    [one] { $artist } повертається після { $years } року тиші
+    [few] { $artist } повертається після { $years } років тиші
+    [many] { $artist } повертається після { $years } років тиші
+   *[other] { $artist } повертається після { $years } року тиші
+}
+recap-moment-whole = { $times ->
+    [one] { $album }: від початку до кінця
+    [few] { $album }: від початку до кінця { $times } рази
+    [many] { $album }: від початку до кінця { $times } разів
+   *[other] { $album }: від початку до кінця { $times } рази
+}
+recap-moments = Моменти
+recap-moments-sub = з датою, і кожен можна повторити
+recap-month-busiest = Найнасиченіший місяць { $year } року
+recap-month-headline = { $month }: музика звучала { $time }
+recap-month-of-year = { $month } { $year }
+recap-month-share = { $share } від { $year } року
 recap-new-artists = { $count ->
     [one] { $count } новий виконавець
     [few] { $count } нові виконавці
@@ -2812,9 +2992,28 @@ recap-new-songs = { $count ->
    *[other] { $count } нової пісні
 }
 recap-open = Хронологія
+recap-replay = Повторити
+recap-replay-day = Повторити день
+recap-replay-nothing = У бібліотеці немає нічого з того, що звучало тоді
 recap-ridges = Одна лінія на тиждень, січень позаду і грудень попереду, з понеділка до неділі зліва направо, піднімається з годинами слухання
 recap-ridges-hint = Наведіть на лінію, щоб побачити, що ви слухали того тижня, і натисніть, щоб прослухати його знову
+recap-ridges-rows = Один рядок на тиждень, січень угорі і грудень унизу, з понеділка до неділі зліва направо, тим щільніше, що більше ви слухали
+recap-ridges-rows-hint = Наведіть на рядок, щоб побачити, що ви слухали того тижня, і натисніть, щоб прослухати його знову
 recap-save = Зберегти зображення
+recap-sittings-hint = Кожен блок це один сеанс, а натискання повторює з нього
+recap-style = Стиль
+recap-style-plate = Пластина
+recap-style-poster = Постер
+recap-style-print = Друк
+recap-style-vector = Вектор
+recap-style-wire = Каркас
+recap-taste = Як змінювався ваш смак
+recap-taste-hint = Кожен рік намальовано однакової висоти, тож і тихий рік показує, з чого він складався
+recap-taste-sub = час кожного року за жанрами, як частка цього року
+recap-thats = Це { $span }
+recap-tip-time = { $what }: { $time }
+recap-usual-year = Ваш звичайний рік
+recap-weeks = Тиждень за тижнем
 recap-window-title = rox - Хронологія
 recap-week = { $from } до { $to }
 recap-week-click = Натисніть, щоб знову прослухати цей тиждень
@@ -2825,8 +3024,10 @@ recap-week-nothing = З цього тижня в бібліотеці нічог
 recap-week-quiet = Нічого не слухали
 recap-week-song = { $title }, { $artist }
 recap-year-label = Рік
-stats-range-calendar = Календарний рік
-stats-export = Експортувати прослуховування
+stats-export-range = Експортувати прослуховування: { $range }
+stats-export-artist = Лише { $artist }
+stats-export-csv = CSV
+stats-export-json = JSON
 stats-export-failed = Не вдалося експортувати прослуховування
 
 ## Панель привітання і картки віджета статистики
@@ -2975,11 +3176,21 @@ about-major-update = Оновити до v{ $version }
 about-notice-lead = Разом із програмою ви мали отримати копію ліцензії. Якщо ні, дивіться
 about-release-notes = Нотатки випуску
 about-restart-now = Перезапустити зараз
+about-third-party = Ліцензії компонентів
 about-up-to-date = У вас найновіша версія
 about-update-failed = Оновлення не вдалося: { $error }
 about-version-available = Доступна версія { $version }
 about-version-ready = Версія { $version } готова
 about-window-title = rox - Про програму
+
+## Licenses window
+
+licenses-none-match = Нічого не знайдено.
+licenses-repository = Репозиторій
+licenses-search = Пошук за назвою або ліцензією
+licenses-source = Джерело
+licenses-unnamed = Ліцензію не вказано
+licenses-window-title = rox - Ліцензії
 
 ## Launch failures
 launch-window-failed = rox не вдалося відкрити вікно: { $reason }. Перевірте, що rox запущено всередині сеансу робочого столу.
@@ -3281,6 +3492,8 @@ keymap-play-similar = Відтворити схоже
     .description = Дістає трек, що звучить як той, що грає. Спершу медіатеку треба описати
 keymap-previous-track = Попередній трек
     .description = Повернутися до попереднього треку
+keymap-hide-app = Сховати rox
+    .description = Сховати всі вікна rox, як у будь-якій програмі для Mac. Клацання на значку в Dock повертає їх
 keymap-quit = Вийти
     .description = Покинути rox. Прив'язано всюди, бо немає вікна, з якого це не мало б працювати
 keymap-reset-font-size = Скинути розмір тексту
@@ -3293,6 +3506,10 @@ keymap-stamp-line = Позначити рядок тексту
     .description = Записати позицію відтворення в рядок тексту, який редагується
 keymap-stamp-word = Позначити слово тексту
     .description = Записати позицію відтворення перед наступним словом рядка тексту, який редагується
+keymap-playlist-cut = Вирізати список або папку
+    .description = Позначити список або папку під курсором на панелі списків, щоб вставити в папку
+keymap-playlist-paste = Вставити в папку
+    .description = Перемістити вирізаний список або папку до папки, де стоїть курсор
 keymap-ab-repeat = Повтор A-B
     .description = Позначте A, потім B, потім скиньте
 keymap-ab-clear = Скинути відрізок A-B
@@ -3369,6 +3586,17 @@ keymap-toggle-crossfade = Перемкнути кросфейд
     .description = Вимикає кросфейд або вмикає його знову з останньою тривалістю
 keymap-toggle-crossfade-albums = Перемкнути кросфейд усередині альбомів
     .description = Перемикає, чи зачіпає кросфейд стики сусідніх треків одного альбому
+keymap-toggle-speed = Перемкнути швидкість
+    .description = Повертає звичайну швидкість або останню задану
+keymap-speed-up = Швидше
+    .description = Пришвидшує відтворення на один крок, щонайбільше вдвічі
+keymap-speed-down = Повільніше
+    .description = Сповільнює відтворення на один крок, щонайбільше вдвічі
+keymap-set-speed = Грати із заданою швидкістю
+    .description = Вмикає одну задану швидкість
+keymap-set-speed-to = Грати зі швидкістю { $speed }
+keymap-toggle-keep-pitch = Перемкнути збереження висоти тону
+    .description = Перемикає, чи лишається висота тону незмінною за іншої швидкості
 keymap-cycle-replaygain-mode = Перемкнути режим ReplayGain
     .description = Перебирає правило вирівнювання, яке читає рушій: вимк., трек, альбом
 keymap-toggle-exclusive-output = Перемкнути ексклюзивний вивід
@@ -3553,6 +3781,7 @@ lastfm-import-plays-stopped-history = Зупинено після { $count } с�
 
 ## Tag tools
 tags-editor-add-tag = Додати
+tags-editor-as-column = у стовпець
 tags-editor-clear-all = очистити все
 tags-editor-form-view = Форма
 tags-editor-format-unsupported-all = Теги цього формату не читаються й не записуються.
@@ -3946,6 +4175,59 @@ smart-playlist-sort-default = Типовий порядок
 smart-playlist-sort-added = Додано
 smart-playlist-sort-label = Сортування
 smart-playlist-unknown-field = «{ $field }:» - це не поле, тож термін збігається як звичайний текст
+smart-playlist-any-text = Будь-який текст
+smart-playlist-face-rules = Правила
+smart-playlist-face-text = Текст
+smart-playlist-find-by = Шукати за
+smart-playlist-more-tags = Інші теги
+smart-playlist-no-rule = Правила не можуть показати «{ $term }», тож запит лишається текстом
+smart-playlist-op-at-least = не менше
+smart-playlist-op-at-most = не більше
+smart-playlist-op-empty = порожньо
+smart-playlist-op-has = містить
+smart-playlist-op-has-not = не містить
+smart-playlist-op-in = міститься в
+smart-playlist-op-is = дорівнює
+smart-playlist-op-is-not = не дорівнює
+smart-playlist-op-less = менше
+smart-playlist-op-more = більше
+smart-playlist-op-never = ніколи
+smart-playlist-op-not-in = не міститься в
+smart-playlist-op-not-within = не за останні
+smart-playlist-op-older = понад
+smart-playlist-op-within = за останні
+smart-playlist-rule-add = Додати правило
+smart-playlist-rule-blank = Без значення правило не діє
+smart-playlist-rule-blank-number = Без числа правило не діє
+smart-playlist-rule-every = Трек має відповідати кожному правилу
+smart-playlist-rule-never-in = Містить жодного разу не відтворені треки
+smart-playlist-rule-never-out = Без жодного разу не відтворених треків
+smart-playlist-rule-number = Введіть ціле число
+smart-playlist-rule-path = Введіть повний шлях, наприклад /Music/Jazz
+smart-playlist-rule-quote = Пошук не знаходить лапок, тож їх прибрано
+smart-playlist-rule-subfolders = Вкладені папки теж враховуються
+smart-playlist-slip-and = «{ $word }» шукається як текст. Усі умови й так мають збігтися, приберіть його
+smart-playlist-slip-days = «{ $term }» не задає кількість днів. Пишіть так: lastplayed:<200d
+smart-playlist-slip-folder = Щоб вибрати одну папку, вкажіть повний шлях після знака рівності, наприклад folder:="/Music/Jazz"
+smart-playlist-slip-hyphen = «{ $term }» шукається як текст. Дефіс виключає лише з полем, наприклад -title:live
+smart-playlist-slip-not = «{ $word }» шукається як текст. Щоб виключити, поставте дефіс перед полем, наприклад -genre:rock
+smart-playlist-slip-number = «{ $term }» не задає число. Пишіть так: { $field }:>=4
+smart-playlist-slip-or = Умови АБО немає, тож «{ $word }» шукається як текст. Збігтися має все
+smart-playlist-slip-stars = Оцінки йдуть від 0 до 5
+smart-playlist-slip-unit = «{ $word }» шукається як текст. Дні пишуться літерою d без пробілу, наприклад lastplayed:<200d
+smart-playlist-slip-year = Роки не можна порівнювати. year:199 знаходить 1990-ті
+smart-playlist-unit-days = { $count ->
+    [one] день
+    [few] дні
+    [many] днів
+   *[other] дня
+}
+smart-playlist-unit-days-ago = { $count ->
+    [one] день тому
+    [few] дні тому
+    [many] днів тому
+   *[other] дня тому
+}
 smart-playlist-window-title = rox - { $verb }
 
 ## Playlist creation
@@ -3953,6 +4235,11 @@ playlist-create-not-savable = Назвіть список, щоб його зб�
 playlist-create-placeholder = Назва списку
 playlist-create-rename-title = Перейменувати список
 playlist-create-title = Новий список відтворення
+playlist-create-folder-title = Нова папка
+playlist-create-folder-rename-title = Перейменувати папку
+playlist-create-folder-placeholder = Назва папки
+playlist-create-folder-not-savable = Назвіть папку, щоб її зберегти
+playlist-create-in-folder = У папці { $folder }
 playlist-create-in-rox = У rox
 playlist-create-on-service = У { $service }
 playlist-create-where = Де
@@ -4032,6 +4319,14 @@ cover-fit = Масштабування
 cover-fit-crop = Обрізати
 cover-fit-letterbox = Вписати
 cover-fit-stretch = Розтягнути
+cover-search-blocked-format = Пошук обкладинки недоступний: rox не може зберегти її у цей файл ({ $format })
+cover-search-blocked-missing = Пошук обкладинки недоступний: файл цього треку відсутній
+cover-search-blocked-offline = Пошук обкладинки недоступний: усі джерела обкладинок вимкнено в розділі Налаштування > { $page }
+cover-search-blocked-remote = Пошук обкладинки недоступний: цей трек не є файлом на цьому комп'ютері
+cover-search-blocked-unlisted = Пошук обкладинки недоступний: цього треку немає в медіатеці
+cover-suggest-confirm = Підтвердити
+cover-suggest-confirm-hint = Зберегти цю обкладинку у файли альбому
+cover-suggest-failed = Не вдалося зберегти обкладинку: { $reason }
 cover-title = Обкладинка
 cover-preset-turntable = Програвач
 cover-preset-cd-player = CD-плеєр
@@ -4041,8 +4336,6 @@ cover-preset-preview = Попередній перегляд
 ## Lyrics
 lyrics-always-centered = Завжди по центру
     .description = Додати відступи з країв, щоб перший і останній рядки теж могли стати по центру
-lyrics-auto-search = Автопошук
-    .description = Шукати онлайн для треку без слів і зберігати впевнений збіг, без вибору
 lyrics-bold = Жирний
 lyrics-build-word-by-word = Стежити за словами
     .description = Вести позначку читання по активному рядку, за власними таймінгами слів, якщо вони є в аркуші
@@ -4150,6 +4443,12 @@ lyrics-matcher-synced-tag = { $provider }  синхронізовано
 lyrics-matcher-window-title = rox - Пошук тексту
 lyrics-no-lyrics-notice = Немає тексту
 lyrics-no-lyrics-track = Для цього треку немає тексту
+lyrics-pick-match = { $count ->
+    [one] Вибрати з { $count } збігу
+    [few] Вибрати з { $count } збігів
+    [many] Вибрати з { $count } збігів
+   *[other] Вибрати з { $count } збігу
+}
 lyrics-read-head-style = Позначка читання
     .description = Як активний рядок показує позначку: караоке-заливкою по всьому рядку чи словами, що збираються по черзі
 lyrics-rest-in-gaps = Перепочинок у паузах
@@ -4173,6 +4472,7 @@ lyrics-title-unsynced = Назва над несинхронізованим
 lyrics-translation = Переклад
 lyrics-translations = Переклади
     .description = Показувати переклад дрібнішим рядком під кожним рядком тексту; якщо мов кілька, мову обирають у меню
+lyrics-unsure-notice = Жоден збіг не був достатньо впевненим, щоб його зберегти
 lyrics-unsung-dim = Затемнення неспіваного
     .description = Наскільки заливка гасить ще не співану частину активного рядка
 lyrics-voice-colours = Кольори голосів
@@ -4254,6 +4554,60 @@ quick-play-syntax-numeric = Порівняння числа; plays:0 і added:<9
 quick-play-syntax-title = Синтаксис пошуку
 quick-play-syntax-year = Це цифри, тож префікс бере ціле десятиліття
     .example = year:199
+quick-play-hint-folder = одна папка з усім вмістом
+quick-play-hint-not-within = { $count ->
+    [one] не за останній { $count } день
+    [few] не за останні { $count } дні
+    [many] не за останні { $count } днів
+   *[other] не за останні { $count } дня
+}
+quick-play-hint-not-within-or-never = { $count ->
+    [one] не за { $count } день або ніколи
+    [few] не за { $count } дні або ніколи
+    [many] не за { $count } днів або ніколи
+   *[other] не за { $count } дня або ніколи
+}
+quick-play-hint-older = { $count ->
+    [one] понад { $count } день тому
+    [few] понад { $count } дні тому
+    [many] понад { $count } днів тому
+   *[other] понад { $count } дня тому
+}
+quick-play-hint-played = відтворено хоча б раз
+quick-play-hint-played-more = { $count ->
+    [one] відтворено понад { $count } раз
+    [few] відтворено понад { $count } рази
+    [many] відтворено понад { $count } разів
+   *[other] відтворено понад { $count } разу
+}
+quick-play-hint-stars = { $count ->
+    [one] { $count } зірка
+    [few] { $count } зірки
+    [many] { $count } зірок
+   *[other] { $count } зірки
+}
+quick-play-hint-stars-up = { $count ->
+    [one] { $count } зірка й більше
+    [few] { $count } зірки й більше
+    [many] { $count } зірок і більше
+   *[other] { $count } зірки й більше
+}
+quick-play-hint-unplayed = жодного разу не відтворено
+quick-play-hint-unrated = без оцінки
+quick-play-hint-within = { $count ->
+    [one] за останній { $count } день
+    [few] за останні { $count } дні
+    [many] за останні { $count } днів
+   *[other] за останні { $count } дня
+}
+quick-play-syntax-folder = Папка з усім вмістом, за будь-якою частиною шляху
+    .example = folder:"Music/Jazz"
+quick-play-syntax-folder-whole = Лише ця папка з усім вмістом, за повним шляхом
+    .example = folder:="/Music/Jazz"
+quick-play-syntax-recent = Відтворено за останні 30 днів
+    .example = lastplayed:<30d
+quick-play-syntax-stale = Не відтворено за останні 200 днів або ніколи
+    .example = -lastplayed:<200d
 quick-play-tag-album = Альбом
 quick-play-tag-artist = Виконавець
 
@@ -4361,6 +4715,8 @@ spectrum-hold-on-pause = Тримати на паузі
     .description = Заморозити смуги на паузі замість того, щоб дати їм упасти в тишу
 spectrum-labels-frequency = Частота
 spectrum-labels-pitch = Висота тону
+spectrum-level-lines = Лінії рівня
+    .description = Малювати лінії поперек панелі на заданих рівнях
 spectrum-level-marks = Позначки рівня
     .description = Підписати лінії рівня в dBFS
 spectrum-low-bound-description = Найнижча частота, яку аналізують смуги
@@ -4561,8 +4917,6 @@ oscilloscope-preset-zoom = Наближення
 oscilloscope-preset-stereo = Стерео
 
 ## Shader panel
-shader-panel-compile-error = Цей шейдер не скомпілювався:
-shader-panel-compile-title = Цей шейдер не скомпілювався
 shader-panel-enable = Увімкнути
 shader-panel-inspect = Оглянути
 shader-panel-note-empty-body = Виберіть приклад або вкажіть панелі файл .wgsl, який визначає fs_user(uv).
@@ -4722,6 +5076,8 @@ wall-tile-size = Розмір плитки
     .description = Найдовший бік плиток; стовпці ділять ширину панелі порівну
 
 ## Metadata panel
+metadata-always-edit = Завжди редагувати
+    .description = Показує поля тегів як поля введення і зберігає введене, коли поле втрачає фокус
 metadata-copy-field = Копіювати { $field }
 metadata-cover-background = Обкладинка на тлі
     .description = Обкладинка треку за полями
@@ -4731,7 +5087,13 @@ metadata-display = Показ
     .description = Аркуш, який починається з назви, або рівна таблиця підписів і значень від самого верху
 metadata-display-sheet = Аркуш
 metadata-display-table = Таблиця
+metadata-custom-add = Додайте тег за назвою, наприклад MOOD
+metadata-custom-owned = Поле { $name } уже є в панелі. Позначте його у списку.
+metadata-custom-shown = { $name } уже є у списку.
 metadata-edit-save = Зберегти
+metadata-edit-too-many = Вибрано забагато треків, щоб редагувати їх тут ({ $count }). Скористайтеся редактором тегів.
+metadata-edit-tracks = Редагується треків: { $count }
+metadata-several-tracks = Вибрано треків: { $count }
 metadata-field-album-artist-sort = Сортування виконавця альбому
 metadata-field-album-sort = Сортування альбому
 metadata-field-artist-sort = Сортування виконавця
@@ -4923,6 +5285,10 @@ playlists-columns = Які стовпці треку показані поруч
 playlists-delete = Видалити список
 playlists-delete-body = Список зникає, а його треки лишаються в медіатеці.
 playlists-delete-body-service = Список відтворення видаляється і в { $service }.
+playlists-folder-delete = Видалити папку
+playlists-folder-delete-body = Її списки й папки перемістяться до «{ $folder }». Жоден список не видаляється.
+playlists-folder-delete-body-top = Її списки й папки перемістяться на верхній рівень. Жоден список не видаляється.
+playlists-folder-delete-body-empty = Папка порожня.
 playlists-refuse-foreign = У «{ $name }» можуть бути лише треки з { $source }
 playlists-refuse-long = У «{ $name }» понад { $count } треків, більше, ніж rox надсилає його сервісу
 playlists-refuse-not-offered = «{ $name }» не можна так змінити з rox
@@ -4941,6 +5307,11 @@ playlists-import = Імпортувати список...
 playlists-imported-fallback = Імпортовано
 playlists-new = Новий список...
 playlists-new-smart = Новий розумний список...
+playlists-new-folder = Нова папка...
+playlists-move-to-folder = Перемістити до папки
+playlists-cut = Вирізати
+playlists-paste = Вставити
+playlists-top-level = Верхній рівень
 playlists-refuse-drag-out = Треки в розумному списку не витягнути перетягуванням
 playlists-refuse-edit-query = Щоб змінити вміст розумного списку, відредагуйте запит
 playlists-refuse-smart-source = Розумний список бере свої треки зі свого запиту
@@ -4961,7 +5332,22 @@ playlists-preset-minimal = Мінімум
 ## Queue panel
 queue-clear = Очистити чергу
 queue-empty = Черга порожня
+queue-end-stops = Тут відтворення зупиниться: «Далі грати» вимкнено.
+queue-end-repeats = Черга почнеться спочатку: увімкнено повтор.
+queue-end-repeats-track = Поточний трек повторюється, доки ви не вимкнете повтор.
+queue-end-drawing = «Далі грати» шукає ще треки...
+queue-end-list = Ближче до кінця «Далі грати» додасть наступні треки зі списку.
+queue-end-random = Ближче до кінця «Далі грати» додасть випадкові треки.
+queue-end-albums = Ближче до кінця «Далі грати» додасть ще альбоми.
+queue-end-similar = Ближче до кінця «Далі грати» додасть треки, схожі на поточний.
+queue-end-unplayed = Ближче до кінця «Далі грати» додасть ще треки, спершу ті, що ще не грали.
+queue-end-source = Ближче до кінця «Далі грати» додасть треки з того самого джерела.
 queue-headings = Ламати чергу на ряди альбомів; Розгорнуті додають обкладинку й статистику
+queue-next = Далі
+queue-next-from = Далі з «{ $name }»
+queue-next-about = Ці треки зіграють після тих, що ви поставили в чергу. Якщо ввімкнути щось інше, вони заміняться.
+queue-next-refill = Далі з «Далі грати»
+queue-next-refill-about = Їх додало налаштування «Далі грати». Якщо ввімкнути щось інше, вони заміняться.
 queue-playing-row = Поточний трек угорі
     .description = Трек, що грає, стоїть над чергою й позначений значком відтворення
 queue-play-now = Відтворити зараз
@@ -4971,6 +5357,8 @@ queue-remove = { $count ->
     [many] Прибрати { $count } треків із черги
    *[other] Прибрати { $count } трека з черги
 }
+queue-upcoming-rows = Наступні треки знизу
+    .description = Те, що зіграє після черги, стоїть під нею приглушеним кольором
 queue-title = Черга
 queue-preset-albums = Альбоми
 queue-preset-detailed = Докладно
@@ -5162,10 +5550,15 @@ playback-continue-weighted = Грати далі, спершу те, що не �
 playback-crossfade-inside-albums = Усередині альбомів
 playback-crossfade-off = Кросфейд вимкнено
 playback-crossfade-tip = Кросфейд { $length }
+playback-speed-normal = Звичайна швидкість
+playback-speed-tip = Швидкість { $speed }
+playback-speed-value = { $speed }x
+playback-speed-keep-pitch = Зберігати висоту тону
 playback-highlight-circle = Коло
 playback-highlight-square = Квадрат
 playback-hold-draw = { $tip }. Затисніть, щоб вибрати вигляд
 playback-hold-length = { $tip }. Затисніть, щоб вибрати довжину
+playback-hold-speed = { $tip }. Затисніть, щоб вибрати швидкість
 playback-ab-clear = Скинути A-B
 playback-ab-set-a = Позначити A
 playback-ab-set-b = Позначити B
@@ -5607,6 +6000,12 @@ span-weeks = { $count ->
     [many] { $count } тижнів
    *[other] { $count } тижня
 }
+span-months = { $count ->
+    [one] { $count } місяць
+    [few] { $count } місяці
+    [many] { $count } місяців
+   *[other] { $count } місяця
+}
 span-years = { $count ->
     [one] { $count } рік
     [few] { $count } роки
@@ -5956,6 +6355,8 @@ canvas-image-fit = Припасування
 canvas-image-fit-contain = Вмістити
 canvas-image-fit-cover = Заповнити
 canvas-image-fit-stretch = Розтягти
+canvas-image-pixelated = Піксельний вигляд
+    .description = Зберігає чіткі межі пікселів, коли зображення малюється в іншому розмірі, для піксель-арту. Якщо вимкнено, воно згладжується.
 canvas-image-slice = Дев'ять частин
     .description = Відступи в пікселях самого зображення. Кути зберігають розмір, краї розтягуються вздовж своєї сторони, а середина в обидва боки. Розрізане зображення заповнює свою рамку.
 canvas-image-slice-left = Ліворуч
@@ -6009,7 +6410,11 @@ canvas-route-sway-quiet = Де він стоїть у тиші, як частк�
 canvas-route-sway-loud = Куди він доходить при повному сигналі; 100% означає весь розмах, нижче за Тишу він іде в інший бік
 canvas-route-stacked = Тут враховується кожен маршрут. Зсуви додаються, частки налаштування перемножуються.
 canvas-place-aspect = Тримати форму
-    .description = Тримає рамку в цьому відношенні ширини до висоти: найбільша рамка такої форми всередині ширини й висоти вище, за якорем
+    .description = Тримає рамку в цьому відношенні ширини до висоти, з розміром за шириною й висотою вище та положенням за якорем
+canvas-place-sizing = Розмір форми
+    .description = «Вмістити» тримає всю рамку всередині ширини й висоти вище. «Заповнити» покриває їх повністю, а те, що виходить за групу чи майданчик навколо, обрізається.
+canvas-place-sizing-fit = Вмістити
+canvas-place-sizing-fill = Заповнити
 canvas-place-aspect-picture = За зображенням
 canvas-place-link = Зв'язати ширину й висоту
     .description = Коли вводите одну сторону, інша змінюється так, щоб форма рамки зберігалася, і перетягування ручки теж її зберігає. Shift змінює це на одне перетягування. Alt змінює розмір від центру.
@@ -6335,6 +6740,15 @@ canvas-case-own = Своє в цьому випадку
 canvas-case-items = Як в елемента
 canvas-case-reset = Скинути
 canvas-case-place-hint = Покажіть цей випадок, потім перемістіть елемент або змініть його розмір, щоб дати йому тут власне місце.
+canvas-state-add = Додати стан
+    .description = Стежить ще за одним станом одночасно. Тоді випадок може задати значення для кожного.
+canvas-state-also = Стежить і за
+canvas-case-any = Будь-яке
+canvas-case-add = Додати випадок
+canvas-case-remove = Прибрати цей випадок
+canvas-case-number = Випадок { $n }
+canvas-case-rule = З відповідних випадків діє той, де задано більше значень. За рівності діє раніший.
+canvas-ease-by-state = Типово для того, що змінилося
 canvas-item-hit = Приймає вказівник
     .description = Куди потрапляє клацання по елементу поза режимом дизайну. «Пропускати» віддає вказівник тому, що лежить позаду.
 canvas-hit-box = Уся рамка
@@ -6383,6 +6797,7 @@ addons-rows-tip = Просторі або компактні рядки
 addons-website-tip = Відкрити сайт додатків з інструкцією, як додати власні
 addons-no-build-why = Немає збірки для { $platform }. Працює на { $platforms }.
 addons-no-build-none = Немає збірки для { $platform }.
+addons-unstable = Нестабільно на { $platform }: { $note }
 addons-update-wider-mark = Просить більше
 addons-update-wider = Це оновлення просить більше, ніж ваша версія:
 addons-wider-hosts = Більше хостів, ніж у вашої версії

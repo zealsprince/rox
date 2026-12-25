@@ -374,6 +374,49 @@ fn flac_unknown_edits_write_and_clear_by_key() {
     }
 }
 
+/// The value of a row whatever case its key is in.
+fn text_any_case(rows: &[(String, UnknownValue)], key: &str) -> Option<String> {
+    rows.iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(key))
+        .and_then(|(_, v)| match v {
+            UnknownValue::Text(text) => Some(text.clone()),
+            UnknownValue::Binary(_) => None,
+        })
+}
+
+#[test]
+fn a_name_the_format_spells_its_own_way_still_saves() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "unknown-mapped-case");
+    let files = [
+        mp3_file(&dir, "track.mp3"),
+        flac_file(&dir, "track.flac"),
+        m4a_file(&dir, "track.m4a"),
+    ];
+
+    for path in &files {
+        for name in ["Mood", "Language", "Situation"] {
+            let field = Field::Unknown(name.to_string());
+
+            commit(path, &[set(field.clone(), "one")])
+                .unwrap_or_else(|e| panic!("{name} into {path:?}: {e:?}"));
+            let rows = read_unknown(path).unwrap();
+            assert_eq!(text_any_case(&rows, name).as_deref(), Some("one"));
+
+            // Over itself it replaces, where a second spelling would make a second row.
+            commit(path, &[set(field.clone(), "two")])
+                .unwrap_or_else(|e| panic!("{name} again into {path:?}: {e:?}"));
+            let rows = read_unknown(path).unwrap();
+            assert_eq!(text_any_case(&rows, name).as_deref(), Some("two"));
+
+            commit(path, &[clear(field)])
+                .unwrap_or_else(|e| panic!("clearing {name} in {path:?}: {e:?}"));
+            let rows = read_unknown(path).unwrap();
+            assert!(text_any_case(&rows, name).is_none(), "{name} in {path:?}");
+        }
+    }
+}
+
 #[test]
 fn unknown_tags_refuse_an_unsupported_format() {
     let tmp = tempfile::tempdir().unwrap();
@@ -4756,4 +4799,89 @@ fn mp4_lists_keep_every_name_of_a_list_atom_and_nothing_else() {
         generic.get_strings(ItemKey::Composer).collect::<Vec<_>>(),
         ["Ida Berg", "Ola Lund"]
     );
+}
+
+/// Audio cut mid-frame, whose leftover bytes hold a pair that reads as an AAC sync.
+fn cut_mp3_file(dir: &Path, name: &str) -> PathBuf {
+    let path = mp3_file(dir, name);
+    commit(&path, &[set(Field::Artist, "Nujabes")]).unwrap();
+
+    let mut bytes = fs::read(&path).unwrap();
+    let tag = bytes.len() - mpeg_audio().len();
+    let mut leftover = vec![0x55; 400];
+    leftover[120..124].copy_from_slice(&[0xFF, 0xF9, 0xCE, 0x26]);
+    bytes.splice(tag..tag, leftover);
+    fs::write(&path, bytes).unwrap();
+    path
+}
+
+#[test]
+fn an_mp3_cut_mid_frame_reads_and_takes_a_cover() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "cut-mp3");
+    let path = cut_mp3_file(&dir, "cut.mp3");
+
+    let guess = Probe::open(&path).unwrap().guess_file_type().unwrap();
+    assert_eq!(guess.file_type(), Some(FileType::Aac));
+    assert_eq!(file_type(&path).ok(), Some(FileType::Mpeg));
+
+    let row = crate::scanner::read_tags(&path).expect("the tags read");
+    assert_eq!(row.artist, "Nujabes");
+    assert!(picture_kinds(&path).contains(&PicKind::Front));
+
+    let front = jpeg(0x11);
+    commit_with(
+        &path,
+        &[set(Field::Title, "Brooklyn Ole")],
+        &[set_pic(PicKind::Front, front.clone())],
+    )
+    .unwrap();
+    assert_eq!(read_pictures(&path).unwrap()[0].1, front);
+    assert!(fs::read(&path).unwrap().ends_with(&mpeg_audio()));
+
+    let row = crate::scanner::read_tags(&path).expect("the tags read after a write");
+    assert_eq!((&*row.artist, &*row.title), ("Nujabes", "Brooklyn Ole"));
+}
+
+#[test]
+fn an_aac_stream_named_mp3_stays_aac() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "aac-named-mp3");
+    let path = dir.join("really-aac.mp3");
+
+    // Three ADTS frames of 64 bytes each.
+    let mut frame = vec![0xFF, 0xF1, 0x50, 0x80, 0x08, 0x1F, 0xFC];
+    frame.resize(64, 0);
+    fs::write(&path, frame.repeat(3)).unwrap();
+
+    assert!(file_type(&path).is_err());
+    assert_eq!(
+        crate::tag_source::settled(&path, FileType::Aac),
+        FileType::Aac
+    );
+}
+
+#[test]
+fn a_cover_leaves_the_frames_of_a_cut_mp3_as_stored() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "cut-mp3-frames");
+    let path = dir.join("cut.mp3");
+
+    // An ID3v2.3 tag with a terminated Latin-1 track number, which lofty would write its own way.
+    let mut frames = b"TRCK\0\0\0\x06\0\0\x002/17\0".to_vec();
+    frames.resize(64, 0);
+    let mut bytes = b"ID3\x03\0\0".to_vec();
+    bytes.extend(crate::art::synchsafe_encode(frames.len() as u32));
+    bytes.extend(frames);
+    bytes.extend([0x55; 40]);
+    bytes.extend(mpeg_audio());
+    fs::write(&path, bytes).unwrap();
+
+    let front = jpeg(0x11);
+    commit_with(&path, &[], &[set_pic(PicKind::Front, front.clone())]).unwrap();
+
+    assert_eq!(read_pictures(&path).unwrap()[0].1, front);
+    let written = fs::read(&path).unwrap();
+    assert!(written.windows(6).any(|body| body == b"\x002/17\0"));
+    assert!(written.ends_with(&mpeg_audio()));
 }

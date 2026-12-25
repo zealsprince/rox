@@ -90,6 +90,7 @@ pub fn probe() -> Support {
                     hosts: false,
                     registry: false,
                     drives: false,
+                    store: false,
                 },
             }
         }

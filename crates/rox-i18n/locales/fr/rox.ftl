@@ -48,12 +48,13 @@ query-source-selection = Sélection
 
 ## Signals and routes
 signal-source = Source
-    .description = Ce que le signal écoute : Bande suit une plage de fréquences, Niveau tout le mixage, Attaque pulse à chaque frappe dans la plage, Pulsation pulse sur chaque temps de la plage même quand la musique est dense et forte, Déclencheur lance une impulsion quand la plage atteint son seuil, Total cumule un autre signal dans le temps
+    .description = Ce que le signal écoute : Bande suit une plage de fréquences, Niveau tout le mixage, Attaque pulse à chaque frappe dans la plage, Pulsation pulse sur chaque temps de la plage même quand la musique est dense et forte, Déclencheur lance une impulsion quand la plage atteint son seuil, Total cumule un autre signal dans le temps, Nouvelle piste pulse quand une nouvelle piste commence
 signal-kind-band = Bande
 signal-kind-level = Niveau
 signal-kind-onset = Attaque
 signal-kind-trigger = Déclencheur
 signal-kind-total = Total
+signal-kind-track = Nouvelle piste
 
 # A signal's name until the user gives it one, worded from its source.
 # $range is a band's span in hertz, the unit written once when both ends
@@ -500,6 +501,7 @@ panel-copy-title = Copier le titre
 panel-copy-artist = Copier l'artiste
 panel-copy-album = Copier l'album
 panel-copy-artist-album = Copier l'artiste et l'album
+panel-copy-artist-title = Copier l'artiste et le titre
 panel-copy-filename = Copier le nom du fichier
 panel-copy-path = Copier le chemin
 panel-copy-link = Copier le lien
@@ -566,6 +568,7 @@ playback-item-loop = Boucle
 playback-item-shuffle = Aléatoire
 playback-item-continue = Continuer
 playback-item-crossfade = Fondu enchaîné
+playback-item-speed = Vitesse
 playback-item-random = Au hasard
 playback-item-stop-after = Arrêter après
 playback-item-ab-repeat = Répéter A-B
@@ -652,6 +655,10 @@ library-error-playlist-remove = { $count ->
 library-error-playlist-import = Impossible d'importer « { $name } » : { $reason }
 library-error-playlist-undo = Impossible d'annuler la modification de la playlist : { $reason }
 library-error-playlist-redo = Impossible de rétablir la modification de la playlist : { $reason }
+library-error-playlist-folder-create = Impossible de créer le dossier « { $name } » : { $reason }
+library-error-playlist-folder-rename = Impossible de renommer le dossier en « { $name } » : { $reason }
+library-error-playlist-folder-delete = Impossible de supprimer le dossier : { $reason }
+library-error-playlist-folder-file = Impossible de déplacer vers le dossier : { $reason }
 library-error-station-save = { $count ->
     [one] Impossible d'enregistrer la station : { $reason }
    *[other] Impossible d'enregistrer { $count } stations : { $reason }
@@ -728,6 +735,15 @@ button-state-crossfade-on = Activé
 button-state-crossfade-albums = Fondu dans les albums
 button-state-crossfade-albums-off = Désactivé
 button-state-crossfade-albums-on = Activé
+button-state-speed = Vitesse
+button-state-speed-normal = Normale
+button-state-speed-changed = Modifiée
+button-state-speed-at = Vitesse choisie
+button-state-speed-at-inactive = Désactivée
+button-state-speed-at-active = Activée
+button-state-keep-pitch = Conserver la hauteur
+button-state-keep-pitch-off = Désactivé
+button-state-keep-pitch-on = Activé
 button-state-sleep = Minuterie de sommeil
 button-state-sleep-armed = Armé
 button-state-sleep-off = Désactivé
@@ -851,6 +867,9 @@ button-editor-view = Vue
     .description = La vue qu'affiche un clic, dans la Navigation de la fenêtre qui a une vue de ce nom.
 button-editor-view-none = Choisir une vue
 button-view-missing = Aucune Navigation de cette fenêtre n'a de vue nommée { $name }
+button-editor-speed = Vitesse
+    .description = La vitesse de lecture après un clic.
+button-editor-speed-none = Choisir une vitesse
 button-editor-plugin-action = Action de plugin
     .description = L'action de plugin qu'un clic lance. Une action de piste s'applique à la piste en cours
 button-editor-plugin-action-none = Choisir une action
@@ -1253,6 +1272,13 @@ settings-appearance-margin = Marge
     .description = Rentrer chaque panneau depuis sa cellule ; un panneau peut le remplacer dans ses propres réglages
 settings-appearance-os-decorations = Décorations système
     .description = La barre de titre et les bordures du système sur les fenêtres principales ; désactivé, on s'appuie sur les contrôles de fenêtre et les panneaux à poignée de déplacement
+settings-appearance-window-background = Arrière-plan de la fenêtre
+    .description = Ce qui se trouve derrière le fond et les surfaces : la couleur du thème, le bureau ou le bureau flouté. L'opacité de surface et l'intensité du fond décident de ce qui en paraît. Dépoli ressemble à Transparent là où le système ne sait pas flouter
+settings-appearance-window-background-clear = Transparent
+settings-appearance-window-background-frosted = Dépoli
+settings-appearance-window-background-solid = Opaque
+settings-appearance-window-rounding = Arrondi des fenêtres
+    .description = Arrondir les coins de toutes les fenêtres dont rox dessine le cadre ; un coin contre le bord de l'écran reste droit
 settings-appearance-bare-child-windows = Fenêtres secondaires sans cadre
     .description = Avec les décorations système désactivées, les réglages, les éditeurs et les panneaux détachés perdent aussi le cadre système et dessinent la barre de titre propre à rox ; la bordure de redimensionnement s'applique à elles aussi
 settings-appearance-child-titlebar = Barre de titre des fenêtres secondaires
@@ -1383,7 +1409,9 @@ settings-audio-broadcast-mount = Point de montage
 settings-audio-broadcast-name-placeholder = Nom du flux
 settings-audio-broadcast-password-placeholder = Mot de passe source
 settings-audio-broadcast-server = Serveur
-    .description = L'hôte et le port du serveur icecast ; le protocole source passe par un socket simple
+    .description = L'hôte et le port du serveur icecast
+settings-audio-broadcast-tls = Connexion chiffrée
+    .description = Envoie les identifiants source et le flux en TLS. Icecast doit accepter TLS sur ce port, et le certificat doit correspondre à l'hôte et venir d'une autorité publique, sinon rox ne se connecte pas. Désactivé, les identifiants et le flux partent sans chiffrement
 settings-audio-broadcast-user-placeholder = source
 settings-audio-crossfade = Fondu enchaîné
     .description = Combien de temps une piste chevauche la suivante. Le fondu est là pour l'aléatoire et les sauts, donc les frontières d'un album restent intactes sauf si la ligne ci-dessous en décide autrement. Zéro le désactive
@@ -1768,7 +1796,7 @@ settings-playback-capture-pattern-station = %station% est le nom de la station, 
 settings-playback-capture-pattern-source = %source% est le type de source d'où vient le flux, ainsi un nouveau type se range dans son propre dossier.
 settings-playback-section-capture = Enregistrement
 settings-playback-play-order = Ordre de lecture
-    .description = Comment les pistes déjà en file sont rangées quand l'aléatoire est actif. Le bouton aléatoire du transport l'active et le désactive ; ceci décide de ce qu'il fait une fois actif
+    .description = Comment les pistes déjà en file sont rangées quand l'aléatoire est actif. Le bouton aléatoire du transport l'active et le désactive ; ceci décide de ce qu'il fait une fois actif. Les morceaux que vous mettez vous-même en file d'attente restent devant, dans votre ordre
 settings-playback-rating-scale = Échelle de note
     .description = Des étoiles pour cliquer vite, des demi-étoiles pour un cran entre deux, 0-10 par demi-points pour des notes de critique plus fines
 settings-playback-rating-scale-half-stars = Demi-étoiles
@@ -1787,6 +1815,10 @@ settings-playback-step = Taille du pas
     .description = De combien un appui sur une touche de pas déplace la tête de lecture
 settings-playback-step-preview = Aperçu du pas
     .description = Combien de temps un pas joue en pause, pour que tu entendes où il tombe
+settings-playback-speed = Vitesse
+    .description = À quelle vitesse la file est lue. Une station est toujours lue à vitesse normale
+settings-playback-keep-pitch = Conserver la hauteur
+    .description = Lit plus vite ou plus lentement à la hauteur de l'enregistrement. Désactivé, la hauteur suit la vitesse : plus vite sonne plus aigu, plus lentement plus grave
 settings-playback-shuffle-random = Au hasard
     .description = L'aléatoire au sens où tout le monde l'entend. Ce qui vient joue dans un ordre quelconque
 settings-playback-shuffle-similar = Proches
@@ -2075,7 +2107,9 @@ settings-plugins-card-host-wildcard = toute adresse du type nom.{ $parent }
 settings-plugins-card-host-private = un ordinateur de votre propre réseau
 settings-plugins-card-host-plain = HTTP simple, non chiffré
 settings-plugins-card-gap-hosts = Joindre des adresses qu'il ne nomme pas : ce système ne peut pas lui donner un réseau à lui
+settings-plugins-card-gap-store = Lire tout ce qui se trouve dans /nix/store, y compris les dotfiles que Home Manager y garde : rox n'a pas pu demander à Nix quels programmes sont installés
 settings-plugins-card-gaps-windows = Windows ne peut pas l'empêcher de
+settings-plugins-card-gaps-system = Ce système ne peut pas l'empêcher de
 settings-plugins-card-gap-registry-windows = Lire le registre, où Windows et vos programmes gardent leurs réglages
 settings-plugins-card-gap-drives-windows = Lire et modifier tout ce qui se trouve sur un lecteur formaté en FAT ou exFAT, comme beaucoup de clés USB et de cartes mémoire
 settings-plugins-card-ask-network-note-windows = N'importe quel ordinateur sur internet ou sur votre réseau local. Les programmes de cet ordinateur et votre bureau restent hors de portée.
@@ -2154,9 +2188,13 @@ settings-providers-itunes = iTunes
     .description = Chercher des pochettes sur iTunes ; la recherche de l'éditeur de pochette montre les résultats à choisir avant de définir
 settings-providers-lastfm-art = Last.fm
     .description = Chercher des pochettes sur Last.fm
+settings-providers-suggest-covers = Suggérer les pochettes manquantes
+    .description = Activé, rox va en ligne pendant la lecture : quand un panneau Pochette montre une piste dont l'album n'a pas de pochette, il envoie l'artiste et le titre de l'album aux services ci-dessus et affiche la correspondance la plus proche, estompée. Rien n'est enregistré tant que tu ne l'as pas confirmée. Désactivé, le panneau ne cherche que lorsque tu le demandes
 settings-providers-lrclib = LRCLIB
     .description = Récupérer les paroles manquantes sur lrclib.net, synchronisées quand elles existent
-settings-providers-lyrics-intro = Les recherches en ligne ne partent que lorsqu'une action de panneau en demande une ; la lecture et la navigation ne touchent jamais au réseau
+settings-providers-lyrics-intro = Les paroles ne sont cherchées en ligne que lorsque tu les demandes, sauf si « Chercher au début d'une piste » est activé
+settings-providers-lyrics-on-start = Chercher au début d'une piste
+    .description = Activé, rox va en ligne pendant la lecture : chaque fois qu'une piste sans paroles commence, il les cherche et enregistre une correspondance sûre, même sans panneau Paroles ouvert. Désactivé, la lecture ne cherche jamais de paroles
 settings-providers-musicbrainz = MusicBrainz
     .description = Chercher les tags sur musicbrainz.org ; la recherche du panneau métadonnées montre les résultats à confirmer champ par champ avant écriture
 settings-providers-save-lyrics = Enregistrer les paroles récupérées
@@ -2178,6 +2216,11 @@ settings-shader-backdrop-fallback-name = Fond
 settings-shader-backdrop-run-idle = Continuer au repos
     .description = Continuer à dessiner quand rien ne joue. L'animation reste figée dans les deux cas
 settings-shader-compile-error-title = Ce shader n'a pas compilé
+settings-shader-unread-title = Le fichier de ce shader n'a pas pu être lu
+settings-shader-eject-error-title = Ce shader n'a pas pu être enregistré comme fichier
+settings-shader-image-error-title = Une image de ce shader n'a pas pu être chargée
+settings-shader-unapproved-title = Ce shader attend une approbation
+settings-shader-unapproved-note = Choisis { shader-edit-here } ci-dessus pour le lire. { workspace-dialog-approve-apply } dans l'éditeur l'approuve et le lance.
 settings-shader-legacy-note = Sans aucune route, les signaux remplissent les emplacements dans leur ordre d'ajout : le premier signal dans l'emplacement 0, le deuxième dans le 1, et ainsi de suite. La première route que tu ajoutes prend en charge toute la correspondance.
 settings-shader-overlay-enabled = Shader de surcouche
     .description = Faire tourner un shader WGSL réactif à la musique sur toute la fenêtre. Seuls les shaders qui laissent l'application utilisable en dessous sont proposés
@@ -2207,6 +2250,8 @@ settings-sources-stations-url-placeholder = URL du flux
 ## Settings: storage
 settings-storage-artist-images = Images d'artistes
     .description = Portraits, bannières et biographies récupérés pour les vues artiste (artists/) ; ceux qu'on efface sont récupérés à nouveau à la prochaine ouverture d'une vue
+settings-storage-backups = Sauvegardes
+    .description = Copies de tes réglages et de ta bibliothèque que rox fait avant qu'une mise à jour les modifie (backup/), un dossier pour chaque version depuis laquelle il s'est mis à jour. Supprime un dossier quand tu ne comptes plus revenir à cette version
 settings-storage-catalog = Catalogue
     .description = L'index de pistes que construisent les analyses : une ligne par piste avec ses tags, les détails de son fichier et ses plages cue, dans library.db
 settings-storage-cover-thumbnails = Vignettes de pochettes
@@ -2717,6 +2762,9 @@ tasks-window-title = rox - Tâches
 tasks-working-out-missing = Recherche de ce qui manque
 
 ## Stats window
+stats-artist-chip = Artiste : { $artist }
+stats-artist-clear = Revenir à tout
+stats-artists-aside = clique sur un artiste pour y restreindre la page
 stats-bars-daily = Barres quotidiennes, cliquez sur l'une pour l'ouvrir
 stats-bars-days = Barres de { $days } jours, cliquez sur l'une pour l'ouvrir
 stats-bars-hourly = Barres horaires, la vue la plus fine
@@ -2727,6 +2775,21 @@ stats-bucket-listens = { $count ->
    *[other] { $count } écoutes, { $ago } ({ $date })
 }
 stats-bucket-time = { $time }, { $ago } ({ $date })
+stats-card-and = et { $rest }
+stats-change-against = { $period ->
+    [week] par rapport à la semaine d'avant
+    [month] par rapport aux 30 jours d'avant
+    [year] par rapport à l'année d'avant
+    [day] par rapport à la veille
+   *[days] par rapport aux { $days } jours d'avant
+}
+stats-change-none = { $period ->
+    [week] rien la semaine d'avant
+    [month] rien dans les 30 jours d'avant
+    [year] rien l'année d'avant
+    [day] rien la veille
+   *[days] rien dans les { $days } jours d'avant
+}
 stats-chart-end-day = Minuit
 stats-chart-start-all = Première écoute
 stats-chart-start-month = Il y a 30 jours
@@ -2739,7 +2802,22 @@ stats-count-menu = Nombre
 stats-empty-all = Aucune écoute pour l'instant
 stats-empty-range = Aucune écoute sur cette période
 stats-empty-repeats = Aucun morceau écouté plus d'une fois sur cette période
+stats-headline-artist = { $artist }, { $range }
+stats-library-aside = ce que tu as sans l'écouter
 stats-library-held = { $tracks } pistes, { $size } en mémoire
+stats-library-never = jamais écoutées
+stats-library-never-play = Les lire au hasard
+stats-library-once = écoutées une fois
+stats-library-once-play = Leur donner une autre chance
+stats-library-played = { $count ->
+    [one] { $played } piste sur { $tracks } écoutée au moins une fois
+   *[other] { $played } pistes sur { $tracks } écoutées au moins une fois
+}
+stats-library-quiet = { $count ->
+    [one] album pas écouté depuis un an
+   *[other] albums pas écoutés depuis un an
+}
+stats-library-quiet-play = En lire un
 stats-measure-plays = Écoutes
 stats-measure-time = Durée
 stats-now = Maintenant
@@ -2755,7 +2833,6 @@ stats-plays-count = { $count ->
 stats-range-all = Depuis le début
 stats-range-all-short = Tout
 stats-range-day-short = Jour
-stats-range-label = Période
 stats-range-month = Ce mois-ci
 stats-range-month-short = Mois
 stats-range-span = Du { $from } au { $to }
@@ -2764,7 +2841,13 @@ stats-range-week = Cette semaine
 stats-range-week-short = Semaine
 stats-range-year = Cette année
 stats-range-year-short = Année
+stats-rank-new = nouveau
 stats-readout-section = Affichage
+stats-section-albums-by = Top albums de { $artist }
+stats-section-alongside = Écoutés à côté
+stats-section-genres-of = Top genres de { $artist }
+stats-section-last-listens = Dernières écoutes
+stats-section-library = Ta bibliothèque
 stats-section-listens = Écoutes
 stats-section-listens-over-time = Écoutes dans le temps
 stats-section-recent-listens = Écoutes récentes
@@ -2776,10 +2859,12 @@ stats-section-top-genres = Top genres
 stats-section-top-playlists = Playlists les plus écoutées
 stats-section-top-stations = Stations les plus écoutées
 stats-section-top-tracks = Top pistes
+stats-section-tracks-by = Top pistes de { $artist }
 stats-show-change = Afficher l'évolution
     .description = Ajouter une pastille pour dire comment la période se compare à la précédente, en hausse ou en baisse ; Depuis le début n'a rien à quoi se comparer
 stats-show-number = Afficher le nombre
     .description = Dessiner le compte à côté de l'icône ; désactivé, il ne reste que l'icône, avec les nombres au survol
+stats-since = depuis le { $date }
 stats-station-no-songs = Aucun titre entendu sur cette période
 stats-title = Widget Stats
 stats-tooltip-listens = Écoutes
@@ -2788,18 +2873,91 @@ stats-window-title = rox - Statistiques
 
 ## Les chronologies : une année civile d'écoute sur une page
 
+recap-all-headline = Depuis { $year }, tu as écouté { $time }
+recap-all-rows = Une ligne par année
+recap-all-rows-sub = cliquez sur une année pour l'ouvrir
+recap-all-years = Toutes les années
+recap-arrivals = Arrivées
+recap-arrivals-sub = les albums dans l'ordre où ils sont apparus
+recap-breadth = Étendue
+recap-breadth-albums = Albums
+recap-breadth-artists = Artistes
+recap-breadth-before = { $count } en { $year }
+recap-breadth-mark = Le repère indique où en était { $year }
+recap-breadth-songs = Morceaux
+recap-breadth-sub = combien de musique différente
 recap-card-day = Plus longue journée
 recap-card-hour = Heure la plus chargée
 recap-card-measured = Mesuré vs estimé
 recap-card-month = Mois le plus chargé
 recap-card-new = Écouté pour la première fois
 recap-card-weekday = Jour le plus chargé
+recap-click-play = Cliquez pour écouter
+recap-clock = Horloge d'écoute
+recap-clock-usual = D'habitude { $hour }
+recap-colours = Couleurs des genres
+recap-colours-shift = Décalage
+recap-colours-spectrum = Spectre
+recap-colours-tonal = Tonal
 recap-copy = Copier l'image
+recap-day-headline = Le { $day }, tu as écouté { $time }
+recap-day-longest = La plus longue journée de { $year }
+recap-days = Jour après jour
+recap-days-hint = Cliquez sur un jour pour l'ouvrir
+recap-days-sub = chaque jour dans la couleur de l'artiste qui l'a pris
+recap-decade = Années { $year }
+recap-decade-unknown = Inconnu
+recap-decades = Musique par décennie
+recap-decades-sub = quand ce que vous avez écouté est sorti
 recap-empty = Rien n'a encore été écouté
+recap-eras = Périodes
+recap-eras-sub = à qui l'année a appartenu, et quand
 recap-estimated = { $time } comptées à la durée de chaque piste
+recap-genres = Les genres au fil de l'année
+recap-genres-hint = Cliquez sur un mois pour l'ouvrir
+recap-genres-sub = de quoi les mois étaient faits
+recap-habit-concentration = Concentration
+recap-habit-concentration-means = Temps passé sur vos dix artistes les plus écoutés
+recap-habit-consistency = Régularité
+recap-habit-consistency-means = Jours avec au moins une écoute
+recap-habit-discovery = Découverte
+recap-habit-discovery-means = Temps passé sur des morceaux nouveaux pour vous
+recap-habit-replay = Réécoute
+recap-habit-replay-means = Écoutes qui étaient des répétitions
+recap-habit-variance = Variation
+recap-habit-variance-means = À quel point les jours étaient inégaux
+recap-habits = Empreinte
+recap-habits-hint = Régularité : jours avec au moins une écoute. Découverte : temps passé sur des morceaux nouveaux pour vous. Variation : à quel point les jours étaient inégaux. Concentration : temps passé sur vos dix artistes les plus écoutés. Réécoute : écoutes qui étaient des répétitions.
 recap-headline = En { $year }, tu as écouté { $time }
+recap-hours = Heure par heure
 recap-image-failed = Impossible de créer l'image : { $error }
+recap-lifelines = Lignes de vie
+recap-lifelines-sub = première écoute, dernière écoute et le sommet
 recap-measured = { $time } mesurées pendant la lecture
+recap-moment-arrival = { $songs ->
+    [one] { $artist } arrive : { $songs } titre en une journée, jamais écouté avant
+   *[other] { $artist } arrive : { $songs } titres en une journée, aucun écouté avant
+}
+recap-moment-first = La première écoute de l'année : { $title } par { $artist }
+recap-moment-longest = La plus longue journée : { $time }
+recap-moment-return = { $months ->
+    [one] { $artist } revient après { $months } mois d'absence
+   *[other] { $artist } revient après { $months } mois d'absence
+}
+recap-moment-return-years = { $years ->
+    [one] { $artist } revient après { $years } an d'absence
+   *[other] { $artist } revient après { $years } ans d'absence
+}
+recap-moment-whole = { $times ->
+    [one] { $album } écouté du début à la fin
+   *[other] { $album } écouté du début à la fin { $times } fois
+}
+recap-moments = Moments
+recap-moments-sub = datés, et chacun se réécoute
+recap-month-busiest = Le mois le plus chargé de { $year }
+recap-month-headline = En { $month }, tu as écouté { $time }
+recap-month-of-year = { $month } { $year }
+recap-month-share = { $share } de { $year }
 recap-new-artists = { $count ->
     [one] { $count } nouvel artiste
    *[other] { $count } nouveaux artistes
@@ -2809,9 +2967,28 @@ recap-new-songs = { $count ->
    *[other] { $count } nouveaux morceaux
 }
 recap-open = Chronologies
+recap-replay = Réécouter
+recap-replay-day = Réécouter la journée
+recap-replay-nothing = Rien de ce moment n'est dans la bibliothèque pour être lu
 recap-ridges = Une ligne par semaine, janvier au fond et décembre devant, du lundi au dimanche de gauche à droite, qui monte avec les heures écoutées
 recap-ridges-hint = Pointez une ligne pour voir ce que vous avez écouté cette semaine-là, et cliquez pour la réécouter
+recap-ridges-rows = Une rangée par semaine, janvier en haut et décembre en bas, du lundi au dimanche de gauche à droite, plus marquée quand vous avez plus écouté
+recap-ridges-rows-hint = Pointez une rangée pour voir ce que vous avez écouté cette semaine-là, et cliquez pour la réécouter
 recap-save = Enregistrer l'image
+recap-sittings-hint = Chaque bloc est une séance, et un clic réécoute à partir de là
+recap-style = Style
+recap-style-plate = Plaque
+recap-style-poster = Affiche
+recap-style-print = Imprimé
+recap-style-vector = Vectoriel
+recap-style-wire = Filaire
+recap-taste = Comment vos goûts ont évolué
+recap-taste-hint = Chaque année est dessinée à la même hauteur : une année calme montre elle aussi de quoi elle était faite
+recap-taste-sub = le temps de chaque année par genre, en part de cette année
+recap-thats = Soit { $span }
+recap-tip-time = { $what } : { $time }
+recap-usual-year = Votre année habituelle
+recap-weeks = Semaine après semaine
 recap-window-title = rox - Chronologies
 recap-week = { $from } au { $to }
 recap-week-click = Cliquez pour réécouter cette semaine
@@ -2822,8 +2999,10 @@ recap-week-nothing = Rien de cette semaine n'est dans la bibliothèque pour êtr
 recap-week-quiet = Rien écouté
 recap-week-song = { $title } de { $artist }
 recap-year-label = Année
-stats-range-calendar = Année civile
-stats-export = Exporter les écoutes
+stats-export-range = Exporter les écoutes : { $range }
+stats-export-artist = Seulement { $artist }
+stats-export-csv = CSV
+stats-export-json = JSON
 stats-export-failed = Impossible d'exporter les écoutes
 
 ## Panneau d'accueil et cartes du widget de statistiques
@@ -2968,11 +3147,21 @@ about-major-update = Mettre à jour vers la v{ $version }
 about-notice-lead = Tu devrais avoir reçu une copie de la licence avec ce programme. Sinon, voir
 about-release-notes = Notes de version
 about-restart-now = Redémarrer maintenant
+about-third-party = Licences tierces
 about-up-to-date = Tu as la dernière version
 about-update-failed = La mise à jour a échoué : { $error }
 about-version-available = La version { $version } est disponible
 about-version-ready = La version { $version } est prête
 about-window-title = rox - À propos
+
+## Licenses window
+
+licenses-none-match = Rien ne correspond à la recherche.
+licenses-repository = Dépôt
+licenses-search = Chercher par nom ou licence
+licenses-source = Source
+licenses-unnamed = Aucune licence indiquée
+licenses-window-title = rox - Licences
 
 ## Launch failures
 launch-window-failed = rox n'a pas pu ouvrir sa fenêtre : { $reason }. Vérifiez que rox a été lancé dans une session de bureau.
@@ -3268,6 +3457,8 @@ keymap-play-similar = Lire des pistes proches
     .description = Tire une piste qui sonne comme celle en cours. La bibliothèque doit d'abord être décrite
 keymap-previous-track = Piste précédente
     .description = Revenir à la piste précédente
+keymap-hide-app = Masquer rox
+    .description = Masquer toutes les fenêtres de rox, comme dans toute app Mac. Un clic sur l'icône du Dock les ramène
 keymap-quit = Quitter
     .description = Quitter rox. Assigné partout, puisqu'il n'y a aucune fenêtre d'où ça ne devrait pas marcher
 keymap-reset-font-size = Réinitialiser la taille du texte
@@ -3280,6 +3471,10 @@ keymap-stamp-line = Horodater la ligne de paroles
     .description = Écrire la position de lecture sur la ligne de paroles en cours d'édition
 keymap-stamp-word = Horodater le mot de paroles
     .description = Écrire la position de lecture avant le mot suivant de la ligne de paroles en cours d'édition
+keymap-playlist-cut = Couper la playlist ou le dossier
+    .description = Marquer la playlist ou le dossier sous le curseur du panneau Playlists, pour le coller dans un dossier
+keymap-playlist-paste = Coller dans le dossier
+    .description = Déplacer la playlist ou le dossier coupé dans le dossier où se trouve le curseur
 keymap-ab-repeat = Répéter A-B
     .description = Marquez A, puis B, puis effacez
 keymap-ab-clear = Effacer la section A-B
@@ -3356,6 +3551,17 @@ keymap-toggle-crossfade = Basculer le fondu enchaîné
     .description = Désactive le fondu, ou le réactive à la dernière durée utilisée
 keymap-toggle-crossfade-albums = Basculer le fondu dans les albums
     .description = Bascule la prise en compte des transitions entre pistes contiguës d'un album
+keymap-toggle-speed = Basculer la vitesse
+    .description = Revient à la vitesse normale, ou à la dernière vitesse réglée
+keymap-speed-up = Accélérer
+    .description = Lit un cran plus vite, jusqu'au double de la vitesse
+keymap-speed-down = Ralentir
+    .description = Lit un cran plus lentement, jusqu'à la moitié de la vitesse
+keymap-set-speed = Lire à une vitesse
+    .description = Lit à une vitesse fixe
+keymap-set-speed-to = Lire à { $speed }
+keymap-toggle-keep-pitch = Basculer la conservation de la hauteur
+    .description = Bascule entre une hauteur qui suit la vitesse et une hauteur qui reste en place
 keymap-cycle-replaygain-mode = Faire défiler le mode ReplayGain
     .description = Passe d'une règle de nivellement à l'autre : désactivé, piste, album
 keymap-toggle-exclusive-output = Basculer la sortie exclusive
@@ -3558,6 +3764,7 @@ lastfm-import-plays-stopped-history = Arrêté après { $count } scrobbles
 
 ## Tag tools
 tags-editor-add-tag = Ajouter
+tags-editor-as-column = en colonne
 tags-editor-clear-all = tout effacer
 tags-editor-form-view = Formulaire
 tags-editor-format-unsupported-all = Les tags de ce format ne peuvent pas être lus ni écrits.
@@ -3963,6 +4170,55 @@ smart-playlist-sort-default = Ordre par défaut
 smart-playlist-sort-added = Date d'ajout
 smart-playlist-sort-label = Tri
 smart-playlist-unknown-field = « { $field }: » n'est pas un champ, le terme correspond donc comme texte brut
+smart-playlist-any-text = N'importe quel texte
+smart-playlist-face-rules = Règles
+smart-playlist-face-text = Texte
+smart-playlist-find-by = Trouver par
+smart-playlist-more-tags = Plus de tags
+smart-playlist-no-rule = Les règles ne peuvent pas montrer « { $term } », cette requête reste donc en texte
+smart-playlist-op-at-least = est au moins
+smart-playlist-op-at-most = est au plus
+smart-playlist-op-empty = est vide
+smart-playlist-op-has = contient
+smart-playlist-op-has-not = ne contient pas
+smart-playlist-op-in = est dans
+smart-playlist-op-is = est
+smart-playlist-op-is-not = n'est pas
+smart-playlist-op-less = est moins de
+smart-playlist-op-more = est plus de
+smart-playlist-op-never = jamais
+smart-playlist-op-not-in = n'est pas dans
+smart-playlist-op-not-within = pas dans les derniers
+smart-playlist-op-older = il y a plus de
+smart-playlist-op-within = dans les derniers
+smart-playlist-rule-add = Ajouter une règle
+smart-playlist-rule-blank = Sans valeur, la règle est ignorée
+smart-playlist-rule-blank-number = Sans nombre, la règle est ignorée
+smart-playlist-rule-every = Un titre doit remplir toutes les règles
+smart-playlist-rule-never-in = Inclut les titres jamais écoutés
+smart-playlist-rule-never-out = Exclut les titres jamais écoutés
+smart-playlist-rule-number = Saisissez un nombre entier
+smart-playlist-rule-path = Saisissez le chemin complet, comme /Music/Jazz
+smart-playlist-rule-quote = La recherche ne trouve pas les guillemets, ils sont donc retirés
+smart-playlist-rule-subfolders = Les sous-dossiers comptent aussi
+smart-playlist-slip-and = « { $word } » est cherché comme texte. Chaque terme doit déjà correspondre, retirez-le
+smart-playlist-slip-days = « { $term } » n'est pas un nombre de jours. Écrivez-le comme lastplayed:<200d
+smart-playlist-slip-folder = Pour un seul dossier, mettez son chemin complet après le signe égal, comme folder:="/Music/Jazz"
+smart-playlist-slip-hyphen = « { $term } » est cherché comme texte. Un tiret n'exclut que sur un champ, comme -title:live
+smart-playlist-slip-not = « { $word } » est cherché comme texte. Pour exclure, mettez un tiret devant un champ, comme -genre:rock
+smart-playlist-slip-number = « { $term } » n'est pas un nombre. Écrivez-le comme { $field }:>=4
+smart-playlist-slip-or = Il n'y a pas de OU, « { $word } » est donc cherché comme texte. Chaque terme doit correspondre
+smart-playlist-slip-stars = Les notes vont de 0 à 5
+smart-playlist-slip-unit = « { $word } » est cherché comme texte. Les jours s'écrivent avec un d sans espace, comme lastplayed:<200d
+smart-playlist-slip-year = Les années ne se comparent pas. year:199 trouve les années 1990
+smart-playlist-unit-days = { $count ->
+    [one] jour
+   *[other] jours
+}
+smart-playlist-unit-days-ago = { $count ->
+    [one] jour
+   *[other] jours
+}
 smart-playlist-window-title = rox - { $verb }
 
 ## Playlist creation
@@ -3970,6 +4226,11 @@ playlist-create-not-savable = Nomme la playlist pour l'enregistrer
 playlist-create-placeholder = Nom de la playlist
 playlist-create-rename-title = Renommer la playlist
 playlist-create-title = Nouvelle playlist
+playlist-create-folder-title = Nouveau dossier
+playlist-create-folder-rename-title = Renommer le dossier
+playlist-create-folder-placeholder = Nom du dossier
+playlist-create-folder-not-savable = Nomme le dossier pour l'enregistrer
+playlist-create-in-folder = Dans { $folder }
 playlist-create-in-rox = Dans rox
 playlist-create-on-service = Sur { $service }
 playlist-create-where = Où
@@ -4050,6 +4311,14 @@ cover-fit = Ajustement
 cover-fit-crop = Rogner
 cover-fit-letterbox = Ajuster
 cover-fit-stretch = Étirer
+cover-search-blocked-format = Impossible de chercher une pochette : rox ne peut pas l'enregistrer dans ce fichier ({ $format })
+cover-search-blocked-missing = Impossible de chercher une pochette : le fichier de ce morceau est introuvable
+cover-search-blocked-offline = Impossible de chercher une pochette : toutes les sources de pochettes sont désactivées dans Réglages > { $page }
+cover-search-blocked-remote = Impossible de chercher une pochette : ce morceau n'est pas un fichier de cet ordinateur
+cover-search-blocked-unlisted = Impossible de chercher une pochette : ce morceau n'est pas dans votre bibliothèque
+cover-suggest-confirm = Confirmer
+cover-suggest-confirm-hint = Enregistrer cette pochette dans les fichiers de l'album
+cover-suggest-failed = Impossible d'enregistrer la pochette : { $reason }
 cover-title = Pochette
 cover-preset-turntable = Platine
 cover-preset-cd-player = Lecteur CD
@@ -4059,8 +4328,6 @@ cover-preset-preview = Aperçu
 ## Lyrics
 lyrics-always-centered = Toujours centré
     .description = Compléter les extrémités pour que la première et la dernière ligne se centrent aussi
-lyrics-auto-search = Recherche auto
-    .description = Chercher en ligne sur une piste sans paroles et enregistrer une correspondance sûre, sans sélecteur
 lyrics-bold = Gras
 lyrics-build-word-by-word = Suivre les mots chantés
     .description = Faire courir une tête de lecture dans la ligne active, sur les temps de mots de la feuille quand elle en a
@@ -4166,6 +4433,10 @@ lyrics-matcher-synced-tag = { $provider }  synchronisé
 lyrics-matcher-window-title = rox - Trouver des paroles
 lyrics-no-lyrics-notice = Pas de paroles
 lyrics-no-lyrics-track = Pas de paroles pour cette piste
+lyrics-pick-match = { $count ->
+    [one] Voir { $count } correspondance
+   *[other] Choisir parmi { $count } correspondances
+}
 lyrics-read-head-style = Tête de lecture
     .description = Comment la ligne active montre la tête : un remplissage karaoké qui la balaie, ou chaque mot qui se construit à son tour
 lyrics-rest-in-gaps = Pause dans les blancs
@@ -4189,6 +4460,7 @@ lyrics-title-unsynced = Titre sur feuille non synchronisée
 lyrics-translation = Traduction
 lyrics-translations = Traductions
     .description = Afficher la traduction d'une feuille en ligne plus petite sous chaque parole ; le menu choisit la langue quand il y en a plusieurs
+lyrics-unsure-notice = Aucune correspondance n'était assez sûre pour être enregistrée
 lyrics-unsung-dim = Atténuation du non chanté
     .description = À quel point le remplissage assombrit la part de la ligne active qui n'est pas encore chantée
 lyrics-voice-colours = Colorer les voix
@@ -4273,6 +4545,46 @@ quick-play-syntax-numeric = Comparer un nombre ; plays:0 et added:<90d marchent 
 quick-play-syntax-title = Syntaxe de recherche
 quick-play-syntax-year = Des chiffres, donc un préfixe prend toute la décennie
     .example = year:199
+quick-play-hint-folder = un dossier et ce qu'il contient
+quick-play-hint-not-within = { $count ->
+    [one] pas dans le dernier jour
+   *[other] pas dans les { $count } derniers jours
+}
+quick-play-hint-not-within-or-never = { $count ->
+    [one] pas dans le dernier jour, ou jamais
+   *[other] pas en { $count } jours, ou jamais
+}
+quick-play-hint-older = { $count ->
+    [one] il y a plus d'un jour
+   *[other] il y a plus de { $count } jours
+}
+quick-play-hint-played = écouté au moins une fois
+quick-play-hint-played-more = { $count ->
+    [one] écouté plus d'une fois
+   *[other] écouté plus de { $count } fois
+}
+quick-play-hint-stars = { $count ->
+    [one] 1 étoile
+   *[other] { $count } étoiles
+}
+quick-play-hint-stars-up = { $count ->
+    [one] 1 étoile ou plus
+   *[other] { $count } étoiles ou plus
+}
+quick-play-hint-unplayed = jamais écouté
+quick-play-hint-unrated = sans note
+quick-play-hint-within = { $count ->
+    [one] dans le dernier jour
+   *[other] dans les { $count } derniers jours
+}
+quick-play-syntax-folder = Un dossier et ce qu'il contient, par n'importe quelle partie de son chemin
+    .example = folder:"Music/Jazz"
+quick-play-syntax-folder-whole = Ce dossier seul et ce qu'il contient, par son chemin complet
+    .example = folder:="/Music/Jazz"
+quick-play-syntax-recent = Écouté dans les 30 derniers jours
+    .example = lastplayed:<30d
+quick-play-syntax-stale = Pas écouté dans les 200 derniers jours, ou jamais
+    .example = -lastplayed:<200d
 quick-play-tag-album = Album
 quick-play-tag-artist = Artiste
 
@@ -4380,6 +4692,8 @@ spectrum-hold-on-pause = Figer en pause
     .description = Garder les barres en place pendant la pause au lieu de les laisser tomber au silence
 spectrum-labels-frequency = Fréquence
 spectrum-labels-pitch = Hauteur
+spectrum-level-lines = Lignes de niveau
+    .description = Tracer des lignes en travers du panneau à des niveaux fixes
 spectrum-level-marks = Repères de niveau
     .description = Annoter les lignes de niveau en dBFS
 spectrum-low-bound-description = Fréquence la plus basse analysée par les barres
@@ -4581,8 +4895,6 @@ oscilloscope-preset-zoom = Zoom
 oscilloscope-preset-stereo = Stéréo
 
 ## Shader panel
-shader-panel-compile-error = Ce shader n'a pas compilé :
-shader-panel-compile-title = Ce shader n'a pas compilé
 shader-panel-enable = Activer
 shader-panel-inspect = Inspecter
 shader-panel-note-empty-body = Choisis un exemple, ou pointe le panneau vers un fichier .wgsl qui définit fs_user(uv).
@@ -4727,6 +5039,8 @@ wall-tile-size = Taille des tuiles
     .description = Le plus grand côté des tuiles ; les colonnes se partagent la largeur du panneau à parts égales
 
 ## Metadata panel
+metadata-always-edit = Toujours modifier
+    .description = Affiche les champs de balises comme des champs de saisie et enregistre la saisie quand un champ perd le focus
 metadata-copy-field = Copier { $field }
 metadata-cover-background = Pochette en fond
     .description = La pochette de la piste derrière les champs
@@ -4736,7 +5050,13 @@ metadata-display = Affichage
     .description = La fiche menée par le titre, ou un tableau plat d'étiquettes et de valeurs depuis le haut
 metadata-display-sheet = Fiche
 metadata-display-table = Tableau
+metadata-custom-add = Ajouter une balise par son nom, par exemple MOOD
+metadata-custom-owned = { $name } est l'un des champs du panneau. Cochez-le dans la liste.
+metadata-custom-shown = { $name } est déjà dans la liste.
 metadata-edit-save = Enregistrer
+metadata-edit-too-many = Trop de pistes sélectionnées pour les modifier ici ({ $count }). Utilise l'éditeur de tags.
+metadata-edit-tracks = Modification de { $count } pistes
+metadata-several-tracks = { $count } pistes sélectionnées
 metadata-field-album-artist-sort = Tri de l'artiste d'album
 metadata-field-album-sort = Tri de l'album
 metadata-field-artist-sort = Tri de l'artiste
@@ -4926,6 +5246,10 @@ playlists-columns = Quelles colonnes de piste s'affichent à côté du titre
 playlists-delete = Supprimer la playlist
 playlists-delete-body = La playlist disparaît et ses morceaux restent dans la bibliothèque.
 playlists-delete-body-service = La playlist est aussi supprimée sur { $service }.
+playlists-folder-delete = Supprimer le dossier
+playlists-folder-delete-body = Ses playlists et ses dossiers passent dans « { $folder } ». Aucune playlist n'est supprimée.
+playlists-folder-delete-body-top = Ses playlists et ses dossiers passent au niveau supérieur. Aucune playlist n'est supprimée.
+playlists-folder-delete-body-empty = Le dossier est vide.
 playlists-refuse-foreign = « { $name } » ne contient que des pistes de { $source }
 playlists-refuse-long = « { $name } » contient plus de { $count } pistes, plus que ce que rox envoie à son service
 playlists-refuse-not-offered = « { $name } » ne peut pas être modifiée ainsi depuis rox
@@ -4944,6 +5268,11 @@ playlists-import = Importer une playlist...
 playlists-imported-fallback = Importée
 playlists-new = Nouvelle playlist...
 playlists-new-smart = Nouvelle playlist intelligente...
+playlists-new-folder = Nouveau dossier...
+playlists-move-to-folder = Déplacer vers un dossier
+playlists-cut = Couper
+playlists-paste = Coller
+playlists-top-level = Niveau supérieur
 playlists-refuse-drag-out = Les pistes d'une playlist intelligente ne peuvent pas être sorties par glissement
 playlists-refuse-edit-query = Modifie la requête pour changer ce que contient une playlist intelligente
 playlists-refuse-smart-source = Une playlist intelligente tire ses pistes de sa requête
@@ -4962,7 +5291,22 @@ playlists-preset-minimal = Minimal
 ## Queue panel
 queue-clear = Vider la file
 queue-empty = La file est vide
+queue-end-stops = La lecture s'arrête ici : Continuer la lecture est désactivé.
+queue-end-repeats = La file d'attente reprend depuis le début : la répétition est activée.
+queue-end-repeats-track = Le morceau en cours se répète jusqu'à ce que vous désactiviez la répétition.
+queue-end-drawing = Continuer la lecture cherche d'autres morceaux...
+queue-end-list = Vers la fin, Continuer la lecture ajoute la suite de la liste.
+queue-end-random = Vers la fin, Continuer la lecture ajoute des morceaux au hasard.
+queue-end-albums = Vers la fin, Continuer la lecture ajoute d'autres albums.
+queue-end-similar = Vers la fin, Continuer la lecture ajoute des morceaux proches de celui en cours.
+queue-end-unplayed = Vers la fin, Continuer la lecture ajoute des morceaux, les jamais écoutés d'abord.
+queue-end-source = Vers la fin, Continuer la lecture ajoute des morceaux de la même source.
 queue-headings = Découper la file en séries d'albums ; Étendu ajoute la pochette et les stats
+queue-next = À suivre
+queue-next-from = À suivre depuis « { $name } »
+queue-next-about = Ces morceaux passent après ceux que vous avez mis en file d'attente. Lancer autre chose les remplace.
+queue-next-refill = À suivre depuis Continuer la lecture
+queue-next-refill-about = Ajoutés par Continuer la lecture. Lancer autre chose les remplace.
 queue-playing-row = Morceau en cours en haut
     .description = Le morceau en cours se place au-dessus de la file, marqué d'une icône de lecture
 queue-play-now = Lire maintenant
@@ -4970,6 +5314,8 @@ queue-remove = { $count ->
     [one] Retirer de la file
    *[other] Retirer { $count } de la file
 }
+queue-upcoming-rows = Morceaux à suivre en dessous
+    .description = Ce qui passe après la file s'affiche dessous, en estompé
 queue-title = File d'attente
 queue-preset-albums = Albums
 queue-preset-detailed = Détaillé
@@ -5152,10 +5498,15 @@ playback-continue-weighted = Continuer la lecture, jamais écoutées d'abord
 playback-crossfade-inside-albums = Dans les albums
 playback-crossfade-off = Fondu enchaîné désactivé
 playback-crossfade-tip = Fondu enchaîné { $length }
+playback-speed-normal = Vitesse normale
+playback-speed-tip = Vitesse { $speed }
+playback-speed-value = { $speed }x
+playback-speed-keep-pitch = Conserver la hauteur
 playback-highlight-circle = Cercle
 playback-highlight-square = Carré
 playback-hold-draw = { $tip }. Maintiens pour choisir un tirage
 playback-hold-length = { $tip }. Maintiens pour choisir une durée
+playback-hold-speed = { $tip }. Maintiens pour choisir une vitesse
 playback-ab-clear = Effacer A-B
 playback-ab-set-a = Marquer A
 playback-ab-set-b = Marquer B
@@ -5588,6 +5939,10 @@ span-weeks = { $count ->
     [one] { $count } semaine
    *[other] { $count } semaines
 }
+span-months = { $count ->
+    [one] { $count } mois
+   *[other] { $count } mois
+}
 span-years = { $count ->
     [one] { $count } an
    *[other] { $count } ans
@@ -5924,6 +6279,8 @@ canvas-image-fit = Ajustement
 canvas-image-fit-contain = Contenir
 canvas-image-fit-cover = Couvrir
 canvas-image-fit-stretch = Étirer
+canvas-image-pixelated = Pixelisé
+    .description = Garde des bords de pixels nets quand l'image est dessinée à une autre taille, pour le pixel art. Désactivé, elle est lissée.
 canvas-image-slice = Neuf parties
     .description = Marges en pixels de l'image elle-même. Les coins gardent leur taille, les bords s'étirent le long de leur côté et le centre dans les deux sens. Une image découpée remplit son cadre.
 canvas-image-slice-left = Gauche
@@ -5977,7 +6334,11 @@ canvas-route-sway-quiet = Où il se tient dans le silence, en part du balancemen
 canvas-route-sway-loud = Jusqu'où il va à plein signal ; 100 % est le balancement entier, sous Silence il part dans l'autre sens
 canvas-route-stacked = Chaque route compte ici. Les décalages s'additionnent et les parts d'un réglage se multiplient.
 canvas-place-aspect = Garder la forme
-    .description = Garde la boîte à ce rapport largeur sur hauteur : la plus grande boîte de cette forme dans la largeur et la hauteur ci-dessus, placée selon l'ancre
+    .description = Garde la boîte à ce rapport largeur sur hauteur, dimensionnée d'après la largeur et la hauteur ci-dessus et placée selon l'ancre
+canvas-place-sizing = Taille de la forme
+    .description = Contenir garde toute la boîte dans la largeur et la hauteur ci-dessus. Couvrir les remplit entièrement, et ce qui dépasse du groupe ou du plateau qui l'entoure est coupé.
+canvas-place-sizing-fit = Contenir
+canvas-place-sizing-fill = Couvrir
 canvas-place-aspect-picture = Depuis l'image
 canvas-place-link = Lier largeur et hauteur
     .description = Taper un côté redimensionne l'autre pour garder la forme de la boîte, et tirer une poignée la garde aussi. Maj inverse cela le temps d'un glissement. Alt redimensionne depuis le centre.
@@ -6318,6 +6679,15 @@ canvas-case-own = La sienne dans ce cas
 canvas-case-items = Celle de l'élément
 canvas-case-reset = Réinitialiser
 canvas-case-place-hint = Affichez ce cas, puis déplacez ou redimensionnez l'élément pour lui donner ici une place à lui.
+canvas-state-add = Ajouter un état
+    .description = Suit un état de plus en même temps. Un cas peut alors donner une valeur pour chacun.
+canvas-state-also = Suit aussi
+canvas-case-any = Peu importe
+canvas-case-add = Ajouter un cas
+canvas-case-remove = Retirer ce cas
+canvas-case-number = Cas { $n }
+canvas-case-rule = Parmi les cas qui conviennent, celui qui donne le plus de valeurs s'affiche. À égalité, le premier l'emporte.
+canvas-ease-by-state = Par défaut selon ce qui change
 canvas-item-hit = Reçoit le pointeur
     .description = Où un clic sur cet élément arrive hors du mode conception. Laisser passer transmet le pointeur à ce qui est derrière.
 canvas-hit-box = Tout le cadre
@@ -6364,6 +6734,7 @@ addons-rows-tip = Lignes aérées ou compactes
 addons-website-tip = Ouvrir le site des modules complémentaires, avec les étapes pour ajouter les vôtres
 addons-no-build-why = Pas de version pour { $platform }. Il fonctionne sur { $platforms }.
 addons-no-build-none = Pas de version pour { $platform }.
+addons-unstable = Instable sur { $platform } : { $note }
 addons-update-wider-mark = Demande plus
 addons-update-wider = Cette mise à jour demande plus que la version que vous avez :
 addons-wider-hosts = Plus d'hôtes que la version que vous avez

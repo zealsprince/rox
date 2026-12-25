@@ -1050,7 +1050,11 @@ impl GridPanel {
             .flat_map(|&ix| self.ids_for(ix, cx))
             .take(QUEUE_CAP)
             .collect();
-        self.core.play_ids(&ids, &self.state, cx);
+        let name = match ixs[..] {
+            [ix] => self.cell_album(ix, cx).map(|(_, album)| album),
+            _ => None,
+        };
+        self.core.play_ids(&ids, name, &self.state, cx);
     }
 
     fn caption_height(&self) -> f32 {

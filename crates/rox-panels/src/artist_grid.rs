@@ -1092,7 +1092,11 @@ impl ArtistGridPanel {
             .flat_map(|&ix| self.ids_for(ix, cx))
             .take(QUEUE_CAP)
             .collect();
-        self.core.play_ids(&ids, &self.state, cx);
+        let name = match ixs[..] {
+            [ix] => Some(self.cell_name(ix, cx)),
+            _ => None,
+        };
+        self.core.play_ids(&ids, name, &self.state, cx);
     }
 
     fn wall(&self) -> WallLayout {

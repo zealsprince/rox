@@ -5,7 +5,10 @@ use std::fs::File;
 use std::io::{self, Cursor, Read, Seek, SeekFrom};
 use std::path::Path;
 
+use lofty::file::FileType;
+
 use crate::art::{synchsafe, synchsafe_encode};
+use crate::writer::CLONE_SUFFIX;
 
 const HEADER_UNSYNC: u8 = 0x80;
 const HEADER_EXTENDED: u8 = 0x40;
@@ -13,6 +16,10 @@ const HEADER_FOOTER: u8 = 0x10;
 const FRAME_UNSYNC: u8 = 0x02;
 /// lofty's DEFAULT_MAX_JUNK_BYTES: past this a write can't find the audio.
 const GAP_FLAG: u64 = 1024;
+
+const ADTS_HEADER: usize = 7;
+/// An ADTS frame's length field is 13 bits.
+const ADTS_FRAME_MAX: u64 = 1 << 13;
 
 pub(crate) const GAP_SCAN_CAP: u64 = 1 << 24;
 
@@ -74,6 +81,72 @@ pub(crate) fn open(path: &Path) -> io::Result<TagSource> {
     buf.extend_from_slice(&tag);
     file.read_to_end(&mut buf)?;
     Ok(TagSource::Patched(Cursor::new(buf)))
+}
+
+/// The file type lofty guessed, put right for an MP3 it took for AAC. It decides on the first two
+/// bytes that look like a frame sync, and audio cut mid-frame can hold a pair that says AAC.
+pub(crate) fn settled(path: &Path, guess: FileType) -> FileType {
+    let named_mp3 = path.file_name().is_some_and(|name| {
+        let name = name.to_string_lossy();
+        // A write verifies its clone, which is named after the file.
+        let name = name.strip_suffix(CLONE_SUFFIX).unwrap_or(&name);
+
+        Path::new(name)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("mp3"))
+    });
+    if guess != FileType::Aac || !named_mp3 {
+        return guess;
+    }
+
+    match starts_adts(path) {
+        Ok(false) => FileType::Mpeg,
+        Ok(true) | Err(_) => guess,
+    }
+}
+
+/// Whether the first sync past the tag opens a real AAC frame: its length leads to another one,
+/// or to the end of the file.
+fn starts_adts(path: &Path) -> io::Result<bool> {
+    let mut file = File::open(path)?;
+    let mut header = [0u8; 10];
+    file.read_exact(&mut header)?;
+
+    let tag = match &header[..3] == b"ID3" {
+        true => synchsafe(&header[6..10]).map_or(0, |size| 10 + u64::from(size)),
+        false => 0,
+    };
+    file.seek(SeekFrom::Start(tag))?;
+
+    let mut audio = Vec::new();
+    file.take(GAP_FLAG + ADTS_FRAME_MAX + 2)
+        .read_to_end(&mut audio)?;
+
+    let Some(at) = audio
+        .windows(2)
+        .position(|pair| pair[0] == 0xFF && pair[1] & 0xE0 == 0xE0)
+    else {
+        return Ok(false);
+    };
+    let Some(&[_, sync, _, high, mid, low]) = audio.get(at..at + 6) else {
+        return Ok(false);
+    };
+    if !adts_sync(sync) {
+        return Ok(false);
+    }
+
+    let len = usize::from(high & 3) << 11 | usize::from(mid) << 3 | usize::from(low >> 5);
+    let next = at + len;
+    Ok(len >= ADTS_HEADER
+        && match audio.get(next..next + 2) {
+            Some(pair) => pair[0] == 0xFF && adts_sync(pair[1]),
+            None => next == audio.len(),
+        })
+}
+
+/// The second byte of an ADTS header: the rest of its sync, and a layer that's always 0.
+fn adts_sync(byte: u8) -> bool {
+    byte & 0xF6 == 0xF0
 }
 
 pub fn needs_repair(path: &Path) -> bool {

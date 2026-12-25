@@ -7,6 +7,9 @@
 //! again. The set before moves to `backup/1.36.5 (2)` and up, so `backup/1.36.5` always holds what
 //! 1.36.5 left last.
 //!
+//! A release of rox 2 that steps the library keeps what the release before it left the same way,
+//! under `backup/<that release>`.
+//!
 //! Every folder on the way is made here as a real folder, never followed: a link planted at
 //! `backup` or `backup/1.36.5` would otherwise send the copy, credentials included, wherever it
 //! points. Anything that isn't a plain folder at one of those names stops the backup, and the
@@ -14,6 +17,8 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+
+use super::stamp;
 
 /// Named for the one release rox 2 adopts from, [`crate::release::LAST_V1`]. 1.36.5 names the
 /// same folder in its own strings, so the two have to agree.
@@ -44,9 +49,13 @@ pub enum Kept {
 
 /// Makes `backup/1.36.5/<rel_dir>` under `data` one folder at a time and hands back its path.
 pub fn ready(data: &Path, rel_dir: &Path) -> io::Result<PathBuf> {
+    ready_in(data, Path::new(V1), rel_dir)
+}
+
+fn ready_in(data: &Path, set: &Path, rel_dir: &Path) -> io::Result<PathBuf> {
     let mut at = data.to_path_buf();
 
-    for part in Path::new(V1).join(rel_dir).components() {
+    for part in set.join(rel_dir).components() {
         at.push(part);
 
         match std::fs::symlink_metadata(&at) {
@@ -62,8 +71,12 @@ pub fn ready(data: &Path, rel_dir: &Path) -> io::Result<PathBuf> {
 
 /// Copies `data/rel` into the backup unless a copy is there already.
 pub fn keep(data: &Path, rel: &Path) -> io::Result<Kept> {
+    keep_in(data, Path::new(V1), rel)
+}
+
+fn keep_in(data: &Path, set: &Path, rel: &Path) -> io::Result<Kept> {
     let (dir, name) = split(rel)?;
-    let to = ready(data, dir)?.join(name);
+    let to = ready_in(data, set, dir)?.join(name);
 
     match std::fs::symlink_metadata(&to) {
         Ok(meta) if meta.is_file() => return Ok(Kept::Already),
@@ -127,7 +140,11 @@ pub fn take(data: &Path, rel: &Path) -> io::Result<PathBuf> {
 /// the log goes first, and a log a cut-short copy left behind is replaced or dropped: replayed
 /// into the kept library, it would change what 1.36.5 left.
 pub fn keep_library(data: &Path) -> io::Result<Kept> {
-    let dir = ready(data, Path::new(""))?;
+    keep_library_in(data, Path::new(V1))
+}
+
+fn keep_library_in(data: &Path, set: &Path) -> io::Result<Kept> {
+    let dir = ready_in(data, set, Path::new(""))?;
     let kept = dir.join(LIBRARY);
 
     match std::fs::symlink_metadata(&kept) {
@@ -157,13 +174,17 @@ pub fn keep_library(data: &Path) -> io::Result<Kept> {
 
 /// The settings files there are, each copied once.
 pub fn keep_settings(data: &Path) -> io::Result<()> {
+    keep_settings_in(data, Path::new(V1))
+}
+
+fn keep_settings_in(data: &Path, set: &Path) -> io::Result<()> {
     for name in SETTINGS {
         let from = data.join(name);
         if std::fs::symlink_metadata(&from).is_err() {
             continue;
         }
 
-        keep(data, Path::new(name))?;
+        keep_in(data, set, Path::new(name))?;
     }
 
     Ok(())
@@ -172,7 +193,11 @@ pub fn keep_settings(data: &Path) -> io::Result<()> {
 /// Whether `data/rel` no longer matches its copy. A copy that isn't there is no difference,
 /// since `keep` fills it in. An original gone since its copy was made is one.
 pub fn differs(data: &Path, rel: &Path) -> io::Result<bool> {
-    let Some(kept) = kept(data, rel)? else {
+    differs_in(data, Path::new(V1), rel)
+}
+
+fn differs_in(data: &Path, set: &Path, rel: &Path) -> io::Result<bool> {
+    let Some(kept) = kept(data, set, rel)? else {
         return Ok(false);
     };
 
@@ -187,16 +212,20 @@ pub fn differs(data: &Path, rel: &Path) -> io::Result<bool> {
 /// `differs` for the library and its log as `keep_library` keeps them: a kept `library.db` marks
 /// the pair done, and a log on only one side is a difference.
 pub fn library_differs(data: &Path) -> io::Result<bool> {
-    if kept(data, Path::new(LIBRARY))?.is_none() {
+    library_differs_in(data, Path::new(V1))
+}
+
+fn library_differs_in(data: &Path, set: &Path) -> io::Result<bool> {
+    if kept(data, set, Path::new(LIBRARY))?.is_none() {
         return Ok(false);
     }
 
-    if differs(data, Path::new(LIBRARY))? {
+    if differs_in(data, set, Path::new(LIBRARY))? {
         return Ok(true);
     }
 
-    match kept(data, Path::new(LIBRARY_LOG))? {
-        Some(_) => differs(data, Path::new(LIBRARY_LOG)),
+    match kept(data, set, Path::new(LIBRARY_LOG))? {
+        Some(_) => differs_in(data, set, Path::new(LIBRARY_LOG)),
         None => Ok(std::fs::symlink_metadata(data.join(LIBRARY_LOG)).is_ok()),
     }
 }
@@ -204,7 +233,11 @@ pub fn library_differs(data: &Path) -> io::Result<bool> {
 /// Moves `backup/1.36.5` to the first free `backup/1.36.5 (2)` and up, the names `take` gives files, so
 /// a fresh set can take its place.
 pub fn set_aside(data: &Path) -> io::Result<PathBuf> {
-    let v1 = data.join(V1);
+    set_aside_in(data, Path::new(V1))
+}
+
+fn set_aside_in(data: &Path, set: &Path) -> io::Result<PathBuf> {
+    let v1 = data.join(set);
     for at in [v1.parent().unwrap_or(data), &v1] {
         if !std::fs::symlink_metadata(at)?.is_dir() {
             return Err(not_a_folder(at));
@@ -222,13 +255,55 @@ pub fn set_aside(data: &Path) -> io::Result<PathBuf> {
     Ok(to)
 }
 
+/// The set for what `release` of rox 2 left, `backup/<release>`. None unless the name is a plain
+/// version: it's read from `format.json`, and a crafted one must never name a folder outside
+/// `backup`, or the 1.36.5 set.
+pub fn release_set(release: &str) -> Option<PathBuf> {
+    let plain = release.len() <= 64
+        && release.starts_with(|c: char| c.is_ascii_digit())
+        && release
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'));
+
+    (plain && release != crate::release::LAST_V1).then(|| Path::new("backup").join(release))
+}
+
+/// Copies the settings files, the stamp and the library into `set`, each once, before a newer
+/// rox 2 steps the library past what the release that left them reads. The library goes last, and
+/// its copy marks the set whole.
+///
+/// A set that release left on an earlier visit, changed since, moves aside for a fresh one.
+pub fn keep_release(data: &Path, set: &Path) -> io::Result<()> {
+    if release_changed(data, set)? {
+        set_aside_in(data, set)?;
+    }
+
+    keep_settings_in(data, set)?;
+    if data.join(stamp::FILE).is_file() {
+        keep_in(data, set, Path::new(stamp::FILE))?;
+    }
+    keep_library_in(data, set)?;
+
+    Ok(())
+}
+
+fn release_changed(data: &Path, set: &Path) -> io::Result<bool> {
+    for name in SETTINGS.iter().copied().chain([stamp::FILE]) {
+        if differs_in(data, set, Path::new(name))? {
+            return Ok(true);
+        }
+    }
+
+    library_differs_in(data, set)
+}
+
 /// The copy of `rel` in the backup, if a plain file is there. Reads only, and like `ready`
 /// follows no link on the way.
-fn kept(data: &Path, rel: &Path) -> io::Result<Option<PathBuf>> {
+fn kept(data: &Path, set: &Path, rel: &Path) -> io::Result<Option<PathBuf>> {
     let (dir, name) = split(rel)?;
     let mut at = data.to_path_buf();
 
-    for part in Path::new(V1).join(dir).components() {
+    for part in set.join(dir).components() {
         at.push(part);
 
         match std::fs::symlink_metadata(&at) {
@@ -664,5 +739,94 @@ mod tests {
         assert!(take(&data, Path::new("workspaces/Old.json")).is_err());
         assert!(workspaces.join("Old.json").is_file());
         std::fs::set_permissions(&v1, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    #[test]
+    fn a_release_set_is_named_only_by_a_plain_version() {
+        assert_eq!(release_set("2.1.0"), Some(PathBuf::from("backup/2.1.0")));
+        assert_eq!(
+            release_set("2.2.0-rc.1"),
+            Some(PathBuf::from("backup/2.2.0-rc.1"))
+        );
+
+        for crafted in [
+            "",
+            "..",
+            "../2.1.0",
+            "2.1.0/..",
+            "2.1.0\\up",
+            ".2",
+            "v2.1.0",
+            "2.1.0 (2)",
+            crate::release::LAST_V1,
+        ] {
+            assert_eq!(release_set(crafted), None, "{crafted}");
+        }
+    }
+
+    #[test]
+    fn a_release_is_kept_once_and_a_changed_one_gets_a_fresh_set() {
+        let (_tmp, data) = data();
+        std::fs::write(data.join("settings.json"), "{}").unwrap();
+        std::fs::write(data.join("accounts.json"), "keys").unwrap();
+        std::fs::write(data.join(stamp::FILE), "stamp").unwrap();
+        std::fs::write(data.join(LIBRARY), "library").unwrap();
+        std::fs::write(data.join(LIBRARY_LOG), "log").unwrap();
+
+        let set = release_set("2.1.0").unwrap();
+        keep_release(&data, &set).unwrap();
+
+        let kept = data.join(&set);
+        for (name, text) in [
+            ("settings.json", "{}"),
+            ("accounts.json", "keys"),
+            (stamp::FILE, "stamp"),
+            (LIBRARY, "library"),
+            (LIBRARY_LOG, "log"),
+        ] {
+            assert_eq!(std::fs::read_to_string(kept.join(name)).unwrap(), text);
+        }
+        assert!(!data.join(V1).exists());
+
+        // The same files again are the same set.
+        keep_release(&data, &set).unwrap();
+        assert!(!data.join("backup/2.1.0 (2)").exists());
+
+        // That release came back and changed the library: its first set moves aside.
+        std::fs::write(data.join(LIBRARY), "library, later").unwrap();
+        std::fs::remove_file(data.join(LIBRARY_LOG)).unwrap();
+        keep_release(&data, &set).unwrap();
+
+        let aside = data.join("backup/2.1.0 (2)");
+        assert_eq!(
+            std::fs::read_to_string(aside.join(LIBRARY)).unwrap(),
+            "library"
+        );
+        assert_eq!(
+            std::fs::read_to_string(kept.join(LIBRARY)).unwrap(),
+            "library, later"
+        );
+        assert!(!kept.join(LIBRARY_LOG).exists());
+        assert_eq!(
+            std::fs::read_to_string(kept.join("accounts.json")).unwrap(),
+            "keys"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_at_a_release_set_stops_the_copy() {
+        let (tmp, data) = data();
+        std::fs::write(data.join("accounts.json"), "keys").unwrap();
+        std::fs::write(data.join(LIBRARY), "library").unwrap();
+
+        let elsewhere = tmp.path().join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::create_dir_all(data.join("backup")).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, data.join("backup/2.1.0")).unwrap();
+
+        let set = release_set("2.1.0").unwrap();
+        assert!(keep_release(&data, &set).is_err());
+        assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
     }
 }

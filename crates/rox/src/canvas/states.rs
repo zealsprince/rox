@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
 use rox_canvas::{CanvasItem, CanvasState, Case, Content, Live, Viewport};
@@ -17,6 +17,8 @@ pub(crate) const GHOST: f32 = 0.25;
 pub(crate) type Cases = HashMap<Cow<'static, str>, &'static str>;
 
 pub(crate) const SHAPE: &str = "canvas.shape";
+
+const THEME: &str = "app.theme";
 
 const ART: &str = "player.art";
 
@@ -182,45 +184,46 @@ impl Default for Applied<'_> {
     }
 }
 
-pub(crate) fn followed(item: &CanvasItem) -> Option<&'static StateSpec> {
-    if item.state.is_empty() {
-        return None;
-    }
+/// Whether its cases can name more than one state.
+pub(crate) fn follows_several(item: &CanvasItem) -> bool {
+    !item.also.is_empty()
+}
 
-    spec(&item.state)
+pub(crate) fn followed(item: &CanvasItem) -> impl Iterator<Item = &'static StateSpec> {
+    item.states().filter_map(spec)
+}
+
+fn follows_state(item: &CanvasItem, id: &str) -> bool {
+    item.states().any(|state| state == id)
+}
+
+fn any_followed(canvas: &CanvasState, pick: impl Fn(&StateSpec) -> bool) -> bool {
+    let mut found = false;
+    canvas.walk(&mut |item, _| found |= followed(item).any(&pick));
+    found
 }
 
 pub(crate) fn needs_values(canvas: &CanvasState) -> bool {
     let mut found = false;
-    canvas.walk(&mut |item, _| found |= item.state.starts_with(TRACK));
+    canvas.walk(&mut |item, _| found |= item.states().any(|state| state.starts_with(TRACK)));
     found
 }
 
 pub(crate) fn follows(canvas: &CanvasState) -> bool {
-    let mut found = false;
-    canvas.walk(&mut |item, _| found |= followed(item).is_some());
-    found
+    any_followed(canvas, |_| true)
 }
 
 pub(crate) fn needs_views(canvas: &CanvasState) -> bool {
-    let mut found = false;
-    canvas.walk(&mut |item, _| {
-        found |= followed(item).is_some_and(|spec| buttons::needs_views(spec.id))
-    });
-    found
+    any_followed(canvas, |spec| buttons::needs_views(spec.id))
 }
 
 pub(crate) fn needs_marks(canvas: &CanvasState) -> bool {
-    let mut found = false;
-    canvas.walk(&mut |item, _| {
-        found |= followed(item).is_some_and(|spec| buttons::needs_marks(spec.id))
-    });
-    found
+    any_followed(canvas, |spec| buttons::needs_marks(spec.id))
 }
 
 fn case_key(spec: &StateSpec, item: &CanvasItem) -> Cow<'static, str> {
     match (spec.id, keymap::split(&item.action).1) {
-        (buttons::LAYOUT_STATE | buttons::VIEW_STATE, Some(arg)) => {
+        (buttons::LAYOUT_STATE | buttons::VIEW_STATE | buttons::SPEED_STATE, Some(arg)) => {
             Cow::Owned(keymap::with_arg(spec.id, arg))
         }
         _ => Cow::Borrowed(spec.id),
@@ -230,41 +233,134 @@ fn case_key(spec: &StateSpec, item: &CanvasItem) -> Cow<'static, str> {
 pub(crate) fn read(canvas: &CanvasState, live: &buttons::Live, sense: &Sense) -> Cases {
     let mut cases = Cases::new();
     canvas.walk(&mut |item, _| {
-        let Some(spec) = followed(item) else {
-            return;
-        };
+        for spec in followed(item) {
+            let key = case_key(spec, item);
+            if cases.contains_key(&key) {
+                continue;
+            }
 
-        let key = case_key(spec, item);
-        if cases.contains_key(&key) {
-            return;
-        }
-
-        let live = buttons::Live {
-            arg: keymap::split(&item.action).1,
-            ..live.clone()
-        };
-        if let Some(case) =
-            read_canvas(spec.id, sense).or_else(|| buttons::read_state(spec.id, &live))
-        {
-            cases.insert(key, case);
+            let live = buttons::Live {
+                arg: keymap::split(&item.action).1,
+                ..live.clone()
+            };
+            if let Some(case) =
+                read_canvas(spec.id, sense).or_else(|| buttons::read_state(spec.id, &live))
+            {
+                cases.insert(key, case);
+            }
         }
     });
     cases
 }
 
-fn current_case(
-    item: &CanvasItem,
-    cases: &Cases,
-    preview: Option<&str>,
-) -> Option<(&'static str, bool)> {
-    let spec = followed(item)?;
+// ── Which case applies ──
 
-    let previewed = preview
-        .map(|preview| preview.split_once(':').map_or(preview, |(case, _)| case))
-        .and_then(|id| spec.cases.iter().find(|case| case.id == id))
-        .map(|case| (case.id, true));
-    let key = case_key(spec, item);
-    previewed.or_else(|| cases.get(&key).map(|case| (*case, false)))
+/// Which of an item's cases is meant. An item following one state has a case for each of its
+/// values, saved or not. One following several has only the cases it saved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Pick {
+    When(&'static str),
+    At(usize),
+}
+
+impl From<&'static str> for Pick {
+    fn from(when: &'static str) -> Pick {
+        Pick::When(when)
+    }
+}
+
+impl Pick {
+    /// What a preview and an element id call it. No state's value starts with a hash.
+    pub(crate) fn tag(self) -> Cow<'static, str> {
+        match self {
+            Pick::When(when) => Cow::Borrowed(when),
+            Pick::At(ix) => Cow::Owned(format!("#{ix}")),
+        }
+    }
+
+    pub(crate) fn of(self, item: &CanvasItem) -> Option<&Case> {
+        self.index(item).map(|ix| &item.cases[ix])
+    }
+
+    fn index(self, item: &CanvasItem) -> Option<usize> {
+        match self {
+            Pick::When(when) => item
+                .cases
+                .iter()
+                .position(|case| case.when == when && case.also.is_empty()),
+            Pick::At(ix) => (ix < item.cases.len()).then_some(ix),
+        }
+    }
+}
+
+/// The case a preview tag names, without the hover or pressed look after its colon.
+fn previewed(item: &CanvasItem, preview: &str) -> Option<Pick> {
+    let tag = preview.split_once(':').map_or(preview, |(tag, _)| tag);
+
+    if follows_several(item) {
+        let ix = tag.strip_prefix('#')?.parse().ok()?;
+        return Some(Pick::At(ix)).filter(|pick| pick.of(item).is_some());
+    }
+
+    let spec = followed(item).next()?;
+    let case = spec.cases.iter().find(|case| case.id == tag)?;
+    Some(Pick::When(case.id))
+}
+
+/// The case naming the most values, all of them current. The earlier one wins a tie. A case
+/// naming nothing fits any time, except on an item following one state, where it never applies.
+fn matching(item: &CanvasItem, value: impl Fn(&str) -> Option<&'static str>) -> Option<usize> {
+    let mut best: Option<(usize, usize)> = None;
+
+    for (ix, case) in item.cases.iter().enumerate() {
+        let fits = case
+            .names(&item.state)
+            .all(|(state, named)| follows_state(item, state) && value(state) == Some(named));
+        let named = case.names(&item.state).count();
+        if !fits || (named == 0 && !follows_several(item)) {
+            continue;
+        }
+
+        if best.is_none_or(|(_, most)| named > most) {
+            best = Some((ix, named));
+        }
+    }
+
+    best.map(|(ix, _)| ix)
+}
+
+fn current_value(item: &CanvasItem, cases: &Cases, state: &str) -> Option<&'static str> {
+    let key = case_key(spec(state)?, item);
+    cases.get(&key).copied()
+}
+
+/// The case showing, and whether a preview put it there.
+fn current_case(item: &CanvasItem, cases: &Cases, preview: Option<&str>) -> Option<(Pick, bool)> {
+    if let Some(pick) = preview.and_then(|preview| previewed(item, preview)) {
+        return Some((pick, true));
+    }
+
+    if follows_several(item) {
+        let ix = matching(item, |state| current_value(item, cases, state))?;
+        return Some((Pick::At(ix), false));
+    }
+
+    let when = current_value(item, cases, &item.state)?;
+    Some((Pick::When(when), false))
+}
+
+/// The canvas shape a previewed case stands for, which every item following the shape shows.
+pub(crate) fn shape_of(item: &CanvasItem, preview: &str) -> Option<&'static str> {
+    let named = match previewed(item, preview)? {
+        Pick::When(when) => (item.state == SHAPE).then_some(when)?,
+        pick => {
+            let names = pick.of(item)?.names(&item.state);
+            names.filter(|(state, _)| *state == SHAPE).last()?.1
+        }
+    };
+
+    let known = spec(SHAPE)?.cases.iter().find(|case| case.id == named)?;
+    Some(known.id)
 }
 
 pub(crate) fn resolve<'a>(
@@ -276,7 +372,7 @@ pub(crate) fn resolve<'a>(
         return Applied::default();
     };
 
-    let Some(entry) = item.cases.iter().find(|case| case.when == current) else {
+    let Some(entry) = current.of(item) else {
         return Applied::default();
     };
 
@@ -313,31 +409,214 @@ pub(crate) fn set_state(item: &mut CanvasItem, state: String) {
     }
 }
 
-pub(crate) fn edit_case(item: &mut CanvasItem, when: &str, edit: impl FnOnce(&mut Case)) {
-    let index = match item.cases.iter().position(|case| case.when == when) {
-        Some(index) => index,
-        None => {
+/// Follows `state` in place of the one at `ix`, or as one more when `ix` is past the last.
+/// Nothing in its place stops following it.
+pub(crate) fn set_state_at(item: &mut CanvasItem, ix: usize, state: &str) {
+    if ix == 0 && !follows_several(item) {
+        set_state(item, state.to_string());
+        return;
+    }
+
+    let mut names: Vec<Names> = item
+        .cases
+        .iter()
+        .map(|case| named(case, &item.state))
+        .collect();
+    let mut states: Vec<String> = item.states().map(str::to_string).collect();
+    if states.iter().any(|held| held == state) {
+        return;
+    }
+
+    let left = states.get(ix).cloned();
+    match (ix < states.len(), state.is_empty()) {
+        (true, true) => drop(states.remove(ix)),
+        (true, false) => states[ix] = state.to_string(),
+        (false, true) => return,
+        (false, false) => states.push(state.to_string()),
+    }
+
+    if let Some(left) = left {
+        rename_state(&mut item.cases, &mut names, &left, state);
+    }
+
+    item.state = states.first().cloned().unwrap_or_default();
+    item.also = states.into_iter().skip(1).collect();
+    for (case, mut names) in item.cases.iter_mut().zip(names) {
+        case.when = names.remove(&item.state).unwrap_or_default();
+        case.also = names;
+    }
+}
+
+type Names = BTreeMap<String, String>;
+
+fn named(case: &Case, first: &str) -> Names {
+    case.names(first)
+        .map(|(state, value)| (state.to_string(), value.to_string()))
+        .collect()
+}
+
+/// Carries each case over to `new` where it has the same value, and otherwise takes the value
+/// off it. A case that then names nothing, or the same as another, goes.
+fn rename_state(cases: &mut Vec<Case>, names: &mut Vec<Names>, old: &str, new: &str) {
+    let known =
+        |value: &str| spec(new).is_some_and(|spec| spec.cases.iter().any(|case| case.id == value));
+
+    let mut stripped = vec![false; names.len()];
+    for (names, stripped) in names.iter_mut().zip(&mut stripped) {
+        match names.remove(old) {
+            Some(value) if known(&value) => drop(names.insert(new.to_string(), value)),
+            Some(_) => *stripped = true,
+            None => {}
+        }
+    }
+
+    // A case that never named the state is the better one to keep of two alike.
+    let keep: Vec<bool> = (0..names.len())
+        .map(|ix| {
+            let twin = |other: usize| {
+                other != ix && names[other] == names[ix] && (!stripped[other] || other < ix)
+            };
+            !stripped[ix] || !(names[ix].is_empty() || (0..names.len()).any(twin))
+        })
+        .collect();
+
+    let mut each = keep.iter();
+    cases.retain(|_| each.next().copied().unwrap_or(true));
+    let mut each = keep.iter();
+    names.retain(|_| each.next().copied().unwrap_or(true));
+}
+
+/// Adds a case for the first combination of values no case names, looking as the item does in
+/// that combination, so nothing changes until it's edited. False when every one is taken.
+pub(crate) fn add_case(item: &mut CanvasItem) -> bool {
+    let specs: Vec<&'static StateSpec> = followed(item).collect();
+    let taken: Vec<Names> = item
+        .cases
+        .iter()
+        .map(|case| named(case, &item.state))
+        .collect();
+
+    let count: usize = specs.iter().map(|spec| spec.cases.len()).product();
+    let combination = |mut nth: usize| -> Names {
+        specs
+            .iter()
+            .map(|spec| {
+                let case = &spec.cases[nth % spec.cases.len()];
+                nth /= spec.cases.len();
+                (spec.id.to_string(), case.id.to_string())
+            })
+            .collect()
+    };
+    let Some(mut names) = (0..count)
+        .map(combination)
+        .find(|names| !taken.contains(names))
+    else {
+        return false;
+    };
+
+    let value = |state: &str| {
+        let named = names.get(state)?;
+        let case = spec(state)?.cases.iter().find(|case| case.id == named)?;
+        Some(case.id)
+    };
+    let mut case = matching(item, value).map_or_else(Case::default, |ix| item.cases[ix].clone());
+
+    case.when = names.remove(&item.state).unwrap_or_default();
+    case.also = names;
+    item.cases.push(case);
+    true
+}
+
+/// Has a case name `value` for one state, or nothing for it when `value` is empty.
+pub(crate) fn name_value(item: &mut CanvasItem, ix: usize, state: &str, value: &str) {
+    let first = item.state == state;
+    let Some(case) = item.cases.get_mut(ix) else {
+        return;
+    };
+
+    if first {
+        case.when = value.to_string();
+    } else if value.is_empty() {
+        case.also.remove(state);
+    } else {
+        case.also.insert(state.to_string(), value.to_string());
+    }
+}
+
+pub(crate) fn edit_case(
+    item: &mut CanvasItem,
+    pick: impl Into<Pick>,
+    edit: impl FnOnce(&mut Case),
+) {
+    let pick = pick.into();
+    let index = match (pick.index(item), pick) {
+        (Some(index), _) => index,
+        (None, Pick::When(when)) => {
             item.cases.push(Case {
                 when: when.to_string(),
                 ..Case::default()
             });
             item.cases.len() - 1
         }
+        (None, Pick::At(_)) => return,
     };
 
     edit(&mut item.cases[index]);
 
-    if item.cases[index].is_plain() {
+    // Among several states a plain case still holds off the ones that name less.
+    if matches!(pick, Pick::When(_)) && item.cases[index].is_plain() {
         item.cases.remove(index);
     }
 }
 
-pub(crate) fn ease_length(item: &CanvasItem, still: bool) -> Duration {
-    if item.ease.is_none() && item.state == SHAPE {
+/// How an item goes to its next case: held still, or at the pace of what changed.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Turn {
+    pub still: bool,
+    shape: bool,
+    theme: bool,
+}
+
+impl Turn {
+    pub(crate) fn between(was: &Cases, now: &Cases, still: bool) -> Turn {
+        let turned = |state| {
+            was.get(state)
+                .is_some_and(|was| Some(was) != now.get(state))
+        };
+
+        Turn {
+            still,
+            shape: turned(SHAPE),
+            theme: turned(THEME),
+        }
+    }
+
+    /// Whether this change is `state`'s. An item following one state has no other to change by.
+    fn by(self, item: &CanvasItem, state: &str, turned: bool) -> bool {
+        follows_state(item, state) && (turned || !follows_several(item))
+    }
+}
+
+pub(crate) fn ease_length(item: &CanvasItem, turn: Turn) -> Duration {
+    if item.ease.is_none() && turn.by(item, SHAPE, turn.shape) {
         return Duration::ZERO;
     }
 
-    fades::length(item, still)
+    fades::length(item, turn.still, turn.by(item, THEME, turn.theme))
+}
+
+/// The ease an item gets when it asks for none, or None where its states each have their own.
+pub(crate) fn default_ease(item: &CanvasItem) -> Option<Duration> {
+    let mut eases = item.states().map(|state| {
+        let probe = CanvasItem {
+            state: state.to_string(),
+            ..CanvasItem::default()
+        };
+        ease_length(&probe, Turn::default())
+    });
+
+    let first = eases.next().unwrap_or(fades::EASE);
+    eases.all(|ease| ease == first).then_some(first)
 }
 
 pub(crate) fn picker_groups() -> [(&'static str, Vec<&'static StateSpec>); 4] {
@@ -413,6 +692,7 @@ fn shallow(item: &CanvasItem) -> CanvasItem {
         sway: item.sway,
         action: item.action.clone(),
         state: item.state.clone(),
+        also: item.also.clone(),
         cases: item.cases.clone(),
         hover: item.hover.clone(),
         pressed: item.pressed.clone(),
@@ -462,6 +742,15 @@ pub(crate) struct View {
     pub across: Option<&'static str>,
 }
 
+/// Where an edit made under a view lands.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Route {
+    Case(Pick),
+
+    /// A new case like the one given, naming this value as well.
+    Split(Option<usize>, &'static str, &'static str),
+}
+
 impl View {
     fn preview_for(&self, item: &CanvasItem) -> Option<&str> {
         self.preview
@@ -470,15 +759,26 @@ impl View {
             .map(|(_, case)| case.as_str())
     }
 
-    fn routed(&self, item: &CanvasItem) -> Option<&'static str> {
-        let (when, previewed) = current_case(item, &self.cases, self.preview_for(item))?;
-        let across = self.across.is_some_and(|state| state == item.state);
-        let moves = item
-            .cases
-            .iter()
-            .any(|case| case.when == when && case.moves());
+    fn routed(&self, item: &CanvasItem) -> Option<Route> {
+        let current = current_case(item, &self.cases, self.preview_for(item));
+        if let Some((pick, previewed)) = current
+            && (previewed || pick.of(item).is_some_and(Case::moves))
+        {
+            return Some(Route::Case(pick));
+        }
 
-        (previewed || across || moves).then_some(when)
+        let across = self.across.filter(|state| follows_state(item, state))?;
+        let value = current_value(item, &self.cases, across)?;
+        match current.map(|(pick, _)| pick) {
+            Some(Pick::When(when)) => Some(Route::Case(Pick::When(when))),
+
+            Some(Pick::At(ix)) if named(&item.cases[ix], &item.state).contains_key(across) => {
+                Some(Route::Case(Pick::At(ix)))
+            }
+
+            Some(Pick::At(ix)) => Some(Route::Split(Some(ix), across, value)),
+            None => Some(Route::Split(None, across, value)),
+        }
     }
 
     fn routes_any(&self, canvas: &CanvasState) -> bool {
@@ -533,14 +833,26 @@ pub(crate) fn edit_drawn(
         item.place = own.place;
         item.stack = own.stack;
 
-        let Some(when) = view.routed(own) else {
+        let Some(route) = view.routed(own) else {
             item.place = place;
             item.stack = stack;
             return;
         };
 
         if moved || restacked {
-            edit_case(item, when, |case| {
+            let pick = match route {
+                Route::Case(pick) => pick,
+                Route::Split(from, state, value) => {
+                    let like = from.and_then(|ix| item.cases.get(ix)).cloned();
+                    item.cases.push(like.unwrap_or_default());
+
+                    let ix = item.cases.len() - 1;
+                    name_value(item, ix, state, value);
+                    Pick::At(ix)
+                }
+            };
+
+            edit_case(item, pick, |case| {
                 if moved {
                     case.place.get_or_insert_default().take(&was.place, &place);
                 }
@@ -603,12 +915,12 @@ mod tests {
             }))
         };
         let (cinema, compact) = (layout("Cinema"), layout("Compact"));
-        let spec = followed(&cinema).expect("the layout state is known");
+        let spec = followed(&cinema).next().expect("the layout state is known");
 
         assert_ne!(case_key(spec, &cinema), case_key(spec, &compact));
 
         let play = play_button();
-        let playback = followed(&play).expect("playback is known");
+        let playback = followed(&play).next().expect("playback is known");
         assert_eq!(case_key(playback, &play), "player.playback");
     }
 
@@ -623,7 +935,7 @@ mod tests {
             }))
         };
         let (lyrics, songs) = (view("Lyrics"), view("Songs"));
-        let spec = followed(&lyrics).expect("the view state is known");
+        let spec = followed(&lyrics).next().expect("the view state is known");
         assert_ne!(case_key(spec, &lyrics), case_key(spec, &songs));
 
         let mut canvas = CanvasState::default();
@@ -637,6 +949,22 @@ mod tests {
                 .any(|spec| spec.id == buttons::VIEW_STATE),
             "the inspector lists it with the app states"
         );
+    }
+
+    #[test]
+    fn speed_items_hold_a_case_each() {
+        let speed = |speed: &str| {
+            item(json!({
+                "id": speed,
+                "state": buttons::SPEED_STATE,
+                "action": keymap::with_arg("set_speed", speed),
+                "content": { "kind": "image", "asset": "play" },
+            }))
+        };
+        let (slow, fast) = (speed("0.5"), speed("1.5"));
+        let spec = followed(&slow).next().expect("the speed state is known");
+
+        assert_ne!(case_key(spec, &slow), case_key(spec, &fast));
     }
 
     #[test]
@@ -957,16 +1285,305 @@ mod tests {
     }
 
     #[test]
-    fn the_shape_cuts_unless_the_item_asks_for_an_ease() {
+    fn a_change_moves_at_the_pace_of_the_state_that_changed() {
+        let rest = Turn::default();
+        let held = Turn {
+            still: true,
+            ..rest
+        };
+
         let mut shaped = item(json!({ "id": "s", "state": SHAPE }));
-        assert_eq!(ease_length(&shaped, false), Duration::ZERO);
+        assert_eq!(ease_length(&shaped, rest), Duration::ZERO);
 
         shaped.ease = Some(120);
-        assert_eq!(ease_length(&shaped, false), Duration::from_millis(120));
-        assert_eq!(ease_length(&shaped, true), Duration::ZERO);
+        assert_eq!(ease_length(&shaped, rest), Duration::from_millis(120));
+        assert_eq!(ease_length(&shaped, held), Duration::ZERO);
 
         let playing = item(json!({ "id": "p", "state": "player.playback" }));
-        assert_eq!(ease_length(&playing, false), fades::EASE);
+        assert_eq!(ease_length(&playing, rest), fades::EASE);
+        let themed = item(json!({ "id": "t", "state": THEME }));
+        assert_eq!(
+            ease_length(&themed, rest),
+            rox_design::palette::theme_ease()
+        );
+
+        let every = item(json!({
+            "id": "e", "state": "player.playback", "also": [THEME, SHAPE],
+        }));
+        let was = cases(&[
+            ("player.playback", "playing"),
+            (THEME, "dark"),
+            (SHAPE, "wide"),
+        ]);
+        let after = |state, value| {
+            let mut now = was.clone();
+            now.insert(Cow::Borrowed(state), value);
+            Turn::between(&was, &now, false)
+        };
+        assert_eq!(
+            ease_length(&every, after("player.playback", "paused")),
+            fades::EASE
+        );
+        assert_eq!(
+            ease_length(&every, after(THEME, "light")),
+            rox_design::palette::theme_ease()
+        );
+        assert_eq!(ease_length(&every, after(SHAPE, "tall")), Duration::ZERO);
+        assert_eq!(
+            ease_length(&playing, after(SHAPE, "tall")),
+            fades::EASE,
+            "a state the item doesn't follow has no say"
+        );
+
+        assert_eq!(default_ease(&playing), Some(fades::EASE));
+        assert_eq!(default_ease(&every), None, "its states ease differently");
+    }
+
+    // ── Items following several states ──
+
+    fn four_ways() -> CanvasItem {
+        item(json!({
+            "id": "play",
+            "state": "player.playback",
+            "also": [THEME],
+            "hover": { "asset": "play-lit" },
+            "cases": [
+                { "when": "playing", "asset": "pause", "hover": { "asset": "pause-lit" } },
+                { "also": { "app.theme": "light" }, "asset": "play-day",
+                  "hover": { "asset": "play-day-lit" } },
+                { "when": "playing", "also": { "app.theme": "light" }, "asset": "pause-day",
+                  "hover": { "asset": "pause-day-lit" } },
+            ],
+            "content": { "kind": "image", "asset": "play" },
+        }))
+    }
+
+    fn at(playback: &'static str, theme: &'static str) -> Cases {
+        cases(&[("player.playback", playback), (THEME, theme)])
+    }
+
+    #[test]
+    fn a_button_has_a_picture_and_a_hover_for_each_combination() {
+        let button = four_ways();
+        let shown = |playback, theme| {
+            let held = at(playback, theme);
+            let applied = resolve(&button, &held, None);
+            let hover = applied.case.map_or(&button.hover, |case| &case.hover);
+            let hover = hover.as_ref().map(|look| look.asset.clone()).unwrap();
+            (applied.asset.unwrap_or("play").to_string(), hover)
+        };
+        let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+
+        assert_eq!(shown("paused", "dark"), pair("play", "play-lit"));
+        assert_eq!(shown("playing", "dark"), pair("pause", "pause-lit"));
+        assert_eq!(shown("paused", "light"), pair("play-day", "play-day-lit"));
+        assert_eq!(
+            shown("playing", "light"),
+            pair("pause-day", "pause-day-lit")
+        );
+    }
+
+    #[test]
+    fn the_case_naming_most_wins_and_the_earlier_one_a_tie() {
+        let winner = |held: serde_json::Value| {
+            let item = item(json!({
+                "id": "x", "state": "player.playback", "also": [THEME], "cases": held,
+            }));
+            let held = at("playing", "light");
+            resolve(&item, &held, None).asset.map(str::to_string)
+        };
+        let light = json!({ "also": { "app.theme": "light" }, "asset": "light" });
+        let playing = json!({ "when": "playing", "asset": "playing" });
+        let both = json!({
+            "when": "playing", "also": { "app.theme": "light" }, "asset": "both",
+        });
+        let dark = json!({
+            "when": "playing", "also": { "app.theme": "dark" }, "asset": "dark",
+        });
+        let any = json!({ "asset": "any" });
+        let stray = json!({ "also": { "player.mute": "on" }, "asset": "stray" });
+
+        assert_eq!(winner(json!([light, playing])).as_deref(), Some("light"));
+        assert_eq!(winner(json!([playing, light])).as_deref(), Some("playing"));
+        assert_eq!(
+            winner(json!([any, light, both, dark])).as_deref(),
+            Some("both")
+        );
+        assert_eq!(winner(json!([dark, any])).as_deref(), Some("any"));
+        assert_eq!(
+            winner(json!([dark, stray])),
+            None,
+            "a state it doesn't follow"
+        );
+    }
+
+    #[test]
+    fn a_case_naming_nothing_never_applies_to_an_item_following_one_state() {
+        let mut button = play_button();
+        button.cases.insert(
+            0,
+            Case {
+                asset: "stray".into(),
+                ..Case::default()
+            },
+        );
+
+        let playing = cases(&[("player.playback", "playing")]);
+        assert_eq!(resolve(&button, &playing, None).asset, Some("pause"));
+        button.cases.truncate(1);
+        assert_eq!(resolve(&button, &playing, None), Applied::default());
+    }
+
+    #[test]
+    fn without_its_other_states_the_item_reads_as_following_the_first() {
+        let mut saved = serde_json::to_value(four_ways()).unwrap();
+        saved.as_object_mut().unwrap().remove("also");
+        for case in saved["cases"].as_array_mut().unwrap() {
+            case.as_object_mut().unwrap().remove("also");
+        }
+
+        let older = item(saved);
+        assert_eq!(
+            resolve(&older, &at("playing", "light"), None).asset,
+            Some("pause")
+        );
+        assert_eq!(resolve(&older, &at("paused", "light"), None).asset, None);
+    }
+
+    #[test]
+    fn every_state_an_item_follows_is_read() {
+        let canvas = canvas(vec![item(json!({
+            "id": "x",
+            "state": "player.from_a_newer_build",
+            "also": ["track.album", "player.favourite", buttons::VIEW_STATE],
+        }))]);
+
+        assert!(follows(&canvas));
+        assert!(needs_values(&canvas) && needs_marks(&canvas) && needs_views(&canvas));
+    }
+
+    #[test]
+    fn a_state_joins_changes_and_leaves_with_its_values() {
+        let mut button = play_button();
+        let own = button.cases.clone();
+
+        set_state_at(&mut button, 1, THEME);
+        assert_eq!(button.also, [THEME]);
+        assert_eq!(button.cases, own, "the cases it had stand for any theme");
+        set_state_at(&mut button, 1, "player.playback");
+        assert_eq!(button.also, [THEME], "no state twice");
+
+        let mut four = four_ways();
+        set_state_at(&mut four, 0, "");
+        assert_eq!((four.state.as_str(), four.also.len()), (THEME, 0));
+        let left: Vec<_> = four
+            .cases
+            .iter()
+            .map(|case| (&*case.when, &*case.asset))
+            .collect();
+        assert_eq!(left, [("light", "play-day")]);
+
+        let mut four = four_ways();
+        set_state_at(&mut four, 1, "");
+        assert_eq!(four.state, "player.playback");
+        let left: Vec<_> = four
+            .cases
+            .iter()
+            .map(|case| (&*case.when, &*case.asset))
+            .collect();
+        assert_eq!(left, [("playing", "pause")]);
+        assert!(four.also.is_empty() && four.cases[0].also.is_empty());
+
+        let mut fields = item(json!({
+            "id": "f", "state": "app.theme", "also": ["track.title"],
+            "cases": [{ "when": "dark", "also": { "track.title": "empty" }, "asset": "a" }],
+        }));
+        set_state_at(&mut fields, 1, "track.album");
+        assert_eq!(
+            fields.cases[0].also["track.album"], "empty",
+            "a shared value stays"
+        );
+    }
+
+    #[test]
+    fn a_new_case_takes_a_free_combination_and_changes_nothing_yet() {
+        let mut button = four_ways();
+        let before = button.clone();
+
+        while add_case(&mut button) {
+            assert!(button.cases.len() < 50);
+        }
+        for playback in ["playing", "paused"] {
+            for theme in ["dark", "light"] {
+                let held = at(playback, theme);
+                let was = resolve(&before, &held, None).asset;
+                assert_eq!(resolve(&button, &held, None).asset, was);
+            }
+        }
+
+        let last = button.cases.len() - 1;
+        edit_case(&mut button, Pick::At(last), |case| *case = Case::default());
+        assert_eq!(
+            button.cases.len(),
+            last + 1,
+            "a plain case among several stays"
+        );
+    }
+
+    #[test]
+    fn a_previewed_case_shows_whatever_would_win() {
+        let button = four_ways();
+        let held = at("playing", "light");
+
+        assert_eq!(resolve(&button, &held, Some("#0")).asset, Some("pause"));
+        assert_eq!(
+            resolve(&button, &held, Some("#1:hover")).asset,
+            Some("play-day")
+        );
+        assert_eq!(resolve(&button, &held, Some("#9")).asset, Some("pause-day"));
+        assert_eq!(
+            resolve(&button, &held, Some(":hover")).asset,
+            Some("pause-day")
+        );
+
+        for spec in buttons::STATES.iter().chain(CANVAS_STATES) {
+            assert!(spec.cases.iter().all(|case| !case.id.starts_with('#')));
+        }
+    }
+
+    #[test]
+    fn a_shape_edit_on_an_item_following_more_stays_in_that_shape() {
+        let mut held = canvas(vec![item(json!({
+            "id": "x",
+            "state": "player.playback",
+            "also": [SHAPE],
+            "cases": [{ "when": "playing", "asset": "pause" }],
+            "content": { "kind": "image", "asset": "play" },
+        }))]);
+        let own = held.items[0].place;
+
+        let across = View {
+            cases: cases(&[("player.playback", "playing"), (SHAPE, "tall")]),
+            preview: None,
+            across: Some(SHAPE),
+        };
+        edit_drawn(&mut held, &across, |drawn| {
+            drawn.find_mut("x").unwrap().place.scale = 3.;
+        });
+
+        let edited = &held.items[0];
+        assert_eq!(edited.place, own);
+        assert_eq!(edited.cases.len(), 2);
+        assert_eq!(edited.cases[0].place, None);
+
+        let tall = resolve(edited, &across.cases, None);
+        assert_eq!(tall.asset, Some("pause"), "it keeps what playing showed");
+        assert_eq!(tall.case.and_then(|case| case.place?.scale), Some(3.));
+
+        let wide = cases(&[("player.playback", "playing"), (SHAPE, "wide")]);
+        assert_eq!(resolve(edited, &wide, None).case, Some(&edited.cases[0]));
+        assert_eq!(shape_of(edited, "#1"), Some("tall"));
+        assert_eq!(shape_of(edited, "#0"), None);
     }
 
     fn deck() -> CanvasItem {

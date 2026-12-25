@@ -390,7 +390,7 @@ impl EnableCard {
         );
 
         let moved = match (&self.approved_tier, &self.tier) {
-            (Some(was), Some(now)) if !declared && *was != now.key() => Some(
+            (Some(was), Some(now)) if !declared && !now.covered_by(was) => Some(
                 match without_interpreter(was) == without_interpreter(&now.key()) {
                     true if !manifest.programs.is_empty() => "settings-plugins-card-programs-moved",
                     true => "settings-plugins-card-interpreter-moved",
@@ -595,12 +595,18 @@ impl EnableCard {
             if open.drives {
                 gaps.push(gap("settings-plugins-card-gap-drives-windows"));
             }
+            if open.store {
+                gaps.push(gap("settings-plugins-card-gap-store"));
+            }
         }
 
-        // The kernel isn't what falls short on Windows: the gaps are AppContainer's.
-        let heading = match cfg!(windows) {
-            true => "settings-plugins-card-gaps-windows",
-            false => "settings-plugins-card-gaps",
+        // The kernel isn't what falls short on Windows, where the gaps are AppContainer's, or
+        // when Nix doesn't answer.
+        let store = matches!(tier, Tier::Sandboxed { gaps, .. } if gaps.store);
+        let heading = match (cfg!(windows), store) {
+            (true, _) => "settings-plugins-card-gaps-windows",
+            (false, true) => "settings-plugins-card-gaps-system",
+            (false, false) => "settings-plugins-card-gaps",
         };
 
         Runs {

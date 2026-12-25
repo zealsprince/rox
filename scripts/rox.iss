@@ -40,6 +40,7 @@ Source: "..\target\release\rox.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; Beside the app binary, where the MCP settings page says it is.
 Source: "..\target\release\rox-mcp.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\licenses\THIRD-PARTY.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Registry]
 ; The same keys startup/file_types.rs heals under HKCU at launch. Keep the two in step.

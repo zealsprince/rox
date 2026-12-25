@@ -71,21 +71,14 @@ fn ms(ms: u32) -> SharedString {
 }
 
 pub(super) fn ease_row(item: &CanvasItem, cx: &mut Context<CanvasPanel>) -> AnyElement {
-    let probe = CanvasItem {
-        state: item.state.clone(),
-        ..CanvasItem::default()
-    };
-    let default = states::ease_length(&probe, false).as_millis() as u32;
-    let mut options = vec![
-        (
-            None,
-            rox_i18n::t!(
-                "canvas-ease-default",
-                ms = rox_i18n::format::format_int(i64::from(default))
-            ),
+    let default = match states::default_ease(item) {
+        Some(ease) => rox_i18n::t!(
+            "canvas-ease-default",
+            ms = rox_i18n::format::format_int(ease.as_millis() as i64)
         ),
-        (Some(0), rox_i18n::t!("canvas-ease-cut")),
-    ];
+        None => rox_i18n::t!("canvas-ease-by-state"),
+    };
+    let mut options = vec![(None, default), (Some(0), rox_i18n::t!("canvas-ease-cut"))];
     options.extend(EASES.map(|n| (Some(n), ms(n))));
     if let Some(held) = item.ease.filter(|n| *n != 0 && !EASES.contains(n)) {
         options.push((Some(held), ms(held.min(fades::MAX_EASE_MS))));

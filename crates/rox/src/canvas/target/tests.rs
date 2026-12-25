@@ -1366,6 +1366,32 @@ fn moves_coalesce_and_presses_dont() {
 }
 
 #[test]
+fn the_corners_go_once_per_change_and_a_square_window_names_none() {
+    let mut out = Outbox::default();
+    let now = Instant::now();
+
+    out.name_corners(Corners::new([0.; 4]));
+    assert!(drain(&mut out, now).is_empty());
+
+    let round = Corners::new([11.04, 11., 0., 0.]);
+    out.name_corners(round);
+    out.name_corners(round);
+    assert_eq!(drain(&mut out, now), [r#"{"corners":[11.0,11.0,0.0,0.0]}"#]);
+
+    out.restart(Wants::default());
+    assert_eq!(
+        drain(&mut out, now),
+        [r#"{"corners":[11.0,11.0,0.0,0.0]}"#],
+        "the next process hears them too"
+    );
+
+    out.name_corners(Corners::default());
+    assert_eq!(drain(&mut out, now), [r#"{"corners":[0.0,0.0,0.0,0.0]}"#]);
+    out.restart(Wants::default());
+    assert!(drain(&mut out, now).is_empty());
+}
+
+#[test]
 fn a_full_channel_drops_moves_first() {
     let mut out = Outbox::default();
     let press = |n: usize| Pointer::Down([n as f32 / 100., 0.], "left");
@@ -1661,8 +1687,19 @@ fn the_lines_say_only_what_the_card_names() {
         ..Signal::default()
     };
 
-    let pool = pool_line(&[named, level.clone(), long, onset, total, beat]);
+    let track = Signal {
+        id: 9,
+        source: SignalSource::Track,
+        ..Signal::default()
+    };
+
+    let pool = pool_line(&[named, level.clone(), long, onset, total, beat, track]);
     let read: serde_json::Value = serde_json::from_str(&pool).expect("json");
+
+    assert_eq!(
+        read["pool"][6],
+        serde_json::json!({ "id": 9, "name": "track", "kind": "track" })
+    );
 
     assert_eq!(
         read["pool"][0],

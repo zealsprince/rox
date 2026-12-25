@@ -330,14 +330,18 @@ fn line(text: impl Into<SharedString>) -> Div {
 }
 
 fn link(text: impl Into<SharedString>, url: &'static str) -> Div {
+    link_to(text, move |cx| {
+        rox_core::desktop::open_url(cx, "about: open link", url)
+    })
+}
+
+pub(super) fn link_to(text: impl Into<SharedString>, open: impl Fn(&mut App) + 'static) -> Div {
     div()
         .text_color(palette::accent())
         .underline()
         .cursor_pointer()
         .hover(|d| d.text_color(palette::accent_hover()))
-        .on_mouse_down(MouseButton::Left, move |_, _, cx: &mut App| {
-            rox_core::desktop::open_url(cx, "about: open link", url)
-        })
+        .on_mouse_down(MouseButton::Left, move |_, _, cx: &mut App| open(cx))
         .child(text.into())
 }
 
@@ -485,7 +489,11 @@ impl Render for AboutWindow {
                 .child(
                     prose()
                         .child(rox_i18n::t!("about-license-lead"))
-                        .child(link_end("GitHub", rox_core::release::REPO)),
+                        .child(link_end("GitHub", rox_core::release::REPO))
+                        .child(link_to(rox_i18n::t!("about-third-party"), {
+                            let state = self.state.clone();
+                            move |cx| super::licenses_window::open(state.clone(), cx)
+                        })),
                 )
                 .child(
                     prose()

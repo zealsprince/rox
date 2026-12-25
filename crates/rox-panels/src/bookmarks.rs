@@ -748,8 +748,9 @@ impl PanelSettings for BookmarksPanel {
         cx: &mut Context<Self>,
     ) -> PageBody {
         PageBody::new().section(Section::bare(q, |rows| {
-            rows.labelled(
+            rows.described(
                 &rox_i18n::t!("library-columns"),
+                &rox_i18n::t!("panel-columns-description"),
                 &["columns", "fields"],
                 || {
                     panel::setting_block(

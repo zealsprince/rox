@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
-use gpui::{AnyElement, Context, Entity, SharedString, Window, div, prelude::*};
+use gpui::{AnyElement, Context, Entity, Window, div, prelude::*};
 use rox_canvas::CanvasItem;
 use rox_design::tokens;
-use rox_panel_api::panel::shader as surface;
-use rox_panel_api::panel::{self, PanelSettings, Tone, setting_block, setting_row};
+use rox_panel_api::panel::shader::{self as surface, ShaderFault};
+use rox_panel_api::panel::{self, PanelSettings, setting_block, setting_row};
 use rox_panel_api::panel_settings::{self, ShaderSource};
 use rox_panel_api::signal_ui::{routes::RouteEditor, slots::SlotList};
 
@@ -37,28 +37,12 @@ pub(super) fn shader_rows(
         )
     });
 
-    let error = (shader.enabled && shader.runnable())
-        .then(|| view.and_then(surface::error))
-        .flatten();
-    let banner = error.map(|error| {
-        if surface::unsupported(&error) {
-            panel::banner(
-                Tone::Bad,
-                surface::no_pipeline_title(),
-                vec![surface::no_pipeline_note()],
-            )
-        } else {
-            panel::banner(
-                Tone::Bad,
-                rox_i18n::t!("shader-panel-compile-title"),
-                error
-                    .lines()
-                    .take(ERROR_LINES)
-                    .map(|line| SharedString::from(line.to_string()))
-                    .collect(),
-            )
-        }
-    });
+    let runs = shader.enabled && shader.runnable();
+    let banner = view
+        .and_then(|view| {
+            surface::action_error(view).or_else(|| runs.then(|| surface::error(view)).flatten())
+        })
+        .map(|error| ShaderFault::from(error).clipped(ERROR_LINES).banner());
 
     let rows = &panel.inspector.shader;
     let fallback = surface::eject_name(&shader_item::label(item), &shader.source);

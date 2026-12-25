@@ -2,12 +2,12 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{
-    App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Image, ImageFormat,
-    KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit, SharedString, Stateful, Subscription,
-    WeakEntity, Window, div, img, prelude::*, px, svg,
+    App, Context, Div, DragMoveEvent, Entity, EntityId, EventEmitter, FocusHandle, Focusable,
+    Image, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit, Pixels, SharedString,
+    Stateful, Subscription, WeakEntity, Window, div, img, prelude::*, px, svg,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
@@ -15,15 +15,16 @@ use gpui_component::{Icon, Side, Sizable, Size};
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_library::cue::{Origin, TrackKey};
 use rox_library::listens::TrackSummary;
-use rox_library::projection::FilterField;
+use rox_library::projection::{FilterField, RowView};
+use rox_library::rating;
 use rox_library::store::StoredTags;
 use rox_library::text_tags::{SHOWN, TextTag};
-use rox_library::writer::{self, Change, Field};
+use rox_library::writer::{self, Change, Field, UnknownValue};
 use rox_net::providers::TrackQuery;
 use rox_net::providers::lastfm::TrackStats;
 use rox_net::providers::musicbrainz::ReleaseFacts;
 use rox_panel_api::library_read::Latest;
-use rox_panel_api::spin::Spinner;
+use rox_panel_api::spin::{HOLD_BACK, Spinner};
 use rox_romanize::{Japanese, Reading};
 use serde::{Deserialize, Serialize};
 use std::rc::Rc;
@@ -63,6 +64,13 @@ pub struct MetadataConfig {
     /// The section of stored tags under the rows. Closed, it reads nothing.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub details_open: bool,
+    /// The tag fields are inputs whenever the track's file can be written, with no pencil to
+    /// press, and what's typed saves as its input loses focus.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub always_edit: bool,
+    /// Where the label column's edge was dragged to. Unset, the column fits its labels.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label_width: Option<f32>,
 }
 
 impl Default for MetadataConfig {
@@ -80,6 +88,8 @@ impl Default for MetadataConfig {
             row_borders: false,
             fields: track_columns::default_columns(&fields()),
             details_open: false,
+            always_edit: false,
+            label_width: None,
         }
     }
 }
@@ -323,6 +333,12 @@ fn named_columns() -> Vec<Column> {
             label: rox_i18n::t!("tags-field-original-date"),
             default_on: false,
             group: ColumnGroup::Release,
+        },
+        Column {
+            key: "comment",
+            label: rox_i18n::t!("metadata-field-comment"),
+            default_on: false,
+            group: ColumnGroup::Basics,
         },
         Column {
             key: "duration",
@@ -590,6 +606,123 @@ enum Search {
     Term(&'static str),
 }
 
+/// What one track reads as for a field the library holds, where it has a value.
+fn library_text(key: &str, d: &Details) -> Option<String> {
+    match key {
+        "album" => (!d.album.is_empty()).then(|| d.album.clone()),
+        "title_sort" => (!d.title_sort.is_empty()).then(|| d.title_sort.clone()),
+        "artist_sort" => (!d.artist_sort.is_empty()).then(|| d.artist_sort.clone()),
+        "album_sort" => (!d.album_sort.is_empty()).then(|| d.album_sort.clone()),
+        "album_artist_sort" => (!d.album_artist_sort.is_empty()
+            && d.album_artist_sort != d.artist_sort)
+            .then(|| d.album_artist_sort.clone()),
+        "album_artist" => (!d.album_artist.is_empty() && d.album_artist != d.artist)
+            .then(|| d.album_artist.clone()),
+        "disc" => (d.disc_no > 0).then(|| d.disc_no.to_string()),
+
+        "track" => (d.track_no > 0).then(|| {
+            let track = rox_core::fmt::fmt_track_no(d.track_no).to_string();
+            if d.album_tracks > 1 {
+                rox_i18n::t!(
+                    "metadata-track-of",
+                    track = track,
+                    total = d.album_tracks.to_string()
+                )
+                .to_string()
+            } else {
+                track
+            }
+        }),
+        "last_played" => d.listens.map(|l| {
+            format!(
+                "{} ({})",
+                rox_core::fmt::fmt_ago(now_secs() - l.last_played),
+                rox_core::fmt::fmt_date(l.last_played)
+            )
+        }),
+        "first_played" => d.listens.map(|l| rox_core::fmt::fmt_date(l.first_played)),
+        "recent_plays" => d
+            .listens
+            .map(|l| rox_i18n::format::format_int(l.recent_plays as i64)),
+        "rank" => d
+            .rank
+            .map(|rank| rox_i18n::t!("metadata-rank-value", rank = rank.to_string()).to_string()),
+        "bookmarks" => (!d.bookmarks.is_empty()).then(|| d.bookmarks.join(", ")),
+        "copies" => (!d.copies.is_empty()).then(|| {
+            d.copies
+                .iter()
+                .map(|(codec, kbps)| {
+                    if *kbps > 0 {
+                        format!(
+                            "{codec} {} kbps",
+                            rox_i18n::format::format_int(i64::from(*kbps))
+                        )
+                    } else {
+                        codec.clone()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        }),
+        "linked" => (!d.linked.is_empty()).then(|| {
+            d.linked
+                .iter()
+                .enumerate()
+                .map(|(place, album)| match place {
+                    0 => {
+                        rox_i18n::t!("metadata-linked-original", album = album.clone()).to_string()
+                    }
+                    _ => album.clone(),
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        }),
+        "genre" => (!d.genre.is_empty()).then(|| d.genre.clone()),
+        "composer" => (!d.composer.is_empty()).then(|| d.composer.clone()),
+        key if let Some(tag) = TextTag::SHOWN.into_iter().find(|tag| tag.column() == key) => {
+            let value = tag.slot().map_or("", |at| d.texts[at].as_str());
+            (!value.is_empty()).then(|| value.to_string())
+        }
+        "year" => (d.year > 0).then(|| d.year.to_string()),
+        "original_date" => {
+            let date = d.original_date;
+
+            (date.year > 0).then(|| track_columns::date_text(date.year, date.month, date.day))
+        }
+        "duration" => (d.duration_ms > 0).then(|| fmt_time(d.duration_ms as f64 / 1000.0)),
+        "codec" => (!d.codec.is_empty()).then(|| d.codec.clone()),
+        "bitrate" => (d.bitrate_kbps > 0).then(|| {
+            format!(
+                "{} kbps",
+                rox_i18n::format::format_int(i64::from(d.bitrate_kbps))
+            )
+        }),
+        "sample_rate" => (d.sample_rate_hz > 0).then(|| {
+            format!(
+                "{} {}",
+                crate::group_head::khz(d.sample_rate_hz),
+                rox_i18n::t!("unit-khz")
+            )
+        }),
+        "bit_depth" => (d.bit_depth > 0).then(|| format!("{} bit", d.bit_depth)),
+
+        "bpm" => d.bpm.map(|bpm| {
+            let beats = rox_i18n::format::format_int(bpm.round() as i64);
+            if d.bpm_measured {
+                rox_i18n::t!("metadata-field-bpm-measured", bpm = beats).to_string()
+            } else {
+                beats
+            }
+        }),
+        "gain_track" => d.track_gain_db.map(fmt_gain),
+        "gain_album" => d.album_gain_db.map(fmt_gain),
+        "added" => (d.added > 0).then(|| rox_core::fmt::fmt_date(d.added)),
+        "plays" => (d.plays > 0).then(|| track_columns::fmt_plays(d.plays)),
+        "rating" => (d.rating > 0).then(|| crate::rating_ui::fmt(d.rating).to_string()),
+        _ => None,
+    }
+}
+
 fn query_field(key: &str) -> Option<Search> {
     match key {
         "title" => Some(Search::Term("title")),
@@ -616,6 +749,7 @@ struct LibraryTotals {
 }
 
 #[derive(Clone)]
+#[cfg_attr(test, derive(Default))]
 struct Details {
     title: String,
     artist: String,
@@ -654,36 +788,423 @@ struct Details {
     bookmarks: Vec<String>,
 }
 
-fn edit_fields() -> Vec<(Field, gpui::SharedString)> {
-    vec![
-        (Field::Title, rox_i18n::t!("info-item-title")),
-        (Field::TitleSort, rox_i18n::t!("metadata-field-title-sort")),
-        (Field::Artist, rox_i18n::t!("head-piece-artist")),
-        (
-            Field::ArtistSort,
-            rox_i18n::t!("metadata-field-artist-sort"),
-        ),
-        (Field::Album, rox_i18n::t!("head-piece-album")),
-        (Field::AlbumSort, rox_i18n::t!("metadata-field-album-sort")),
-        (
-            Field::AlbumArtist,
-            rox_i18n::t!("filter-field-album-artist"),
-        ),
-        (
-            Field::AlbumArtistSort,
-            rox_i18n::t!("metadata-field-album-artist-sort"),
-        ),
-        (Field::DiscNo, rox_i18n::t!("metadata-field-disc")),
-        (Field::TrackNo, rox_i18n::t!("metadata-field-track")),
-        (Field::Genre, rox_i18n::t!("head-piece-genre")),
-        (Field::Composer, rox_i18n::t!("tags-field-composer")),
-        (Field::Year, rox_i18n::t!("head-piece-year")),
-        (
-            Field::OriginalDate,
-            rox_i18n::t!("tags-field-original-date"),
-        ),
-        (Field::Comment, rox_i18n::t!("metadata-field-comment")),
-    ]
+impl Details {
+    /// What the library's own row holds for a track. The rest takes a look across the
+    /// library or the listening history, and is left empty.
+    fn of_row(track_id: i64, v: &RowView<'_>) -> Self {
+        Details {
+            track_id,
+            album_tracks: 0,
+            rank: None,
+            copies: Vec::new(),
+            linked: Vec::new(),
+            listens: None,
+            bookmarks: Vec::new(),
+            title: v.title.to_owned(),
+            artist: v.artist.to_owned(),
+            album_artist: v.album_artist.to_owned(),
+            album: v.album.to_owned(),
+            title_sort: v.title_sort.to_owned(),
+            artist_sort: v.artist_sort.to_owned(),
+            album_artist_sort: v.album_artist_sort.to_owned(),
+            album_sort: v.album_sort.to_owned(),
+            genre: v.genre.to_owned(),
+            composer: v.composer.to_owned(),
+            year: v.year,
+            original_date: v.original_date,
+            texts: v.texts.map(str::to_owned),
+            disc_no: v.disc_no,
+            track_no: v.track_no,
+            duration_ms: v.duration_ms,
+            codec: v.codec.to_owned(),
+            bitrate_kbps: v.bitrate_kbps,
+            sample_rate_hz: v.sample_rate_hz,
+            bit_depth: v.bit_depth,
+            plays: v.plays,
+            rating: v.rating,
+            bpm: v.bpm,
+            bpm_measured: matches!(v.bpm_source, rox_library::tempo::Source::Measured),
+            track_gain_db: v.track_gain_db,
+            album_gain_db: v.album_gain_db,
+            added: v.added,
+        }
+    }
+}
+
+/// The tracks of a selection of several, read together.
+struct Several {
+    count: usize,
+    /// Empty past `SHARED_TRACKS_MAX`, where the count is all there is to say.
+    tracks: Vec<Details>,
+}
+
+/// A selection past this many tracks shows its count alone.
+const SHARED_TRACKS_MAX: usize = 2000;
+
+/// Fields that are one track's own or take a read per track. Several tracks read together
+/// leave them out.
+const ONE_TRACK_FIELDS: [&str; 15] = [
+    "comment",
+    "size",
+    "folder",
+    "file",
+    "cover",
+    "lyrics",
+    "similar",
+    "missing",
+    "rank",
+    "copies",
+    "linked",
+    "bookmarks",
+    "last_played",
+    "first_played",
+    "recent_plays",
+];
+
+fn shared_field(key: &str) -> bool {
+    let own = ONE_TRACK_FIELDS.contains(&key)
+        || [TAG_PREFIX, "lastfm_", "mb_"]
+            .iter()
+            .any(|prefix| key.starts_with(prefix));
+
+    !own
+}
+
+/// What `tracks` hold for a field between them: the value they all have, or the mark for
+/// more than one.
+fn shared_text(key: &str, tracks: &[Details]) -> Value {
+    let filled = |text: &str| (!text.is_empty()).then(|| text.to_string());
+
+    // One track's sheet hides an album artist that repeats the artist. Between tracks it's
+    // the album artist itself that agrees or doesn't.
+    let text = |d: &Details| match key {
+        "title" => filled(&d.title),
+        "artist" => filled(&d.artist),
+        "album_artist" => filled(&d.album_artist),
+        "album_artist_sort" => filled(&d.album_artist_sort),
+        _ => library_text(key, d),
+    };
+
+    let mut texts = tracks.iter().map(text);
+    let Some(first) = texts.next() else {
+        return Value::Absent;
+    };
+    if texts.any(|other| other != first) {
+        return Value::Mixed;
+    }
+
+    first.map_or(Value::Absent, Value::Text)
+}
+
+/// A custom tag's entry among the shown fields: this, then the tag's name.
+const TAG_PREFIX: &str = "tag:";
+
+/// A selection past this many tracks is the tag editor's to change.
+const EDIT_TRACKS_MAX: usize = 200;
+
+/// The tag a shown field writes, for the fields that can be typed into.
+fn written_field(key: &str) -> Option<Field> {
+    if let Some(name) = key.strip_prefix(TAG_PREFIX) {
+        return Some(Field::Unknown(name.to_string()));
+    }
+
+    Some(match key {
+        "title_sort" => Field::TitleSort,
+        "artist_sort" => Field::ArtistSort,
+        "album" => Field::Album,
+        "album_sort" => Field::AlbumSort,
+        "album_artist" => Field::AlbumArtist,
+        "album_artist_sort" => Field::AlbumArtistSort,
+        "disc" => Field::DiscNo,
+        "track" => Field::TrackNo,
+        "genre" => Field::Genre,
+        "composer" => Field::Composer,
+        "year" => Field::Year,
+        "original_date" => Field::OriginalDate,
+        "comment" => Field::Comment,
+        "rating" => Field::Rating,
+        "bpm" => Field::Tempo,
+        key => Field::Text(TextTag::SHOWN.into_iter().find(|tag| tag.column() == key)?),
+    })
+}
+
+/// A field that differs from track to track by its nature, so several tracks never share an
+/// input for it.
+fn of_one_track(field: &Field) -> bool {
+    matches!(field, Field::Title | Field::TitleSort | Field::TrackNo)
+}
+
+/// Whether `name` would write a tag one of the panel's own fields already writes. A custom
+/// tag by that name would shadow the field.
+fn names_a_field(name: &str) -> bool {
+    const OWNED: &[&str] = &[
+        "title",
+        "titlesort",
+        "artist",
+        "artistsort",
+        "album",
+        "albumsort",
+        "albumartist",
+        "albumartistsort",
+        "genre",
+        "composer",
+        "date",
+        "year",
+        "originaldate",
+        "originalyear",
+        "track",
+        "tracknumber",
+        "disc",
+        "discnumber",
+        "comment",
+        "rating",
+        "lyrics",
+    ];
+    let letters: String = name
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(|c| c.to_lowercase())
+        .collect();
+
+    OWNED.contains(&letters.as_str())
+}
+
+/// A row of the edit form before it has an input.
+struct FormRow {
+    field: Field,
+    label: SharedString,
+    /// Among the shown fields, or one of the two head rows. The rest are there for the
+    /// romanize fill and stay out of sight until something fills them.
+    listed: bool,
+}
+
+/// What the tracks a form edits have in common, for the rows that depend on it.
+#[derive(Clone, Copy)]
+struct FormFor {
+    /// More than one track: the fields that belong to one track are left out.
+    several: bool,
+    /// Every track is a file of its own. A cue sheet has no line for a custom tag, a rating
+    /// or a tempo.
+    in_file: bool,
+    /// Every track's format takes a tempo.
+    tempo: bool,
+}
+
+impl FormFor {
+    fn tracks(keys: &[TrackKey]) -> Self {
+        FormFor {
+            several: keys.len() > 1,
+            in_file: keys.iter().all(|key| writer::writes_to_file(key.sub)),
+            tempo: keys.iter().all(|key| writer::takes_tempo(&key.path)),
+        }
+    }
+
+    fn takes(self, field: &Field) -> bool {
+        match field {
+            Field::Unknown(_) | Field::Rating => self.in_file,
+
+            Field::Tempo => self.in_file && self.tempo,
+
+            field => !(self.several && of_one_track(field)),
+        }
+    }
+}
+
+/// The form's rows for the shown fields: the title and artist, each shown field a tag backs in
+/// the order shown, then the sort names not among them.
+fn form_rows(shown: &[String], tracks: FormFor) -> Vec<FormRow> {
+    let registry = fields();
+    let label = |key: &str| match key.strip_prefix(TAG_PREFIX) {
+        Some(name) => SharedString::from(name.to_string()),
+        None => registry
+            .iter()
+            .find(|col| col.key == key)
+            .map(|col| col.label.clone())
+            .unwrap_or_default(),
+    };
+
+    let mut rows = vec![
+        FormRow {
+            field: Field::Title,
+            label: rox_i18n::t!("info-item-title"),
+            listed: true,
+        },
+        FormRow {
+            field: Field::Artist,
+            label: rox_i18n::t!("head-piece-artist"),
+            listed: true,
+        },
+    ];
+    for key in shown {
+        let Some(field) = written_field(key) else {
+            continue;
+        };
+        if rows.iter().any(|row| row.field == field) {
+            continue;
+        }
+
+        rows.push(FormRow {
+            field,
+            label: label(key),
+            listed: true,
+        });
+    }
+
+    for (field, key) in [
+        (Field::TitleSort, "title_sort"),
+        (Field::ArtistSort, "artist_sort"),
+        (Field::AlbumSort, "album_sort"),
+        (Field::AlbumArtistSort, "album_artist_sort"),
+    ] {
+        if rows.iter().all(|row| row.field != field) {
+            rows.push(FormRow {
+                field,
+                label: label(key),
+                listed: false,
+            });
+        }
+    }
+
+    rows.retain(|row| tracks.takes(&row.field));
+    rows
+}
+
+/// A track's tags as its file holds them.
+#[derive(Clone, Default)]
+struct Baseline {
+    fields: Vec<(Field, String)>,
+    /// The tags no field names, the text ones, keyed as the file spells them.
+    extra: Vec<(String, String)>,
+}
+
+impl Baseline {
+    fn read(key: &TrackKey) -> Result<Self, String> {
+        let fields = writer::read_key(&key.path, key.sub)?;
+
+        // A cue track's tags are its sheet's lines. The image's extra tags belong to every
+        // track cut from it.
+        let extra = match writer::writes_to_file(key.sub) {
+            true => writer::read_unknown(&key.path).unwrap_or_default(),
+            false => Vec::new(),
+        };
+        let extra: Vec<(String, String)> = extra
+            .into_iter()
+            .filter_map(|(key, value)| match value {
+                UnknownValue::Text(text) => Some((key, text)),
+                UnknownValue::Binary(_) => None,
+            })
+            .collect();
+
+        // The writer takes a tempo as a field and files it under the format's own key, which
+        // is where it reads back from.
+        let mut fields = fields;
+        let tempo = extra
+            .iter()
+            .find(|(key, _)| key == "TBPM" || key.eq_ignore_ascii_case("BPM"));
+        if let Some((_, tempo)) = tempo {
+            fields.push((Field::Tempo, tempo.clone()));
+        }
+
+        Ok(Baseline { fields, extra })
+    }
+
+    fn extra_at(&self, name: &str) -> Option<usize> {
+        self.extra
+            .iter()
+            .position(|(key, _)| key.eq_ignore_ascii_case(name))
+    }
+
+    fn value(&self, field: &Field) -> &str {
+        match field {
+            Field::Unknown(name) => self
+                .extra_at(name)
+                .map_or("", |at| self.extra[at].1.as_str()),
+
+            field => self
+                .fields
+                .iter()
+                .find(|(f, _)| f == field)
+                .map_or("", |(_, value)| value.as_str()),
+        }
+    }
+
+    /// `field` as this file spells it. A custom tag keeps the case the file already has, so a
+    /// format that tells `Mood` from `MOOD` doesn't end up with both.
+    fn spelled(&self, field: &Field) -> Field {
+        match field {
+            Field::Unknown(name) => {
+                let key = self.extra_at(name).map(|at| self.extra[at].0.clone());
+                Field::Unknown(key.unwrap_or_else(|| name.clone()))
+            }
+
+            field => field.clone(),
+        }
+    }
+
+    /// Takes on what a save wrote.
+    fn apply(&mut self, changes: &[Change]) {
+        for change in changes {
+            let value = change.value.clone().unwrap_or_default();
+            match &change.field {
+                Field::Unknown(name) => match (self.extra_at(name), value.is_empty()) {
+                    (Some(at), true) => {
+                        self.extra.remove(at);
+                    }
+
+                    (Some(at), false) => self.extra[at].1 = value,
+
+                    (None, true) => {}
+
+                    (None, false) => self.extra.push((name.clone(), value)),
+                },
+
+                field => {
+                    self.fields.retain(|(f, _)| f != field);
+                    if !value.is_empty() {
+                        self.fields.push((field.clone(), value));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// What a form row holds against what it held when the tracks were read.
+struct Typed {
+    field: Field,
+    value: String,
+    loaded: String,
+}
+
+/// What to write to one track: each row whose value moved since the tracks were read, unless
+/// the track already holds it. A row left alone writes nothing, which is how a row where the
+/// tracks differ keeps each track's own value.
+fn changes_for(typed: &[Typed], baseline: &Baseline) -> Vec<Change> {
+    typed
+        .iter()
+        .filter(|row| row.value != row.loaded)
+        .filter(|row| baseline.value(&row.field) != row.value)
+        .map(|row| Change {
+            field: baseline.spelled(&row.field),
+            value: (!row.value.is_empty()).then(|| row.value.clone()),
+        })
+        .collect()
+}
+
+/// The value every track holds for `field`, or nothing and true where they differ.
+fn shared_value(field: &Field, baselines: &[Baseline]) -> (String, bool) {
+    let Some(first) = baselines.first() else {
+        return (String::new(), false);
+    };
+    let value = first.value(field);
+
+    match baselines
+        .iter()
+        .all(|baseline| baseline.value(field) == value)
+    {
+        true => (value.to_string(), false),
+        false => (String::new(), true),
+    }
 }
 
 #[derive(PartialEq, Debug)]
@@ -734,42 +1255,127 @@ fn sort_targets(details: Option<&Details>) -> [(Field, Field, String); 4] {
     ]
 }
 
-fn diff_baseline(values: &[String], baseline: &[(Field, String)]) -> Vec<Change> {
-    edit_fields()
-        .iter()
-        .zip(values)
-        .filter_map(|((field, _), value)| {
-            let original = baseline
-                .iter()
-                .find(|(f, _)| f == field)
-                .map(|(_, v)| v.as_str())
-                .unwrap_or("");
-            if value == original {
-                return None;
-            }
-            Some(Change {
-                field: field.clone(),
-                value: (!value.is_empty()).then(|| value.clone()),
-            })
-        })
-        .collect()
+/// A row of the edit form: the tag it writes and the input its value is typed into.
+struct Slot {
+    field: Field,
+    label: SharedString,
+    listed: bool,
+    input: Entity<InputState>,
+    /// What the input held when the tracks were read or last saved: the value they share, or
+    /// nothing where they differ.
+    loaded: String,
+    mixed: bool,
+    _events: Subscription,
 }
 
 struct EditState {
-    key: TrackKey,
-    baseline: Option<Vec<(Field, String)>>,
-    inputs: Vec<Entity<InputState>>,
+    /// The tracks being edited. More than one shares each row.
+    keys: Vec<TrackKey>,
+    /// The shown fields the rows were built from.
+    shown: Vec<String>,
+    slots: Vec<Slot>,
+    /// Each track's tags, in `keys` order. None until they're read.
+    baselines: Option<Vec<Baseline>>,
+    /// Opened with the pencil, and closed by its save. Otherwise the panel is always editing.
+    manual: bool,
     error: Option<SharedString>,
     note: Option<SharedString>,
     romanize_on_open: bool,
+    /// Pointed at its tracks and not read yet. The rows keep what they showed until the read
+    /// lands, and whatever they hold then is replaced.
+    fresh: bool,
     saving: bool,
-    _input_events: Vec<Subscription>,
+    /// An input lost focus unsaved while a save ran.
+    again: bool,
+    /// Saved, and held open until the library shows what was written, so the rows it closes
+    /// onto already have it.
+    closing: bool,
+}
+
+impl EditState {
+    /// Changes wait for the save button: the pencil's form, and any edit of several tracks.
+    fn explicit(&self) -> bool {
+        self.manual || self.keys.len() > 1
+    }
+
+    fn typed(&self, cx: &App) -> Vec<Typed> {
+        self.slots
+            .iter()
+            .map(|slot| Typed {
+                field: slot.field.clone(),
+                value: slot.input.read(cx).value().to_string(),
+                loaded: slot.loaded.clone(),
+            })
+            .collect()
+    }
+
+    fn dirty(&self, cx: &App) -> bool {
+        self.baselines.is_some()
+            && self
+                .slots
+                .iter()
+                .any(|slot| slot.input.read(cx).value().as_ref() != slot.loaded.as_str())
+    }
+
+    fn slot_at(&self, field: &Field) -> Option<usize> {
+        self.slots.iter().position(|slot| slot.field == *field)
+    }
+
+    /// Sets each row to what the tracks hold. A row typed into since it was last set keeps
+    /// what was typed. `tempo` is what the empty BPM row of a file with no tempo tag shows.
+    fn load(
+        &mut self,
+        baselines: &[Baseline],
+        tempo: Option<SharedString>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        for slot in &mut self.slots {
+            let (value, mixed) = shared_value(&slot.field, baselines);
+            let untouched =
+                self.fresh || slot.input.read(cx).value().as_ref() == slot.loaded.as_str();
+            let placeholder = match (mixed, &slot.field) {
+                (true, _) => rox_i18n::t!("tags-editor-multiple-values"),
+                (false, Field::Tempo) => tempo.clone().unwrap_or_default(),
+                (false, _) => SharedString::default(),
+            };
+
+            slot.input.update(cx, |input, cx| {
+                input.set_placeholder(placeholder, window, cx);
+                if untouched && input.value().as_ref() != value.as_str() {
+                    input.set_value(value.clone(), window, cx);
+                }
+            });
+            slot.loaded = value;
+            slot.mixed = mixed;
+        }
+        self.fresh = false;
+    }
 }
 
 pub struct MetadataPanel {
     state: AppState,
     config: MetadataConfig,
     edit: Option<EditState>,
+    /// Counts edit reads, so one for tracks the form has left lands nowhere.
+    edit_reads: u64,
+    /// The library changed under the form: its tracks are read again once nothing is typed.
+    edit_stale: bool,
+    /// The selection's writable tracks, kept until the selection or the library moves.
+    targets: Option<Vec<TrackKey>>,
+    /// The selection read as several tracks, kept until it or the library changes.
+    several: Option<Rc<Several>>,
+    /// The shown track's file tags, for the rows the library keeps no column for.
+    /// The shown track and when it came up, for holding back the marks of its reads.
+    came_up: Option<(TrackKey, Instant)>,
+    file_tags: Option<(TrackKey, Baseline)>,
+    file_tags_pending: Option<TrackKey>,
+    file_tags_generation: u64,
+    file_tags_stale: bool,
+    /// The input a custom tag is added with, on the settings page.
+    custom_input: Option<(Entity<InputState>, Subscription)>,
+    /// Why the last name typed for a custom tag wasn't added, until another is typed.
+    custom_refused: Option<SharedString>,
     menu_field: Option<(SharedString, String)>,
     details: Option<(TrackKey, Option<Details>)>,
     totals: Option<LibraryTotals>,
@@ -789,6 +1395,8 @@ pub struct MetadataPanel {
     release_generation: u64,
     release_stale: bool,
     stored: Option<(i64, Option<StoredTags>)>,
+    /// The library changed since `stored` was read. It shows until the new read lands.
+    stored_stale: bool,
     stored_reads: Latest<i64>,
     art: panel::TrackedImage,
     resolved: ResolvedTrack,
@@ -811,6 +1419,8 @@ impl MetadataPanel {
             &state.selection,
             |this: &mut Self, _, _: &SelectionEvent, cx| {
                 this.resolved.invalidate();
+                this.targets = None;
+                this.several = None;
                 cx.notify();
             },
         );
@@ -827,6 +1437,7 @@ impl MetadataPanel {
                         | LibraryEvent::LinksChanged
                 ) {
                     this.details = None;
+                    this.several = None;
                     this.totals = None;
                     cx.notify();
                     return;
@@ -835,9 +1446,18 @@ impl MetadataPanel {
                     return;
                 }
                 this.resolved.invalidate();
+                this.targets = None;
+                this.several = None;
                 this.details = None;
-                this.stored = None;
+                this.stored_stale = true;
+                this.file_tags_stale = true;
+                this.file_tags_pending = None;
+                this.edit_stale = true;
                 this.totals = None;
+
+                if this.edit.as_ref().is_some_and(|edit| edit.closing) {
+                    this.close_edit(cx);
+                }
                 this.library_bytes = None;
                 this.library_bytes_generation += 1;
                 this.mark_lookups_stale();
@@ -850,6 +1470,17 @@ impl MetadataPanel {
             state,
             config,
             edit: None,
+            edit_reads: 0,
+            edit_stale: false,
+            targets: None,
+            several: None,
+            came_up: None,
+            file_tags: None,
+            file_tags_pending: None,
+            file_tags_generation: 0,
+            file_tags_stale: false,
+            custom_input: None,
+            custom_refused: None,
             menu_field: None,
             details: None,
             totals: None,
@@ -869,6 +1500,7 @@ impl MetadataPanel {
             release_generation: 0,
             release_stale: false,
             stored: None,
+            stored_stale: false,
             stored_reads: Latest::default(),
             art: panel::TrackedImage::default(),
             resolved: ResolvedTrack::default(),
@@ -887,7 +1519,8 @@ impl MetadataPanel {
     /// Reads the stored tags of `track_id` unless they're in hand. While a read runs, a newer
     /// ask only waits, so a run of selections reads the first and the last.
     fn ensure_stored(&mut self, track_id: i64, cx: &mut Context<Self>) {
-        if self.stored.as_ref().is_some_and(|(id, _)| *id == track_id) {
+        let held = self.stored.as_ref().is_some_and(|(id, _)| *id == track_id);
+        if held && !self.stored_stale {
             self.stored_reads.drop_next();
             return;
         }
@@ -912,7 +1545,11 @@ impl MetadataPanel {
             let read = read.await;
             this.update(cx, |this, cx| {
                 match read {
-                    Ok(tags) => this.stored = Some((track_id, tags)),
+                    Ok(tags) => {
+                        this.stored = Some((track_id, tags));
+                        this.stored_stale = false;
+                    }
+
                     Err(e) => log::warn!("metadata: reading stored tags failed: {e}"),
                 }
 
@@ -937,11 +1574,14 @@ impl MetadataPanel {
 
     /// The stored tags under the rows: a heading that opens and closes it, then one row per tag
     /// with a value. Each row copies like any other.
+    /// `sheet_w` is the label column of the rows above, which these rows line up with unless
+    /// one of their own names is longer.
     fn stored_section(
         &mut self,
         track_id: Option<i64>,
-        table: bool,
+        (table, sheet_w, settling): (bool, Pixels, bool),
         weak: &WeakEntity<Self>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let open = self.config.details_open;
@@ -986,11 +1626,15 @@ impl MetadataPanel {
             return section.child(note(rox_i18n::t!("metadata-details-none")));
         };
 
+        // The last track's rows stay up while this one settles, where a spinner in their
+        // place would fold the section and open it again on every track.
         self.ensure_stored(track_id, cx);
         let tags = match &self.stored {
-            Some((id, Some(tags))) if *id == track_id => tags.clone(),
+            Some((id, Some(tags))) if *id == track_id || settling => tags.clone(),
 
-            Some((id, None)) if *id == track_id => StoredTags::default(),
+            Some((id, None)) if *id == track_id || settling => StoredTags::default(),
+
+            _ if settling => return section,
 
             _ => {
                 return section.child(
@@ -1008,11 +1652,14 @@ impl MetadataPanel {
         }
 
         let (stripes, borders) = (self.config.stripes, self.config.row_borders);
+        let labels = rows.iter().map(|(label, _)| label);
+        let mut col = self.label_col(labels, "metadata-stored-grip", window, cx);
+        col.w = col.w.max(sheet_w);
         section.children(rows.into_iter().enumerate().map(|(ix, (label, value))| {
             let cell = div().min_w_0().truncate().child(value.clone());
             let row = match table {
-                true => table_row(ix, label.clone(), cell, stripes, borders),
-                false => field(label.clone(), cell),
+                true => table_row(ix, (label.clone(), &col), cell, stripes, borders),
+                false => field(ix, label.clone(), &col, cell),
             };
             copy_target(row, label, value, weak)
         }))
@@ -1034,6 +1681,110 @@ impl MetadataPanel {
 
     fn editable_track(&mut self, cx: &App) -> Option<TrackKey> {
         self.resolved_track(cx).filter(TrackKey::is_local)
+    }
+
+    /// The tempo rox measured for the form's one track, worded as the read-only row words it.
+    /// It lives in the library, so the file's own BPM row is empty beside it.
+    fn measured_tempo(&mut self, cx: &App) -> Option<SharedString> {
+        let [key] = self.edit.as_ref()?.keys.as_slice() else {
+            return None;
+        };
+        let key = key.clone();
+
+        let details = self.details_for(&key, cx)?;
+        let bpm = details.bpm.filter(|_| details.bpm_measured)?;
+        let beats = rox_i18n::format::format_int(bpm.round() as i64);
+
+        Some(rox_i18n::t!("metadata-field-bpm-measured", bpm = beats))
+    }
+
+    /// Whether `key` only just came up: inside the hold-back from when it did. A read that
+    /// lands in that time shows no mark, and what the last track held stays up until then.
+    fn settling(&mut self, key: &TrackKey, cx: &mut Context<Self>) -> bool {
+        if let Some((shown, since)) = &self.came_up
+            && shown == key
+        {
+            return since.elapsed() < HOLD_BACK;
+        }
+
+        self.came_up = Some((key.clone(), Instant::now()));
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(HOLD_BACK).await;
+            this.update(cx, |_, cx| cx.notify()).ok();
+        })
+        .detach();
+
+        true
+    }
+
+    /// The label column's width for `labels` in the display in use, measured in the font,
+    /// size and letter case the panel draws its text in.
+    fn label_w<'a>(
+        &self,
+        labels: impl IntoIterator<Item = &'a SharedString>,
+        window: &Window,
+    ) -> Pixels {
+        let theme = &self.config.chrome.theme;
+        let style = window.text_style();
+
+        let mut font = style.font();
+        if let Some(family) = &theme.font {
+            font.family = family.clone().into();
+        }
+        let size = style.font_size.to_pixels(window.rem_size());
+        let case = theme
+            .letter_case
+            .map_or(style.text_case, |case| case.text_case());
+
+        let floor = match self.config.display {
+            MetadataDisplay::Table => TABLE_LABEL_W,
+            _ => SHEET_LABEL_W,
+        };
+        label_width(labels, floor, (&font, size, case), window)
+    }
+
+    /// The label column as the rows draw it: at the width it was dragged to, or fitted to
+    /// `labels`.
+    fn label_col<'a>(
+        &self,
+        labels: impl IntoIterator<Item = &'a SharedString>,
+        scope: &'static str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> LabelCol {
+        let w = match self.config.label_width {
+            Some(w) => px(w.clamp(LABEL_DRAG_MIN, LABEL_DRAG_MAX)),
+            None => self.label_w(labels, window),
+        };
+
+        LabelCol {
+            w,
+            scope,
+            panel: cx.entity().downgrade(),
+        }
+    }
+
+    /// Has `rows` follow the label column's edge while it's dragged. The labels start
+    /// `SPACE_MD` in from its left edge.
+    fn follows_label_drag(rows: Div, cx: &mut Context<Self>) -> Div {
+        rows.on_drag_move(
+            cx.listener(|this, moved: &DragMoveEvent<LabelDrag>, _, cx| {
+                if moved.drag(cx).0 != cx.entity_id() {
+                    return;
+                }
+
+                // The grip's middle goes under the pointer.
+                let lead = moved.bounds.left() + tokens::SPACE_MD + tokens::SPACE_SM / 2.;
+                let w = f32::from(moved.event.position.x - lead)
+                    .clamp(LABEL_DRAG_MIN, LABEL_DRAG_MAX)
+                    .round();
+
+                if this.config.label_width != Some(w) {
+                    this.config.label_width = Some(w);
+                    cx.notify();
+                }
+            }),
+        )
     }
 
     fn details_for(&mut self, key: &TrackKey, cx: &App) -> Option<&Details> {
@@ -1089,40 +1840,13 @@ impl MetadataPanel {
                     })
                     .collect();
                 Some(Details {
-                    track_id: id,
                     album_tracks,
                     rank: (v.plays > 0).then_some(above + 1),
                     copies,
                     linked,
                     listens,
                     bookmarks,
-                    title: v.title.to_owned(),
-                    artist: v.artist.to_owned(),
-                    album_artist: v.album_artist.to_owned(),
-                    album: v.album.to_owned(),
-                    title_sort: v.title_sort.to_owned(),
-                    artist_sort: v.artist_sort.to_owned(),
-                    album_artist_sort: v.album_artist_sort.to_owned(),
-                    album_sort: v.album_sort.to_owned(),
-                    genre: v.genre.to_owned(),
-                    composer: v.composer.to_owned(),
-                    year: v.year,
-                    original_date: v.original_date,
-                    texts: v.texts.map(str::to_owned),
-                    disc_no: v.disc_no,
-                    track_no: v.track_no,
-                    duration_ms: v.duration_ms,
-                    codec: v.codec.to_owned(),
-                    bitrate_kbps: v.bitrate_kbps,
-                    sample_rate_hz: v.sample_rate_hz,
-                    bit_depth: v.bit_depth,
-                    plays: v.plays,
-                    rating: v.rating,
-                    bpm: v.bpm,
-                    bpm_measured: matches!(v.bpm_source, rox_library::tempo::Source::Measured),
-                    track_gain_db: v.track_gain_db,
-                    album_gain_db: v.album_gain_db,
-                    added: v.added,
+                    ..Details::of_row(id, &v)
                 })
             });
             self.details = Some((key.clone(), details));
@@ -1130,6 +1854,204 @@ impl MetadataPanel {
         self.details
             .as_ref()
             .and_then(|(_, details)| details.as_ref())
+    }
+
+    /// The selection as several tracks read together, when it's more than one.
+    fn several(&mut self, cx: &App) -> Option<Rc<Several>> {
+        if self.config.source != MetadataSource::Selected {
+            return None;
+        }
+
+        let ids = self.state.selection.read(cx).tracks();
+        if ids.len() < 2 {
+            return None;
+        }
+        if let Some(several) = &self.several {
+            return Some(several.clone());
+        }
+
+        let count = ids.len();
+        let mut tracks = Vec::new();
+        let library = self.state.library.read(cx);
+        if count <= SHARED_TRACKS_MAX
+            && let Some(projection) = library.projection()
+        {
+            let picked: HashSet<i64> = ids.iter().copied().collect();
+            tracks = (0..projection.len() as u32)
+                .filter(|&row| !projection.is_dead(row))
+                .filter(|&row| picked.contains(&projection.db_id[row as usize]))
+                .map(|row| {
+                    Details::of_row(projection.db_id[row as usize], &projection.resolve(row))
+                })
+                .collect();
+        }
+
+        let several = Rc::new(Several { count, tracks });
+        self.several = Some(several.clone());
+        Some(several)
+    }
+
+    /// The cover of `key`'s track behind the sheet, where the panel shows one.
+    fn backdrop(&mut self, root: Div, key: &TrackKey, cx: &mut Context<Self>) -> Div {
+        if !self.config.cover {
+            return root;
+        }
+
+        self.ensure_art(&key.path, !key.is_local(), cx);
+        let cover_opacity = (self.config.cover_opacity / 100.).clamp(0., 1.);
+
+        root.when_some(self.art.get(&key.path), |root, image| {
+            root.child(
+                div().absolute().inset_0().opacity(cover_opacity).child(
+                    img(image)
+                        .overflow_hidden()
+                        .object_fit(ObjectFit::Cover)
+                        .size_full(),
+                ),
+            )
+        })
+    }
+
+    /// Several selected tracks on one sheet: what they share, a mark where they differ,
+    /// and how many they are.
+    fn several_sheet(
+        &mut self,
+        root: Div,
+        several: &Several,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let align = self.config.align;
+        let table = self.config.display == MetadataDisplay::Table;
+        let (stripes, borders) = (self.config.stripes, self.config.row_borders);
+        let tracks = several.tracks.as_slice();
+
+        // One cover stands for the lot only where they're one album.
+        let one_album = matches!(shared_text("album", tracks), Value::Text(_));
+        let root = match self.resolved_track(cx).filter(|_| one_album) {
+            Some(key) => self.backdrop(root, &key, cx),
+            None => root,
+        };
+
+        let query = self
+            .state
+            .query
+            .read(cx)
+            .has_box()
+            .then(|| self.state.query.clone());
+        let weak = cx.entity().downgrade();
+        let mut hit_id = 0usize;
+
+        let row = |key: &str, label: SharedString| FieldRow {
+            label,
+            value: shared_text(key, tracks),
+            reading: String::new(),
+            search: query_field(key),
+            slot: None,
+        };
+
+        // The table lists the title and the artist as rows. The sheet has the count where
+        // one track's title goes.
+        let mut rows: Vec<FieldRow> = Vec::new();
+        if table && !tracks.is_empty() {
+            rows.push(row("title", rox_i18n::t!("info-item-title")));
+            rows.push(row("artist", rox_i18n::t!("head-piece-artist")));
+        }
+
+        let registry = self::fields();
+        let listed = self
+            .config
+            .fields
+            .iter()
+            .filter(|key| !tracks.is_empty() && shared_field(key))
+            .filter_map(|key| registry.iter().find(|col| col.key == key.as_str()))
+            .map(|col| row(col.key, col.label.clone()))
+            .filter(|row| !(self.config.hide_empty && matches!(row.value, Value::Absent)));
+        rows.extend(listed);
+
+        let labels = rows.iter().map(|row| &row.label);
+        let col = self.label_col(labels, "metadata-label-grip", window, cx);
+        let rows: Vec<Div> = rows
+            .into_iter()
+            .enumerate()
+            .map(|(ix, row)| {
+                let cell = row.cell(query.as_ref(), &mut hit_id, true);
+                let element = match table {
+                    true => table_row(ix, (row.label.clone(), &col), cell, stripes, borders),
+                    false => field(ix, row.label.clone(), &col, cell),
+                };
+
+                match &row.value {
+                    Value::Text(value) => copy_target(element, row.label, value.clone(), &weak),
+                    _ => element,
+                }
+            })
+            .collect();
+
+        let count: SharedString =
+            rox_i18n::t!("metadata-several-tracks", count = several.count as u64);
+        if table {
+            return root.child(
+                div()
+                    .id("metadata-table")
+                    .w_full()
+                    .max_h_full()
+                    .flex_none()
+                    .overflow_y_scroll()
+                    .child(
+                        Self::follows_label_drag(div(), cx)
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .py(tokens::SPACE_XS)
+                            .child(
+                                div()
+                                    .px(tokens::SPACE_MD)
+                                    .py(px(3.))
+                                    .text_color(palette::text_muted())
+                                    .child(count),
+                            )
+                            .children(rows),
+                    ),
+            );
+        }
+
+        let artist = match shared_text("artist", tracks) {
+            Value::Text(artist) => Some(
+                div()
+                    .max_w_full()
+                    .text_color(palette::text_muted())
+                    .child(artist),
+            ),
+            _ => None,
+        };
+        let sheet = Self::follows_label_drag(div(), cx)
+            .max_w_full()
+            .min_w_0()
+            .p(tokens::SPACE_MD)
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .child(
+                div()
+                    .text_lg()
+                    .text_color(palette::text_bright())
+                    .max_w_full()
+                    .child(count),
+            )
+            .children(artist)
+            .when(!rows.is_empty(), |d| {
+                d.child(
+                    div()
+                        .mt(tokens::SPACE_MD)
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .children(rows),
+                )
+            });
+
+        root.child(scroll_frame("metadata-sheet", align, sheet))
     }
 
     fn library_totals(&mut self, cx: &App) -> Option<&LibraryTotals> {
@@ -1394,7 +2316,7 @@ impl MetadataPanel {
             submenu,
         ));
         let weak = cx.entity().downgrade();
-        menu.separator().item(
+        let menu = menu.separator().item(
             PopupMenuItem::new(rox_i18n::t!("metadata-cover-background"))
                 .checked(self.config.cover)
                 .on_click(move |_, _, cx| {
@@ -1404,86 +2326,222 @@ impl MetadataPanel {
                         cx.notify();
                     });
                 }),
+        );
+
+        let weak = cx.entity().downgrade();
+        menu.item(
+            PopupMenuItem::new(rox_i18n::t!("metadata-always-edit"))
+                .checked(self.config.always_edit)
+                .on_click(move |_, _, cx| {
+                    let Some(this) = weak.upgrade() else { return };
+                    this.update(cx, |this, cx| {
+                        this.config.always_edit = !this.config.always_edit;
+                        cx.notify();
+                    });
+                }),
         )
+    }
+
+    /// The tracks the form would edit: the playing one, or every selected one, where the file
+    /// can be written. None for a selection past `EDIT_TRACKS_MAX`.
+    fn edit_targets(&mut self, cx: &App) -> Vec<TrackKey> {
+        match self.config.source {
+            MetadataSource::Library => Vec::new(),
+
+            MetadataSource::Playing => self.editable_track(cx).into_iter().collect(),
+
+            MetadataSource::Selected => {
+                if let Some(targets) = &self.targets {
+                    return targets.clone();
+                }
+
+                let library = self.state.library.read(cx);
+                let ids = self.state.selection.read(cx).tracks();
+                let keys = match ids.len() {
+                    0 => Vec::new(),
+                    count if count > EDIT_TRACKS_MAX => Vec::new(),
+                    _ => library.keys_for(ids).unwrap_or_default(),
+                };
+                let keys: Vec<TrackKey> = keys.into_iter().filter(TrackKey::is_local).collect();
+
+                self.targets = Some(keys.clone());
+                keys
+            }
+        }
+    }
+
+    /// How many tracks are selected when that's more than the form takes.
+    fn too_many(&self, cx: &App) -> Option<usize> {
+        let count = self.state.selection.read(cx).tracks().len();
+
+        (self.config.source == MetadataSource::Selected && count > EDIT_TRACKS_MAX).then_some(count)
+    }
+
+    /// Keeps the form on the tracks the panel shows. It opens by itself under always edit,
+    /// follows the playing track or the selection, and takes on a change to the shown fields.
+    /// A form with something typed and unsaved stays where it is until that's saved or dropped.
+    fn sync_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let targets = self.edit_targets(cx);
+        let always = self.config.always_edit;
+
+        let Some(edit) = &self.edit else {
+            if always && !targets.is_empty() {
+                self.open_edit(targets, false, window, cx);
+            }
+            return;
+        };
+        if edit.saving || edit.closing || edit.dirty(cx) {
+            return;
+        }
+
+        let dropped = !edit.manual && !always;
+        if targets.is_empty() || dropped {
+            self.close_edit(cx);
+            return;
+        }
+
+        if edit.keys != targets || edit.shown != self.config.fields {
+            let manual = edit.manual;
+            self.open_edit(targets, manual, window, cx);
+            return;
+        }
+
+        if self.edit_stale {
+            self.read_baselines(window, cx);
+        }
     }
 
     fn toggle_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.edit.is_some() {
             self.close_edit(cx);
-        } else {
-            self.start_edit(window, cx);
+            return;
+        }
+
+        let targets = self.edit_targets(cx);
+        self.open_edit(targets, true, window, cx);
+        if let Some(slot) = self.edit.as_ref().and_then(|edit| edit.slots.first()) {
+            window.focus(&slot.input.read(cx).focus_handle(cx));
         }
     }
 
-    fn start_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.edit.is_some() {
+    /// Points the form at `keys` and reads them.
+    fn open_edit(
+        &mut self,
+        keys: Vec<TrackKey>,
+        manual: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if keys.is_empty() {
             return;
         }
-        let Some(key) = self.editable_track(cx) else {
-            return;
-        };
-        // IPADIC is 40 MB of mapped tables, so warm it off the UI thread.
-        cx.background_executor()
-            .spawn(async {
-                rox_romanize::japanese();
+
+        // A row the last form had keeps its input, so following a track makes no new
+        // entities and leaves no row empty while the read is out.
+        let rows = form_rows(&self.config.fields, FormFor::tracks(&keys));
+        let mut kept = self.edit.take().map_or_else(Vec::new, |edit| edit.slots);
+
+        let slots = rows
+            .into_iter()
+            .map(|row| {
+                let held = kept
+                    .iter()
+                    .position(|slot| slot.field == row.field && slot.listed == row.listed);
+                if let Some(at) = held {
+                    return kept.swap_remove(at);
+                }
+
+                let input = cx.new(|cx| InputState::new(window, cx));
+                let _events = cx.subscribe_in(
+                    &input,
+                    window,
+                    |this: &mut Self, _, event: &InputEvent, window, cx| match event {
+                        InputEvent::PressEnter { .. } => this.save_edit(window, cx),
+
+                        // Focus has moved on by the time a deferred call runs, so the
+                        // save sees every input's final text.
+                        InputEvent::Blur => {
+                            cx.defer_in(window, |this, window, cx| this.autosave(window, cx))
+                        }
+
+                        InputEvent::Change => cx.notify(),
+
+                        InputEvent::Focus => {}
+                    },
+                );
+
+                Slot {
+                    field: row.field,
+                    label: row.label,
+                    listed: row.listed,
+                    input,
+                    loaded: String::new(),
+                    mixed: false,
+                    _events,
+                }
             })
-            .detach();
-        let inputs: Vec<Entity<InputState>> = edit_fields()
-            .iter()
-            .map(|_| cx.new(|cx| InputState::new(window, cx)))
             .collect();
-        let _input_events = inputs
-            .iter()
-            .map(|input| {
-                cx.subscribe(input, |this: &mut Self, _, event: &InputEvent, cx| {
-                    if matches!(event, InputEvent::PressEnter { .. }) {
-                        this.save_edit(cx);
-                    }
-                })
-            })
-            .collect();
-        window.focus(&inputs[0].read(cx).focus_handle(cx));
+
         self.edit = Some(EditState {
-            key: key.clone(),
-            baseline: None,
-            inputs,
+            keys,
+            shown: self.config.fields.clone(),
+            slots,
+            baselines: None,
+            manual,
             error: None,
             note: None,
             romanize_on_open: false,
+            fresh: true,
             saving: false,
-            _input_events,
+            again: false,
+            closing: false,
         });
-        panel::refresh_tab_panel(&self.tab_panel, cx);
+        self.refresh_tabs(cx);
+        self.read_baselines(window, cx);
         cx.notify();
+    }
+
+    /// Reads the form's tracks off their files and sets the rows to what they hold.
+    fn read_baselines(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(edit) = &self.edit else { return };
+
+        self.edit_stale = false;
+        self.edit_reads += 1;
+        let read = self.edit_reads;
+        let keys = edit.keys.clone();
+
         cx.spawn_in(window, async move |this, cx| {
-            let read = cx
+            let baselines = cx
                 .background_executor()
-                .spawn({
-                    let (path, sub) = (key.path.clone(), key.sub);
-                    async move { writer::read_key(&path, sub) }
+                .spawn(async move {
+                    keys.iter()
+                        .map(Baseline::read)
+                        .collect::<Result<Vec<_>, String>>()
                 })
                 .await;
+
             this.update_in(cx, |this, window, cx| {
-                let Some(edit) = &mut this.edit else { return };
-                if edit.key != key {
+                if this.edit_reads != read {
                     return;
                 }
-                match read {
-                    Ok(fields) => {
-                        for ((field, _), input) in edit_fields().iter().zip(&edit.inputs) {
-                            let value = fields
-                                .iter()
-                                .find(|(f, _)| f == field)
-                                .map(|(_, v)| v.clone())
-                                .unwrap_or_default();
-                            input.update(cx, |input, cx| input.set_value(value, window, cx));
-                        }
-                        edit.baseline = Some(fields);
+                let tempo = this.measured_tempo(cx);
+                let Some(edit) = &mut this.edit else { return };
+
+                match baselines {
+                    Ok(baselines) => {
+                        edit.load(&baselines, tempo, window, cx);
+                        edit.baselines = Some(baselines);
+                        edit.error = None;
                     }
-                    Err(e) => edit.error = Some(e.into()),
+
+                    Err(e) => {
+                        edit.baselines = None;
+                        edit.fresh = false;
+                        edit.error = Some(e.into());
+                    }
                 }
 
-                if this.edit.as_ref().is_some_and(|edit| edit.romanize_on_open) {
+                if edit.romanize_on_open {
                     this.fill_romanize(window, cx);
                 }
                 cx.notify();
@@ -1493,62 +2551,201 @@ impl MetadataPanel {
         .detach();
     }
 
+    /// The tab strip draws the pencil. Deferred, since this runs from the panel's own render too.
+    fn refresh_tabs(&self, cx: &mut Context<Self>) {
+        let tabs = self.tab_panel.clone();
+        cx.defer(move |cx| panel::refresh_tab_panel(&tabs, cx));
+    }
+
+    /// Drops the form and whatever was typed into it. Under always edit the next frame opens
+    /// it again on what the files hold.
     fn close_edit(&mut self, cx: &mut Context<Self>) {
         self.edit = None;
-        panel::refresh_tab_panel(&self.tab_panel, cx);
+        self.refresh_tabs(cx);
         cx.notify();
     }
 
-    fn save_edit(&mut self, cx: &mut Context<Self>) {
-        let Some(edit) = &mut self.edit else { return };
-
-        let (Some(baseline), false) = (&edit.baseline, edit.saving) else {
-            return;
-        };
-        let values: Vec<String> = edit
-            .inputs
-            .iter()
-            .map(|input| input.read(cx).value().to_string())
-            .collect();
-        let changes = diff_baseline(&values, baseline);
-        if changes.is_empty() {
-            self.close_edit(cx);
+    /// Saves what's typed once an input loses focus, where the form saves by itself.
+    fn autosave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(edit) = &self.edit else { return };
+        if edit.explicit() || !edit.dirty(cx) {
             return;
         }
+
+        self.save_edit(window, cx);
+    }
+
+    fn save_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(edit) = &mut self.edit else { return };
+        let Some(baselines) = &edit.baselines else {
+            return;
+        };
+        if edit.closing {
+            return;
+        }
+        if edit.saving {
+            edit.again = true;
+            return;
+        }
+
+        let typed = edit.typed(cx);
+        let writes: Vec<(usize, TrackKey, Vec<Change>)> = edit
+            .keys
+            .iter()
+            .zip(baselines)
+            .enumerate()
+            .map(|(ix, (key, baseline))| (ix, key.clone(), changes_for(&typed, baseline)))
+            .filter(|(_, _, changes)| !changes.is_empty())
+            .collect();
+        if writes.is_empty() {
+            if edit.manual {
+                self.close_edit(cx);
+            }
+            return;
+        }
+
         edit.saving = true;
+        edit.again = false;
         edit.error = None;
-        let key = edit.key.clone();
+        let keys = edit.keys.clone();
         cx.notify();
-        cx.spawn(async move |this, cx| {
-            let result = cx
+
+        cx.spawn_in(window, async move |this, cx| {
+            let done = cx
                 .background_executor()
-                .spawn({
-                    let key = key.clone();
-                    let changes = changes.clone();
-                    // Through the key, so a cue track's edit goes into its sheet.
-                    async move { writer::commit_key(&key.path, key.sub, &changes, &[]) }
+                .spawn(async move {
+                    writes
+                        .into_iter()
+                        .map(|(ix, key, changes)| {
+                            // Through the key, so a cue track's edit goes into its sheet.
+                            let result = writer::commit_key(&key.path, key.sub, &changes, &[]);
+                            (ix, key, changes, result)
+                        })
+                        .collect::<Vec<_>>()
                 })
                 .await;
-            this.update(cx, |this, cx| {
-                match result {
-                    Ok(()) => {
-                        if this.edit.as_ref().is_some_and(|edit| edit.key == key) {
-                            this.edit = None;
-                            panel::refresh_tab_panel(&this.tab_panel, cx);
-                        }
-                        this.state
-                            .library
-                            .update(cx, |library, cx| library.apply_edit(&key, &changes, cx));
-                    }
-                    Err(e) => {
-                        if let Some(edit) = &mut this.edit
-                            && edit.key == key
-                        {
-                            edit.saving = false;
-                            edit.error = Some(rox_services::tag_errors::describe(&e));
+
+            this.update_in(cx, |this, window, cx| {
+                let mut saved = Vec::new();
+                let mut failed = None;
+                for (ix, key, changes, result) in done {
+                    match result {
+                        Ok(()) => saved.push((ix, key, changes)),
+
+                        Err(e) => {
+                            failed.get_or_insert_with(|| rox_services::tag_errors::describe(&e));
                         }
                     }
                 }
+
+                // The library first: what was written stands whatever became of the form.
+                this.state.library.update(cx, |library, cx| {
+                    if let [(_, key, changes)] = saved.as_slice() {
+                        library.apply_edit(key, changes, cx);
+                        return;
+                    }
+
+                    let edits: Vec<writer::Edit> = saved
+                        .iter()
+                        .map(|(_, key, changes)| writer::Edit {
+                            path: key.path.clone(),
+                            changes: changes.clone(),
+                            pictures: Vec::new(),
+                        })
+                        .collect();
+                    let subs: Vec<u16> = saved.iter().map(|(_, key, _)| key.sub).collect();
+                    if !edits.is_empty() {
+                        library.apply_edits(&edits, &subs, cx);
+                    }
+                });
+
+                let tempo = this.measured_tempo(cx);
+                let Some(edit) = &mut this.edit else { return };
+                if edit.keys != keys {
+                    return;
+                }
+
+                edit.saving = false;
+                if let Some(mut baselines) = edit.baselines.take() {
+                    for (ix, _, changes) in &saved {
+                        baselines[*ix].apply(changes);
+                    }
+                    edit.load(&baselines, tempo, window, cx);
+
+                    // The view's file rows show what was written without waiting on a read.
+                    if let ([key], [baseline]) = (edit.keys.as_slice(), baselines.as_slice()) {
+                        this.file_tags = Some((key.clone(), baseline.clone()));
+                    }
+                    edit.baselines = Some(baselines);
+                }
+
+                let closes = edit.manual && failed.is_none();
+                edit.error = failed;
+                edit.closing = closes;
+                if closes {
+                    this.close_after_reload(window, cx);
+                }
+                if this.edit.as_ref().is_some_and(|edit| edit.again) {
+                    this.autosave(window, cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// A saved form closes when the library's reload lands. This closes one whose reload
+    /// never comes, as when what was written changes nothing the library keeps.
+    fn close_after_reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let read = self.edit_reads;
+
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(2))
+                .await;
+
+            this.update(cx, |this, cx| {
+                let closing = this.edit.as_ref().is_some_and(|edit| edit.closing);
+                if closing && this.edit_reads == read {
+                    this.close_edit(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Reads the shown track's file tags unless they're in hand. Held ones show while a
+    /// changed library has them read again.
+    fn ensure_file_tags(&mut self, key: &TrackKey, cx: &mut Context<Self>) {
+        let held = self.file_tags.as_ref().is_some_and(|(k, _)| k == key);
+        if (held && !self.file_tags_stale) || self.file_tags_pending.as_ref() == Some(key) {
+            return;
+        }
+
+        self.file_tags_pending = Some(key.clone());
+        self.file_tags_generation += 1;
+        let generation = self.file_tags_generation;
+        let key = key.clone();
+
+        cx.spawn(async move |this, cx| {
+            let read = cx
+                .background_executor()
+                .spawn({
+                    let key = key.clone();
+                    async move { Baseline::read(&key).unwrap_or_default() }
+                })
+                .await;
+
+            this.update(cx, |this, cx| {
+                if this.file_tags_generation != generation {
+                    return;
+                }
+
+                this.file_tags_pending = None;
+                this.file_tags_stale = false;
+                this.file_tags = Some((key, read));
                 cx.notify();
             })
             .ok();
@@ -1561,14 +2758,15 @@ impl MetadataPanel {
     fn romanize_sort_names(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match &mut self.edit {
             Some(edit) => {
-                if edit.baseline.is_none() {
+                if edit.baselines.is_none() {
                     edit.romanize_on_open = true;
                     return;
                 }
                 self.fill_romanize(window, cx);
             }
             None => {
-                self.start_edit(window, cx);
+                let targets = self.edit_targets(cx);
+                self.open_edit(targets, true, window, cx);
                 if let Some(edit) = &mut self.edit {
                     edit.romanize_on_open = true;
                 }
@@ -1577,18 +2775,23 @@ impl MetadataPanel {
     }
 
     fn fill_romanize(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(key) = self.edit.as_ref().map(|edit| edit.key.clone()) else {
+        // A reading is of one track's own names.
+        let Some(key) = self
+            .edit
+            .as_ref()
+            .filter(|edit| edit.keys.len() == 1)
+            .map(|edit| edit.keys[0].clone())
+        else {
             return;
         };
         let details = self.details_for(&key, cx).cloned();
-        let fields = edit_fields();
         let Some(edit) = &self.edit else { return };
         let values: Vec<String> = edit
-            .inputs
+            .slots
             .iter()
-            .map(|input| input.read(cx).value().to_string())
+            .map(|slot| slot.input.read(cx).value().to_string())
             .collect();
-        let index = |field: &Field| fields.iter().position(|(f, _)| f == field);
+        let index = |field: &Field| edit.slot_at(field);
 
         let name = |field: &Field, from_details: fn(&Details) -> &str| -> String {
             let typed = index(field)
@@ -1647,13 +2850,13 @@ impl MetadataPanel {
             this.update_in(cx, |this, window, cx| {
                 let Some(edit) = &this.edit else { return };
 
-                if edit.key != key {
+                if edit.keys.as_slice() != std::slice::from_ref(&key) {
                     return;
                 }
                 let mut needs_dictionary = false;
                 let mut writes: Vec<(Entity<InputState>, String)> = Vec::new();
                 for (sort_ix, fill) in filled {
-                    let Some(input) = edit.inputs.get(sort_ix) else {
+                    let Some(input) = edit.slots.get(sort_ix).map(|slot| &slot.input) else {
                         continue;
                     };
                     match fill {
@@ -1671,6 +2874,9 @@ impl MetadataPanel {
                     edit.note = needs_dictionary
                         .then(|| rox_i18n::t!("metadata-romanize-needs-dictionary"));
                 }
+
+                // Nothing lost focus to save a fill.
+                this.autosave(window, cx);
                 cx.notify();
             })
             .ok();
@@ -1709,34 +2915,213 @@ impl MetadataPanel {
         cx.notify();
     }
 
-    fn field_list(&self, cx: &mut Context<Self>) -> Div {
+    fn toggle_field(&mut self, key: &str, cx: &mut Context<Self>) {
+        match self.config.fields.iter().position(|k| k == key) {
+            Some(at) => {
+                self.config.fields.remove(at);
+            }
+
+            None => self.config.fields.push(key.to_string()),
+        }
+        cx.notify();
+    }
+
+    /// The input a custom tag is added with. Enter adds what's typed and clears it.
+    fn custom_input(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
+        if let Some((input, _)) = &self.custom_input {
+            return input.clone();
+        }
+
+        let input = cx
+            .new(|cx| InputState::new(window, cx).placeholder(rox_i18n::t!("metadata-custom-add")));
+        let events = cx.subscribe_in(
+            &input,
+            window,
+            |this: &mut Self, input, event: &InputEvent, window, cx| {
+                // What's said about the last name goes once another is being typed.
+                if matches!(event, InputEvent::Change) && this.custom_refused.take().is_some() {
+                    cx.notify();
+                }
+                if !matches!(event, InputEvent::PressEnter { .. }) {
+                    return;
+                }
+
+                let name = input.read(cx).value().to_string();
+                match custom_key(&name, &this.config.fields) {
+                    Ok(key) => {
+                        this.config.fields.push(key);
+                        input.update(cx, |input, cx| input.set_value("", window, cx));
+                    }
+
+                    Err(refused) => this.custom_refused = refused.message(&name),
+                }
+                cx.notify();
+            },
+        );
+
+        self.custom_input = Some((input.clone(), events));
+        input
+    }
+
+    /// The shown fields in their order, each moved by its arrows or by dragging it, the input
+    /// that adds a custom tag, then the rest. Unticking a custom tag drops it.
+    fn field_list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let registry = offered();
-        let shown: Vec<&Column> = self
+        let label = |key: &str| match key.strip_prefix(TAG_PREFIX) {
+            Some(name) => Some(SharedString::from(name.to_string())),
+            None => registry
+                .iter()
+                .find(|col| col.key == key)
+                .map(|col| col.label.clone()),
+        };
+        let shown: Vec<(String, SharedString)> = self
             .config
             .fields
             .iter()
-            .filter_map(|k| registry.iter().find(|c| c.key == k.as_str()))
+            .filter_map(|key| Some((key.clone(), label(key)?)))
             .collect();
-        let hidden: Vec<&Column> = registry
-            .iter()
-            .filter(|c| !self.config.fields.iter().any(|k| k == c.key))
-            .collect();
+        let ticked: std::collections::HashSet<String> =
+            self.config.fields.iter().cloned().collect();
+        let is_shown = |col: &Column| ticked.contains(col.key);
+
         let count = shown.len();
-        let mut list = div().flex().flex_col().gap(tokens::SPACE_XS);
-        for (ix, col) in shown.iter().enumerate() {
-            list = list.child(field_row(col, Some((ix, count)), cx));
+        let lead = palette::accent();
+        let mut list = div().flex().flex_col();
+        for (ix, (key, label)) in shown.into_iter().enumerate() {
+            let target = key.clone();
+            let drag = FieldDrag {
+                key: key.clone(),
+                label: label.clone(),
+            };
+
+            // A shown row drags to a new place, and a row dragged over shows the line it
+            // would land above.
+            list = list.child(
+                field_row(key.clone(), label, (ix, count), cx)
+                    .id(gpui::ElementId::Name(
+                        format!("metadata-field:{key}").into(),
+                    ))
+                    .border_t_2()
+                    .border_color(gpui::transparent_black())
+                    .on_drag(drag, |drag, _, _, cx| {
+                        cx.new(|_| FieldDragPreview {
+                            label: drag.label.clone(),
+                        })
+                    })
+                    .drag_over::<FieldDrag>(move |style, _, _, _| style.border_color(lead))
+                    .on_drop(cx.listener(move |this, drag: &FieldDrag, _, cx| {
+                        this.config.fields = placed(&this.config.fields, &drag.key, Some(&target));
+                        cx.notify();
+                    }))
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_field(&key, cx))),
+            );
         }
-        for col in hidden {
-            list = list.child(field_row(col, None, cx));
+
+        // Under the last shown field: the input that adds a custom tag, where what it adds
+        // lands. A field dragged down here goes to the end.
+        let input = self.custom_input(window, cx);
+        list = list.child(
+            div()
+                .pt(tokens::SPACE_SM)
+                .pb(tokens::SPACE_SM)
+                .border_t_2()
+                .border_color(gpui::transparent_black())
+                .drag_over::<FieldDrag>(move |style, _, _, _| style.border_color(lead))
+                .on_drop(cx.listener(|this, drag: &FieldDrag, _, cx| {
+                    this.config.fields = placed(&this.config.fields, &drag.key, None);
+                    cx.notify();
+                }))
+                .child(div().max_w(px(280.)).child(Input::new(&input).small()))
+                .children(self.custom_refused.clone().map(|why| {
+                    div()
+                        .mt(tokens::SPACE_XS)
+                        .text_color(palette::text_muted())
+                        .child(why)
+                })),
+        );
+
+        // The fields left to show, under their groups. A heading counts the whole group, so
+        // it reads how much of it is already in the list above.
+        let mut pool = div().flex().flex_col().gap(tokens::SPACE_SM);
+        for (group, columns) in track_columns::grouped(registry.iter(), |col| col.group) {
+            let on = columns.iter().filter(|col| is_shown(col)).count();
+            let total = columns.len();
+            let lines: Vec<Div> = columns
+                .into_iter()
+                .filter(|col| !is_shown(col))
+                .map(|col| {
+                    let key = col.key.to_string();
+                    let add = cx.listener(move |this, _: &gpui::MouseDownEvent, _, cx| {
+                        this.toggle_field(&key, cx)
+                    });
+                    track_columns::check_line(col.label.clone(), false, add)
+                })
+                .collect();
+            if lines.is_empty() {
+                continue;
+            }
+
+            pool = pool.child(track_columns::check_section(group, on, total, lines));
         }
-        list
+
+        list.child(pool)
     }
 }
 
-fn field_row(col: &Column, place: Option<(usize, usize)>, cx: &mut Context<MetadataPanel>) -> Div {
-    let key = col.key;
-    let on = place.is_some();
+/// Why a name typed for a custom tag wasn't added.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Refused {
+    Empty,
+    /// A field of the panel already writes this tag.
+    Owned,
+    /// Already among the shown fields, whatever its case.
+    Shown,
+}
+
+impl Refused {
+    /// What to tell whoever typed `name`. An empty name says nothing.
+    fn message(self, name: &str) -> Option<SharedString> {
+        let name = name.trim().to_string();
+
+        match self {
+            Refused::Empty => None,
+            Refused::Owned => Some(rox_i18n::t!("metadata-custom-owned", name = name)),
+            Refused::Shown => Some(rox_i18n::t!("metadata-custom-shown", name = name)),
+        }
+    }
+}
+
+/// The shown-fields entry for a custom tag called `name`.
+fn custom_key(name: &str, shown: &[String]) -> Result<String, Refused> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(Refused::Empty);
+    }
+    if names_a_field(name) {
+        return Err(Refused::Owned);
+    }
+
+    let taken = shown
+        .iter()
+        .filter_map(|key| key.strip_prefix(TAG_PREFIX))
+        .any(|held| held.eq_ignore_ascii_case(name));
+    if taken {
+        return Err(Refused::Shown);
+    }
+
+    Ok(format!("{TAG_PREFIX}{name}"))
+}
+
+/// A shown field's row: the grip it drags by, its tick, its name, and the arrows that move
+/// it a place at a time.
+fn field_row(
+    key: String,
+    label: SharedString,
+    (ix, count): (usize, usize),
+    cx: &mut Context<MetadataPanel>,
+) -> Div {
     let arrow = |path: &'static str, live: bool, delta: isize| {
+        let key = key.clone();
         svg()
             .path(path)
             .size(px(12.))
@@ -1752,11 +3137,27 @@ fn field_row(col: &Column, place: Option<(usize, usize)>, cx: &mut Context<Metad
                         MouseButton::Left,
                         cx.listener(move |this: &mut MetadataPanel, _, _, cx| {
                             cx.stop_propagation();
-                            this.move_field(key, delta, cx);
+                            this.move_field(&key, delta, cx);
                         }),
                     )
             })
     };
+    let arrows = div()
+        .flex_none()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(6.))
+        .child(arrow(icons::ARROW_UP, ix > 0, -1))
+        .child(arrow(icons::ARROW_DOWN, ix + 1 < count, 1));
+
+    let grip = svg()
+        .flex_none()
+        .path(icons::GRIP_VERTICAL)
+        .size(px(14.))
+        .text_color(palette::text_muted())
+        .cursor(gpui::CursorStyle::OpenHand);
+
     div()
         .flex()
         .flex_row()
@@ -1764,38 +3165,59 @@ fn field_row(col: &Column, place: Option<(usize, usize)>, cx: &mut Context<Metad
         .gap(tokens::SPACE_SM)
         .py(px(1.))
         .cursor_pointer()
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this: &mut MetadataPanel, _, _, cx| {
-                use track_columns::ColumnHost;
-                let on = this.column_shown(key);
-                this.set_column(key, !on, cx);
-            }),
-        )
-        .child(settings_ui::checkbox(on))
+        .child(grip)
+        .child(settings_ui::checkbox(true))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_color(if on {
-                    palette::text()
-                } else {
-                    palette::text_muted()
-                })
-                .child(col.label.clone()),
+                .text_color(palette::text())
+                .child(label),
         )
-        .when_some(place, |d, (ix, count)| {
-            d.child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(arrow(icons::ARROW_UP, ix > 0, -1))
-                    .child(arrow(icons::ARROW_DOWN, ix + 1 < count, 1)),
-            )
-        })
+        .child(arrows)
+}
+
+/// A shown field on its way to another place in the list.
+#[derive(Clone)]
+struct FieldDrag {
+    key: String,
+    label: SharedString,
+}
+
+struct FieldDragPreview {
+    label: SharedString,
+}
+
+impl Render for FieldDragPreview {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px(tokens::SPACE_SM)
+            .py(tokens::SPACE_XS)
+            .rounded(tokens::RADIUS)
+            .bg(palette::bg_control())
+            .text_color(palette::text())
+            .child(self.label.clone())
+    }
+}
+
+/// `fields` with `key` taken out and put back above `before`, or at the end with none. A field
+/// dropped on itself, or above one that isn't shown, stays where it is.
+fn placed(fields: &[String], key: &str, before: Option<&str>) -> Vec<String> {
+    let known = |name: &str| fields.iter().any(|field| field == name);
+    if !known(key) || before == Some(key) || before.is_some_and(|before| !known(before)) {
+        return fields.to_vec();
+    }
+
+    let mut rest: Vec<String> = fields
+        .iter()
+        .filter(|field| *field != key)
+        .cloned()
+        .collect();
+    let at = before
+        .and_then(|before| rest.iter().position(|field| field == before))
+        .unwrap_or(rest.len());
+    rest.insert(at, key.to_string());
+    rest
 }
 
 impl EventEmitter<PanelEvent> for MetadataPanel {}
@@ -1827,8 +3249,9 @@ impl Panel for MetadataPanel {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
+        // Always editing, there's nothing to switch.
         let editing = self.edit.is_some();
-        if !editing && self.editable_track(cx).is_none() {
+        if self.config.always_edit || (!editing && self.edit_targets(cx).is_empty()) {
             return None;
         }
         let weak = cx.entity().downgrade();
@@ -2053,11 +3476,15 @@ struct FieldRow {
     value: Value,
     reading: String,
     search: Option<Search>,
+    /// The edit form's row that stands in for the value, while editing.
+    slot: Option<usize>,
 }
 
 enum Value {
     Text(String),
     Tags(Vec<String>, Option<SharedString>),
+    /// Several tracks that don't agree.
+    Mixed,
     Pending,
     Absent,
 }
@@ -2073,7 +3500,8 @@ impl Value {
 }
 
 impl FieldRow {
-    fn cell(&self, query: Option<&Entity<SharedQuery>>, next_id: &mut usize) -> Div {
+    /// `marks` is whether a value still being read draws its spinner, or nothing yet.
+    fn cell(&self, query: Option<&Entity<SharedQuery>>, next_id: &mut usize, marks: bool) -> Div {
         match &self.value {
             Value::Text(value) => value_cell(value, &self.reading, self.search, query, next_id),
             Value::Tags(tags, note) => {
@@ -2129,7 +3557,14 @@ impl FieldRow {
                 .flex()
                 .items_center()
                 .text_color(palette::text_faint())
-                .child(Spinner::new().with_size(Size::Small)),
+                .when(marks, |cell| {
+                    cell.child(Spinner::new().with_size(Size::Small))
+                }),
+            Value::Mixed => div()
+                .min_w_0()
+                .text_color(palette::text_faint())
+                .child(rox_i18n::t!("tags-editor-multiple-values")),
+
             Value::Absent => div()
                 .text_color(palette::text_faint())
                 .child(rox_i18n::t!("metadata-value-none")),
@@ -2141,6 +3576,22 @@ enum Stats<T> {
     Have(T),
     Pending,
     Miss,
+}
+
+/// What `slot` holds for `key`. While `key` is `settling` with its own read out, that's what
+/// the slot held for the track before it, so the read lands as one value turning into the
+/// next with no gap between.
+fn held<'a, T>(
+    slot: &'a Option<(TrackKey, T)>,
+    pending: &Option<TrackKey>,
+    key: &TrackKey,
+    settling: bool,
+) -> Option<&'a T> {
+    let carried = settling && pending.as_ref() == Some(key);
+
+    slot.as_ref()
+        .filter(|(held, _)| held == key || carried)
+        .map(|(_, value)| value)
 }
 
 fn value_cell(
@@ -2209,24 +3660,116 @@ fn copy_target(
     })
 }
 
-fn field(label: impl Into<SharedString>, value: Div) -> Div {
+/// The label column of the sheet display at its narrowest.
+const SHEET_LABEL_W: f32 = 84.;
+
+/// The label column of the table display at its narrowest.
+const TABLE_LABEL_W: f32 = 110.;
+
+/// Past this a label wraps at its spaces, so one long name can't take the row from its value.
+const LABEL_MAX_W: f32 = 220.;
+
+/// How wide the label column is for `labels`: the widest of them as `font` draws it at
+/// `size`, between `floor` and `LABEL_MAX_W`. A fixed column broke the longer names of some
+/// languages in the middle of a word.
+fn label_width<'a>(
+    labels: impl IntoIterator<Item = &'a SharedString>,
+    floor: f32,
+    (font, size, case): (&gpui::Font, Pixels, gpui::TextCase),
+    window: &Window,
+) -> Pixels {
+    let widest = labels
+        .into_iter()
+        .map(|label| {
+            let text = SharedString::from(case.apply(label).into_owned());
+            let run = gpui::TextRun {
+                len: text.len(),
+                font: font.clone(),
+                color: gpui::black(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let line = window.text_system().shape_line(text, size, &[run], None);
+
+            f32::from(line.width).ceil() + 2.
+        })
+        .fold(floor, f32::max);
+
+    px(widest.min(LABEL_MAX_W.max(floor)))
+}
+
+/// What a value keeps of its row in a panel too narrow for both columns. The label column
+/// gives way first, down to its floor.
+const VALUE_MIN_W: f32 = 120.;
+
+/// How far the label column's edge can be dragged either way.
+const LABEL_DRAG_MIN: f32 = 40.;
+const LABEL_DRAG_MAX: f32 = 480.;
+
+/// The label column's edge on its way to a new width. It names its panel, since every
+/// metadata panel hears a drag of this type.
+struct LabelDrag(EntityId);
+
+/// The label column as one list of rows draws it. `scope` keeps the grips of two lists in
+/// one panel apart.
+struct LabelCol {
+    w: Pixels,
+    scope: &'static str,
+    panel: WeakEntity<MetadataPanel>,
+}
+
+impl LabelCol {
+    /// The gap between a label and its value, which drags the column's edge. A double click
+    /// hands the width back to the labels.
+    fn grip(&self, ix: usize) -> Stateful<Div> {
+        let panel = self.panel.clone();
+
+        // Stretched on its own: a table row centres its cells, which would leave this no height.
+        let mut grip = div().w(tokens::SPACE_SM).flex_none();
+        grip.style().align_self = Some(gpui::AlignSelf::Stretch);
+
+        grip.id((self.scope, ix))
+            .cursor_col_resize()
+            .on_drag(LabelDrag(self.panel.entity_id()), |_, _, _, cx| {
+                cx.new(|_| gpui::Empty)
+            })
+            .on_click(move |event, _, cx| {
+                if event.click_count() < 2 {
+                    return;
+                }
+
+                panel
+                    .update(cx, |panel, cx| {
+                        panel.config.label_width = None;
+                        cx.notify();
+                    })
+                    .ok();
+            })
+    }
+
+    fn cell(&self, label: SharedString, floor: f32) -> Div {
+        div()
+            .w(self.w)
+            .min_w(px(floor).min(self.w))
+            .flex_shrink()
+            .text_color(palette::text_muted())
+            .child(label)
+    }
+}
+
+fn field(ix: usize, label: impl Into<SharedString>, col: &LabelCol, value: Div) -> Div {
     div()
         .flex()
         .flex_row()
-        .gap(tokens::SPACE_SM)
-        .child(
-            div()
-                .w(px(84.))
-                .flex_none()
-                .text_color(palette::text_muted())
-                .child(label.into()),
-        )
-        .child(value)
+        .child(col.cell(label.into(), SHEET_LABEL_W))
+        .child(col.grip(ix))
+        .child(value.min_w(px(VALUE_MIN_W)))
 }
 
 fn table_row(
     ix: usize,
-    label: impl Into<SharedString>,
+    (label, col): (impl Into<SharedString>, &LabelCol),
     value: Div,
     stripes: bool,
     borders: bool,
@@ -2235,21 +3778,15 @@ fn table_row(
         .flex()
         .flex_row()
         .items_center()
-        .gap(tokens::SPACE_SM)
         .px(tokens::SPACE_MD)
         .py(px(3.))
         .when(stripes && ix % 2 == 1, |d| {
             d.bg(palette::alpha(palette::bg_elevated(), 0x80))
         })
         .when(borders, |d| d.border_b_1().border_color(palette::border()))
-        .child(
-            div()
-                .w(px(110.))
-                .flex_none()
-                .text_color(palette::text_muted())
-                .child(label.into()),
-        )
-        .child(value)
+        .child(col.cell(label.into(), TABLE_LABEL_W))
+        .child(col.grip(ix))
+        .child(value.min_w(px(VALUE_MIN_W)))
 }
 
 /// Not inside the scroll box: a percentage height resolves to nothing there.
@@ -2275,22 +3812,25 @@ fn scroll_frame(id: &'static str, align: Align, content: impl IntoElement) -> St
 }
 
 impl Render for MetadataPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_edit(window, cx);
+
         let chrome = self.config.chrome.clone();
         let focus = self.focus.clone();
-        panel::themed(&chrome, || self.body(cx).track_focus(&focus))
+        panel::themed(&chrome, || self.body(window, cx).track_focus(&focus))
     }
 }
 
 impl MetadataPanel {
-    fn body(&mut self, cx: &mut Context<Self>) -> Div {
+    fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let headerless = panel::draws_own_header(&self.tab_panel, cx.entity_id(), cx);
 
         let show_toggle = !self.config.chrome.hide_controls
-            && (self.edit.is_some() || self.editable_track(cx).is_some());
+            && !self.config.always_edit
+            && (self.edit.is_some() || !self.edit_targets(cx).is_empty());
 
         let sheet = self
-            .sheet_body(cx)
+            .sheet_body(window, cx)
             .flex_1()
             .min_h_0()
             .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, _| {
@@ -2389,19 +3929,24 @@ impl MetadataPanel {
         player.station_info()
     }
 
-    fn sheet_body(&mut self, cx: &mut Context<Self>) -> Div {
+    fn sheet_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let align = self.config.align;
 
         let root = justify_v(div().relative().flex().flex_col(), self.config.valign);
 
         if self.config.source == MetadataSource::Library && self.edit.is_none() {
-            return self.library_sheet(root, cx);
+            return self.library_sheet(root, window, cx);
+        }
+        if self.edit.is_none()
+            && let Some(several) = self.several(cx)
+        {
+            return self.several_sheet(root, &several, window, cx);
         }
 
         let Some(key) = self
             .edit
             .as_ref()
-            .map(|edit| edit.key.clone())
+            .and_then(|edit| edit.keys.first().cloned())
             .or_else(|| self.resolved_track(cx))
         else {
             return root.child(
@@ -2416,25 +3961,40 @@ impl MetadataPanel {
         };
 
         let path = key.path.clone();
-        if self.config.cover {
-            self.ensure_art(&path, !key.is_local(), cx);
-        }
-        let backdrop = self.config.cover.then(|| self.art.get(&path)).flatten();
-        let cover_opacity = (self.config.cover_opacity / 100.).clamp(0., 1.);
-        let root = root.when_some(backdrop, |root, image| {
-            root.child(
-                div().absolute().inset_0().opacity(cover_opacity).child(
-                    img(image)
-                        .overflow_hidden()
-                        .object_fit(ObjectFit::Cover)
-                        .size_full(),
-                ),
-            )
-        });
+        let root = self.backdrop(root, &key, cx);
 
-        if self.edit.is_some() {
-            return root.child(scroll_frame("metadata-edit", align, self.edit_sheet(cx)));
+        // Editing, a shown field a tag backs is its input. Several tracks show those alone:
+        // the first track's other values would read as every track's.
+        let editing = self.edit.is_some();
+        let several = self.edit.as_ref().is_some_and(|edit| edit.keys.len() > 1);
+        let slot_of = |key: &str| {
+            let edit = self.edit.as_ref()?;
+            edit.slot_at(&written_field(key)?)
+        };
+        let slots: Vec<Option<usize>> = self.config.fields.iter().map(|key| slot_of(key)).collect();
+
+        let from_file = |key: &String| key == "comment" || key.starts_with(TAG_PREFIX);
+        let file_rows = !several
+            && self
+                .config
+                .fields
+                .iter()
+                .zip(&slots)
+                .any(|(key, slot)| slot.is_none() && from_file(key));
+        let settling = self.settling(&key, cx);
+        if file_rows && key.is_local() {
+            self.ensure_file_tags(&key, cx);
         }
+        let file_tags = held(&self.file_tags, &self.file_tags_pending, &key, settling).cloned();
+        let file_pending = file_tags.is_none() && self.file_tags_pending.as_ref() == Some(&key);
+        let file_value = |field: &Field| match &file_tags {
+            Some(tags) => match tags.value(field) {
+                "" => Value::Absent,
+                value => Value::Text(value.to_string()),
+            },
+            None if file_pending => Value::Pending,
+            None => Value::Absent,
+        };
 
         let details = self.details_for(&key, cx).cloned();
         let title = details
@@ -2473,9 +4033,9 @@ impl MetadataPanel {
         {
             self.ensure_release(&key, d, cx);
         }
-        let release = match self.release.as_ref().filter(|(k, _)| *k == key) {
-            Some((_, Some(facts))) => Stats::Have(facts.clone()),
-            Some((_, None)) => Stats::Miss,
+        let release = match held(&self.release, &self.release_pending, &key, settling) {
+            Some(Some(facts)) => Stats::Have(facts.clone()),
+            Some(None) => Stats::Miss,
             None if self.release_pending.as_ref() == Some(&key) => Stats::Pending,
             None => Stats::Miss,
         };
@@ -2498,11 +4058,7 @@ impl MetadataPanel {
             let track_id = details.as_ref().map_or(0, |d| d.track_id);
             self.ensure_facts(&key, track_id, shown("similar"), cx);
         }
-        let facts = self
-            .facts
-            .as_ref()
-            .filter(|(k, _)| *k == key)
-            .map(|(_, facts)| facts.clone());
+        let facts = held(&self.facts, &self.facts_pending, &key, settling).cloned();
         let facts_pending = facts.is_none() && self.facts_pending.as_ref() == Some(&key);
         let fact = |pick: &dyn Fn(&Facts) -> Option<String>| match &facts {
             Some(facts) => Some(pick(facts).map_or(Value::Absent, Value::Text)),
@@ -2512,9 +4068,9 @@ impl MetadataPanel {
         let username = self.state.scrobbler.read(cx).username().to_string();
         let tempo = crate::settings::tempo_analysis();
 
-        let stats = match self.stats.as_ref().filter(|(k, _)| *k == key) {
-            Some((_, Some(stats))) => Stats::Have(stats.clone()),
-            Some((_, None)) => Stats::Miss,
+        let stats = match held(&self.stats, &self.stats_pending, &key, settling) {
+            Some(Some(stats)) => Stats::Have(stats.clone()),
+            Some(None) => Stats::Miss,
             None if self.stats_pending.as_ref() == Some(&key) => Stats::Pending,
             None => Stats::Miss,
         };
@@ -2529,7 +4085,35 @@ impl MetadataPanel {
         let mut fields: Vec<FieldRow> = Vec::new();
 
         let remote = !key.is_local();
-        for shown in &self.config.fields {
+        for (shown, slot) in self.config.fields.iter().zip(&slots) {
+            if slot.is_some() {
+                fields.push(FieldRow {
+                    label: SharedString::default(),
+                    value: Value::Absent,
+                    reading: String::new(),
+                    search: None,
+                    slot: *slot,
+                });
+                continue;
+            }
+            if several {
+                continue;
+            }
+
+            if let Some(name) = shown.strip_prefix(TAG_PREFIX) {
+                let value = file_value(&Field::Unknown(name.to_string()));
+                if !(self.config.hide_empty && matches!(value, Value::Absent)) {
+                    fields.push(FieldRow {
+                        label: SharedString::from(name.to_string()),
+                        value,
+                        reading: String::new(),
+                        search: None,
+                        slot: None,
+                    });
+                }
+                continue;
+            }
+
             let Some(col) = registry.iter().find(|c| c.key == shown.as_str()) else {
                 continue;
             };
@@ -2537,6 +4121,8 @@ impl MetadataPanel {
                 continue;
             }
             let value: Option<Value> = match col.key {
+                "comment" => Some(file_value(&Field::Comment)),
+
                 "lastfm_listeners" => global(&|s| {
                     (s.listeners > 0).then(|| rox_i18n::format::format_int(s.listeners as i64))
                 }),
@@ -2668,133 +4254,7 @@ impl MetadataPanel {
                     .file_name()
                     .map(|name| Value::Text(name.to_string_lossy().into_owned())),
                 key => details.as_ref().and_then(|d| {
-                    match key {
-                        "album" => (!d.album.is_empty()).then(|| d.album.clone()),
-                        "title_sort" => (!d.title_sort.is_empty()).then(|| d.title_sort.clone()),
-                        "artist_sort" => (!d.artist_sort.is_empty()).then(|| d.artist_sort.clone()),
-                        "album_sort" => (!d.album_sort.is_empty()).then(|| d.album_sort.clone()),
-                        "album_artist_sort" => (!d.album_artist_sort.is_empty()
-                            && d.album_artist_sort != d.artist_sort)
-                            .then(|| d.album_artist_sort.clone()),
-                        "album_artist" => (!d.album_artist.is_empty()
-                            && d.album_artist != d.artist)
-                            .then(|| d.album_artist.clone()),
-                        "disc" => (d.disc_no > 0).then(|| d.disc_no.to_string()),
-
-                        "track" => (d.track_no > 0).then(|| {
-                            let track = rox_core::fmt::fmt_track_no(d.track_no).to_string();
-                            if d.album_tracks > 1 {
-                                rox_i18n::t!(
-                                    "metadata-track-of",
-                                    track = track,
-                                    total = d.album_tracks.to_string()
-                                )
-                                .to_string()
-                            } else {
-                                track
-                            }
-                        }),
-                        "last_played" => d.listens.map(|l| {
-                            format!(
-                                "{} ({})",
-                                rox_core::fmt::fmt_ago(now_secs() - l.last_played),
-                                rox_core::fmt::fmt_date(l.last_played)
-                            )
-                        }),
-                        "first_played" => {
-                            d.listens.map(|l| rox_core::fmt::fmt_date(l.first_played))
-                        }
-                        "recent_plays" => d
-                            .listens
-                            .map(|l| rox_i18n::format::format_int(l.recent_plays as i64)),
-                        "rank" => d.rank.map(|rank| {
-                            rox_i18n::t!("metadata-rank-value", rank = rank.to_string()).to_string()
-                        }),
-                        "bookmarks" => (!d.bookmarks.is_empty()).then(|| d.bookmarks.join(", ")),
-                        "copies" => (!d.copies.is_empty()).then(|| {
-                            d.copies
-                                .iter()
-                                .map(|(codec, kbps)| {
-                                    if *kbps > 0 {
-                                        format!(
-                                            "{codec} {} kbps",
-                                            rox_i18n::format::format_int(i64::from(*kbps))
-                                        )
-                                    } else {
-                                        codec.clone()
-                                    }
-                                })
-                                .collect::<Vec<_>>()
-                                .join(", ")
-                        }),
-                        "linked" => (!d.linked.is_empty()).then(|| {
-                            d.linked
-                                .iter()
-                                .enumerate()
-                                .map(|(place, album)| match place {
-                                    0 => rox_i18n::t!(
-                                        "metadata-linked-original",
-                                        album = album.clone()
-                                    )
-                                    .to_string(),
-                                    _ => album.clone(),
-                                })
-                                .collect::<Vec<_>>()
-                                .join(", ")
-                        }),
-                        "genre" => (!d.genre.is_empty()).then(|| d.genre.clone()),
-                        "composer" => (!d.composer.is_empty()).then(|| d.composer.clone()),
-                        key if let Some(tag) =
-                            TextTag::SHOWN.into_iter().find(|tag| tag.column() == key) =>
-                        {
-                            let value = tag.slot().map_or("", |at| d.texts[at].as_str());
-                            (!value.is_empty()).then(|| value.to_string())
-                        }
-                        "year" => (d.year > 0).then(|| d.year.to_string()),
-                        "original_date" => {
-                            let date = d.original_date;
-
-                            (date.year > 0)
-                                .then(|| track_columns::date_text(date.year, date.month, date.day))
-                        }
-                        "duration" => {
-                            (d.duration_ms > 0).then(|| fmt_time(d.duration_ms as f64 / 1000.0))
-                        }
-                        "codec" => (!d.codec.is_empty()).then(|| d.codec.clone()),
-                        "bitrate" => (d.bitrate_kbps > 0).then(|| {
-                            format!(
-                                "{} kbps",
-                                rox_i18n::format::format_int(i64::from(d.bitrate_kbps))
-                            )
-                        }),
-                        "sample_rate" => (d.sample_rate_hz > 0).then(|| {
-                            format!(
-                                "{} {}",
-                                crate::group_head::khz(d.sample_rate_hz),
-                                rox_i18n::t!("unit-khz")
-                            )
-                        }),
-                        "bit_depth" => (d.bit_depth > 0).then(|| format!("{} bit", d.bit_depth)),
-
-                        "bpm" => d.bpm.map(|bpm| {
-                            let beats = rox_i18n::format::format_int(bpm.round() as i64);
-                            if d.bpm_measured {
-                                rox_i18n::t!("metadata-field-bpm-measured", bpm = beats).to_string()
-                            } else {
-                                beats
-                            }
-                        }),
-                        "gain_track" => d.track_gain_db.map(fmt_gain),
-                        "gain_album" => d.album_gain_db.map(fmt_gain),
-                        "added" => (d.added > 0).then(|| rox_core::fmt::fmt_date(d.added)),
-                        "plays" => (d.plays > 0).then(|| track_columns::fmt_plays(d.plays)),
-                        "rating" => {
-                            (d.rating > 0).then(|| crate::rating_ui::fmt(d.rating).to_string())
-                        }
-                        _ => None,
-                    }
-                    .map(Value::Text)
-                    .or_else(|| {
+                    library_text(key, d).map(Value::Text).or_else(|| {
                         (!matches!(
                             key,
                             "title_sort"
@@ -2816,6 +4276,7 @@ impl MetadataPanel {
                     value,
                     reading: String::new(),
                     search: query_field(col.key),
+                    slot: None,
                 });
             }
         }
@@ -2826,6 +4287,7 @@ impl MetadataPanel {
                 value: Value::Text(self.source_label(&key).to_string()),
                 reading: String::new(),
                 search: None,
+                slot: None,
             }];
 
             if let Some(info) = self.station_info(&key, cx) {
@@ -2842,6 +4304,7 @@ impl MetadataPanel {
                         value: Value::Text(value),
                         reading: String::new(),
                         search: None,
+                        slot: None,
                     });
                 }
             }
@@ -2865,36 +4328,128 @@ impl MetadataPanel {
         let title_field = details.as_ref().and_then(|_| query_field("title"));
         let track_id = details.as_ref().map(|d| d.track_id);
 
-        if self.config.display == MetadataDisplay::Table {
-            let mut rows: Vec<FieldRow> = Vec::new();
-            rows.push(FieldRow {
+        // Rows something filled that aren't among the shown fields, so a fill is never unseen.
+        let filled: Vec<usize> = self
+            .edit
+            .as_ref()
+            .map(|edit| {
+                edit.slots
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, slot)| !slot.listed)
+                    .filter(|(_, slot)| {
+                        let value = slot.input.read(cx).value();
+                        !value.is_empty() && value.as_ref() != slot.loaded.as_str()
+                    })
+                    .map(|(ix, _)| ix)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let head_slot = |field: Field| self.edit.as_ref().and_then(|edit| edit.slot_at(&field));
+        let (title_slot, artist_slot) = (head_slot(Field::Title), head_slot(Field::Artist));
+        let slot_row = |slot: usize| FieldRow {
+            label: SharedString::default(),
+            value: Value::Absent,
+            reading: String::new(),
+            search: None,
+            slot: Some(slot),
+        };
+
+        let table = self.config.display == MetadataDisplay::Table;
+        let mut rows: Vec<FieldRow> = Vec::new();
+        match (editing, title_slot) {
+            (true, Some(slot)) => rows.push(slot_row(slot)),
+
+            // Several tracks have no one title.
+            (true, None) => {}
+
+            (false, _) if table => rows.push(FieldRow {
                 label: rox_i18n::t!("info-item-title"),
-                value: Value::Text(title),
-                reading: title_reading,
+                value: Value::Text(title.clone()),
+                reading: title_reading.clone(),
                 search: title_field,
-            });
-            if let Some(artist) = artist {
-                rows.push(FieldRow {
-                    label: rox_i18n::t!("head-piece-artist"),
-                    value: Value::Text(artist),
-                    reading: artist_reading,
-                    search: query_field("artist"),
-                });
+                slot: None,
+            }),
+
+            (false, _) => {}
+        }
+        match (editing, artist_slot, &artist) {
+            (true, Some(slot), _) => rows.push(slot_row(slot)),
+
+            (false, _, Some(artist)) if table => rows.push(FieldRow {
+                label: rox_i18n::t!("head-piece-artist"),
+                value: Value::Text(artist.clone()),
+                reading: artist_reading.clone(),
+                search: query_field("artist"),
+                slot: None,
+            }),
+
+            _ => {}
+        }
+        rows.extend(fields);
+        rows.extend(filled.into_iter().map(slot_row));
+
+        let (stripes, borders) = (self.config.stripes, self.config.row_borders);
+        let cells: Vec<(SharedString, Div, Option<String>)> = rows
+            .into_iter()
+            .map(|row| match row.slot {
+                Some(slot) => {
+                    let (label, cell) = self.slot_cell(slot, cx);
+                    (label, cell, None)
+                }
+
+                None => {
+                    let cell = row.cell(query.as_ref(), &mut hit_id, !settling);
+                    (row.label.clone(), cell, Some(row.value.text()))
+                }
+            })
+            .collect();
+
+        let labels = cells.iter().map(|(label, _, _)| label);
+        let col = self.label_col(labels, "metadata-label-grip", window, cx);
+        let label_w = col.w;
+        let rows: Vec<Div> = cells
+            .into_iter()
+            .enumerate()
+            .map(|(ix, (label, cell, value))| {
+                let element = match table {
+                    true => table_row(ix, (label.clone(), &col), cell, stripes, borders),
+                    false => field(ix, label.clone(), &col, cell),
+                };
+
+                match value {
+                    Some(value) => copy_target(element, label, value, &weak),
+                    None => element,
+                }
+            })
+            .collect();
+
+        let stored = (!several).then(|| {
+            let shape = (table, label_w, settling);
+            self.stored_section(track_id, shape, &weak, window, cx)
+        });
+        let foot = self.edit_foot(table, cx).or_else(|| {
+            // Only where a form was due: a panel that never edits has nothing to explain.
+            let count = self.too_many(cx).filter(|_| self.config.always_edit)?;
+            let note = rox_i18n::t!("metadata-edit-too-many", count = count as u64);
+
+            Some(
+                div()
+                    .mt(tokens::SPACE_XS)
+                    .when(table, |d| d.px(tokens::SPACE_MD))
+                    .text_color(palette::text_muted())
+                    .child(note),
+            )
+        });
+        let escape = cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            if event.keystroke.key != "escape" {
+                return;
             }
-            rows.extend(fields);
-            let stripes = self.config.stripes;
-            let borders = self.config.row_borders;
-            let rows: Vec<Div> = rows
-                .into_iter()
-                .enumerate()
-                .map(|(ix, row)| {
-                    let cell = row.cell(query.as_ref(), &mut hit_id);
-                    let value = row.value.text();
-                    let element = table_row(ix, row.label.clone(), cell, stripes, borders);
-                    copy_target(element, row.label, value, &weak)
-                })
-                .collect();
-            let stored = self.stored_section(track_id, true, &weak, cx);
+            cx.stop_propagation();
+            this.close_edit(cx);
+        });
+
+        if table {
             return root.child(
                 div()
                     .id("metadata-table")
@@ -2903,34 +4458,36 @@ impl MetadataPanel {
                     .flex_none()
                     .overflow_y_scroll()
                     .child(
-                        div()
+                        Self::follows_label_drag(div(), cx)
                             .w_full()
                             .flex()
                             .flex_col()
                             .py(tokens::SPACE_XS)
+                            .when(editing, |d| {
+                                d.key_context("SearchInput").on_key_down(escape)
+                            })
                             .children(rows)
-                            .child(stored),
+                            .children(foot)
+                            .children(stored),
                     ),
             );
         }
 
-        let title_cell = value_cell(
-            &title,
-            &title_reading,
-            title_field,
-            query.as_ref(),
-            &mut hit_id,
-        )
-        .text_lg()
-        .text_color(palette::text_bright())
-        .max_w_full();
-        let title_cell = copy_target(
-            title_cell,
-            rox_i18n::t!("info-item-title"),
-            title.clone(),
-            &weak,
-        );
-        let artist_cell = artist.map(|artist| {
+        let title_cell = (!editing).then(|| {
+            let cell = value_cell(
+                &title,
+                &title_reading,
+                title_field,
+                query.as_ref(),
+                &mut hit_id,
+            )
+            .text_lg()
+            .text_color(palette::text_bright())
+            .max_w_full();
+
+            copy_target(cell, rox_i18n::t!("info-item-title"), title.clone(), &weak)
+        });
+        let artist_cell = artist.filter(|_| !editing).map(|artist| {
             let cell = value_cell(
                 &artist,
                 &artist_reading,
@@ -2942,41 +4499,40 @@ impl MetadataPanel {
             .max_w_full();
             copy_target(cell, rox_i18n::t!("head-piece-artist"), artist, &weak)
         });
-        let rows: Vec<Div> = fields
-            .into_iter()
-            .map(|row| {
-                let cell = row.cell(query.as_ref(), &mut hit_id);
-                let value = row.value.text();
-                let element = field(row.label.clone(), cell);
-                copy_target(element, row.label, value, &weak)
-            })
-            .collect();
-        let stored = self.stored_section(track_id, false, &weak, cx);
-        let sheet = div()
+        let sheet = Self::follows_label_drag(div(), cx)
             .max_w_full()
             .min_w_0()
             .p(tokens::SPACE_MD)
             .flex()
             .flex_col()
             .gap(px(2.))
-            .child(title_cell)
+            // An input takes the width it's given, where a value takes its own. A wider label
+            // column adds to the cap, so longer labels don't come out of the inputs.
+            .when(editing, |d| {
+                d.w_full()
+                    .max_w(px(420.) + label_w - px(SHEET_LABEL_W))
+                    .key_context("SearchInput")
+                    .on_key_down(escape)
+            })
+            .children(title_cell)
             .children(artist_cell)
             .when(!rows.is_empty(), |d| {
                 d.child(
                     div()
-                        .mt(tokens::SPACE_MD)
+                        .when(!editing, |d| d.mt(tokens::SPACE_MD))
                         .flex()
                         .flex_col()
                         .gap(px(2.))
                         .children(rows),
                 )
             })
-            .child(stored);
+            .children(foot)
+            .children(stored);
 
         root.child(scroll_frame("metadata-sheet", align, sheet))
     }
 
-    fn library_sheet(&mut self, root: Div, cx: &mut Context<Self>) -> Div {
+    fn library_sheet(&mut self, root: Div, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let align = self.config.align;
         let display = self.config.display;
         let stripes = self.config.stripes;
@@ -3037,13 +4593,15 @@ impl MetadataPanel {
             );
         }
         let mut hit_id = 0usize;
+        let labels = fields.iter().map(|(label, _)| label);
+        let col = self.label_col(labels, "metadata-label-grip", window, cx);
         if display == MetadataDisplay::Table {
             let rows: Vec<Div> = fields
                 .into_iter()
                 .enumerate()
                 .map(|(ix, (label, value))| {
                     let cell = value_cell(&value, "", None, None, &mut hit_id);
-                    table_row(ix, label, cell, stripes, borders)
+                    table_row(ix, (label, &col), cell, stripes, borders)
                 })
                 .collect();
             return root.child(
@@ -3054,7 +4612,7 @@ impl MetadataPanel {
                     .flex_none()
                     .overflow_y_scroll()
                     .child(
-                        div()
+                        Self::follows_label_drag(div(), cx)
                             .w_full()
                             .flex()
                             .flex_col()
@@ -3075,9 +4633,13 @@ impl MetadataPanel {
         .max_w_full();
         let rows: Vec<Div> = fields
             .into_iter()
-            .map(|(label, value)| field(label, value_cell(&value, "", None, None, &mut hit_id)))
+            .enumerate()
+            .map(|(ix, (label, value))| {
+                let cell = value_cell(&value, "", None, None, &mut hit_id);
+                field(ix, label, &col, cell)
+            })
             .collect();
-        let sheet = div()
+        let sheet = Self::follows_label_drag(div(), cx)
             .max_w_full()
             .min_w_0()
             .p(tokens::SPACE_MD)
@@ -3096,142 +4658,389 @@ impl MetadataPanel {
         root.child(scroll_frame("metadata-sheet", align, sheet))
     }
 
-    fn edit_sheet(&self, cx: &mut Context<Self>) -> Div {
+    /// A form row's label and its input, as a row's value.
+    fn slot_cell(&self, slot: usize, cx: &mut Context<Self>) -> (SharedString, Div) {
         let Some(edit) = &self.edit else {
-            return div();
+            return (SharedString::default(), div());
         };
-        let edit_fields = edit_fields();
-        let rows = edit_fields
-            .iter()
-            .zip(&edit.inputs)
-            .map(|((_, label), input)| {
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(tokens::SPACE_SM)
-                    .child(
-                        div()
-                            .w(px(84.))
-                            .flex_none()
-                            .text_color(palette::text_muted())
-                            .child(label.clone()),
-                    )
-                    .child(div().flex_1().min_w_0().child(Input::new(input).small()))
-            });
-        div()
-            .key_context("SearchInput")
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key != "escape" {
-                    return;
-                }
-                cx.stop_propagation();
-                this.close_edit(cx);
-            }))
-            .w_full()
-            .max_w(px(420.))
-            .p(tokens::SPACE_MD)
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .children(rows)
-            .when_some(edit.note.clone(), |d, note| {
-                d.child(
-                    div()
-                        .mt(tokens::SPACE_XS)
-                        .text_color(palette::text_muted())
-                        .child(note),
-                )
-            })
-            .when_some(edit.error.clone(), |d, error| {
-                d.child(
-                    div()
-                        .mt(tokens::SPACE_XS)
-                        .text_color(palette::text_muted())
-                        .child(error),
-                )
-            })
-            .child(
-                div()
-                    .mt(tokens::SPACE_XS)
-                    .flex()
-                    .flex_row()
-                    .gap(tokens::SPACE_SM)
-                    .child(settings_ui::small_button(
-                        rox_i18n::t!("metadata-edit-save"),
-                        icons::CHECK,
-                        edit.saving || edit.baseline.is_none(),
-                        cx.listener(|this, _, _, cx| this.save_edit(cx)),
-                    ))
-                    .child(settings_ui::small_button(
-                        rox_i18n::t!("bake-cancel"),
-                        icons::CLOSE,
-                        edit.saving,
-                        cx.listener(|this, _, _, cx| this.close_edit(cx)),
-                    ))
-                    .child(settings_ui::small_button(
+        let slot = &edit.slots[slot];
+        // A form that only just turned to its tracks keeps its rows live: greying them for
+        // the few frames a read takes is a flash on every track.
+        let unread = edit.baselines.is_none() && !edit.fresh;
+        let held = unread || edit.closing || (edit.saving && edit.explicit());
+
+        let cell = div().flex_1().min_w_0();
+        let cell = match slot.field {
+            Field::Rating => cell.child(self.rating_cell(&slot.input, held, cx)),
+            _ => cell.child(Input::new(&slot.input).small().disabled(held)),
+        };
+        (slot.label.clone(), cell)
+    }
+
+    /// The rating as stars to press. The row's input holds the value as the writer takes it,
+    /// so the rest of the form treats it as any other row.
+    fn rating_cell(&self, input: &Entity<InputState>, held: bool, cx: &mut Context<Self>) -> Div {
+        let current = rating::parse_display(input.read(cx).value().trim()).unwrap_or(0);
+        if held {
+            return crate::rating_ui::shown(current);
+        }
+
+        let weak = cx.entity().downgrade();
+        let input = input.clone();
+        let key = input.entity_id().as_u64();
+        crate::rating_ui::control(key, current, move |value, window, cx| {
+            let text = match value {
+                0 => String::new(),
+                value => rating::display(value),
+            };
+            input.update(cx, |input, cx| input.set_value(text, window, cx));
+
+            // Nothing loses focus when a star is pressed.
+            weak.update(cx, |this, cx| this.autosave(window, cx)).ok();
+        })
+    }
+
+    /// What sits under the form's rows: how many tracks it edits, a note or an error, and the
+    /// buttons of a form that waits to be saved. None outside an edit, or when there's nothing
+    /// to say.
+    fn edit_foot(&self, table: bool, cx: &mut Context<Self>) -> Option<Div> {
+        let edit = self.edit.as_ref()?;
+        let line = |text: SharedString| div().text_color(palette::text_muted()).child(text);
+
+        let tracks = (edit.keys.len() > 1).then(|| {
+            line(rox_i18n::t!(
+                "metadata-edit-tracks",
+                count = edit.keys.len() as u64
+            ))
+        });
+        let note = edit.note.clone().map(line);
+        let error = edit.error.clone().map(line);
+
+        let waiting = edit.baselines.is_none();
+        let buttons = edit.explicit().then(|| {
+            let single = edit.keys.len() == 1;
+
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .gap(tokens::SPACE_SM)
+                .child(settings_ui::small_button(
+                    rox_i18n::t!("metadata-edit-save"),
+                    icons::CHECK,
+                    edit.saving || edit.closing || waiting,
+                    cx.listener(|this, _, window, cx| this.save_edit(window, cx)),
+                ))
+                .child(settings_ui::small_button(
+                    rox_i18n::t!("bake-cancel"),
+                    icons::CLOSE,
+                    edit.saving || edit.closing,
+                    cx.listener(|this, _, _, cx| this.close_edit(cx)),
+                ))
+                .when(single, |d| {
+                    d.child(settings_ui::small_button(
                         rox_i18n::t!("metadata-romanize"),
                         icons::GLOBE,
-                        edit.saving || edit.baseline.is_none(),
+                        edit.saving || edit.closing || waiting,
                         cx.listener(|this, _, window, cx| this.fill_romanize(window, cx)),
-                    )),
-            )
+                    ))
+                })
+        });
+
+        if tracks.is_none() && note.is_none() && error.is_none() && buttons.is_none() {
+            return None;
+        }
+
+        Some(
+            div()
+                .mt(tokens::SPACE_XS)
+                .when(table, |d| d.px(tokens::SPACE_MD))
+                .flex()
+                .flex_col()
+                .gap(tokens::SPACE_XS)
+                .children(tracks)
+                .children(note)
+                .children(error)
+                .children(buttons),
+        )
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        Fill, MetadataConfig, MetadataSource, builtin_presets, diff_baseline, edit_fields, fields,
-        sort_fill, sort_targets,
+        Baseline, Details, Fill, FormFor, MetadataConfig, MetadataSource, Refused, Typed, Value,
+        builtin_presets, changes_for, custom_key, fields, form_rows, placed, shared_field,
+        shared_text, shared_value, sort_fill, sort_targets,
     };
     use crate::panel;
     use rox_library::writer::Field;
     use rox_romanize::Reading;
 
-    fn inputs(baseline: &[(Field, String)]) -> Vec<String> {
-        edit_fields()
-            .iter()
-            .map(|(field, _)| {
-                baseline
-                    .iter()
-                    .find(|(f, _)| f == field)
-                    .map(|(_, v)| v.clone())
-                    .unwrap_or_default()
-            })
-            .collect()
+    fn track(title: &str, artist: &str, album_artist: &str, year: u16) -> Details {
+        Details {
+            title: title.into(),
+            artist: artist.into(),
+            album_artist: album_artist.into(),
+            album: "Dusk".into(),
+            year,
+            ..Details::default()
+        }
+    }
+
+    #[test]
+    fn several_tracks_show_what_they_share_and_mark_what_they_dont() {
+        let tracks = [
+            track("Dusk", "Andrew Hulshult", "Andrew Hulshult", 2018),
+            track("Bleeding Out", "Guest", "Andrew Hulshult", 2018),
+        ];
+
+        assert!(matches!(shared_text("album", &tracks), Value::Text(album) if album == "Dusk"));
+        assert!(matches!(shared_text("year", &tracks), Value::Text(year) if year == "2018"));
+        assert!(matches!(shared_text("title", &tracks), Value::Mixed));
+        assert!(matches!(shared_text("artist", &tracks), Value::Mixed));
+
+        // One track's sheet would hide the first album artist as a repeat of its artist.
+        assert!(matches!(
+            shared_text("album_artist", &tracks),
+            Value::Text(name) if name == "Andrew Hulshult"
+        ));
+
+        assert!(matches!(shared_text("genre", &tracks), Value::Absent));
+        assert!(matches!(shared_text("album", &[]), Value::Absent));
+    }
+
+    #[test]
+    fn a_field_that_is_one_tracks_own_stays_off_a_sheet_of_several() {
+        for key in [
+            "file",
+            "comment",
+            "tag:MOOD",
+            "lastfm_plays",
+            "mb_label",
+            "last_played",
+        ] {
+            assert!(!shared_field(key), "{key}");
+        }
+        for key in ["album", "genre", "year", "rating", "duration", "mood"] {
+            assert!(shared_field(key), "{key}");
+        }
+    }
+
+    /// One track that is a file of its own, in a format that takes every row.
+    const ONE_FILE: FormFor = FormFor {
+        several: false,
+        in_file: true,
+        tempo: true,
+    };
+
+    fn baseline(fields: &[(Field, &str)], extra: &[(&str, &str)]) -> Baseline {
+        Baseline {
+            fields: fields
+                .iter()
+                .map(|(field, value)| (field.clone(), value.to_string()))
+                .collect(),
+            extra: extra
+                .iter()
+                .map(|(key, value)| (key.to_string(), value.to_string()))
+                .collect(),
+        }
+    }
+
+    fn typed(field: Field, value: &str, loaded: &str) -> Typed {
+        Typed {
+            field,
+            value: value.into(),
+            loaded: loaded.into(),
+        }
     }
 
     #[test]
     fn only_the_moved_sort_field_writes() {
-        let baseline = vec![
-            (Field::Artist, "米津玄師".to_string()),
-            (Field::ArtistSort, "Yonezu, Kenshi".to_string()),
-        ];
+        let held = baseline(
+            &[
+                (Field::Artist, "米津玄師"),
+                (Field::ArtistSort, "Yonezu, Kenshi"),
+            ],
+            &[],
+        );
+        let rows = |album_artist_sort: &str, artist_sort: &str| {
+            vec![
+                typed(Field::Artist, "米津玄師", "米津玄師"),
+                typed(Field::ArtistSort, artist_sort, "Yonezu, Kenshi"),
+                typed(Field::AlbumArtistSort, album_artist_sort, ""),
+            ]
+        };
 
-        assert!(diff_baseline(&inputs(&baseline), &baseline).is_empty());
+        assert!(changes_for(&rows("", "Yonezu, Kenshi"), &held).is_empty());
 
-        let ix = edit_fields()
-            .iter()
-            .position(|(field, _)| *field == Field::AlbumArtistSort)
-            .expect("the album artist sort field is in the form");
-        let mut values = inputs(&baseline);
-        values[ix] = "Yonezu, Kenshi".to_string();
-        let changes = diff_baseline(&values, &baseline);
+        let changes = changes_for(&rows("Yonezu, Kenshi", "Yonezu, Kenshi"), &held);
         assert!(changes.len() == 1);
         assert!(changes[0].field == Field::AlbumArtistSort);
         assert!(changes[0].value.as_deref() == Some("Yonezu, Kenshi"));
 
-        let mut values = inputs(&baseline);
-        let ix = edit_fields()
-            .iter()
-            .position(|(field, _)| *field == Field::ArtistSort)
-            .unwrap();
-        values[ix].clear();
-        let changes = diff_baseline(&values, &baseline);
+        let changes = changes_for(&rows("", ""), &held);
         assert!(changes.len() == 1);
         assert!(changes[0].field == Field::ArtistSort);
         assert!(changes[0].value.is_none());
+    }
+
+    #[test]
+    fn a_row_shared_by_several_tracks_writes_only_where_it_differs() {
+        let first = baseline(&[(Field::Genre, "Rock"), (Field::Album, "One")], &[]);
+        let second = baseline(&[(Field::Genre, "Pop"), (Field::Album, "One")], &[]);
+        let both = [first.clone(), second.clone()];
+
+        assert!(shared_value(&Field::Album, &both) == ("One".to_string(), false));
+        assert!(shared_value(&Field::Genre, &both) == (String::new(), true));
+
+        // The genres differ and nothing was typed: each track keeps its own.
+        let untouched = [
+            typed(Field::Genre, "", ""),
+            typed(Field::Album, "One", "One"),
+        ];
+        assert!(changes_for(&untouched, &first).is_empty());
+        assert!(changes_for(&untouched, &second).is_empty());
+
+        // Typed, it goes to the track that doesn't already hold it.
+        let rock = [typed(Field::Genre, "Rock", "")];
+        assert!(changes_for(&rock, &first).is_empty());
+        let changes = changes_for(&rock, &second);
+        assert!(changes.len() == 1 && changes[0].value.as_deref() == Some("Rock"));
+    }
+
+    #[test]
+    fn a_custom_tag_reads_and_writes_as_the_file_spells_it() {
+        let mood = Field::Unknown("MOOD".into());
+        let held = baseline(&[], &[("Mood", "Calm")]);
+        let bare = baseline(&[], &[]);
+
+        assert!(held.value(&mood) == "Calm");
+        assert!(bare.value(&mood).is_empty());
+
+        let rows = [typed(mood.clone(), "Tense", "Calm")];
+        assert!(changes_for(&rows, &held)[0].field == Field::Unknown("Mood".into()));
+        assert!(changes_for(&rows, &bare)[0].field == mood);
+
+        let mut after = held.clone();
+        after.apply(&changes_for(&rows, &held));
+        assert!(after.value(&mood) == "Tense");
+        after.apply(&changes_for(&[typed(mood.clone(), "", "Tense")], &after));
+        assert!(after.extra.is_empty());
+    }
+
+    #[test]
+    fn a_rating_and_a_tempo_join_the_form_where_the_file_takes_them() {
+        let shown = ["rating".to_string(), "bpm".to_string()];
+        let has = |tracks: FormFor, field: Field| {
+            form_rows(&shown, tracks)
+                .iter()
+                .any(|row| row.field == field)
+        };
+
+        assert!(has(ONE_FILE, Field::Rating));
+        assert!(has(ONE_FILE, Field::Tempo));
+
+        // Several tracks can share a rating and a tempo.
+        let several = FormFor {
+            several: true,
+            ..ONE_FILE
+        };
+        assert!(has(several, Field::Rating) && has(several, Field::Tempo));
+
+        // A format that refuses a tempo keeps the rating.
+        let no_tempo = FormFor {
+            tempo: false,
+            ..ONE_FILE
+        };
+        assert!(has(no_tempo, Field::Rating) && !has(no_tempo, Field::Tempo));
+
+        // A cue sheet has a line for neither.
+        let cue = FormFor {
+            in_file: false,
+            ..ONE_FILE
+        };
+        assert!(!has(cue, Field::Rating) && !has(cue, Field::Tempo));
+    }
+
+    #[test]
+    fn the_form_follows_the_shown_fields() {
+        let shown: Vec<String> = ["genre", "bitrate", "tag:MOOD", "album", "comment"]
+            .iter()
+            .map(|key| key.to_string())
+            .collect();
+        let listed = |several, in_file| -> Vec<Field> {
+            form_rows(
+                &shown,
+                FormFor {
+                    several,
+                    in_file,
+                    tempo: true,
+                },
+            )
+            .into_iter()
+            .filter(|row| row.listed)
+            .map(|row| row.field)
+            .collect()
+        };
+
+        // The title and artist lead, then each shown field a tag backs, in the order shown.
+        assert!(
+            listed(false, true)
+                == [
+                    Field::Title,
+                    Field::Artist,
+                    Field::Genre,
+                    Field::Unknown("MOOD".into()),
+                    Field::Album,
+                    Field::Comment,
+                ]
+        );
+        // Several tracks have no one title, and a cue sheet no line for a custom tag.
+        assert!(!listed(true, true).contains(&Field::Title));
+        assert!(!listed(false, false).contains(&Field::Unknown("MOOD".into())));
+
+        // The sort names ride along unlisted, for the romanize fill.
+        let rows = form_rows(&shown, ONE_FILE);
+        let unlisted = rows.iter().filter(|row| !row.listed).count();
+        assert!(unlisted == 4);
+        let several = form_rows(
+            &shown,
+            FormFor {
+                several: true,
+                ..ONE_FILE
+            },
+        );
+        assert!(several.iter().all(|row| row.field != Field::TitleSort));
+    }
+
+    #[test]
+    fn a_dragged_field_lands_above_the_one_it_is_dropped_on() {
+        let fields: Vec<String> = ["album", "genre", "tag:MOOD", "year"]
+            .iter()
+            .map(|key| key.to_string())
+            .collect();
+        let order = |key: &str, before: Option<&str>| placed(&fields, key, before).join(" ");
+
+        assert!(order("year", Some("album")) == "year album genre tag:MOOD");
+        assert!(order("album", Some("tag:MOOD")) == "genre album tag:MOOD year");
+        assert!(order("genre", None) == "album tag:MOOD year genre");
+
+        // Dropped on itself, or naming a field that isn't shown, nothing moves.
+        assert!(order("genre", Some("genre")) == fields.join(" "));
+        assert!(order("genre", Some("bitrate")) == fields.join(" "));
+        assert!(order("bitrate", Some("album")) == fields.join(" "));
+    }
+
+    #[test]
+    fn a_custom_tag_is_added_once_and_never_over_a_field() {
+        let shown = vec!["genre".to_string(), "tag:Mood".to_string()];
+
+        assert!(custom_key(" Situation ", &shown).as_deref() == Ok("tag:Situation"));
+        assert!(custom_key("MOOD", &shown) == Err(Refused::Shown));
+        assert!(custom_key("  ", &shown) == Err(Refused::Empty));
+        assert!(custom_key("Album Artist", &shown) == Err(Refused::Owned));
+        assert!(custom_key("TRACKNUMBER", &shown) == Err(Refused::Owned));
     }
 
     #[test]
@@ -3318,18 +5127,20 @@ mod tests {
 
     #[test]
     fn the_composer_edits_and_shows_like_the_genre() {
-        let baseline = vec![(Field::Composer, "Clara Schumann".to_string())];
-        let ix = edit_fields()
-            .iter()
-            .position(|(field, _)| *field == Field::Composer)
-            .expect("the composer is in the form");
+        let held = baseline(&[(Field::Composer, "Clara Schumann")], &[]);
+        let rows = form_rows(&["composer".to_string()], ONE_FILE);
+        assert!(
+            rows.iter()
+                .any(|row| row.listed && row.field == Field::Composer),
+            "the composer is in the form once it's shown"
+        );
+        assert!(held.value(&Field::Composer) == "Clara Schumann");
 
-        let mut values = inputs(&baseline);
-        assert_eq!(values[ix], "Clara Schumann");
-        assert!(diff_baseline(&values, &baseline).is_empty());
+        let same = [typed(Field::Composer, "Clara Schumann", "Clara Schumann")];
+        assert!(changes_for(&same, &held).is_empty());
 
-        values[ix] = "Clara Schumann; Robert Schumann".to_string();
-        let changes = diff_baseline(&values, &baseline);
+        let both = "Clara Schumann; Robert Schumann";
+        let changes = changes_for(&[typed(Field::Composer, both, "Clara Schumann")], &held);
         assert!(changes.len() == 1);
         assert!(changes[0].field == Field::Composer);
 
@@ -3360,7 +5171,12 @@ mod tests {
             Field::AlbumArtistSort,
             Field::AlbumSort,
         ] {
-            assert!(edit_fields().iter().any(|(f, _)| *f == field));
+            // In the form whatever is shown, so a fill always has somewhere to land.
+            assert!(
+                form_rows(&[], ONE_FILE)
+                    .iter()
+                    .any(|row| row.field == field)
+            );
         }
     }
 
@@ -3420,8 +5236,9 @@ mod tests {
     fn romanize_covers_the_four_sort_fields() {
         let targets = sort_targets(None);
         for (sort, base, stored) in &targets {
-            assert!(edit_fields().iter().any(|(f, _)| f == sort), "{sort:?}");
-            assert!(edit_fields().iter().any(|(f, _)| f == base), "{base:?}");
+            let rows = form_rows(&["album".to_string(), "album_artist".to_string()], ONE_FILE);
+            assert!(rows.iter().any(|row| row.field == *sort), "{sort:?}");
+            assert!(rows.iter().any(|row| row.field == *base), "{base:?}");
             assert!(stored.is_empty());
         }
         for field in [

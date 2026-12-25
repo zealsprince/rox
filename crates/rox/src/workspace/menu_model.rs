@@ -55,6 +55,10 @@ pub(crate) enum MenuEntry {
         target: WorkspaceTarget,
         with_new: bool,
     },
+    SpeedSubmenu {
+        label: &'static str,
+        icon: &'static str,
+    },
     KeptLooksSubmenu {
         label: &'static str,
         icon: &'static str,
@@ -206,6 +210,10 @@ pub(crate) const MENUS: &[Menu] = &[
                 icon: icons::CLOCK,
                 action: MenuAction::GoToTime,
             }),
+            MenuEntry::SpeedSubmenu {
+                label: "settings-playback-speed",
+                icon: icons::GAUGE,
+            },
             MenuEntry::Section("menu-section-sleep"),
             MenuEntry::Item(MenuItem {
                 label: "playback-sleep-15",
@@ -562,6 +570,41 @@ fn listed_renderers(
         .collect()
 }
 
+/// The Speed submenu's rows: the transport's presets, then Keep Pitch.
+pub(crate) fn speed_items() -> Vec<MenuItem> {
+    let speeds = rox_panels::transport::SPEEDS.iter().map(|speed| MenuItem {
+        label: "settings-playback-speed",
+        icon: icons::GAUGE,
+        action: MenuAction::Speed((speed * 100.).round() as u16),
+    });
+
+    speeds
+        .chain([MenuItem {
+            label: "playback-speed-keep-pitch",
+            icon: icons::GAUGE,
+            action: MenuAction::ToggleKeepPitch,
+        }])
+        .collect()
+}
+
+/// Whether a row carries a tick: a switch that is on, or the speed the player is at.
+pub(crate) fn menu_item_checked(action: MenuAction, speed: f32, keep_pitch: bool) -> bool {
+    match action {
+        MenuAction::ToggleMenubar => settings::hide_menubar(),
+        MenuAction::ToggleDesignMode => settings::design_mode(),
+        MenuAction::ToggleDecorations => settings::os_decorations(),
+        MenuAction::ToggleQuitToTray => settings::quit_to_tray(),
+        MenuAction::ToggleArtTheming => palette::art_theming(),
+        MenuAction::ToggleArtTint => palette::art_tint() == palette::ArtTint::Surfaces,
+        MenuAction::TogglePostShader => settings::post_shader_on(),
+        MenuAction::Speed(percent) => {
+            rox_panels::transport::is_speed(f32::from(percent) / 100., speed)
+        }
+        MenuAction::ToggleKeepPitch => keep_pitch,
+        _ => false,
+    }
+}
+
 pub(crate) fn menu_item_display(
     item: MenuItem,
     is_playing: bool,
@@ -583,6 +626,11 @@ pub(crate) fn menu_item_display(
         }
 
         MenuAction::Sleep(SleepPick::Off) => (sleep_off_label(sleep_remaining_secs), item.icon),
+
+        MenuAction::Speed(percent) => (
+            rox_panels::transport::speed_label(f32::from(percent) / 100.).into(),
+            item.icon,
+        ),
         _ => (rox_i18n::t_static(item.label).into(), item.icon),
     }
 }
@@ -650,6 +698,10 @@ pub(super) fn keymap_command(action: MenuAction) -> Option<&'static str> {
         MenuAction::Quit => "quit",
         MenuAction::TogglePostShader => "toggle_post_shader",
         MenuAction::Sleep(SleepPick::Off) => "sleep_off",
+        MenuAction::ToggleKeepPitch => "toggle_keep_pitch",
+        MenuAction::Speed(percent) => {
+            return crate::keymap::speed_preset(f32::from(percent) / 100.);
+        }
         MenuAction::ReportIssue => "report_issue",
         MenuAction::OpenChat => "open_chat",
         MenuAction::OpenDiscord => "open_discord",

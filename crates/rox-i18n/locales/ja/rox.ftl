@@ -48,12 +48,13 @@ query-source-selection = 選択
 
 ## Signals and routes
 signal-source = ソース
-    .description = シグナルが何を追うか。バンドは一つの周波数帯、レベルはミックス全体、オンセットはその帯域の打点ごとにパルスを出し、ビートは音が密で大きくてもその帯域の拍ごとにパルスを出し、トリガーは帯域がしきい値に達したときにパルスを出し、トータルは別のシグナルを時間で積み上げる
+    .description = シグナルが何を追うか。バンドは一つの周波数帯、レベルはミックス全体、オンセットはその帯域の打点ごとにパルスを出し、ビートは音が密で大きくてもその帯域の拍ごとにパルスを出し、トリガーは帯域がしきい値に達したときにパルスを出し、トータルは別のシグナルを時間で積み上げる、新しいトラックは次のトラックが始まったときにパルスを出す
 signal-kind-band = バンド
 signal-kind-level = レベル
 signal-kind-onset = オンセット
 signal-kind-trigger = トリガー
 signal-kind-total = トータル
+signal-kind-track = 新しいトラック
 
 # A signal's name until the user gives it one, worded from its source.
 # $range is a band's span in hertz, the unit written once when both ends
@@ -478,6 +479,7 @@ panel-copy-title = タイトルをコピー
 panel-copy-artist = アーティストをコピー
 panel-copy-album = アルバムをコピー
 panel-copy-artist-album = アーティストとアルバムをコピー
+panel-copy-artist-title = アーティストとタイトルをコピー
 panel-copy-filename = ファイル名をコピー
 panel-copy-path = パスをコピー
 panel-copy-link = リンクをコピー
@@ -544,6 +546,7 @@ playback-item-loop = リピート
 playback-item-shuffle = シャッフル
 playback-item-continue = 継続再生
 playback-item-crossfade = クロスフェード
+playback-item-speed = 速度
 playback-item-random = ランダム
 playback-item-stop-after = この曲で停止
 playback-item-ab-repeat = A-Bリピート
@@ -622,6 +625,10 @@ library-error-playlist-remove = { $count ->
 library-error-playlist-import = "{ $name }" をインポートできませんでした: { $reason }
 library-error-playlist-undo = プレイリストの変更を元に戻せませんでした: { $reason }
 library-error-playlist-redo = プレイリストの変更をやり直せませんでした: { $reason }
+library-error-playlist-folder-create = フォルダ "{ $name }" を作成できませんでした: { $reason }
+library-error-playlist-folder-rename = フォルダの名前を "{ $name }" に変更できませんでした: { $reason }
+library-error-playlist-folder-delete = フォルダを削除できませんでした: { $reason }
+library-error-playlist-folder-file = フォルダに移動できませんでした: { $reason }
 library-error-station-save = { $count ->
    *[other] { $count } 局を保存できませんでした: { $reason }
 }
@@ -695,6 +702,15 @@ button-state-crossfade-on = オン
 button-state-crossfade-albums = アルバム内のクロスフェード
 button-state-crossfade-albums-off = オフ
 button-state-crossfade-albums-on = オン
+button-state-speed = 速度
+button-state-speed-normal = 通常
+button-state-speed-changed = 変更中
+button-state-speed-at = 指定の速度
+button-state-speed-at-inactive = オフ
+button-state-speed-at-active = オン
+button-state-keep-pitch = 音の高さを保つ
+button-state-keep-pitch-off = オフ
+button-state-keep-pitch-on = オン
 button-state-sleep = スリープタイマー
 button-state-sleep-armed = 設定済み
 button-state-sleep-off = オフ
@@ -818,6 +834,9 @@ button-editor-view = ビュー
     .description = クリックで表示するビューです。ウィンドウ内でその名前のビューを持つナビゲーションに表示します。
 button-editor-view-none = ビューを選択
 button-view-missing = このウィンドウのナビゲーションに { $name } という名前のビューはありません
+button-editor-speed = 速度
+    .description = クリックしたときに再生する速度です。
+button-editor-speed-none = 速度を選択
 button-editor-plugin-action = プラグインのアクション
     .description = クリックで実行するプラグインのアクション。曲のアクションは再生中の曲に対して実行されます
 button-editor-plugin-action-none = アクションを選択
@@ -1217,6 +1236,13 @@ settings-appearance-margin = 外側の余白
     .description = すべてのパネルをセルの内側に寄せる。パネル側の設定で個別に上書きできる
 settings-appearance-os-decorations = OS のウィンドウ枠
     .description = メインウィンドウの OS タイトルバーと枠。オフのときはウィンドウコントロールとドラッグ領域パネルに任せる
+settings-appearance-window-background = ウィンドウの背後
+    .description = 背景と面のさらに後ろに見えるもの。テーマの色、デスクトップ、ぼかしたデスクトップから選ぶ。どれくらい見えるかは面の不透明度と背景の強さで決まる。システムがぼかせない環境では、すりガラスは透明と同じに見える
+settings-appearance-window-background-clear = 透明
+settings-appearance-window-background-frosted = すりガラス
+settings-appearance-window-background-solid = 不透明
+settings-appearance-window-rounding = ウィンドウの角の丸み
+    .description = rox が枠を描くすべてのウィンドウの角を丸める。画面の端に接した角は四角いまま
 settings-appearance-bare-child-windows = 子ウィンドウも枠なしにする
     .description = OS のウィンドウ枠がオフのとき、設定、エディター、切り離したパネルも OS の枠を外し、rox 自前のタイトルバーを描く。リサイズ用の縁もこれらに効く
 settings-appearance-child-titlebar = 子ウィンドウのタイトルバー
@@ -1347,7 +1373,9 @@ settings-audio-broadcast-mount = マウント
 settings-audio-broadcast-name-placeholder = ストリーム名
 settings-audio-broadcast-password-placeholder = ソースのパスワード
 settings-audio-broadcast-server = サーバー
-    .description = icecast サーバーのホストとポート。ソースプロトコルは素のソケット上で動く
+    .description = icecast サーバーのホストとポート
+settings-audio-broadcast-tls = 暗号化接続
+    .description = ソースのログインとストリームを TLS で送る。icecast が TLS を受け付けるポートを指定し、証明書はホスト名と一致し、公的な認証局が発行したものである必要がある。そうでなければ rox は接続しない。オフの場合、ログインもストリームも暗号化されずに送られる
 settings-audio-broadcast-user-placeholder = source
 settings-audio-crossfade = クロスフェード
     .description = 次の曲とどれくらい重ねるか。フェードはシャッフルとスキップのためのものなので、アルバム内の曲間は下の行で指定しない限り触らない。0 でオフ
@@ -1698,7 +1726,7 @@ settings-playback-capture-pattern-station = %station% は局の名前で、%albu
 settings-playback-capture-pattern-source = %source% はストリームの取得元の種類です。新しい種類の取得元は専用のフォルダーに保存されます。
 settings-playback-section-capture = 保存
 settings-playback-play-order = 再生順
-    .description = シャッフルがオンのあいだ、既にキューにある曲をどう並べるか。オンオフは再生バーのシャッフルボタンで、これはオンのときの中身
+    .description = シャッフルがオンのあいだ、既にキューにある曲をどう並べるか。オンオフは再生バーのシャッフルボタンで、これはオンのときの中身。自分でキューに追加した曲は、追加した順のまま先に再生されます
 settings-playback-rating-scale = レーティングの段階
     .description = さっと付けるなら星、その間も付けるなら半星、細かく採点するなら 0-10 の 0.5 刻み
 settings-playback-rating-scale-half-stars = 半星
@@ -1717,6 +1745,10 @@ settings-playback-step = ステップ幅
     .description = ステップキーを1回押したときに再生位置が動く幅
 settings-playback-step-preview = ステップの試聴
     .description = 一時停止中にステップを鳴らす長さ。どこへ移ったか耳で確かめられます
+settings-playback-speed = 速度
+    .description = キューを再生する速さ。局は常に通常の速度で再生される
+settings-playback-keep-pitch = 音の高さを保つ
+    .description = 録音されたときの音の高さのまま、速く、または遅く再生する。オフにすると音の高さは速度に合わせて変わり、速くすると高く、遅くすると低くなる
 settings-playback-shuffle-random = ランダム
     .description = 誰もがシャッフルと呼ぶあれ。この先は順不同で流れる
 settings-playback-shuffle-similar = 似た曲
@@ -1994,7 +2026,9 @@ settings-plugins-card-host-wildcard = name.{ $parent } の形をした任意の�
 settings-plugins-card-host-private = あなた自身のネットワーク上のコンピューター
 settings-plugins-card-host-plain = 暗号化されないプレーンな HTTP
 settings-plugins-card-gap-hosts = 一覧にないアドレスへの接続: このシステムでは専用のネットワークを用意できません
+settings-plugins-card-gap-store = /nix/store の中身すべての読み取り。Home Manager がそこに置くドットファイルも含みます: rox はインストール済みのプログラムを Nix に問い合わせられませんでした
 settings-plugins-card-gaps-windows = Windows では止められないこと
+settings-plugins-card-gaps-system = このシステムでは止められないこと
 settings-plugins-card-gap-registry-windows = Windows やあなたのプログラムが設定を保存するレジストリの読み取り
 settings-plugins-card-gap-drives-windows = FAT や exFAT でフォーマットされたドライブ上のあらゆるものの読み取りと変更 (多くの USB メモリやメモリーカードがこの形式です)
 settings-plugins-card-ask-network-note-windows = インターネット上やローカルネットワーク上のどのコンピューターにもつなげます。このコンピューター上のプログラムとデスクトップには届きません。
@@ -2069,9 +2103,13 @@ settings-providers-itunes = iTunes
     .description = カバーアートを iTunes で検索する。カバーエディターの検索では、設定する前に候補を選べる
 settings-providers-lastfm-art = Last.fm
     .description = カバーアートを Last.fm で検索する
+settings-providers-suggest-covers = 足りないカバーを提案
+    .description = オンにすると、rox は再生中にオンラインに接続します。カバーのないアルバムの曲をカバーアートパネルが表示すると、アルバムのアーティスト名とタイトルを上のサービスに送り、いちばん近い候補を薄く表示します。確定するまで何も保存しません。オフのときは、求められたときだけ検索します
 settings-providers-lrclib = LRCLIB
     .description = 足りない歌詞を lrclib.net から取得する。同期歌詞があればそちらを使う
-settings-providers-lyrics-intro = オンラインの検索はパネルの操作から求められたときだけ走ります。再生と閲覧がネットワークに触れることはありません
+settings-providers-lyrics-intro = 歌詞をオンラインで検索するのは、求められたときだけです。「曲の開始時に検索」がオンのときは例外です
+settings-providers-lyrics-on-start = 曲の開始時に検索
+    .description = オンにすると、rox は再生中にオンラインに接続します。歌詞のない曲が始まるたびに検索し、確度の高い候補を保存します。歌詞パネルを開いていなくても動きます。オフのときは、再生が歌詞を検索することはありません
 settings-providers-musicbrainz = MusicBrainz
     .description = タグを musicbrainz.org で調べる。メタデータパネルの検索では、書き込む前に項目ごとに候補を確認できる
 settings-providers-save-lyrics = 取得した歌詞の保存先
@@ -2093,6 +2131,11 @@ settings-shader-backdrop-fallback-name = 背景
 settings-shader-backdrop-run-idle = 無音時も動かす
     .description = 何も再生していなくても描き続ける。アニメーションはどちらにせよ止まったまま
 settings-shader-compile-error-title = このシェーダーはコンパイルできませんでした
+settings-shader-unread-title = このシェーダーのファイルを読み込めませんでした
+settings-shader-eject-error-title = このシェーダーをファイルとして保存できませんでした
+settings-shader-image-error-title = このシェーダーの画像を読み込めませんでした
+settings-shader-unapproved-title = このシェーダーは承認待ちです
+settings-shader-unapproved-note = 上の「{ shader-edit-here }」で内容を確認してください。エディターの「{ workspace-dialog-approve-apply }」で承認され、実行されます。
 settings-shader-legacy-note = 何もルーティングしていないと、プールが独自の順でスロットに流し込みます。最初のシグナルがスロット 0、二つ目がスロット 1、以下同様。ルートを一つ追加した時点で、その配分は完全にルート側に移ります。
 settings-shader-overlay-enabled = オーバーレイシェーダー
     .description = ウィンドウ全体に音に反応する WGSL シェーダーを走らせる。下のアプリが使えるまま残るシェーダーだけが並ぶ
@@ -2122,6 +2165,8 @@ settings-sources-stations-url-placeholder = ストリーム URL
 ## Settings: storage
 settings-storage-artist-images = アーティストの画像
     .description = アーティスト表示のために取得した写真・バナー・略歴 (artists/)。消しても、次にその表示を開いたときにまた取得される
+settings-storage-backups = バックアップ
+    .description = アップデートで設定とライブラリが変わる前に rox が取るコピー (backup/)。アップデート元のバージョンごとにフォルダーが一つ。そのバージョンに戻らないなら、フォルダーを削除してかまいません
 settings-storage-catalog = カタログ
     .description = スキャンが作るトラックの索引。1 行が 1 トラックで、タグ・ファイル情報・CUE の区間が入る。library.db の中
 settings-storage-cover-thumbnails = カバーのサムネイル
@@ -2590,6 +2635,9 @@ tasks-window-title = rox - タスク
 tasks-working-out-missing = 何が未処理か調べています
 
 ## Stats window
+stats-artist-chip = アーティスト: { $artist }
+stats-artist-clear = すべてに戻る
+stats-artists-aside = クリックでページをそのアーティストに絞り込み
 stats-bars-daily = 1日ごとのバー、クリックでその日を開きます
 stats-bars-days = { $days }日ごとのバー、クリックでその期間を開きます
 stats-bars-hourly = 1時間ごとのバー、これ以上は拡大できません
@@ -2599,6 +2647,21 @@ stats-bucket-listens = { $count ->
    *[other] { $count } 回再生、{ $ago }（{ $date }）
 }
 stats-bucket-time = { $time }、{ $ago }（{ $date }）
+stats-card-and = { $rest }
+stats-change-against = { $period ->
+    [week] 前の週と比べて
+    [month] その前の 30 日と比べて
+    [year] 前の年と比べて
+    [day] 前日と比べて
+   *[days] その前の { $days } 日と比べて
+}
+stats-change-none = { $period ->
+    [week] 前の週は再生なし
+    [month] その前の 30 日は再生なし
+    [year] 前の年は再生なし
+    [day] 前日は再生なし
+   *[days] その前の { $days } 日は再生なし
+}
 stats-chart-end-day = 深夜0時
 stats-chart-start-all = 最初の再生
 stats-chart-start-month = 30 日前
@@ -2611,7 +2674,20 @@ stats-count-menu = 集計
 stats-empty-all = 再生の記録がまだありません
 stats-empty-range = この期間の再生はありません
 stats-empty-repeats = この期間に2回以上再生された曲はありません
+stats-headline-artist = { $artist }、{ $range }
+stats-library-aside = 持っているのに聴いていないもの
 stats-library-held = { $tracks } 曲、メモリ使用 { $size }
+stats-library-never = 未再生
+stats-library-never-play = シャッフル再生
+stats-library-once = 1 回だけ再生
+stats-library-once-play = もう一度聴いてみる
+stats-library-played = { $count ->
+   *[other] { $tracks } 曲中 { $played } 曲を 1 回以上再生
+}
+stats-library-quiet = { $count ->
+   *[other] 1 年聴いていないアルバム
+}
+stats-library-quiet-play = 1 枚再生
 stats-measure-plays = 再生数
 stats-measure-time = 時間
 stats-now = 現在
@@ -2626,7 +2702,6 @@ stats-plays-count = { $count ->
 stats-range-all = 全期間
 stats-range-all-short = 全体
 stats-range-day-short = 日
-stats-range-label = 期間
 stats-range-month = 今月
 stats-range-month-short = 月
 stats-range-span = { $from } から { $to }
@@ -2635,7 +2710,13 @@ stats-range-week = 今週
 stats-range-week-short = 週
 stats-range-year = 今年
 stats-range-year-short = 年
+stats-rank-new = 新
 stats-readout-section = 表示
+stats-section-albums-by = { $artist } のよく聴くアルバム
+stats-section-alongside = 一緒に聴いたアーティスト
+stats-section-genres-of = { $artist } のよく聴くジャンル
+stats-section-last-listens = 期間の最後の再生
+stats-section-library = あなたのライブラリ
 stats-section-listens = 再生数
 stats-section-listens-over-time = 再生数の推移
 stats-section-recent-listens = 最近の再生
@@ -2647,10 +2728,12 @@ stats-section-top-genres = よく聴くジャンル
 stats-section-top-playlists = よく聴くプレイリスト
 stats-section-top-stations = よく聴く放送局
 stats-section-top-tracks = よく聴く曲
+stats-section-tracks-by = { $artist } のよく聴く曲
 stats-show-change = 増減を表示
     .description = その期間が一つ前の期間と比べて増えたか減ったかのチップを添える。全期間には比べる相手がない
 stats-show-number = 数字を表示
     .description = アイコンの横に件数を描く。オフならアイコンだけになり、件数はホバーで出る
+stats-since = { $date } から
 stats-station-no-songs = この期間に曲名は流れていません
 stats-title = 統計ウィジェット
 stats-tooltip-listens = 再生数
@@ -2659,18 +2742,88 @@ stats-window-title = rox - 統計
 
 ## タイムライン: 暦年ひとつ分の再生を1ページに
 
+recap-all-headline = { $year }年から聴いた時間は { $time }
+recap-all-rows = 1年に1本の線
+recap-all-rows-sub = 年をクリックすると開きます
+recap-all-years = すべての年
+recap-arrivals = 新着
+recap-arrivals-sub = 聴きはじめた順のアルバム
+recap-breadth = 幅
+recap-breadth-albums = アルバム
+recap-breadth-artists = アーティスト
+recap-breadth-before = { $year }年は{ $count }
+recap-breadth-mark = 目印は { $year } 年の位置です
+recap-breadth-songs = 曲
+recap-breadth-sub = どれだけ違う音楽を聴いたか
 recap-card-day = いちばん長く聴いた日
 recap-card-hour = いちばん聴いた時間帯
 recap-card-measured = 計測 vs 推定
 recap-card-month = いちばん聴いた月
 recap-card-new = はじめて聴いたもの
 recap-card-weekday = いちばん聴いた曜日
+recap-click-play = クリックで再生
+recap-clock = リスニング時計
+recap-clock-usual = いつもは{ $hour }
+recap-colours = ジャンルの色
+recap-colours-shift = シフト
+recap-colours-spectrum = スペクトラム
+recap-colours-tonal = トーナル
 recap-copy = 画像をコピー
+recap-day-headline = { $day }に聴いた時間は { $time }
+recap-day-longest = { $year }年でいちばん長い日
+recap-days = 日ごと
+recap-days-hint = 日をクリックすると開きます
+recap-days-sub = それぞれの日を、その日いちばん聴いたアーティストの色で
+recap-decade = { $year }年代
+recap-decade-unknown = 不明
+recap-decades = 年代別の音楽
+recap-decades-sub = 聴いた音楽がリリースされた時期
 recap-empty = まだ何も聴いていません
+recap-eras = 時期
+recap-eras-sub = その年が誰のものだったか、そしていつか
 recap-estimated = 曲の長さで計算: { $time }
+recap-genres = 1年を通したジャンル
+recap-genres-hint = 月をクリックすると開きます
+recap-genres-sub = それぞれの月を形づくったもの
+recap-habit-concentration = 集中
+recap-habit-concentration-means = 上位10アーティストに使った時間
+recap-habit-consistency = 継続
+recap-habit-consistency-means = 何かを聴いた日
+recap-habit-discovery = 発見
+recap-habit-discovery-means = 初めて聴いた曲に使った時間
+recap-habit-replay = リピート
+recap-habit-replay-means = 繰り返しだった再生
+recap-habit-variance = ばらつき
+recap-habit-variance-means = 日ごとの偏り
+recap-habits = フィンガープリント
+recap-habits-hint = 継続: 何かを聴いた日。発見: 初めて聴いた曲に使った時間。ばらつき: 日ごとの偏り。集中: 上位10アーティストに使った時間。リピート: 繰り返しだった再生。
 recap-headline = { $year }年に聴いた時間は { $time }
+recap-hours = 時間ごと
 recap-image-failed = 画像を作成できませんでした: { $error }
+recap-lifelines = ライフライン
+recap-lifelines-sub = 最初に聴いた時、最後に聴いた時、そしてピーク
 recap-measured = 再生中に計測: { $time }
+recap-moment-arrival = { $songs ->
+   *[other] { $artist } が登場: 1日で { $songs } 曲、どれも初めて
+}
+recap-moment-first = 今年最初の1曲は { $artist } の { $title }
+recap-moment-longest = いちばん長い日: { $time }
+recap-moment-return = { $months ->
+   *[other] { $artist } が { $months } か月ぶりに戻ってきた
+}
+recap-moment-return-years = { $years ->
+   *[other] { $artist } が { $years } 年ぶりに戻ってきた
+}
+recap-moment-whole = { $times ->
+    [1] { $album } を最初から最後まで再生
+   *[other] { $album } を最初から最後まで { $times } 回再生
+}
+recap-moments = できごと
+recap-moments-sub = 日付つきで、どれももう一度再生できます
+recap-month-busiest = { $year }年でいちばん聴いた月
+recap-month-headline = { $month }に聴いた時間は { $time }
+recap-month-of-year = { $year }年{ $month }
+recap-month-share = { $year }年の { $share }
 recap-new-artists = { $count ->
    *[other] { $count } 組の新しいアーティスト
 }
@@ -2678,9 +2831,28 @@ recap-new-songs = { $count ->
    *[other] { $count } 曲の新しい曲
 }
 recap-open = タイムライン
+recap-replay = もう一度再生
+recap-replay-day = この日をもう一度再生
+recap-replay-nothing = そのとき聴いたものはライブラリになく、再生できません
 recap-ridges = 1本の線が1週間で、1月が奥、12月が手前。左から右へ月曜から日曜、聴いた時間だけ高くなります
 recap-ridges-hint = 線を指すとその週に聴いたものが見られ、クリックするともう一度再生できます
+recap-ridges-rows = 1行が1週間で、1月が上、12月が下。左から右へ月曜から日曜、聴いた時間が長いほど濃くなります
+recap-ridges-rows-hint = 行を指すとその週に聴いたものが見られ、クリックするともう一度再生できます
 recap-save = 画像を保存
+recap-sittings-hint = ブロックはひと続きの再生で、クリックするとそこからもう一度再生します
+recap-style = スタイル
+recap-style-plate = プレート
+recap-style-poster = ポスター
+recap-style-print = プリント
+recap-style-vector = ベクター
+recap-style-wire = ワイヤー
+recap-taste = 好みの移り変わり
+recap-taste-hint = どの年も同じ高さで描かれるので、静かな年でも何でできていたかがわかります
+recap-taste-sub = 各年の時間をジャンル別に、その年に占める割合で
+recap-thats = { $span }に相当します
+recap-tip-time = { $what }: { $time }
+recap-usual-year = いつもの年
+recap-weeks = 週ごと
 recap-window-title = rox - タイムライン
 recap-week = { $from }から{ $to }
 recap-week-click = クリックでこの週をもう一度再生
@@ -2691,8 +2863,10 @@ recap-week-nothing = この週の曲はライブラリにないため再生で�
 recap-week-quiet = 聴いていません
 recap-week-song = { $artist }の{ $title }
 recap-year-label = 年
-stats-range-calendar = 暦年
-stats-export = 再生履歴をエクスポート
+stats-export-range = 再生履歴をエクスポート：{ $range }
+stats-export-artist = { $artist } のみ
+stats-export-csv = CSV
+stats-export-json = JSON
 stats-export-failed = 再生履歴をエクスポートできませんでした
 
 ## あいさつパネルと統計ウィジェットのカード
@@ -2835,11 +3009,21 @@ about-major-update = v{ $version } に更新
 about-notice-lead = このプログラムにはライセンスの写しが同梱されているはずです。無ければこちらを
 about-release-notes = リリースノート
 about-restart-now = 今すぐ再起動
+about-third-party = 第三者のライセンス
 about-up-to-date = 最新のバージョンです
 about-update-failed = 更新に失敗しました: { $error }
 about-version-available = バージョン { $version } が利用できます
 about-version-ready = バージョン { $version } の準備ができました
 about-window-title = rox - バージョン情報
+
+## Licenses window
+
+licenses-none-match = 条件に合うものがありません。
+licenses-repository = リポジトリ
+licenses-search = 名前、ライセンスで検索
+licenses-source = ソース
+licenses-unnamed = ライセンスの記載なし
+licenses-window-title = rox - ライセンス
 
 ## Launch failures
 launch-window-failed = rox はウィンドウを開けませんでした: { $reason }。rox をデスクトップセッション内で起動したか確認してください。
@@ -3132,6 +3316,8 @@ keymap-play-similar = 似た曲を再生
     .description = 再生中の曲に似た音のトラックを選びます。先にライブラリの解析が必要です
 keymap-previous-track = 前の曲
     .description = 前の曲に戻る
+keymap-hide-app = rox を隠す
+    .description = ほかの Mac アプリと同じように、rox のウィンドウをすべて隠す。Dock のアイコンをクリックすると戻る
 keymap-quit = 終了
     .description = rox を終了する。どのウィンドウからでも効くべきなので、どこでも割り当てられている
 keymap-reset-font-size = 文字サイズをリセット
@@ -3144,6 +3330,10 @@ keymap-stamp-line = 歌詞に時刻を打つ
     .description = 編集中の歌詞の行に、再生位置を書き込む
 keymap-stamp-word = 歌詞の語に時刻を打つ
     .description = 編集中の歌詞の行で、次の語の前に再生位置を書き込む
+keymap-playlist-cut = プレイリストまたはフォルダを切り取る
+    .description = プレイリストパネルでカーソルのあるプレイリストまたはフォルダに印を付け、フォルダに貼り付けられるようにする
+keymap-playlist-paste = フォルダに貼り付ける
+    .description = 切り取ったプレイリストまたはフォルダを、カーソルのあるフォルダに移動する
 keymap-ab-repeat = A-Bリピート
     .description = Aを指定し、次にB、もう一度で解除
 keymap-ab-clear = A-B 区間を解除
@@ -3220,6 +3410,17 @@ keymap-toggle-crossfade = クロスフェードを切り替え
     .description = クロスフェードをオフにするか、最後に使った長さでオンに戻します
 keymap-toggle-crossfade-albums = アルバム内のクロスフェードを切り替え
     .description = アルバム内でつながっている曲の境目もフェードするかを切り替えます
+keymap-toggle-speed = 速度を切り替え
+    .description = 通常の速度に戻すか、最後に設定した速度に戻します
+keymap-speed-up = 速度を上げる
+    .description = 再生を1段階速くします。上限は2倍です
+keymap-speed-down = 速度を下げる
+    .description = 再生を1段階遅くします。下限は半分の速度です
+keymap-set-speed = 指定の速度で再生
+    .description = 決めた速度で再生します
+keymap-set-speed-to = { $speed } で再生
+keymap-toggle-keep-pitch = 音の高さを保つを切り替え
+    .description = 速度を変えても音の高さをそのままにするかを切り替えます
 keymap-cycle-replaygain-mode = ReplayGain モードを切り替え
     .description = エンジンが使う音量調整のルールを、オフ、トラック、アルバムの順に切り替えます
 keymap-toggle-exclusive-output = 排他出力を切り替え
@@ -3404,6 +3605,7 @@ lastfm-import-plays-stopped-history = { $count } 件のスクロブルで停止
 
 ## Tag tools
 tags-editor-add-tag = 追加
+tags-editor-as-column = 列にする
 tags-editor-clear-all = すべて消去
 tags-editor-form-view = フォーム
 tags-editor-format-unsupported-all = この形式のタグは読み書きできません。
@@ -3758,6 +3960,53 @@ smart-playlist-sort-default = 既定の順
 smart-playlist-sort-added = 追加日
 smart-playlist-sort-label = 並べ替え
 smart-playlist-unknown-field = "{ $field }:" は項目名ではないので、この語は普通のテキストとして扱われます
+smart-playlist-any-text = すべてのテキスト
+smart-playlist-face-rules = ルール
+smart-playlist-face-text = テキスト
+smart-playlist-find-by = 曲の探し方
+smart-playlist-more-tags = その他のタグ
+smart-playlist-no-rule = "{ $term }" はルールで表せないため、このクエリはテキストのままです
+smart-playlist-op-at-least = 以上
+smart-playlist-op-at-most = 以下
+smart-playlist-op-empty = 空である
+smart-playlist-op-has = を含む
+smart-playlist-op-has-not = を含まない
+smart-playlist-op-in = の中にある
+smart-playlist-op-is = と等しい
+smart-playlist-op-is-not = と等しくない
+smart-playlist-op-less = より少ない
+smart-playlist-op-more = より多い
+smart-playlist-op-never = 一度もない
+smart-playlist-op-not-in = の中にない
+smart-playlist-op-not-within = 次の日数以内でない
+smart-playlist-op-older = 次の日数より前
+smart-playlist-op-within = 次の日数以内
+smart-playlist-rule-add = ルールを追加
+smart-playlist-rule-blank = 値がないルールは使われません
+smart-playlist-rule-blank-number = 数値がないルールは使われません
+smart-playlist-rule-every = すべてのルールに一致する曲だけが入ります
+smart-playlist-rule-never-in = 一度も再生していない曲も含みます
+smart-playlist-rule-never-out = 一度も再生していない曲は含みません
+smart-playlist-rule-number = 整数を入力してください
+smart-playlist-rule-path = /Music/Jazz のようにフルパスを入力してください
+smart-playlist-rule-quote = 引用符は検索できないため、取り除かれます
+smart-playlist-rule-subfolders = サブフォルダーも含みます
+smart-playlist-slip-and = "{ $word }" はテキストとして検索されます。もともとすべての語が一致する必要があるので、外してください
+smart-playlist-slip-days = "{ $term }" は日数になっていません。lastplayed:<200d のように書いてください
+smart-playlist-slip-folder = 1 つのフォルダーを指定するには、folder:="/Music/Jazz" のように等号の後にフルパスを書いてください
+smart-playlist-slip-hyphen = "{ $term }" はテキストとして検索されます。ハイフンで除外できるのは -title:live のような項目だけです
+smart-playlist-slip-not = "{ $word }" はテキストとして検索されます。除外するには -genre:rock のように項目の前にハイフンを付けます
+smart-playlist-slip-number = "{ $term }" は数値になっていません。{ $field }:>=4 のように書いてください
+smart-playlist-slip-or = OR 検索はないため、"{ $word }" はテキストとして検索されます。すべての語が一致する必要があります
+smart-playlist-slip-stars = 評価は 0 から 5 までです
+smart-playlist-slip-unit = "{ $word }" はテキストとして検索されます。日数は lastplayed:<200d のように空白なしの d で書きます
+smart-playlist-slip-year = 年は比較できません。year:199 で1990年代が見つかります
+smart-playlist-unit-days = { $count ->
+   *[other] 日
+}
+smart-playlist-unit-days-ago = { $count ->
+   *[other] 日
+}
 smart-playlist-window-title = rox - { $verb }
 
 ## Playlist creation
@@ -3765,6 +4014,11 @@ playlist-create-not-savable = 保存するにはプレイリストに名前を�
 playlist-create-placeholder = プレイリスト名
 playlist-create-rename-title = プレイリストの名前を変更
 playlist-create-title = 新しいプレイリスト
+playlist-create-folder-title = 新しいフォルダ
+playlist-create-folder-rename-title = フォルダの名前を変更
+playlist-create-folder-placeholder = フォルダ名
+playlist-create-folder-not-savable = 保存するにはフォルダに名前を付けてください
+playlist-create-in-folder = { $folder } 内
 playlist-create-in-rox = rox 内
 playlist-create-on-service = { $service } 上
 playlist-create-where = 保存先
@@ -3841,6 +4095,14 @@ cover-fit = 表示方法
 cover-fit-crop = トリミング
 cover-fit-letterbox = 全体表示
 cover-fit-stretch = 引き伸ばし
+cover-search-blocked-format = カバーを検索できません: rox はこのファイル ({ $format }) にカバーを保存できません
+cover-search-blocked-missing = カバーを検索できません: このトラックのファイルが見つかりません
+cover-search-blocked-offline = カバーを検索できません: 設定 > { $page } でカバーの取得元がすべてオフになっています
+cover-search-blocked-remote = カバーを検索できません: このトラックはこのコンピューター上のファイルではありません
+cover-search-blocked-unlisted = カバーを検索できません: このトラックはライブラリにありません
+cover-suggest-confirm = 確定
+cover-suggest-confirm-hint = このカバーをアルバムのファイルに保存
+cover-suggest-failed = カバーを保存できませんでした: { $reason }
 cover-title = カバーアート
 cover-preset-turntable = ターンテーブル
 cover-preset-cd-player = CDプレーヤー
@@ -3850,8 +4112,6 @@ cover-preset-preview = プレビュー
 ## Lyrics
 lyrics-always-centered = 常に中央に
     .description = 前後に余白を足し、最初と最後の行も中央に来られるようにする
-lyrics-auto-search = 自動検索
-    .description = 歌詞の無い曲でオンラインを検索し、確度の高い候補があれば選択画面を出さずに保存する
 lyrics-bold = 太字
 lyrics-build-word-by-word = 歌詞を歌に合わせて追う
     .description = 現在行に読み頭を走らせる。詞ごとの時刻を持つ歌詞ならそれに従う
@@ -3956,6 +4216,9 @@ lyrics-matcher-synced-tag = { $provider }  同期あり
 lyrics-matcher-window-title = rox - 歌詞を探す
 lyrics-no-lyrics-notice = 歌詞なし
 lyrics-no-lyrics-track = この曲には歌詞がありません
+lyrics-pick-match = { $count ->
+   *[other] { $count } 件の候補から選ぶ
+}
 lyrics-read-head-style = 読み頭
     .description = 現在行の読み頭の見せ方。行を横切るカラオケの塗りつぶしか、順番に組み上がる単語か
 lyrics-rest-in-gaps = 間奏で休符
@@ -3979,6 +4242,7 @@ lyrics-title-unsynced = 非同期時のタイトル
 lyrics-translation = 翻訳
 lyrics-translations = 翻訳
     .description = 歌詞の翻訳を各行の下に小さく表示する。複数ある場合はメニューで言語を選ぶ
+lyrics-unsure-notice = 保存できるほど確かな候補がありません
 lyrics-unsung-dim = 未歌部分の暗さ
     .description = 塗りつぶしが、現在行のまだ歌われていない部分をどれくらい暗くするか
 lyrics-voice-colours = パートの色分け
@@ -4055,6 +4319,25 @@ quick-play-syntax-numeric = 数値を比較。plays:0 や added:<90d も同じ�
 quick-play-syntax-title = 検索構文
 quick-play-syntax-year = 数字なので、前方一致でその年代がまとめて取れる
     .example = year:199
+quick-play-hint-folder = 1 つのフォルダーとその中身
+quick-play-hint-not-within = 過去 { $count } 日以内でない
+quick-play-hint-not-within-or-never = 過去 { $count } 日以内になし、または一度もなし
+quick-play-hint-older = { $count } 日より前
+quick-play-hint-played = 一度以上再生
+quick-play-hint-played-more = { $count } 回より多く再生
+quick-play-hint-stars = 星 { $count } つ
+quick-play-hint-stars-up = 星 { $count } つ以上
+quick-play-hint-unplayed = 一度も再生していない
+quick-play-hint-unrated = 評価なし
+quick-play-hint-within = 過去 { $count } 日以内
+quick-play-syntax-folder = フォルダーとその中身。パスの一部で指定
+    .example = folder:"Music/Jazz"
+quick-play-syntax-folder-whole = そのフォルダーとその中身だけ。フルパスで指定
+    .example = folder:="/Music/Jazz"
+quick-play-syntax-recent = 過去 30 日以内に再生
+    .example = lastplayed:<30d
+quick-play-syntax-stale = 過去 200 日以内に再生なし、または一度もなし
+    .example = -lastplayed:<200d
 quick-play-tag-album = アルバム
 quick-play-tag-artist = アーティスト
 
@@ -4162,6 +4445,8 @@ spectrum-hold-on-pause = 一時停止で止める
     .description = 一時停止中はバーを凍結し、無音まで落とさない
 spectrum-labels-frequency = 周波数
 spectrum-labels-pitch = 音名
+spectrum-level-lines = レベルの目盛り線
+    .description = 決まったレベルの位置に、パネルを横切る線を描く
 spectrum-level-marks = レベルの目盛り
     .description = レベルの目盛り線に dBFS の値を付ける
 spectrum-low-bound-description = バーが解析する最も低い周波数
@@ -4363,8 +4648,6 @@ oscilloscope-preset-zoom = ズーム
 oscilloscope-preset-stereo = ステレオ
 
 ## Shader panel
-shader-panel-compile-error = このシェーダーはコンパイルできませんでした:
-shader-panel-compile-title = このシェーダーはコンパイルできませんでした
 shader-panel-enable = 有効にする
 shader-panel-inspect = 中身を見る
 shader-panel-note-empty-body = サンプルを選ぶか、fs_user(uv) を定義した .wgsl ファイルをパネルに指定してください。
@@ -4497,6 +4780,8 @@ wall-tile-size = タイルサイズ
     .description = タイルの長辺。列はパネルの幅を均等に割る
 
 ## Metadata panel
+metadata-always-edit = 常に編集
+    .description = タグの項目を入力欄として表示し、入力欄からフォーカスが外れたときに保存します
 metadata-copy-field = { $field } をコピー
 metadata-cover-background = カバーを背景に
     .description = 項目の後ろに曲のカバーアートを敷く
@@ -4506,7 +4791,13 @@ metadata-display = 表示
     .description = タイトルを頭に置いたシート、または上から並ぶ項目名と値の表
 metadata-display-sheet = シート
 metadata-display-table = テーブル
+metadata-custom-add = タグ名を入力して追加 (例: MOOD)
+metadata-custom-owned = { $name } はパネルに元からあるフィールドです。リストでチェックを入れてください。
+metadata-custom-shown = { $name } はすでにリストにあります。
 metadata-edit-save = 保存
+metadata-edit-too-many = 選択した曲が多すぎるため、ここでは編集できません ({ $count } 曲)。タグエディターを使ってください。
+metadata-edit-tracks = { $count } 曲を編集中
+metadata-several-tracks = { $count } 曲を選択中
 metadata-field-album-artist-sort = ソート用アルバムアーティスト
 metadata-field-album-sort = ソート用アルバム
 metadata-field-artist-sort = ソート用アーティスト
@@ -4695,6 +4986,10 @@ playlists-columns = タイトルの横にどのトラックの列を出すか
 playlists-delete = プレイリストを削除
 playlists-delete-body = プレイリストは消え、曲はライブラリに残ります。
 playlists-delete-body-service = プレイリストは { $service } からも削除されます。
+playlists-folder-delete = フォルダを削除
+playlists-folder-delete-body = 中のプレイリストとフォルダは "{ $folder }" に移動します。プレイリストは削除されません。
+playlists-folder-delete-body-top = 中のプレイリストとフォルダは最上位に移動します。プレイリストは削除されません。
+playlists-folder-delete-body-empty = フォルダは空です。
 playlists-refuse-foreign = "{ $name }" には { $source } の曲しか入れられません
 playlists-refuse-long = "{ $name }" には { $count } 曲を超える曲があり、rox がサービスに送れる数を超えています
 playlists-refuse-not-offered = "{ $name }" は rox からその方法では変更できません
@@ -4713,6 +5008,11 @@ playlists-import = プレイリストをインポート...
 playlists-imported-fallback = インポート
 playlists-new = 新しいプレイリスト...
 playlists-new-smart = 新しいスマートプレイリスト...
+playlists-new-folder = 新しいフォルダ...
+playlists-move-to-folder = フォルダに移動
+playlists-cut = 切り取り
+playlists-paste = 貼り付け
+playlists-top-level = 最上位
 playlists-refuse-drag-out = スマートプレイリストの曲は外へドラッグできません
 playlists-refuse-edit-query = スマートプレイリストの中身を変えるにはクエリを編集してください
 playlists-refuse-smart-source = スマートプレイリストの曲はクエリから決まります
@@ -4730,13 +5030,30 @@ playlists-preset-minimal = ミニマル
 ## Queue panel
 queue-clear = キューをクリア
 queue-empty = キューは空です
+queue-end-stops = 「再生を続ける」がオフのため、ここで再生が止まります。
+queue-end-repeats = リピートがオンのため、キューの先頭に戻ります。
+queue-end-repeats-track = リピートをオフにするまで、再生中の曲を繰り返します。
+queue-end-drawing = 「再生を続ける」が曲を探しています...
+queue-end-list = 終わりが近づくと、「再生を続ける」がリストの続きを追加します。
+queue-end-random = 終わりが近づくと、「再生を続ける」がランダムに曲を追加します。
+queue-end-albums = 終わりが近づくと、「再生を続ける」がほかのアルバムを追加します。
+queue-end-similar = 終わりが近づくと、「再生を続ける」が再生中の曲に似た曲を追加します。
+queue-end-unplayed = 終わりが近づくと、「再生を続ける」が未再生の曲を優先して追加します。
+queue-end-source = 終わりが近づくと、「再生を続ける」が同じソースから曲を追加します。
 queue-headings = キューをアルバムの固まりで区切る。拡張ではカバーと統計も付く
+queue-next = 次に再生
+queue-next-from = 「{ $name }」から次に再生
+queue-next-about = キューに追加した曲が終わると再生されます。ほかの曲を再生すると入れ替わります。
+queue-next-refill = 「再生を続ける」から次に再生
+queue-next-refill-about = 「再生を続ける」が追加した曲です。ほかの曲を再生すると入れ替わります。
 queue-playing-row = 再生中の曲を上に
     .description = 再生中の曲を再生アイコン付きでキューの上に表示します
 queue-play-now = すぐ再生
 queue-remove = { $count ->
    *[other] { $count } 曲をキューから削除
 }
+queue-upcoming-rows = 次に再生する曲を下に
+    .description = キューのあとに再生される曲を、キューの下に薄く表示します
 queue-title = キュー
 queue-preset-albums = アルバム
 queue-preset-detailed = 詳細
@@ -4906,10 +5223,15 @@ playback-continue-weighted = 再生を続ける、未再生を先に
 playback-crossfade-inside-albums = アルバム内でも
 playback-crossfade-off = クロスフェード オフ
 playback-crossfade-tip = クロスフェード { $length }
+playback-speed-normal = 通常の速度
+playback-speed-tip = 速度 { $speed }
+playback-speed-value = { $speed }x
+playback-speed-keep-pitch = 音の高さを保つ
 playback-highlight-circle = 円
 playback-highlight-square = 角丸
 playback-hold-draw = { $tip }。長押しで引き方を選択
 playback-hold-length = { $tip }。長押しで長さを選択
+playback-hold-speed = { $tip }。長押しで速度を選択
 playback-ab-clear = A-Bを解除
 playback-ab-set-a = Aを設定
 playback-ab-set-b = Bを設定
@@ -5319,6 +5641,9 @@ span-days = { $count ->
 span-weeks = { $count ->
    *[other] { $count } 週間
 }
+span-months = { $count ->
+   *[other] { $count } か月
+}
 span-years = { $count ->
    *[other] { $count } 年
 }
@@ -5646,6 +5971,8 @@ canvas-image-fit = フィット
 canvas-image-fit-contain = 全体を表示
 canvas-image-fit-cover = 全面を覆う
 canvas-image-fit-stretch = 引き伸ばす
+canvas-image-pixelated = ピクセルをくっきり表示
+    .description = 画像を元と違う大きさで描くときも、ピクセルの境目をくっきり保ちます。ドット絵向けです。オフでは滑らかに補間します。
 canvas-image-slice = 9 分割
     .description = 画像そのもののピクセルで指定する余白です。角は大きさを保ち、辺は辺に沿って、中央は縦横に伸びます。分割した画像は枠いっぱいに表示されます。
 canvas-image-slice-left = 左
@@ -5699,7 +6026,11 @@ canvas-route-sway-quiet = 無音のときの位置。この軸でのアイテム
 canvas-route-sway-loud = シグナルが最大のときの位置。100% は振れ幅いっぱい、無音時より下なら逆方向に振れる
 canvas-route-stacked = ここではすべてのルートが効きます。オフセットは足し合わされ、設定に対する割合は掛け合わされます。
 canvas-place-aspect = 形を保つ
-    .description = ボックスをこの幅÷高さの比率に保ちます。上の幅と高さに収まるその形の最大のボックスを、アンカーに合わせて置きます
+    .description = ボックスをこの幅÷高さの比率に保ちます。大きさは上の幅と高さから決まり、アンカーに合わせて置きます
+canvas-place-sizing = 形の収め方
+    .description = 「全体を表示」はボックス全体を上の幅と高さの中に収めます。「全面を覆う」は幅と高さをすべて覆い、外側のグループやステージからはみ出した部分は切り取られます。
+canvas-place-sizing-fit = 全体を表示
+canvas-place-sizing-fill = 全面を覆う
 canvas-place-aspect-picture = 画像から
 canvas-place-link = 幅と高さを連動
     .description = 片方を入力すると、ボックスの形を保つようにもう片方も変わります。ハンドルをドラッグしても形を保ちます。Shift を押すとそのドラッグだけ逆になり、Alt を押すと中心から大きさを変えます。
@@ -6018,6 +6349,15 @@ canvas-case-own = このケース独自
 canvas-case-items = 項目と同じ
 canvas-case-reset = リセット
 canvas-case-place-hint = このケースをプレビューしてから項目を移動またはサイズ変更すると、このケース独自の配置になります。
+canvas-state-add = 状態を追加
+    .description = もう 1 つの状態にも同時に連動します。ケースごとに、それぞれの状態の値を指定できます。
+canvas-state-also = ほかに連動する状態
+canvas-case-any = すべて
+canvas-case-add = ケースを追加
+canvas-case-remove = このケースを削除
+canvas-case-number = ケース { $n }
+canvas-case-rule = 当てはまるケースのうち、指定した値が最も多いものを表示します。同数なら先にあるものを使います。
+canvas-ease-by-state = 変化した状態の既定
 canvas-item-hit = ポインターを受ける範囲
     .description = デザインモード外でこの項目へのクリックが届く範囲です。通すにすると、ポインターは後ろにあるものに届きます。
 canvas-hit-box = 枠全体
@@ -6063,6 +6403,7 @@ addons-rows-tip = 行をゆったり、またはコンパクトに
 addons-website-tip = アドオンのウェブサイトを開く (自分のアドオンを追加する手順もあります)
 addons-no-build-why = { $platform } には対応していません。対応しているのは { $platforms } です。
 addons-no-build-none = { $platform } には対応していません。
+addons-unstable = { $platform } では動作が不安定です: { $note }
 addons-update-wider-mark = 求めるものが増える
 addons-update-wider = この更新は、今あるバージョンより多くを求めます:
 addons-wider-hosts = 今あるバージョンより多いホスト

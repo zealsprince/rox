@@ -132,6 +132,24 @@ process before the plugin's program starts. A plugin's rights there:
 | `plugin-data/<id>`, its `data_dir`, and `plugin-home/<id>`, its home | Read and write, never run |
 | `/dev/null`, `/dev/zero`, `/dev/full` | Read and write |
 
+Where there's a `/nix/store`, a sandboxed plugin sees the store paths installed programs are
+made of, and never the store as a whole: the dotfiles Home Manager generates are store paths
+too. It gets everything the system profile, your own profiles, the GPU driver, its
+interpreter, each listed program and the granted `/etc` files need, as Nix records it.
+It can't list `/nix/store`. A setting built into a program's own package, such as a wrapped
+editor's config, is part of that program and can be read.
+
+A program built against store paths no profile holds, such as a venv or a binary made in a
+Nix shell, gets what its loader and library path name. For a binary in the plugin's own
+folder that's the `lib` folders alone, since it could name any path. A library that one of
+its other files loads isn't looked for. rox's log and the plugin's row say when a store path
+is out of reach. Installing the package it's in, or listing a program under `programs`, puts
+it back in reach.
+
+When Nix can't say what installed programs are made of, the whole store is open to a
+sandboxed plugin, and the card says so before you switch it on. One you approved without
+that stays off until you approve it again.
+
 It gets no GPU node and no sysfs device folder. `socket(2)` fails with EACCES for every
 address family, or for every one but `AF_INET` and `AF_INET6` when it asks for the
 network. io_uring and the keyring calls fail with EPERM. `socketpair(2)` isn't filtered,
@@ -236,8 +254,10 @@ proxy takes `CONNECT host:port`, and a plain HTTP request for an entry written w
 `http://`. It checks the host and port against the list, resolves the name itself and
 connects to the address it checked, so a listed name that resolves to your router or a
 service on your own network is refused rather than reached. It never decrypts anything:
-TLS is between the plugin and the host. Tunnels with nothing moving for two minutes are
-closed, and the proxy goes when the plugin does.
+TLS is between the plugin and the host. It does read the server name (SNI) a TLS handshake
+sends in the clear, and closes the tunnel when that name isn't on the list for that port.
+Tunnels with nothing moving for two minutes are closed, and the proxy goes when the plugin
+does.
 
 On Linux the plugin's network is a user and network namespace of its own, which needs
 unprivileged user namespaces. Its one interface is loopback, where the proxy listens on
@@ -253,15 +273,28 @@ ENETUNREACH.
 The proxy finds the entry the host and port match, resolves a name, keeps only public
 addresses and connects to the first that answers. A literal address written in the
 manifest is dialled as written, a private one included, since the card named it. A plain
-HTTP request is passed on in origin form, with the proxy's own headers dropped and
-`Connection: close`. At most 32 tunnels are open at once. A request's head gets 16 KiB
-and 10 seconds, and a connection to the host 10 seconds. Bytes aren't counted or capped.
+HTTP request is passed on in origin form, with the proxy's own headers dropped, the `Host`
+taken from the URL and `Connection: close`. A folded header or a line that ends without
+CRLF is answered 400. At most 32 tunnels are open at once. A request's head gets 16 KiB
+and 10 seconds, and a connection to the host 10 seconds. A tunnel's TLS ClientHello gets
+64 KiB, and 10 seconds from its first byte. Bytes aren't counted or capped.
 The row keeps the last eight refusals, one per target, across the plugin's restarts.
 
 A refused connection answers `403 Forbidden` with the reason in its body, so the plugin's
 HTTP library raises an error naming it. rox logs `plugin <id>: proxy refused
 <host>:<port>: <reason>`, and the plugin's row on the Plugins page lists what it tried
-to reach and why it was turned away, so you can see it without the log.
+to reach and why it was turned away, so you can see it without the log. A handshake for a
+name that isn't listed comes after the tunnel opened, so the plugin gets the TLS alert
+`unrecognized_name` instead of a 403.
+
+The server name check covers what the plugin asks for in the open, and nothing past it:
+
+- A server or CDN that hosts several sites may answer for another of them when a request
+  inside the TLS stream names it. The proxy can't see that.
+- A handshake that sends no server name passes, and so does one with an Encrypted
+  ClientHello whose outer name is listed.
+- A tunnel that carries something other than TLS isn't read, plain HTTP included.
+- An address written as an IP in the list stands for that computer and every site on it.
 
 rox sets these for a plugin with a list:
 
@@ -468,8 +501,9 @@ Some things about the hash matter when you write a plugin:
 - A `_rox/` folder at the top of a plugin is reserved. A plugin folder holding one
   doesn't load, Pack refuses it, and a package's `_rox/` entries are never unpacked.
 - `.DS_Store`, `Thumbs.db` and `desktop.ini` are left out of the hash, since the OS
-  writes them, and a package's copies of them are never unpacked: what the hash leaves
-  out never reaches the folder the plugin runs from. `__pycache__` is hashed, because
+  writes them, and a package's copies of them are never unpacked. A plugin folder where
+  one of them holds anything but what the OS writes there doesn't load, and an `entry`
+  can't name one. `__pycache__` is hashed, because
   Python would run a planted `.pyc`.
   rox sets `PYTHONDONTWRITEBYTECODE=1` for every plugin so a Python plugin's first
   import doesn't write one.
@@ -1431,9 +1465,10 @@ to the clipboard, and rox itself never fetches it.
 ### source.lyrics
 
 Sent only to a plugin whose manifest says `"lyrics": true`, and only once the user
-switches Lyrics on for it on the Plugins page. That switch starts off. With it on, the
-Lyrics panel asks the plugin for its own tracks' sheets before it asks the lyrics
-providers, and saves the answer like a match the user picked:
+switches Lyrics on for it on the Plugins page. That switch starts off. With it on, rox
+asks the plugin for its own tracks' sheets before it asks the lyrics providers. It asks
+when the user opens Find Lyrics Online, and when a track with no lyrics starts if Look Up
+When a Track Starts is on under Providers. The second saves the answer by itself:
 
 ```
 → {"jsonrpc":"2.0","id":14,"method":"source.lyrics","params":{"key":"chord:A minor"}}
@@ -1446,8 +1481,8 @@ with one parser. Answer null for a track with no sheet, and rox goes on to the
 providers when online lookups are on; a call that fails does the same. A blank `text` is
 refused, since null says none. The text can run to 256 KiB, past the usual string cap.
 
-The answer is for this very track, so rox saves it with full confidence, without the bar
-a provider's match has to clear. The No Lyrics mark on a track stops both the plugin and
+The answer is for this very track, so a lookup at a track's start saves it with full
+confidence, without the bar a provider's match has to clear. The No Lyrics mark on a track stops both the plugin and
 the providers. The match window lists the plugin's sheet first, under the plugin's
 label, then the providers'. Its artist and title boxes search the providers again as
 they're edited, while the plugin's sheet is asked for once and leads every search. Find
@@ -1478,9 +1513,10 @@ them word by word. Answer null or an empty list when you have nothing.
 by it. It compares every candidate's tags with the track's itself, yours and the
 built-in providers' alike, and blends your confidence in at 40 percent of the score. A
 match the service spelled differently gets a lift, and a poor match you're sure of still
-lands under the bar the Lyrics panel's automatic save has to clear: a comparison of 0.6
-with your 1.0 scores 0.76, under the 0.9 that save needs. Leave it out and rox ranks the
-candidate by its own comparison alone.
+lands under the bar Look Up When a Track Starts has for saving a match by itself: a
+comparison of 0.6 with your 1.0 scores 0.76, under the 0.9 that save needs. When nothing
+clears it, the Lyrics panel says how many matches there were and opens the match window on
+them. Leave `confidence` out and rox ranks the candidate by its own comparison alone.
 
 Your candidates show in the lyrics match window under your plugin's name, ranked among
 the built-ins'. rox asks you even with online lyrics lookups off on the Providers page,

@@ -1,5 +1,8 @@
 use gpui::{AnyElement, AnyView, Context, SharedString, StyleRefinement, div, prelude::*, px};
-use rox_canvas::{CanvasItem, Content, Frame, Hit as HitTest, child_frame, paint_order, project};
+use rox_canvas::{
+    CanvasItem, Content, Frame, Hit as HitTest, Viewport, child_frame, frame_corners, paint_order,
+    project,
+};
 
 use super::{CanvasPanel, Draw, Shape, ShapeKind};
 use crate::canvas::grid::Grid;
@@ -15,6 +18,33 @@ struct Layer {
     depth: f32,
     elements: Vec<AnyElement>,
     shapes: Vec<Shape>,
+}
+
+impl Layer {
+    /// Cuts the layer off at the box around `corners`. gpui clips to upright boxes only, so in a
+    /// turned parent the overhang ends at the box around the turn.
+    fn cut_to(&mut self, corners: &[[f32; 2]; 4], viewport: Viewport) {
+        let (origin, extent) = canvas::bbox(corners);
+        let clip = [
+            origin[0],
+            origin[1],
+            origin[0] + extent[0],
+            origin[1] + extent[1],
+        ];
+        for shape in &mut self.shapes {
+            shape.cut_to(clip);
+        }
+
+        if self.elements.is_empty() {
+            return;
+        }
+        self.elements = vec![clipped(
+            origin,
+            extent,
+            viewport,
+            std::mem::take(&mut self.elements),
+        )];
+    }
 }
 
 pub(super) fn place(
@@ -39,7 +69,7 @@ pub(super) fn place(
             .filter(|(id, _)| *id == item.id)
             .map(|(_, case)| case);
         let applied = states::resolve(item, draw.cases, preview);
-        let length = states::ease_length(item, draw.still);
+        let length = states::ease_length(item, draw.turn);
         let faded = draw.fades.step(&item.id, &applied, length, draw.now);
 
         let own = item;
@@ -96,6 +126,7 @@ pub(super) fn place(
             anchor: item.place.anchor,
             own: corners,
             pivot: item.place.pivot(),
+            clip: None,
         };
         let projected = || {
             project(
@@ -109,6 +140,7 @@ pub(super) fn place(
             )
         };
 
+        let first = layers.len();
         match (body, &own.content) {
             (Body::Grid(grid), _) => {
                 let Some(projected) = projected() else {
@@ -132,14 +164,14 @@ pub(super) fn place(
 
             (Body::Group(children), Content::Group { items }) => {
                 let parent = &canvas::stack::placed_in(
-                    item, items, parent, draw.cases, at.design, draw.still, draw.rooms, draw.now,
+                    item, items, parent, draw.cases, at.design, draw.turn, draw.rooms, draw.now,
                 );
                 let frame = child_frame(item, parent, &live);
                 let center = [frame.size[0] / 2., frame.size[1] / 2., 0.];
                 let depth = frame.transform.point(center)[2];
                 let laid = states::placed_children(items, draw.cases, draw.preview);
                 let frames = canvas::stack::frames(
-                    item, &frame, &laid, items, draw.cases, at.design, draw.still, draw.rooms,
+                    item, &frame, &laid, items, draw.cases, at.design, draw.turn, draw.rooms,
                     draw.now,
                 );
 
@@ -159,7 +191,7 @@ pub(super) fn place(
                     fades: &mut *draw.fades,
                     rooms: &mut *draw.rooms,
                     now: draw.now,
-                    still: draw.still,
+                    turn: draw.turn,
                     images: &mut *draw.images,
                     shaders: &mut *draw.shaders,
                     textures: &mut *draw.textures,
@@ -326,6 +358,14 @@ pub(super) fn place(
                 });
             }
         }
+
+        if item.place.fills()
+            && let Some(corners) = frame_corners(parent, &at.camera, at.viewport, at.pointer)
+        {
+            for layer in &mut layers[first..] {
+                layer.cut_to(&corners, at.viewport);
+            }
+        }
     }
 
     let depths: Vec<f32> = layers.iter().map(|layer| layer.depth).collect();
@@ -336,6 +376,32 @@ pub(super) fn place(
             draw.shapes.extend(layer.shapes);
         }
     }
+}
+
+/// The inner box puts the elements back on the canvas's own origin, which they're placed from.
+fn clipped(
+    origin: [f32; 2],
+    extent: [f32; 2],
+    viewport: Viewport,
+    elements: Vec<AnyElement>,
+) -> AnyElement {
+    div()
+        .absolute()
+        .left(px(origin[0]))
+        .top(px(origin[1]))
+        .w(px(extent[0]))
+        .h(px(extent[1]))
+        .overflow_hidden()
+        .child(
+            div()
+                .absolute()
+                .left(px(-origin[0]))
+                .top(px(-origin[1]))
+                .w(px(viewport.width))
+                .h(px(viewport.height))
+                .children(elements),
+        )
+        .into_any_element()
 }
 
 fn blocker(corners: [[f32; 2]; 4]) -> AnyElement {
@@ -351,17 +417,28 @@ fn blocker(corners: [[f32; 2]; 4]) -> AnyElement {
         .into_any_element()
 }
 
-fn around(shapes: &[Shape]) -> Option<[[f32; 2]; 4]> {
-    let corners: Vec<[f32; 2]> = shapes.iter().flat_map(|shape| shape.corners).collect();
-    let first = *corners.first()?;
+/// The box around what shows of the shapes.
+pub(super) fn around(shapes: &[Shape]) -> Option<[[f32; 2]; 4]> {
+    let edges = shapes.iter().filter_map(|shape| {
+        let edges = shape.edges();
+        let Some(clip) = shape.clip else {
+            return Some(edges);
+        };
 
-    let (mut min, mut max) = (first, first);
-    for [x, y] in corners {
-        min = [min[0].min(x), min[1].min(y)];
-        max = [max[0].max(x), max[1].max(y)];
-    }
+        let shown = canvas::shared(edges, clip);
+        (shown[0] <= shown[2] && shown[1] <= shown[3]).then_some(shown)
+    });
 
-    Some([min, [max[0], min[1]], max, [min[0], max[1]]])
+    let [left, top, right, bottom] = edges.reduce(|a, b| {
+        [
+            a[0].min(b[0]),
+            a[1].min(b[1]),
+            a[2].max(b[2]),
+            a[3].max(b[3]),
+        ]
+    })?;
+
+    Some([[left, top], [right, top], [right, bottom], [left, bottom]])
 }
 
 fn grid_element(

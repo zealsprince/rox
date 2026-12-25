@@ -17,6 +17,7 @@ actions!(
         DecreaseFontSize,
         ResetFontSize,
         TogglePostShader,
+        HideApp,
         Quit,
         NewWindow,
         OpenConsole,
@@ -72,6 +73,10 @@ actions!(
         ToggleContinuation,
         ToggleCrossfade,
         ToggleCrossfadeAlbums,
+        ToggleKeepPitch,
+        ToggleSpeed,
+        SpeedUp,
+        SpeedDown,
         SleepOff,
         PlaySimilar,
         ClearQueue,
@@ -117,6 +122,13 @@ pub(crate) struct SwitchLayout {
     pub(crate) name: String,
 }
 
+/// Plays at the speed named, as a multiple of normal.
+#[derive(Clone, Default, PartialEq, Eq, gpui::Action)]
+#[action(namespace = rox, no_json)]
+pub(crate) struct SetSpeed {
+    pub(crate) speed: String,
+}
+
 /// Runs a plugin's action by `<plugin>/<action>`, as a button or a key holds it.
 #[derive(Clone, Default, PartialEq, Eq, gpui::Action)]
 #[action(namespace = rox, no_json)]
@@ -129,6 +141,7 @@ pub fn init(cx: &mut App) {
     rox_dock::on_panel_dropped(cx, launcher::panel_dropped);
     crate::composite::init(cx);
     crate::panels::navigation::steer::init(cx);
+    cx.on_action(|_: &HideApp, cx| cx.hide());
     cx.on_action(|_: &Quit, cx| cx.quit());
 
     cx.on_app_quit(|cx| {
@@ -413,7 +426,7 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &CycleLoop, cx| {
         with_front_workspace(cx, |ws, _, cx| {
             ws.state.player.update(cx, |player, cx| {
-                player.cycle_loop();
+                player.cycle_loop(cx);
                 cx.notify();
             });
         });
@@ -482,6 +495,38 @@ pub fn init(cx: &mut App) {
             ws.state
                 .player
                 .update(cx, |player, cx| player.toggle_crossfade(cx));
+        });
+    });
+
+    cx.on_action(|_: &ToggleSpeed, cx| {
+        with_front_workspace(cx, |ws, _, cx| {
+            ws.state
+                .player
+                .update(cx, |player, cx| player.toggle_speed(cx));
+        });
+    });
+
+    cx.on_action(|_: &SpeedUp, cx| step_speed(1.0, cx));
+    cx.on_action(|_: &SpeedDown, cx| step_speed(-1.0, cx));
+
+    cx.on_action(|set: &SetSpeed, cx| {
+        let Some(speed) = rox_panel_api::buttons::speed_arg(&set.speed) else {
+            return;
+        };
+
+        with_front_workspace(cx, move |ws, _, cx| {
+            ws.state
+                .player
+                .update(cx, |player, cx| player.glide_speed(speed, cx));
+        });
+    });
+
+    cx.on_action(|_: &ToggleKeepPitch, cx| {
+        with_front_workspace(cx, |ws, _, cx| {
+            ws.state.player.update(cx, |player, cx| {
+                let on = !player.keep_pitch();
+                player.set_keep_pitch(on, cx);
+            });
         });
     });
 

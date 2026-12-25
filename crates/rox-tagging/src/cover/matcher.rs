@@ -11,10 +11,13 @@ use crate::cover::editor::{CoverEditor, decode, sniff_mime};
 use crate::matching::{Phase, note, open_or_focus};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
+use rox_library::cue::TrackKey;
 use rox_net::providers::{self, ArtCandidate, TrackQuery};
 use rox_panel_kit::PlaceholderKey as _;
 use rox_panel_kit::ui::{self as settings_ui, SECTION_GAP, footer_buttons, section, window_footer};
+use rox_services::album_cover::{self, Album, Picture};
 use rox_services::backdrop::{NowPlayingArt, WindowBackdrop};
+use rox_services::catalog::Library;
 
 const DEFAULT_SIZE: (f32, f32) = (720., 560.);
 
@@ -22,16 +25,46 @@ const TILE: f32 = 132.0;
 
 const SEARCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(350);
 
-rox_panel_kit::window_registry!(OpenMatchers, (EntityId, String));
+rox_panel_kit::window_registry!(OpenMatchers, (Option<EntityId>, String));
 
-pub fn open(
+enum Sink {
+    /// Writes the pick into the album's files that have no front cover.
+    Commit(Entity<Library>, Album),
+    Fill(WeakEntity<CoverEditor>),
+}
+
+/// The lookup for the album a local track is on, with no editor behind it.
+pub fn open(library: Entity<Library>, now_art: Entity<NowPlayingArt>, key: TrackKey, cx: &mut App) {
+    let Some(album) = Album::of(library.read(cx), &key) else {
+        return;
+    };
+
+    let (artist, title) = (album.artist.clone(), album.title.clone());
+    open_with(now_art, Sink::Commit(library, album), artist, title, cx);
+}
+
+pub fn open_fill(
     now_art: Entity<NowPlayingArt>,
     editor: WeakEntity<CoverEditor>,
     artist: String,
     album: String,
     cx: &mut App,
 ) {
-    let key = (editor.entity_id(), format!("{artist}\u{0}{album}"));
+    open_with(now_art, Sink::Fill(editor), artist, album, cx);
+}
+
+fn open_with(
+    now_art: Entity<NowPlayingArt>,
+    sink: Sink,
+    artist: String,
+    album: String,
+    cx: &mut App,
+) {
+    let opener = match &sink {
+        Sink::Commit(..) => None,
+        Sink::Fill(editor) => Some(editor.entity_id()),
+    };
+    let key = (opener, format!("{artist}\u{0}{album}"));
     open_or_focus::<OpenMatchers>(
         key,
         move |cx| {
@@ -42,7 +75,7 @@ pub fn open(
                 bounds,
                 Some(settings_ui::MIN_SIZE),
                 move |window, cx| {
-                    cx.new(|cx| CoverMatch::new(now_art, editor, artist, album, window, cx))
+                    cx.new(|cx| CoverMatch::new(now_art, sink, artist, album, window, cx))
                 },
             )
         },
@@ -56,7 +89,7 @@ struct Loaded {
 }
 
 struct CoverMatch {
-    editor: WeakEntity<CoverEditor>,
+    sink: Sink,
     artist_input: Entity<InputState>,
     album_input: Entity<InputState>,
     search_task: Option<Task<()>>,
@@ -74,7 +107,7 @@ struct CoverMatch {
 impl CoverMatch {
     fn new(
         now_art: Entity<NowPlayingArt>,
-        editor: WeakEntity<CoverEditor>,
+        sink: Sink,
         artist: String,
         album: String,
         window: &mut Window,
@@ -106,7 +139,7 @@ impl CoverMatch {
             .collect::<Vec<_>>();
         let _backdrop_changed = cx.observe(&now_art, |_, _, cx| cx.notify());
         let mut this = CoverMatch {
-            editor,
+            sink,
             artist_input,
             album_input,
             search_task: None,
@@ -224,7 +257,6 @@ impl CoverMatch {
         self.applying = true;
         self.error = None;
         cx.notify();
-        let editor = self.editor.clone();
         cx.spawn_in(window, async move |this, cx| {
             let fetch = url.clone();
             let bytes = cx
@@ -238,18 +270,7 @@ impl CoverMatch {
                     })?;
                     Ok((bytes, mime.to_string()))
                 }) {
-                    Ok((bytes, mime)) => {
-                        let set = editor
-                            .update(cx, |editor, cx| editor.set_front(bytes, mime, cx))
-                            .is_ok();
-                        if set {
-                            window.remove_window();
-                        } else {
-                            this.applying = false;
-                            this.error = Some(rox_i18n::t!("cover-matcher-editor-closed"));
-                            cx.notify();
-                        }
-                    }
+                    Ok((bytes, mime)) => this.land(bytes, mime, window, cx),
                     Err(e) => {
                         this.applying = false;
                         this.error = Some(e.into());
@@ -260,6 +281,42 @@ impl CoverMatch {
             .ok();
         })
         .detach();
+    }
+
+    fn land(&mut self, bytes: Vec<u8>, mime: String, window: &mut Window, cx: &mut Context<Self>) {
+        match &self.sink {
+            Sink::Fill(editor) => {
+                let set = editor
+                    .update(cx, |editor, cx| editor.set_front(bytes, mime, cx))
+                    .is_ok();
+                if set {
+                    window.remove_window();
+                } else {
+                    self.applying = false;
+                    self.error = Some(rox_i18n::t!("cover-matcher-editor-closed"));
+                    cx.notify();
+                }
+            }
+
+            Sink::Commit(library, album) => {
+                let (library, album) = (library.clone(), album.clone());
+                let picture = Arc::new(Picture { bytes, mime });
+                cx.spawn_in(window, async move |this, cx| {
+                    let given = album_cover::give(&library, album, picture, cx).await;
+                    this.update_in(cx, |this, window, cx| match given {
+                        Ok(()) => window.remove_window(),
+
+                        Err(e) => {
+                            this.applying = false;
+                            this.error = Some(e);
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+                })
+                .detach();
+            }
+        }
     }
 
     fn search_fields(&self) -> Div {

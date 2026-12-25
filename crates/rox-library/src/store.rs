@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
@@ -637,6 +637,13 @@ pub fn local_files(conn: &Connection) -> rusqlite::Result<HashMap<String, (i64, 
         out.insert(row.get(0)?, (row.get(1)?, row.get::<_, i64>(2)? as u64));
     }
     Ok(out)
+}
+
+/// Local files stored without a length, which is how one whose tags didn't read is kept.
+pub fn unread_files(conn: &Connection) -> rusqlite::Result<HashSet<String>> {
+    conn.prepare("SELECT path FROM tracks WHERE source = 'local' AND sub = 0 AND duration_ms = 0")?
+        .query_map([], |row| row.get(0))?
+        .collect()
 }
 
 pub fn common_root(conn: &Connection) -> rusqlite::Result<Option<PathBuf>> {

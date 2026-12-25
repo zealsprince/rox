@@ -11,6 +11,7 @@ fn base(mode: Mode) -> Base {
         surface_opacity: 1.0,
         backdrop_strength: 1.0,
         backdrop_all_windows: true,
+        window_background: WindowBackground::Solid,
         font_size: FONT_SIZE_DEFAULT,
     }
 }
@@ -25,6 +26,19 @@ fn a_child_window_keeps_its_surfaces_under_a_see_through_look() {
     assert_eq!(window_opacity(false, true, Some(0.2), 0.0), 0.2);
 
     assert_eq!(window_opacity(false, false, Some(0.2), 0.0), 1.0);
+}
+
+#[test]
+fn a_child_window_shows_the_desktop_only_while_its_surfaces_can() {
+    use WindowBackground::*;
+    use WindowBackgroundAppearance::*;
+
+    assert_eq!(appearance_of(Solid, true, true), Opaque);
+    assert_eq!(appearance_of(Clear, true, false), Transparent);
+    assert_eq!(appearance_of(Frosted, true, false), Blurred);
+
+    assert_eq!(appearance_of(Frosted, false, true), Blurred);
+    assert_eq!(appearance_of(Frosted, false, false), Opaque);
 }
 
 #[test]
@@ -451,6 +465,7 @@ fn test_base(keep_theme: bool) -> Base {
         surface_opacity: 1.0,
         backdrop_strength: 1.0,
         backdrop_all_windows: true,
+        window_background: WindowBackground::Solid,
         font_size: FONT_SIZE_DEFAULT,
     }
 }

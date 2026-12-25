@@ -12,19 +12,21 @@ use gpui_component::input::{MoveDown, MovePageDown, MovePageUp, MoveUp, SelectAl
 use gpui_component::menu::ContextMenuExt;
 use rox_core::QUEUE_CAP;
 use rox_core::fmt::fmt_ms;
-use rox_library::cue::Origin;
+use rox_library::cue::{Origin, TrackKey};
 use rox_library::projection::{FilterSet, Projection, QUERY_FIELDS};
 use rox_playback::engine::shuffle_slice;
 
-use rox_core::settings::{QuickPlayConfig, Settings};
+use rox_core::settings::{QuickPlayConfig, Settings, lay_changes};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_panel_api::library_wait::{self, Face, LibraryWait};
 use rox_panel_api::panel::{self, AppState};
 use rox_panel_api::query::search::{SearchBox, SearchEvent};
+use rox_panel_api::query::syntax::{syntax_button, syntax_sheet};
 use rox_panel_api::suggest;
 use rox_panel_api::track_ui::track_columns;
 use rox_services::catalog::LibraryEvent;
+use rox_services::player::Player;
 use rox_services::thumbs::Thumb;
 
 const ROW_H: f32 = 30.;
@@ -49,15 +51,6 @@ const ABSENCE_FIELDS: &[&str] = &[
     "rating",
     "plays",
     "lastplayed",
-];
-
-const SYNTAX_KEYS: &[&str] = &[
-    "quick-play-syntax-free",
-    "quick-play-syntax-field",
-    "quick-play-syntax-numeric",
-    "quick-play-syntax-year",
-    "quick-play-syntax-absent",
-    "quick-play-syntax-exclude",
 ];
 
 #[derive(Clone, Copy)]
@@ -335,9 +328,9 @@ impl QuickPlay {
     }
 
     fn edit_config(&mut self, edit: impl FnOnce(&mut QuickPlayConfig), cx: &mut Context<Self>) {
+        let was = self.config.clone();
         edit(&mut self.config);
-        let config = self.config.clone();
-        Settings::update(move |s| s.look.bundle.appearance.quick_play = config);
+        Settings::update(|s| save_config(s, &was, &self.config));
         cx.notify();
     }
 
@@ -554,7 +547,37 @@ impl QuickPlay {
         ids
     }
 
-    fn queue_ids(&mut self, ids: Vec<i64>, cx: &mut Context<Self>) {
+    /// The name of the artist or album at `ix`, None for a track.
+    fn head_name(&self, ix: usize, cx: &App) -> Option<String> {
+        let library = self.state.library.read(cx);
+        let projection = library.projection()?;
+        let name = match *self.heads.get(ix)? {
+            Head::Artist { album_artist, .. } => {
+                &projection.album_artists.strings[album_artist as usize]
+            }
+
+            Head::Album { album, .. } => &projection.albums.strings[album as usize],
+        };
+
+        Some(name.clone())
+    }
+
+    /// Plays all of `ids` by the `name` of the artist or album they are, or as a selection.
+    fn play_whole(&mut self, ids: Vec<i64>, name: Option<String>, cx: &mut Context<Self>) {
+        self.play_with(ids, cx, |player, keys, cx| {
+            player.play_whole(keys, cx);
+            if let Some(name) = name {
+                player.set_played_from(name);
+            }
+        });
+    }
+
+    fn play_with(
+        &mut self,
+        ids: Vec<i64>,
+        cx: &mut Context<Self>,
+        play: impl FnOnce(&mut Player, Vec<TrackKey>, &mut Context<Player>),
+    ) {
         if ids.is_empty() {
             return;
         }
@@ -563,7 +586,7 @@ impl QuickPlay {
             Ok(keys) => {
                 self.state
                     .player
-                    .update(cx, |player, cx| player.play(keys, cx));
+                    .update(cx, |player, cx| play(player, keys, cx));
                 if !self.hosted {
                     cx.emit(DismissEvent);
                 }
@@ -577,7 +600,10 @@ impl QuickPlay {
 
     fn play(&mut self, ix: usize, cx: &mut Context<Self>) {
         let ids = self.play_ids(ix, cx);
-        self.queue_ids(ids, cx);
+        match self.head_name(ix, cx) {
+            Some(name) => self.play_whole(ids, Some(name), cx),
+            None => self.play_with(ids, cx, |player, keys, cx| player.play(keys, cx)),
+        }
     }
 
     fn hit_rows(&mut self, range: std::ops::Range<usize>, cx: &mut Context<Self>) -> Vec<Div> {
@@ -817,7 +843,13 @@ impl QuickPlay {
             .gap(tokens::SPACE_XS)
             .text_xs()
             .text_color(palette::text_muted())
-            .child(self.syntax_button(cx))
+            .child(syntax_button(
+                self.show_syntax,
+                cx.listener(|this, _, _, cx| {
+                    this.show_syntax = !this.show_syntax;
+                    cx.notify();
+                }),
+            ))
             .children(
                 QUERY_FIELDS
                     .iter()
@@ -828,73 +860,6 @@ impl QuickPlay {
                     .iter()
                     .map(|name| self.hint_chip(SharedString::from(format!("-{name} ")), cx)),
             )
-    }
-
-    fn syntax_button(&self, cx: &mut Context<Self>) -> Div {
-        let on = self.show_syntax;
-        div()
-            .flex_none()
-            .p(px(2.))
-            .rounded(tokens::RADIUS)
-            .cursor_pointer()
-            .when(on, |d| d.bg(palette::bg_control_active()))
-            .when(!on, |d| d.hover(|d| d.bg(palette::bg_control())))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.show_syntax = !this.show_syntax;
-                    cx.notify();
-                }),
-            )
-            .child(svg().path(icons::INFO).size(px(13.)).text_color(if on {
-                palette::text()
-            } else {
-                palette::text_muted()
-            }))
-    }
-
-    fn syntax_sheet(&self, cx: &mut Context<Self>) -> Div {
-        div()
-            .px(tokens::SPACE_SM)
-            .py(tokens::SPACE_XS)
-            .border_t_1()
-            .border_color(palette::border())
-            .flex()
-            .flex_col()
-            .gap(tokens::SPACE_XS)
-            .text_xs()
-            .text_color(palette::text_muted())
-            .child(rox_i18n::t!("quick-play-syntax-title"))
-            .children(SYNTAX_KEYS.iter().map(|key| {
-                let example = rox_i18n::t!(&format!("{key}.example"));
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(tokens::SPACE_SM)
-                    .cursor_pointer()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener({
-                            let example = example.clone();
-                            move |this, _, window, cx| {
-                                this.search.update(cx, |search, cx| {
-                                    search.append_term(&example, window, cx)
-                                });
-                            }
-                        }),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .px(tokens::SPACE_XS)
-                            .rounded(tokens::RADIUS)
-                            .bg(palette::bg_control())
-                            .text_color(palette::text())
-                            .child(example),
-                    )
-                    .child(div().flex_1().min_w_0().child(rox_i18n::t!(*key)))
-            }))
     }
 
     fn seed_chip(&self, label: SharedString, cx: &mut Context<Self>) -> Div {
@@ -1011,6 +976,11 @@ impl QuickPlay {
     }
 }
 
+/// The copy here is as old as the window, so only the option just flipped goes in.
+fn save_config(file: &mut Settings, was: &QuickPlayConfig, now: &QuickPlayConfig) {
+    lay_changes(&mut file.look.bundle.appearance.quick_play, was, now);
+}
+
 impl Render for QuickPlay {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let len = self.len();
@@ -1109,7 +1079,7 @@ impl Render for QuickPlay {
                         this.update(cx, |this, cx| {
                             if this.selected.len() > 1 {
                                 let ids = this.selection_ids(cx);
-                                this.queue_ids(ids, cx);
+                                this.play_whole(ids, None, cx);
                             } else {
                                 this.play(ix, cx);
                             }
@@ -1190,7 +1160,15 @@ impl Render for QuickPlay {
                     .when(self.show_config, |d| d.child(self.config_panel(cx))),
             )
             .child(list)
-            .when(self.show_syntax, |d| d.child(self.syntax_sheet(cx)))
+            .when(self.show_syntax, |d| {
+                d.child(
+                    syntax_sheet(&self.search)
+                        .px(tokens::SPACE_SM)
+                        .py(tokens::SPACE_XS)
+                        .border_t_1()
+                        .border_color(palette::border()),
+                )
+            })
             .child(self.hint_row(cx))
             .when_some(self.error.clone(), |d, error| {
                 d.child(
@@ -1211,6 +1189,25 @@ mod tests {
     use super::*;
     use rox_library::rusqlite::Connection;
     use rox_library::{TrackRow, store};
+
+    #[test]
+    fn an_option_flipped_here_leaves_the_others_in_the_file_alone() {
+        let was = QuickPlayConfig::default();
+        let mut now = was.clone();
+        now.show_cover = !was.show_cover;
+
+        let mut file = Settings::default();
+        file.look.bundle.appearance.quick_play.show_duration = !was.show_duration;
+        file.look.bundle.appearance.quick_play.comfortable = !was.comfortable;
+
+        for (was, now) in [(&was, &now), (&now, &was)] {
+            save_config(&mut file, was, now);
+            let saved = &file.look.bundle.appearance.quick_play;
+            assert_eq!(saved.show_cover, now.show_cover);
+            assert_eq!(saved.show_duration, !now.show_duration);
+            assert_eq!(saved.comfortable, !now.comfortable);
+        }
+    }
 
     fn track(path: &str, album_artist: &str, album: &str) -> TrackRow {
         TrackRow {

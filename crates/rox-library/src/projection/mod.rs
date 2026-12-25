@@ -16,7 +16,9 @@ mod builder;
 mod filter;
 mod packing;
 mod query;
+mod rules;
 mod search;
+mod slip;
 mod sort;
 
 pub use arena::*;
@@ -24,6 +26,8 @@ pub use builder::*;
 pub use filter::*;
 pub use packing::*;
 pub use query::*;
+pub use rules::*;
+pub use slip::*;
 
 pub struct Projection {
     pub fold: bool,

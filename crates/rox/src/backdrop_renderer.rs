@@ -2,9 +2,10 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, Global, Render, Rgba, Subscription, Window,
-    WindowId, div, prelude::*,
+    AnyElement, App, AppContext as _, Context, Corners, Edges, Entity, Global, Pixels, Render,
+    Rgba, Size, Subscription, Window, WindowId, div, prelude::*, px,
 };
+use gpui_component::{window_corner_radii, window_paddings};
 use rox_canvas::{ImageFit, Projected};
 use rox_core::settings::{self, BackdropRendererConfig, Settings};
 use rox_design::palette;
@@ -34,8 +35,9 @@ pub(crate) fn config() -> BackdropRendererConfig {
 }
 
 pub(crate) fn write(config: BackdropRendererConfig, cx: &mut App) {
+    let was = self::config();
     note(config.clone(), cx);
-    Settings::update(move |s| persist(s, config));
+    Settings::update(move |s| persist(s, was, config));
 }
 
 pub(crate) fn note(config: BackdropRendererConfig, cx: &mut App) {
@@ -43,8 +45,14 @@ pub(crate) fn note(config: BackdropRendererConfig, cx: &mut App) {
     cx.refresh_windows();
 }
 
-pub(crate) fn persist(s: &mut Settings, config: BackdropRendererConfig) {
-    s.look.bundle.backdrop_renderer = stored(config);
+/// Saves what changed from `was`, so a hand edit to the rest stands.
+pub(crate) fn persist(
+    s: &mut Settings,
+    was: BackdropRendererConfig,
+    config: BackdropRendererConfig,
+) {
+    let saved = &mut s.look.bundle.backdrop_renderer;
+    settings::lay_changes(saved, &stored(was), &stored(config));
 }
 
 fn stored(config: BackdropRendererConfig) -> Option<BackdropRendererConfig> {
@@ -217,6 +225,7 @@ impl Layer {
     fn paint(
         &mut self,
         size: [f32; 2],
+        radii: Corners<Pixels>,
         device: f32,
         rest: bool,
         feed: Option<&target::Feed>,
@@ -228,6 +237,8 @@ impl Layer {
         }
 
         let opacity = opacity(self.strength, self.fade.opacity(fade_length()));
+        let room = size.map(|side| side * device);
+        let ceiling = target::ceiling(cx, device, self.scale());
         let place = Place {
             face: Projected {
                 corners: [[0., 0.], [size[0], 0.], [size[0], size[1]], [0., size[1]]],
@@ -235,21 +246,67 @@ impl Layer {
                 scale: 1.,
                 opacity,
             },
-            room: size.map(|side| side * device),
+            room,
             fit: ImageFit::Cover,
             pressed: false,
-            ceiling: target::ceiling(cx, device, self.scale()),
+            ceiling,
             settings: &self.settings,
             fill: false,
             max_fps: rox_panel_api::pace::fps(self.max_fps),
         };
         let (view, showing) = self.shown.paint(place, rest, feed, cx);
+        if let Some(target) = self.shown.target() {
+            let density = device * drawn_scale(room, self.scale(), ceiling);
+            target.corners(cut(radii, density));
+        }
 
         if showing && !stopped && !self.leaving {
             self.fade.retarget(1.0, fade_length());
         }
         view
     }
+}
+
+/// The room inside the shadow and the 1px line a window draws for itself. The viewport counts
+/// both in, and a tiled edge has neither.
+fn inside(viewport: Size<Pixels>, shadow: Edges<Pixels>) -> [f32; 2] {
+    let edge = |shadow: Pixels| {
+        if shadow > px(0.) {
+            f32::from(shadow) + 1.
+        } else {
+            0.
+        }
+    };
+
+    [
+        f32::from(viewport.width) - edge(shadow.left) - edge(shadow.right),
+        f32::from(viewport.height) - edge(shadow.top) - edge(shadow.bottom),
+    ]
+}
+
+/// How many of the picture's pixels a device pixel gets: the Render Scale, held to the largest
+/// picture a session draws.
+fn drawn_scale(room: [f32; 2], percent: u32, ceiling: [u32; 2]) -> f32 {
+    let scale = percent as f32 / 100.;
+    let [across, down] = room.map(|side| (side * scale).max(1.));
+
+    scale
+        * (ceiling[0] as f32 / across)
+            .min(ceiling[1] as f32 / down)
+            .min(1.)
+}
+
+/// The curve the window cuts the picture to, in the picture's pixels. The picture starts inside
+/// the window's 1px line, so its curve is that much tighter.
+fn cut(radii: Corners<Pixels>, density: f32) -> target::Corners {
+    let inner = |radius: Pixels| (f32::from(radius) - 1.).max(0.) * density;
+
+    target::Corners::new([
+        inner(radii.top_left),
+        inner(radii.top_right),
+        inner(radii.bottom_right),
+        inner(radii.bottom_left),
+    ])
 }
 
 fn opacity(strength: f32, fade: f32) -> f32 {
@@ -365,7 +422,8 @@ impl BackdropRenderer {
             .then(|| palette::seed(self.state.player.entity_id()))
             .flatten();
         let colours = palette::settled();
-        let line = target::palette_line(&colours, art.as_ref(), stage(&colours, self.bare));
+        let floored = self.bare && !palette::shows_desktop();
+        let line = target::palette_line(&colours, art.as_ref(), stage(&colours, floored));
 
         let player = self.state.player.read(cx);
         let running =
@@ -404,11 +462,11 @@ impl Render for BackdropRenderer {
             layer.max_fps = config.max_fps;
         }
 
-        let viewport = window.viewport_size();
-        let size = [f32::from(viewport.width), f32::from(viewport.height)];
+        let size = inside(window.viewport_size(), window_paddings(window));
         if size[0] <= 0. || size[1] <= 0. || !self.holding() {
             return div().into_any_element();
         }
+        let radii = window_corner_radii(window);
 
         self.read(cx);
         let rest = want.as_ref().is_some_and(|config| config.rests) && !self.reading.playing();
@@ -421,10 +479,10 @@ impl Render for BackdropRenderer {
         } = self;
         let mut pictures: Vec<AnyElement> = Vec::new();
         for layer in leaving.iter_mut() {
-            pictures.extend(layer.paint(size, device, false, reading.feed(), cx));
+            pictures.extend(layer.paint(size, radii, device, false, reading.feed(), cx));
         }
         if let Some(layer) = current.as_mut() {
-            pictures.extend(layer.paint(size, device, rest, reading.feed(), cx));
+            pictures.extend(layer.paint(size, radii, device, rest, reading.feed(), cx));
         }
 
         let fading = leaving
@@ -475,6 +533,36 @@ mod tests {
         assert!(opacity(1.0, 0.5) < 0.5, "shaped, as the Milkdrop fade is");
         assert_eq!(opacity(f32::NAN, f32::NAN), 0.0);
         assert_eq!(opacity(3.0, 1.0), 1.0);
+    }
+
+    #[test]
+    fn the_picture_fits_inside_the_windows_own_shadow() {
+        let viewport = gpui::size(px(1384.), px(884.));
+        let floating = Edges::all(px(12.));
+        assert_eq!(inside(viewport, floating), [1358., 858.]);
+
+        let docked_left = Edges {
+            top: px(0.),
+            bottom: px(0.),
+            left: px(0.),
+            right: px(12.),
+        };
+        assert_eq!(inside(viewport, docked_left), [1371., 884.]);
+        assert_eq!(inside(viewport, Edges::default()), [1384., 884.]);
+    }
+
+    #[test]
+    fn the_corners_are_told_in_the_pictures_pixels() {
+        let radii = Corners {
+            top_left: px(0.),
+            ..Corners::all(px(17.))
+        };
+        let half = drawn_scale([1360., 860.], 50, [1920, 1080]);
+        assert_eq!(half, 0.5);
+        assert_eq!(cut(radii, half), target::Corners::new([0., 8., 8., 8.]));
+
+        let held = drawn_scale([3840., 2160.], 200, [3840, 2160]);
+        assert_eq!(held, 1.0, "a picture at the ceiling draws no finer");
     }
 
     #[test]

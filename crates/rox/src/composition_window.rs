@@ -742,6 +742,7 @@ impl CompositionView {
             .child(head)
             .children(row.controls.map(|controls| {
                 div()
+                    .relative()
                     .flex_none()
                     .flex()
                     .flex_row()
@@ -773,13 +774,25 @@ impl CompositionView {
         let up = self.move_button(slot, icons::ARROW_UP, ix == 0, ix.wrapping_sub(1), cx);
         let down = self.move_button(slot, icons::ARROW_DOWN, ix + 1 >= len, ix + 1, cx);
         Some(
+            // Laid over the end of the label, which keeps their room until the row is hovered. The
+            // row's hover fill is translucent, so the page's ground goes under it.
             reveal(div())
-                .flex()
-                .flex_row()
-                .items_center()
-                .child(lift)
-                .child(up)
-                .child(down)
+                .absolute()
+                .right_full()
+                .top_0()
+                .h_full()
+                .bg(palette::bg_elevated_opaque())
+                .child(
+                    div()
+                        .h_full()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .bg(palette::bg_control_hover())
+                        .child(lift)
+                        .child(up)
+                        .child(down),
+                )
                 .into_any_element(),
         )
     }

@@ -512,3 +512,128 @@ fn builtin_presets_round_trip_through_the_dump() {
         assert!(back.chrome.title.is_none(), "{key}");
     }
 }
+
+#[test]
+fn a_strip_that_never_draws_is_asked_for_once() {
+    let mut ticks = Ticks::default();
+
+    assert!(ticks.wake(1, 0, Strip::default(), true));
+    assert!(
+        !ticks.wake(1, 5, Strip::default(), true),
+        "off screen, moving or not"
+    );
+    assert!(
+        ticks.wake(2, 5, Strip::default(), false),
+        "a state change still asks"
+    );
+}
+
+#[test]
+fn a_drawn_strip_is_asked_for_when_it_moves() {
+    let mut ticks = Ticks::default();
+    ticks.wake(1, 0, Strip::default(), false);
+    ticks.drawn = true;
+
+    assert!(
+        !ticks.wake(1, 0, Strip::default(), false),
+        "the playhead hasn't moved a pixel"
+    );
+    assert!(ticks.wake(1, 1, Strip::default(), false));
+    ticks.drawn = true;
+    assert!(
+        ticks.wake(1, 1, Strip::default(), true),
+        "bars still arriving"
+    );
+}
+
+#[test]
+fn a_stream_that_changes_state_is_redrawn() {
+    let live = Strip {
+        stream: Some(StreamState::Live),
+        ..Strip::default()
+    };
+
+    for (what, next) in [
+        (
+            "reconnecting",
+            Strip {
+                stream: Some(StreamState::Reconnecting),
+                ..live
+            },
+        ),
+        (
+            "dropped",
+            Strip {
+                stream: Some(StreamState::Dropped),
+                ..live
+            },
+        ),
+        (
+            "behind the live edge",
+            Strip {
+                behind: true,
+                ..live
+            },
+        ),
+    ] {
+        let mut ticks = Ticks::default();
+        ticks.wake(1, 0, live, false);
+        ticks.drawn = true;
+
+        assert!(ticks.wake(1, 0, next, false), "{what}");
+    }
+}
+
+#[test]
+fn an_opening_track_keeps_the_strip_pulsing() {
+    let opening = Strip {
+        opening: true,
+        pulsing: true,
+        ..Strip::default()
+    };
+    let mut ticks = Ticks::default();
+    ticks.wake(1, 0, opening, false);
+
+    for _ in 0..3 {
+        ticks.drawn = true;
+        assert!(
+            ticks.wake(1, 0, opening, false),
+            "the placeholder pulses under a still playhead"
+        );
+    }
+}
+
+#[test]
+fn an_opening_track_holds_still_under_reduced_motion() {
+    let opening = Strip {
+        opening: true,
+        ..Strip::default()
+    };
+    let mut ticks = Ticks::default();
+    ticks.wake(1, 0, Strip::default(), false);
+    ticks.drawn = true;
+
+    assert!(ticks.wake(1, 0, opening, false), "the placeholder appears");
+    ticks.drawn = true;
+    assert!(!ticks.wake(1, 0, opening, false), "and stays put");
+    assert!(ticks.wake(1, 0, Strip::default(), false), "then clears");
+}
+
+#[test]
+fn only_a_waiting_station_or_an_opening_track_pulses() {
+    for state in [
+        StreamState::Opening,
+        StreamState::Reconnecting,
+        StreamState::Waiting,
+    ] {
+        assert!(pulses(false, Some(state), false), "{state:?}");
+        assert!(!pulses(false, Some(state), true), "{state:?}, reduced");
+    }
+
+    for label in [None, Some(StreamState::Live), Some(StreamState::Dropped)] {
+        assert!(!pulses(false, label, false), "{label:?}");
+    }
+
+    assert!(pulses(true, None, false));
+    assert!(!pulses(true, None, true));
+}

@@ -127,6 +127,7 @@
       "default": {
         "surface_opacity": 1.0,
         "backdrop_strength": 1.0,
+        "window_background": "solid",
         "backdrop_all_windows": true,
         "frame": {
           "margin": 0.0,
@@ -165,6 +166,7 @@
           "rescan": true
         },
         "os_decorations": true,
+        "window_rounding": 0.0,
         "bare_child_windows": false,
         "child_titlebar": true,
         "chrome_style": "icons",
@@ -262,7 +264,7 @@
           }
         },
         "smooth": {
-          "description": "Smoothing, 0 snaps to the music and 1 drifts. On onset, beat and trigger, the pulse decay.",
+          "description": "Smoothing, 0 snaps to the music and 1 drifts. On onset, beat, trigger and track, the pulse decay.",
           "type": "number",
           "format": "float",
           "default": 0.30000001192092896
@@ -410,6 +412,19 @@
             "kind",
             "of",
             "rate"
+          ]
+        },
+        {
+          "description": "A pulse when a new track starts. One that repeats is the same track and doesn't fire it.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "track"
+            }
+          },
+          "required": [
+            "kind"
           ]
         }
       ]
@@ -893,6 +908,11 @@
           "format": "float",
           "default": 1.0
         },
+        "window_background": {
+          "description": "What's behind the backdrop and the surfaces: the theme's own color, the\ndesktop, or the desktop blurred. Blur needs a system that offers it.",
+          "$ref": "#/$defs/WindowBackground",
+          "default": "solid"
+        },
         "backdrop_all_windows": {
           "description": "Whether child windows paint the cover backdrop too.",
           "type": "boolean",
@@ -1010,6 +1030,12 @@
           "type": "boolean",
           "default": true
         },
+        "window_rounding": {
+          "description": "How far the corners of every window round where rox draws the frame,\nin px, up to 24. Linux only, while `os_decorations` is off.",
+          "type": "number",
+          "format": "float",
+          "default": 0.0
+        },
         "bare_child_windows": {
           "description": "Whether child windows go bare too while `os_decorations` is off.",
           "type": "boolean",
@@ -1036,6 +1062,26 @@
           "default": true
         }
       }
+    },
+    "WindowBackground": {
+      "description": "What a window shows behind the backdrop and every surface.",
+      "oneOf": [
+        {
+          "description": "The theme's own color.",
+          "type": "string",
+          "const": "solid"
+        },
+        {
+          "description": "The desktop.",
+          "type": "string",
+          "const": "clear"
+        },
+        {
+          "description": "The desktop, blurred by the system where it can.",
+          "type": "string",
+          "const": "frosted"
+        }
+      ]
     },
     "Frame": {
       "description": "The frame knobs in px, the defaults every panel's `PanelTheme` can\noverride.",

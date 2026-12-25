@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    MouseButton, Rgba, SharedString, Stateful, Subscription, WeakEntity, Window, div, prelude::*,
-    px, svg,
+    MouseButton, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Rgba, SharedString, Stateful,
+    Subscription, WeakEntity, Window, canvas, div, prelude::*, px, svg,
 };
 use gpui_component::Sizable as _;
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -26,8 +26,10 @@ use rox_panel_kit::ui as settings_ui;
 use rox_panel_kit::{
     Align, PickRow, Tip, icon_picker, justify, picker, search_picker, setting_row,
 };
+use rox_panels::transport::{SPEEDS, speed_label};
 use rox_services::catalog::LibraryEvent;
 
+use crate::hold::Hold;
 use crate::keymap::{self, Group};
 use crate::panels::navigation::steer;
 use rox_panel_kit::PlaceholderKey as _;
@@ -241,6 +243,8 @@ fn needs_position(action: &str) -> bool {
 const STOCK_ICONS: &[(&str, &str)] = &[
     ("jump_to_playing", icons::LOCATE),
     ("run_plugin_action", icons::PLUG),
+    ("speed_down", icons::ARROW_DOWN),
+    ("speed_up", icons::ARROW_UP),
 ];
 
 fn stock_icon(action: &str) -> Option<&'static str> {
@@ -314,6 +318,25 @@ pub(crate) fn view_options(current: Option<&str>, names: &[String]) -> Vec<(Stri
             .iter()
             .map(|name| (name.clone(), SharedString::from(name.clone()))),
     );
+
+    options
+}
+
+/// The speeds a speed button can play at: the Speed menu's presets. One written by hand stays
+/// listed, so the picker still shows what the button holds.
+pub(crate) fn speed_options(current: Option<&str>) -> Vec<(String, SharedString)> {
+    let mut speeds: Vec<String> = SPEEDS.iter().map(f32::to_string).collect();
+    if let Some(current) = current
+        && !speeds.iter().any(|speed| speed == current)
+    {
+        speeds.insert(0, current.to_string());
+    }
+
+    let mut options = vec![(String::new(), rox_i18n::t!("button-editor-speed-none"))];
+    options.extend(speeds.into_iter().map(|speed| {
+        let label = buttons::speed_arg(&speed).map_or_else(|| speed.clone(), speed_label);
+        (speed, SharedString::from(label))
+    }));
 
     options
 }
@@ -411,6 +434,11 @@ pub(crate) fn takes_plugin_action(action: &str) -> bool {
         .is_some_and(|command| command.takes == Some(keymap::Takes::PluginAction))
 }
 
+pub(crate) fn takes_speed(action: &str) -> bool {
+    keymap::command(keymap::split(action).0)
+        .is_some_and(|command| command.takes == Some(keymap::Takes::Speed))
+}
+
 pub(crate) fn prefill_action(action: &mut String, spec: Option<&StateSpec>) {
     if !action.is_empty() {
         return;
@@ -455,10 +483,12 @@ pub(crate) fn command_row(command: &'static keymap::Command) -> PickRow {
     }
 }
 
+/// `held` is the button's id where it repeats under a hold, which needs its [`hold_watch`].
 fn press(
+    held: Option<u64>,
     action: String,
 ) -> impl Fn(&mut ControlsPanel, &mut Window, &mut Context<ControlsPanel>) + 'static {
-    move |_, window, cx| {
+    move |this, window, cx| {
         if action.is_empty() {
             // Deferred: `open` reads this entity back while it's still leased here.
             let panel = cx.entity();
@@ -467,7 +497,53 @@ fn press(
         }
 
         keymap::dispatch(&action, window, cx);
+        this.held = held.zip(Hold::start(&action, cx.entity_id(), window, cx));
     }
+}
+
+/// Lies over a button that repeats and ends its hold on the release, wherever that lands, or
+/// once the pointer is off it.
+fn hold_watch(id: u64, panel: WeakEntity<ControlsPanel>) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, cx| {
+            panel
+                .update(cx, |this, _| {
+                    if let Some((held, hold)) = &this.held
+                        && *held == id
+                    {
+                        hold.drawn();
+                    }
+                })
+                .ok();
+
+            let end = move |cx: &mut App| {
+                panel
+                    .update(cx, |this, _| {
+                        this.held.take_if(|(held, _)| *held == id);
+                    })
+                    .ok();
+            };
+
+            let moved = end.clone();
+            window.on_mouse_event(move |event: &MouseMoveEvent, _, _, cx| {
+                if !bounds.contains(&event.position) {
+                    moved(cx);
+                }
+            });
+
+            let exited = end.clone();
+            window.on_mouse_event(move |_: &MouseExitEvent, _, _, cx| exited(cx));
+
+            window.on_mouse_event(move |event: &MouseUpEvent, _, _, cx| {
+                if event.button == MouseButton::Left {
+                    end(cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .inset_0()
 }
 
 /// `.id()` not `.track_focus()`, so a press doesn't pull focus out of a search box.
@@ -536,6 +612,8 @@ pub struct ControlsPanel {
     tips: HashMap<(u64, String), (Entity<InputState>, Subscription)>,
     open: HashSet<u64>,
     marks: MarkCache,
+    /// The button held down, by its id, while its command repeats.
+    held: Option<(u64, Hold)>,
     /// The window the panel draws in, for its editor, which draws in a window of its own.
     window: Option<AnyWindowHandle>,
     _player_changed: Subscription,
@@ -575,6 +653,7 @@ impl ControlsPanel {
             tips: HashMap::new(),
             open: HashSet::new(),
             marks: MarkCache::default(),
+            held: None,
             window: None,
             _player_changed,
             _scrobbler_changed,
@@ -648,7 +727,7 @@ impl ControlsPanel {
                 "custom-button-empty".into(),
                 &blank,
                 false,
-                press(String::new()),
+                press(None, String::new()),
                 cx,
             ));
         }
@@ -660,7 +739,12 @@ impl ControlsPanel {
                     let resolved = look(def, cases[index]);
                     let id = SharedString::from(format!("custom-button-{}", def.id));
                     let locked = unbound && needs_position(&def.action);
-                    button_element(id, &resolved, locked, press(def.action.clone()), cx)
+                    let on_click = press(Some(def.id), def.action.clone());
+                    button_element(id, &resolved, locked, on_click, cx)
+                        .when(keymap::repeats(&def.action), |d| {
+                            d.relative()
+                                .child(hold_watch(def.id, cx.entity().downgrade()))
+                        })
                         .into_any_element()
                 }
 
@@ -960,6 +1044,14 @@ impl ControlsPanel {
             ));
         }
 
+        if takes_speed(&def.action) {
+            block = block.child(setting_row(
+                rox_i18n::t!("button-editor-speed"),
+                Some(rox_i18n::t!("button-editor-speed.description")),
+                self.speed_field(id, def, cx),
+            ));
+        }
+
         block = block
             .child(setting_row(
                 rox_i18n::t!("button-editor-state"),
@@ -1055,6 +1147,29 @@ impl ControlsPanel {
         .into_any_element()
     }
 
+    fn speed_field(&self, id: u64, def: &CustomButton, cx: &mut Context<Self>) -> AnyElement {
+        let (command, arg) = keymap::split(&def.action);
+        let command = command.to_string();
+
+        picker(
+            "button-speed",
+            arg.unwrap_or_default().to_string(),
+            speed_options(arg),
+            false,
+            move |this: &mut Self, speed: String, cx| {
+                if let Some(def) = this.button_mut(id) {
+                    def.action = match speed.is_empty() {
+                        true => command.clone(),
+                        false => keymap::with_arg(&command, &speed),
+                    };
+                }
+                cx.notify();
+            },
+            cx,
+        )
+        .into_any_element()
+    }
+
     fn command_field(&self, id: u64, def: &CustomButton, cx: &mut Context<Self>) -> AnyElement {
         let (command, _) = keymap::split(&def.action);
         let current: Option<SharedString> = (!command.is_empty())
@@ -1082,12 +1197,14 @@ impl ControlsPanel {
                         def.action = value;
                     }
 
-                    // A layout or view button lights for its own unless it was told to follow
-                    // another state.
+                    // A layout, view or speed button lights for its own unless it was told to
+                    // follow another state.
                     let own = if takes_layout(&def.action) {
                         Some(buttons::LAYOUT_STATE)
                     } else if takes_view(&def.action) {
                         Some(buttons::VIEW_STATE)
+                    } else if takes_speed(&def.action) {
+                        Some(buttons::SPEED_STATE)
                     } else {
                         None
                     };
@@ -1156,7 +1273,7 @@ impl ControlsPanel {
                         id,
                         &resolved,
                         false,
-                        press(def.action.clone()),
+                        press(None, def.action.clone()),
                         cx,
                     ))
                     .child(
@@ -1369,6 +1486,7 @@ impl Panel for ControlsPanel {
 
     fn on_removed(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
         self.tab_panel = None;
+        self.held = None;
     }
 
     fn dropdown_menu(
@@ -1556,6 +1674,46 @@ mod tests {
         assert!(
             !keymap::dispatches(&empty),
             "a view button with no view runs nothing"
+        );
+    }
+
+    #[test]
+    fn a_speed_button_keeps_its_speed_and_lists_one_off_the_presets() {
+        let fast = button(
+            6,
+            "set_speed:1.5",
+            buttons::SPEED_STATE,
+            &[("active", icons::GAUGE, "accent")],
+        );
+        let json = serde_json::to_value(&fast).expect("the button serializes");
+        let back: CustomButton = serde_json::from_value(json).expect("and reads back");
+        assert!(back == fast);
+        assert!(takes_speed(&back.action) && !takes_view(&back.action));
+        assert!(keymap::dispatches(&back.action));
+
+        let listed = speed_options(Some("1.5"));
+        assert_eq!(listed.len(), SPEEDS.len() + 1);
+        assert!(listed[0].0.is_empty());
+        for ((value, _), speed) in listed[1..].iter().zip(SPEEDS) {
+            assert_eq!(buttons::speed_arg(value), Some(speed));
+        }
+
+        let odd = speed_options(Some("1.1"));
+        assert_eq!(odd.len(), listed.len() + 1);
+        assert_eq!(odd[1].0, "1.1", "a speed off the presets stays listed");
+    }
+
+    #[test]
+    fn picking_the_speed_state_prefills_the_bare_command() {
+        let speed = state_spec(buttons::SPEED_STATE).expect("the speed state is in the catalog");
+
+        let mut empty = String::new();
+        prefill_action(&mut empty, Some(speed));
+        assert_eq!(empty, "set_speed");
+        assert!(takes_speed(&empty));
+        assert!(
+            !keymap::dispatches(&empty),
+            "a speed button with no speed runs nothing"
         );
     }
 

@@ -33,6 +33,7 @@ use rox_services::history::History;
 use rox_services::lastfm::Scrobbler;
 use rox_services::librefm::LibreFm;
 use rox_services::listenbrainz::ListenBrainz;
+use rox_services::lyrics_lookup::LyricsLookup;
 use rox_services::player::{AbState, FadeView, Player, fmt_time};
 use rox_services::portraits::Portraits;
 use rox_services::radio::Radio;
@@ -50,17 +51,17 @@ pub use rox_panel_kit::{
     Align, FlickState, ModeSpec, PANEL_NAV_CONTEXT, PatternNote, RailLabel, ResumeIdle,
     SLIDER_STEP, ScrubState, SliderWidth, TYPE_AHEAD_CYCLE_CONTEXT, Tip, Tone, TrackedImage,
     VAlign, ValueEdit, align_rows, banner, banner_flow, banner_with, check_row, choices,
-    choices_gated, choices_icons, choices_shared, choices_shared_then, display_name,
-    flick_on_paint_axis, follow_panel, font_picker, fraction_volume, glide_snap_axis, glide_step,
-    glide_step_axis, glide_target, glide_target_at, glide_target_axis, icon_choices, icon_control,
-    icon_control_sized, icon_toggles, item_in_view, items, justify, justify_v, language_picker,
-    letter_rail, list_nav, mode_list, paint_slider, paint_volume_slider,
-    paint_volume_slider_vertical, panel_nav_context, pattern_input, picker, scrub_on_paint,
-    scrub_on_paint_vertical, setting_block, setting_row, setting_row_dyn, setting_row_wrap,
-    title_text, toggle, toggle_face, toggle_locked, tracking_rows, type_ahead_context,
-    type_ahead_fade, type_ahead_grow, type_ahead_hit, type_ahead_live, type_ahead_overlay,
-    type_ahead_scan, valign_rows, value_dial_edit, value_slider_edit, value_slider_edit_between,
-    value_slider_edit_over, value_slider_edit_sized, window_body, workspace_body,
+    choices_gated, choices_icons, choices_shared, display_name, flick_on_paint_axis, follow_panel,
+    font_picker, fraction_volume, glide_snap_axis, glide_step, glide_step_axis, glide_target,
+    glide_target_at, glide_target_axis, icon_choices, icon_control, icon_control_sized,
+    icon_toggles, item_in_view, items, justify, justify_v, language_picker, letter_rail, list_nav,
+    mode_list, paint_slider, paint_volume_slider, paint_volume_slider_vertical, panel_nav_context,
+    pattern_input, picker, scrub_on_paint, scrub_on_paint_vertical, setting_block, setting_row,
+    setting_row_dyn, setting_row_wrap, title_text, toggle, toggle_face, toggle_locked,
+    tracking_rows, type_ahead_context, type_ahead_fade, type_ahead_grow, type_ahead_hit,
+    type_ahead_live, type_ahead_overlay, type_ahead_scan, valign_rows, value_dial_edit,
+    value_slider_edit, value_slider_edit_between, value_slider_edit_over, value_slider_edit_sized,
+    window_body, workspace_body,
 };
 
 #[derive(Clone)]
@@ -78,6 +79,7 @@ pub struct AppState {
     pub portraits: Entity<Portraits>,
     /// One per player: a second copy would fire the scrobble and the cover lookup twice per song.
     pub radio: Entity<Radio>,
+    pub lyrics_lookup: Entity<LyricsLookup>,
     pub scrobbler: Entity<Scrobbler>,
     pub listenbrainz: Entity<ListenBrainz>,
     pub librefm: Entity<LibreFm>,
@@ -809,6 +811,12 @@ fn copy_picks() -> Vec<Pick> {
             Lines::Once,
         ),
         (
+            rox_i18n::t!("panel-copy-artist-title"),
+            icons::MUSIC,
+            artist_and_title,
+            Lines::PerRow,
+        ),
+        (
             rox_i18n::t!("panel-copy-filename"),
             icons::FILE_TEXT,
             |t| {
@@ -828,9 +836,17 @@ fn copy_picks() -> Vec<Pick> {
     ]
 }
 
-/// Whichever half is there stands alone, so no line starts or ends on the hyphen.
 fn artist_and_album(text: &CopyText) -> String {
-    [text.artist.as_str(), text.album.as_str()]
+    joined(&text.artist, &text.album)
+}
+
+fn artist_and_title(text: &CopyText) -> String {
+    joined(&text.artist, &text.title)
+}
+
+/// Whichever half is there stands alone, so no line starts or ends on the hyphen.
+fn joined(first: &str, second: &str) -> String {
+    [first, second]
         .into_iter()
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
@@ -990,25 +1006,27 @@ pub fn playlist_item_deferred(
         if !playlists.is_empty() {
             submenu = submenu.separator();
         }
+
+        let folders = library.playlist_folders();
         for playlist in playlists {
+            let label = folders.playlist_path(playlist.id, &playlist.name);
             let add_state = state.clone();
             let add_ids = with_ids.clone();
             let id = playlist.id;
             let icon = playlist.source.as_deref().map(|source| {
                 rox_services::plugins::icon(source).unwrap_or_else(|| icons::PLUG.into())
             });
-            let item =
-                PopupMenuItem::new(SharedString::from(playlist.name)).on_click(move |_, _, cx| {
-                    let state = add_state.clone();
-                    add_ids(
-                        Box::new(move |ids, cx| {
-                            state.library.update(cx, |library, cx| {
-                                library.add_to_playlist(id, &ids, cx);
-                            });
-                        }),
-                        cx,
-                    );
-                });
+            let item = PopupMenuItem::new(SharedString::from(label)).on_click(move |_, _, cx| {
+                let state = add_state.clone();
+                add_ids(
+                    Box::new(move |ids, cx| {
+                        state.library.update(cx, |library, cx| {
+                            library.add_to_playlist(id, &ids, cx);
+                        });
+                    }),
+                    cx,
+                );
+            });
             submenu = submenu.item(match icon {
                 Some(icon) => item.icon(Icon::default().path(icon)),
                 None => item,
@@ -1543,6 +1561,7 @@ fn child_titlebar(title: SharedString) -> TitlebarOptions {
 
 fn settle_child_chrome(window: &mut Window, cx: &mut App) {
     window.set_resize_border(rox_core::settings::resize_border());
+    window.set_background_appearance(palette::window_appearance(false));
 
     // macOS still shows traffic lights under a transparent titlebar. Deferred: the style mask
     // change can fire a resize back into the window this closure is building.
@@ -1811,6 +1830,8 @@ fn themed_root(
     build: impl FnOnce() -> Div,
 ) -> AnyElement {
     let theme = &chrome.theme;
+    let scope = theme.scope();
+    let scoped = scope.is_some();
     let anchor = chrome.anchor;
     let probe = chrome.send.clone();
 
@@ -1834,6 +1855,12 @@ fn themed_root(
             // Always set, even off: the shadow cascades, and a panel nested in a shadowed one
             // keeps its own setting.
             let mut body = build().text_shadow(shadow.text_shadow());
+            // The window root's text color is set outside the scope, so text that inherits it
+            // would miss the panel's own.
+            if scoped {
+                let text = body.text_style().get_or_insert_default();
+                text.color.get_or_insert(palette::text_bright().into());
+            }
             if let Some(font) = font {
                 body = body.font_family(font);
             }
@@ -1885,7 +1912,6 @@ fn themed_root(
             root.into_any_element()
         }
     };
-    let scope = theme.scope();
 
     let rem_scale = theme
         .font_scale
@@ -2342,9 +2368,19 @@ mod naming_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{CopyText, Lines, PillSide, artist_and_album, copy_lines, pill_side};
-    use gpui::{Bounds, point, px, size};
+    use super::{
+        CopyText, Lines, PanelChrome, PillSide, artist_and_album, artist_and_title, copy_lines,
+        pill_side, themed,
+    };
+    use gpui::{
+        Bounds, Context, Div, Hsla, IntoElement, ParentElement as _, Render, Styled as _,
+        TestAppContext, Window, div, point, px, size,
+    };
+    use rox_design::palette;
+    use std::cell::RefCell;
+    use std::collections::HashMap;
     use std::path::PathBuf;
+    use std::rc::Rc;
 
     #[test]
     fn artist_and_album_copy_as_one_line_and_a_lone_half_stands_alone() {
@@ -2380,6 +2416,30 @@ mod tests {
         assert_eq!(
             copy_lines(|t| t.album.clone(), Lines::PerRow, &rows),
             ["Mezzanine", "Mezzanine", "Dummy", "Mezzanine"]
+        );
+    }
+
+    #[test]
+    fn artist_and_title_copy_as_one_line_for_every_row() {
+        let text = |artist: &str, title: &str| CopyText {
+            path: PathBuf::new(),
+            title: title.into(),
+            artist: artist.into(),
+            album: "Mezzanine".into(),
+        };
+
+        let rows = [
+            text("Massive Attack", "Teardrop"),
+            text("Massive Attack", "Angel"),
+            text("", "Teardrop"),
+        ];
+        assert_eq!(
+            copy_lines(artist_and_title, Lines::PerRow, &rows),
+            [
+                "Massive Attack - Teardrop",
+                "Massive Attack - Angel",
+                "Teardrop"
+            ]
         );
     }
 
@@ -2441,5 +2501,83 @@ mod tests {
         changed.sort();
         assert_eq!(changed, [lyrics, docked]);
         assert!(!under_inspector(lyrics));
+    }
+
+    type Seen = Rc<RefCell<HashMap<&'static str, Hsla>>>;
+
+    /// Draws nothing and notes the text color it would have inherited.
+    fn probe(name: &'static str, seen: &Seen) -> impl IntoElement + use<> {
+        let seen = seen.clone();
+        gpui::canvas(
+            |_, _, _| (),
+            move |_, _, window, _| {
+                seen.borrow_mut().insert(name, window.text_style().color);
+            },
+        )
+        .size(px(10.))
+    }
+
+    fn panel(colors: &[(&str, u32)], body: impl FnOnce() -> Div) -> gpui::AnyElement {
+        let mut chrome = PanelChrome::default();
+        for (role, color) in colors {
+            chrome.theme.set_color(role, Some(gpui::rgb(*color)));
+        }
+        themed(&chrome, body)
+    }
+
+    struct Inherits {
+        seen: Seen,
+    }
+
+    impl Render for Inherits {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let seen = &self.seen;
+            let own = ("text_bright", 0x112233);
+
+            // The window's own color is one no role holds, so an inherited one can't be mistaken.
+            div()
+                .size_full()
+                .text_color(gpui::rgb(0xabcdef))
+                .child(panel(&[], || div().child(probe("plain", seen))))
+                .child(panel(&[own], || {
+                    div().child(probe("title", seen)).child(
+                        div()
+                            .text_color(gpui::rgb(0x445566))
+                            .child(probe("playing", seen)),
+                    )
+                }))
+                .child(panel(&[own], || {
+                    div()
+                        .text_color(gpui::rgb(0x778899))
+                        .child(probe("body", seen))
+                }))
+                .child(panel(&[own], || {
+                    div()
+                        .child(panel(&[], || div().child(probe("nested", seen))))
+                        .child(panel(&[("accent", 0x665544)], || {
+                            div().child(probe("nested own", seen))
+                        }))
+                }))
+        }
+    }
+
+    #[gpui::test]
+    fn text_with_no_color_of_its_own_takes_the_panels(cx: &mut TestAppContext) {
+        let seen = Seen::default();
+        let (_, cx) = cx.add_window_view(|_, _| Inherits { seen: seen.clone() });
+        cx.run_until_parked();
+
+        let seen = seen.borrow();
+        let hex = |color: u32| Hsla::from(gpui::rgb(color));
+        assert_eq!(seen["plain"], hex(0xabcdef), "no overrides, no color set");
+        assert_eq!(seen["title"], hex(0x112233));
+        assert_eq!(seen["playing"], hex(0x445566), "a nearer color wins");
+        assert_eq!(seen["body"], hex(0x778899), "so does the body's own");
+        assert_eq!(seen["nested"], hex(0x112233), "a group's color cascades");
+        assert_eq!(
+            seen["nested own"],
+            Hsla::from(palette::text_bright()),
+            "a panel with colors of its own starts from the app's, as its palette does"
+        );
     }
 }

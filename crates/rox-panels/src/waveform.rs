@@ -20,6 +20,7 @@ use rox_library::peaks::{PeakBin, PeakLanes};
 use rox_panel_api::{cue_ui, position_bound};
 use rox_panel_kit::expr::Expr;
 use rox_services::cues::{Cue, CuesChanged};
+use rox_services::player::{Player, PlayerView};
 use serde::{Deserialize, Serialize};
 
 use rox_playback::download::Buffered;
@@ -502,6 +503,30 @@ fn wants_frames(mode: LiveMode, streaming: bool, playing: bool, settling: bool) 
     !playing && settling
 }
 
+fn strip_of(player: &Player) -> Strip {
+    let now = player.now_playing();
+
+    let opening = player.opening().is_some();
+    let stream = now.as_ref().and_then(|now| now.stream);
+    let label = stream.filter(|_| now.as_ref().is_some_and(|now| now.live) && player.is_playing());
+
+    Strip {
+        stream,
+        behind: now.is_some_and(|now| seek::behind_live(now.shift.as_ref())),
+        opening,
+        pulsing: pulses(opening, label, rox_core::settings::reduce_motion()),
+    }
+}
+
+fn pulses(opening: bool, label: Option<StreamState>, reduce_motion: bool) -> bool {
+    let waiting = matches!(
+        label,
+        Some(StreamState::Opening | StreamState::Reconnecting | StreamState::Waiting)
+    );
+
+    (opening || waiting) && !reduce_motion
+}
+
 struct LiveTrace {
     secs: f32,
     width: usize,
@@ -591,8 +616,51 @@ impl LiveTrace {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Strip {
+    stream: Option<StreamState>,
+    behind: bool,
+    opening: bool,
+    pulsing: bool,
+}
+
+struct Ticks<V = PlayerView> {
+    view: Option<V>,
+    strip: Strip,
+    head: i64,
+    drawn: bool,
+}
+
+impl<V> Default for Ticks<V> {
+    fn default() -> Self {
+        Ticks {
+            view: None,
+            strip: Strip::default(),
+            head: 0,
+            drawn: false,
+        }
+    }
+}
+
+impl<V: PartialEq> Ticks<V> {
+    fn wake(&mut self, view: V, head: i64, strip: Strip, busy: bool) -> bool {
+        let changed = self.view.as_ref() != Some(&view) || strip != self.strip;
+        let moved = self.drawn && (busy || strip.pulsing || head != self.head);
+        if !changed && !moved {
+            return false;
+        }
+
+        self.view = Some(view);
+        self.strip = strip;
+        self.head = head;
+        self.drawn = false;
+        true
+    }
+}
+
 pub struct WaveformPanel {
     state: AppState,
+    ticks: Ticks,
     config: WaveformConfig,
     track: Option<PathBuf>,
     remote: Option<TrackKey>,
@@ -638,7 +706,15 @@ pub struct WaveformPanel {
 impl WaveformPanel {
     pub fn new(state: AppState, config: WaveformConfig, cx: &mut Context<Self>) -> Self {
         let _player_changed =
-            crate::player::observe_clock(&state.player, cx, |_, _, cx| cx.notify());
+            crate::player::observe_clock(&state.player, cx, |this: &mut Self, player, cx| {
+                let player = player.read(cx);
+                let head = this.head_pixel(player);
+                let view = player.view();
+                let strip = strip_of(player);
+                if this.ticks.wake(view, head, strip, this.changing()) {
+                    cx.notify();
+                }
+            });
         let _library_changed = cx.subscribe(
             &state.library,
             |this: &mut Self, _, event: &LibraryEvent, cx| {
@@ -691,6 +767,7 @@ impl WaveformPanel {
             stand_in_since: 0.0,
             focus: cx.focus_handle().tab_stop(true),
             tab_panel: None,
+            ticks: Ticks::default(),
             marks: Vec::new(),
             marks_key: None,
             hover_mark: None,
@@ -702,6 +779,25 @@ impl WaveformPanel {
             _library_changed,
             _cues_changed,
         }
+    }
+
+    fn head_pixel(&self, player: &Player) -> i64 {
+        let Some(now) = player.now_playing() else {
+            return 0;
+        };
+        let Some(duration) = now.duration_secs.filter(|d| *d > 0.0) else {
+            return 0;
+        };
+        let width = f64::from(self.scrub.width().unwrap_or(0.0));
+
+        (now.position_secs / duration * width * 2.0).round() as i64
+    }
+
+    fn changing(&self) -> bool {
+        matches!(
+            self.peaks,
+            Peaks::Decoding | Peaks::Waiting | Peaks::Building(_)
+        ) || rox_core::settings::motion_progress(self.morph_at, tokens::EASE_SECS) < 1.0
     }
 
     fn marks_for(&mut self, key: &TrackKey, cx: &App) -> &[Bookmark] {
@@ -1882,6 +1978,7 @@ impl Render for WaveformPanel {
 
 impl WaveformPanel {
     fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        self.ticks.drawn = true;
         let player = self.state.player.read(cx);
 
         let now = player.now_playing().filter(|_| !player.queue_ended());

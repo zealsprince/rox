@@ -1063,11 +1063,11 @@ impl NavigationPanel {
                     this.playlists = None;
                 }
                 let blocks = this.shelf.on_library(event) && this.blocks_shown();
-                if matches!(
+                let counted = matches!(
                     event,
                     LibraryEvent::Updated | LibraryEvent::Opened | LibraryEvent::PlaylistsChanged
-                ) && (this.counts_shown() || blocks)
-                {
+                ) && this.counts_shown();
+                if counted || blocks {
                     cx.notify();
                 }
             },
@@ -3409,22 +3409,25 @@ fn strip_menu(
         for group in crate::keymap::Group::ALL.iter().copied() {
             let adding = commanding.clone();
             let list = PopupMenu::build(window, cx, move |mut menu, _, _| {
-                let offered = crate::keymap::global_commands()
-                    .filter(|command| command.group == group && command.takes.is_none());
+                let offered = crate::keymap::bindable().filter(|command| {
+                    command.group == group && command.reach == crate::keymap::Reach::Global
+                });
                 for command in offered {
                     let adding = adding.clone();
                     let id = command.id;
-                    menu = menu.item(PopupMenuItem::new(command.label()).on_click(
-                        move |_, _, cx| {
-                            if let Some(this) = adding.upgrade() {
-                                this.update(cx, |this, cx| {
-                                    this.edit(cx, |config| {
-                                        config.strip.push(StripEntry::command(id))
-                                    })
-                                });
-                            }
-                        },
-                    ));
+                    menu = menu.item(
+                        PopupMenuItem::new(crate::keymap::action_label(id)).on_click(
+                            move |_, _, cx| {
+                                if let Some(this) = adding.upgrade() {
+                                    this.update(cx, |this, cx| {
+                                        this.edit(cx, |config| {
+                                            config.strip.push(StripEntry::command(id))
+                                        })
+                                    });
+                                }
+                            },
+                        ),
+                    );
                 }
                 menu
             });

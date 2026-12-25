@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -20,6 +19,7 @@ use rox_panel_api::panel::AppState;
 use rox_panel_kit::ui::{
     self as settings_ui, SECTION_GAP, Seg, footer_buttons, kbd_line, section, window_footer,
 };
+use rox_services::album_cover;
 use rox_services::backdrop::{NowPlayingArt, WindowBackdrop};
 use rox_services::catalog::Library;
 
@@ -347,7 +347,7 @@ impl CoverEditor {
             .meta_for_key(&key)
             .map(|m| (m.artist, m.album))
             .unwrap_or_default();
-        crate::cover::matcher::open(
+        crate::cover::matcher::open_fill(
             self.now_art.clone(),
             cx.entity().downgrade(),
             artist,
@@ -427,30 +427,12 @@ impl CoverEditor {
             }
         }
 
-        // A cue track's cover is its image's, shown for every track cut from it. So the image
-        // takes one write, and only when all of those tracks are selected.
-        let mut seen: HashSet<PathBuf> = HashSet::new();
-        let mut partial = false;
-        edits.retain(|edit: &Edit| {
-            if !seen.insert(edit.path.clone()) {
-                return false;
-            }
-
-            let picked: Vec<u16> = self
-                .tracks
-                .iter()
-                .filter(|track| track.path == edit.path && track.sub != 0)
-                .map(|track| track.sub)
-                .collect();
-            if picked.is_empty() {
-                return true;
-            }
-
-            let whole = writer::cue_tracks(&edit.path)
-                .is_some_and(|all| all.iter().all(|n| picked.contains(n)));
-            partial |= !whole;
-            whole
-        });
+        let picked: Vec<(PathBuf, u16)> = self
+            .tracks
+            .iter()
+            .map(|track| (track.path.clone(), track.sub))
+            .collect();
+        let partial = album_cover::whole_images(&mut edits, &picked);
         if partial {
             self.error = Some(rox_i18n::t!("tag-cue-cover"));
             cx.notify();
@@ -468,53 +450,16 @@ impl CoverEditor {
         cx.notify();
         let library = self.library.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let mut committed: Vec<Edit> = Vec::new();
-            let mut failures = 0usize;
-            let mut first_error: Option<String> = None;
-            for edit in edits {
-                // Noted first so its watch batch is suppressed: apply_edits notes too late.
-                if library
-                    .update(cx, |library, _| {
-                        library.note_self_write([edit.path.clone()])
-                    })
-                    .is_err()
-                {
-                    return;
-                }
-                let (edit, result) = cx
-                    .background_executor()
-                    .spawn(async move {
-                        let r = writer::commit_with(&edit.path, &edit.changes, &edit.pictures);
-                        (edit, r)
-                    })
-                    .await;
-                match result {
-                    Ok(()) => committed.push(edit),
-                    Err(e) => {
-                        failures += 1;
-                        if first_error.is_none() {
-                            let name = edit
-                                .path
-                                .file_name()
-                                .map(|n| n.to_string_lossy().into_owned())
-                                .unwrap_or_else(|| edit.path.display().to_string());
-                            let reason = rox_services::tag_errors::describe(&e);
-                            first_error = Some(format!("{name}: {reason}"));
-                        }
-                    }
-                }
-                if this
-                    .update(cx, |this, cx| {
-                        this.save_done += 1;
-                        cx.notify();
-                    })
-                    .is_err()
-                {
-                    return;
-                }
-            }
+            let saved = album_cover::commit(&library, edits, cx, |cx| {
+                this.update(cx, |this, cx| {
+                    this.save_done += 1;
+                    cx.notify();
+                })
+                .is_ok()
+            })
+            .await;
             this.update_in(cx, move |this, window, cx| {
-                for edit in &committed {
+                for edit in &saved.committed {
                     let Some(ix) = this.tracks.iter().position(|t| t.path == edit.path) else {
                         continue;
                     };
@@ -538,22 +483,11 @@ impl CoverEditor {
                         }
                     }
                 }
-                if !committed.is_empty() {
-                    library.update(cx, |library, cx| library.apply_edits(&committed, &[], cx));
-                }
-                match first_error {
+                match saved.error() {
                     None => window.remove_window(),
                     Some(e) => {
                         this.saving = false;
-                        this.error = Some(if failures > 1 {
-                            rox_i18n::t!(
-                                "cover-editor-save-errors",
-                                count = failures as u64,
-                                error = e
-                            )
-                        } else {
-                            e.into()
-                        });
+                        this.error = Some(e);
                         cx.notify();
                     }
                 }

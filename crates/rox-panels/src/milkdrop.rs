@@ -63,6 +63,10 @@ const WARM_FRAMES: u64 = 60;
 /// none gives up.
 const WARM_LIMIT: Duration = Duration::from_secs(3);
 
+/// How long the panel goes undrawn before its engine parks. It covers a quick look at another tab
+/// and a move to another window, and the lowest frame rate limit draws ten times inside it.
+const UNSEEN_GRACE: Duration = Duration::from_secs(1);
+
 const FADE_MAX: f32 = 5.0;
 
 const TINT_DEFAULT: f32 = 0.35;
@@ -421,6 +425,8 @@ pub struct MilkdropPanel {
     noting: Option<(PathBuf, Instant)>,
     failed: Option<String>,
     parked: bool,
+    drawn_at: Instant,
+    unseen: Option<gpui::Task<()>>,
     hovered: bool,
     since: Option<Instant>,
     held: bool,
@@ -458,7 +464,10 @@ pub struct MilkdropPanel {
 impl MilkdropPanel {
     pub fn new(state: AppState, mut config: MilkdropConfig, cx: &mut Context<Self>) -> Self {
         let _player_changed =
-            crate::player::observe_clock(&state.player, cx, |_, _, cx| cx.notify());
+            crate::player::observe_clock(&state.player, cx, |this: &mut Self, _, cx| {
+                let fps = rox_panel_api::share::fps(cx.entity_id(), Some(this.config.fps));
+                this.pace.borrow_mut().notify(fps, cx)
+            });
         // gpui doesn't drop its entities when the app loop returns, so without this the worker
         // still renders while glibc runs Mesa's exit handlers and segfaults in the driver.
         let _quit = cx.on_app_quit(|panel: &mut Self, _| {
@@ -509,6 +518,8 @@ impl MilkdropPanel {
             noting: None,
             failed: None,
             parked: false,
+            drawn_at: Instant::now(),
+            unseen: None,
             hovered: false,
             since: None,
             held: false,
@@ -831,15 +842,13 @@ impl MilkdropPanel {
         self.change(command, cx);
     }
 
-    /// Idle there's no motion to blend from, so a change cuts straight to the new preset. Under
-    /// Hold the panel warms it up before holding it, and under Fade that waits for a switch to Hold.
+    /// Idle or parked there's no motion to blend from, so a change cuts straight to the new
+    /// preset. Under Hold the panel warms it up before holding it, and under Fade that waits for a
+    /// switch to Hold.
     fn change(&mut self, command: Command, cx: &mut Context<Self>) {
-        let command = if self.idle {
-            hard_cut(command)
-        } else {
-            command
-        };
-        self.recut |= self.idle;
+        let still = self.idle || self.parked;
+        let command = if still { hard_cut(command) } else { command };
+        self.recut |= still;
         self.send(command);
         cx.notify();
     }
@@ -983,6 +992,47 @@ impl MilkdropPanel {
             self.parked = true;
             self.send(Command::Pause);
         }
+    }
+
+    /// A hidden panel isn't drawn, so only a timer can tell that nobody is looking. It runs while
+    /// the engine does, whether or not music plays, since a warm-up renders without any.
+    fn watch_unseen(&mut self, cx: &mut Context<Self>) {
+        self.drawn_at = Instant::now();
+        if self.engine.is_none() || self.parked || self.unseen.is_some() {
+            return;
+        }
+
+        self.unseen = Some(cx.spawn(async move |this, cx| {
+            while let Ok(Some(wait)) = this.update(cx, |this, _| this.park_unseen()) {
+                cx.background_executor().timer(wait).await;
+            }
+        }));
+    }
+
+    /// Parks an engine nobody has seen for the grace, or says how long to wait before asking
+    /// again. The next draw resumes it through `park_or_resume`.
+    fn park_unseen(&mut self) -> Option<Duration> {
+        if !self.parked
+            && let Some(left) = grace_left(self.drawn_at.elapsed())
+        {
+            return Some(left);
+        }
+
+        self.unseen = None;
+        if self.parked {
+            return None;
+        }
+
+        self.parked = true;
+        self.send(Command::Pause);
+
+        // The held picture is current at this size, so only a resize while hidden warms up again.
+        self.shown = self.draw.lock().unwrap().size;
+        // An engine parked before its first frame has nothing to hold, and a warm-up cut short
+        // starts over, or its time limit would pass unseen.
+        self.held &= self.engine.as_ref().is_some_and(|engine| engine.seq() > 0);
+        self.warm = None;
+        None
     }
 
     fn idle_lock(&mut self, on: bool) {
@@ -1366,6 +1416,11 @@ struct Look {
 const SLOT_FLIP_H: usize = 14;
 const SLOT_FLIP_V: usize = 15;
 
+/// What's left of the grace for a panel last drawn `ago`, or None once it's over.
+fn grace_left(ago: Duration) -> Option<Duration> {
+    UNSEEN_GRACE.checked_sub(ago).filter(|left| !left.is_zero())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn paint(
     bounds: gpui::Bounds<gpui::Pixels>,
@@ -1716,9 +1771,12 @@ impl MilkdropPanel {
                         ],
                         || folders.into_any_element(),
                     )
-                    .custom(&["folder", "packs", "download"], || {
-                        packs.into_any_element()
-                    })
+                    .described(
+                        &rox_i18n::t!("milkdrop-packs-title"),
+                        &rox_i18n::t!("milkdrop-packs-hint"),
+                        &["folder", "packs", "download"],
+                        || packs.into_any_element(),
+                    )
                 },
             ))
             .section(Section::new(
@@ -1739,13 +1797,17 @@ impl MilkdropPanel {
                         });
                     }
                     if total == 0 {
-                        return rows.custom(&["empty", "none"], || {
-                            self.empty_presets().into_any_element()
-                        });
+                        return rows.described(
+                            &rox_i18n::t!("milkdrop-empty"),
+                            &rox_i18n::t!("milkdrop-empty.description"),
+                            &["empty", "none"],
+                            || self.empty_presets().into_any_element(),
+                        );
                     }
 
-                    rows.labelled(
+                    rows.described(
                         &rox_i18n::t!("milkdrop-current"),
+                        &showing.clone(),
                         &["preset", "now playing", "current"],
                         || {
                             panel::setting_block(
@@ -2329,6 +2391,8 @@ impl Render for MilkdropPanel {
 
 impl MilkdropPanel {
     fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        self.pace.borrow_mut().drawn();
+
         if self._focus_wake.is_none() {
             let panel = cx.entity_id();
             self._focus_wake = Some(window.on_focus_in(&self.focus.clone(), cx, move |_, cx| {
@@ -2354,6 +2418,7 @@ impl MilkdropPanel {
         self.drain_events(cx);
         self.follow_lists(cx);
         self.park_or_resume(window, cx);
+        self.watch_unseen(cx);
         self.follow_fps();
         let tinting = self.step_tint();
         let ramp = self.step_ramp();

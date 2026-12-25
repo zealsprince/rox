@@ -17,7 +17,7 @@ use rox_panel_api::panel::AppState;
 use rox_panel_kit::PlaceholderKey as _;
 use rox_panel_kit::ui::{self as settings_ui, SECTION_GAP, footer_buttons, section, window_footer};
 use rox_services::backdrop::{NowPlayingArt, WindowBackdrop};
-use rox_services::lyrics::{LyricsTarget, PluginLyrics, save_target};
+use rox_services::lyrics::{LyricsTarget, PluginLyrics, ask_own, save_target};
 use rox_services::player::fmt_time;
 
 const DEFAULT_SIZE: (f32, f32) = (720., 560.);
@@ -166,7 +166,7 @@ impl LyricsMatch {
                 .background_executor()
                 .spawn(async move {
                     let mine = match &plugin {
-                        Some(plugin) => ask_plugin(plugin, &query),
+                        Some(plugin) => ask_own(plugin, &query),
                         None => kept.flatten(),
                     };
                     (mine, search_online(&query))
@@ -527,13 +527,6 @@ impl Render for LyricsMatch {
             )
             .child(self.footer(can_apply, cx))
     }
-}
-
-fn ask_plugin(plugin: &PluginLyrics, query: &TrackQuery) -> Option<LyricsCandidate> {
-    plugin.ask(query).unwrap_or_else(|e| {
-        log::warn!("lyrics from {}: {e}", plugin.source);
-        None
-    })
 }
 
 fn search_online(query: &TrackQuery) -> Result<Vec<LyricsCandidate>, String> {

@@ -20,6 +20,12 @@ const STILL_TICK: Duration = Duration::from_millis(500);
 /// and a spinner that long reads as a flicker.
 pub const HOLD_BACK: Duration = Duration::from_millis(150);
 
+/// Whether a wait that began `waited` ago is drawn: while its read is still out, and past the
+/// hold-back a quick read never reaches.
+pub fn wait_shows(waited: Option<Duration>, pending: bool) -> bool {
+    waited.is_some_and(|waited| pending && waited >= HOLD_BACK)
+}
+
 #[derive(IntoElement)]
 pub struct Spinner {
     size: Size,
@@ -136,6 +142,16 @@ pub fn wait_face(line: impl Into<SharedString>) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_wait_shows_only_for_a_read_still_out_past_the_hold_back() {
+        let long = HOLD_BACK + Duration::from_millis(1);
+
+        assert!(wait_shows(Some(long), true));
+        assert!(!wait_shows(Some(HOLD_BACK / 2), true), "a quick read");
+        assert!(!wait_shows(Some(long), false), "the read is back");
+        assert!(!wait_shows(None, true), "a refresh nobody asked for");
+    }
 
     #[test]
     fn reduce_motion_holds_the_mark_still() {

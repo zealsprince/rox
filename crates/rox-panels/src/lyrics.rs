@@ -57,8 +57,6 @@ const GAP_MAX: f32 = 20.0;
 
 const EMPTY_INLINE_MAX_H: f32 = 120.0;
 
-const AUTO_SAVE_CONFIDENCE: f32 = 0.9;
-
 const SPACING_MIN: f32 = 1.2;
 const SPACING_MAX: f32 = 3.0;
 
@@ -157,7 +155,6 @@ pub struct LyricsConfig {
     pub dim: f32,
     pub dim_edge: DimEdge,
     pub search_button: bool,
-    pub auto_search: bool,
     pub show_name: bool,
     pub hide_notices: bool,
     /// With no track or no lyrics the panel asks for no room, so a Group closes up around it.
@@ -199,7 +196,6 @@ impl Default for LyricsConfig {
             dim: 0.0,
             dim_edge: DimEdge::default(),
             search_button: false,
-            auto_search: false,
             show_name: false,
             hide_notices: false,
             hide_empty: false,
@@ -259,6 +255,26 @@ pub fn builtin_presets() -> Vec<(&'static str, LyricsConfig)> {
     ]
 }
 
+/// The button on the empty face.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Offer {
+    LookAgain,
+    Pick(usize),
+    Search,
+}
+
+impl Offer {
+    /// `search_button` is the panel's own switch. A lookup that found something shows its
+    /// button either way, since the user is owed the result.
+    fn of(marked: bool, unsure: Option<usize>, search_button: bool) -> Option<Offer> {
+        match (marked, unsure) {
+            (true, _) => search_button.then_some(Offer::LookAgain),
+            (false, Some(count)) => Some(Offer::Pick(count)),
+            (false, None) => search_button.then_some(Offer::Search),
+        }
+    }
+}
+
 struct TargetCache {
     key: TrackKey,
     rev: u64,
@@ -279,6 +295,8 @@ pub struct LyricsPanel {
     resolved: ResolvedTrack,
     display: Option<((usize, u64), Arc<Lyrics>)>,
     active_line: Option<usize>,
+    asked: Option<Ask>,
+    drawn: bool,
     faded_line: Option<usize>,
     active_fade: f32,
     turn: Turn,
@@ -303,12 +321,12 @@ pub struct LyricsPanel {
     empty_size: Size<Pixels>,
     line_box: Pixels,
     blank: bool,
-    auto_tried: Option<Subject>,
     focus: FocusHandle,
     tab_panel: Option<WeakEntity<TabPanel>>,
     _player_changed: Subscription,
     _selection_changed: Subscription,
     _library_changed: Subscription,
+    _lookup_changed: Subscription,
 }
 
 impl LyricsPanel {
@@ -340,6 +358,8 @@ impl LyricsPanel {
             },
         );
 
+        let _lookup_changed = cx.observe(&state.lyrics_lookup, |_, _, cx| cx.notify());
+
         rox_panel_api::openers::lyrics_watch(cx.weak_entity().into(), cx);
         LyricsPanel {
             state,
@@ -353,6 +373,8 @@ impl LyricsPanel {
             resolved: ResolvedTrack::default(),
             display: None,
             active_line: None,
+            asked: None,
+            drawn: false,
             faded_line: None,
             active_fade: 1.0,
             turn: Turn::default(),
@@ -377,12 +399,12 @@ impl LyricsPanel {
             empty_size: Size::default(),
             line_box: px(0.),
             blank: true,
-            auto_tried: None,
             focus: cx.focus_handle().tab_stop(true),
             tab_panel: None,
             _player_changed,
             _selection_changed,
             _library_changed,
+            _lookup_changed,
         }
     }
 
@@ -446,29 +468,15 @@ impl LyricsPanel {
         let generation = self.generation;
         let subject = subject.clone();
 
-        let linked: Vec<Subject> = subject
-            .file()
-            .map(|path| self.state.library.read(cx).linked_files(path))
-            .unwrap_or_default()
-            .into_iter()
-            .map(Subject::File)
-            .collect();
+        let linked = rox_services::lyrics::linked_subjects(&self.state.library, &subject, cx);
         cx.spawn(async move |this, cx| {
             let (loaded, marked) = cx
                 .background_executor()
                 .spawn({
                     let subject = subject.clone();
                     async move {
-                        let dir = lyrics_dir();
-                        let marked = lyrics::marked_none(&subject, Some(&dir));
-                        let own = lyrics::load(&subject, Some(&dir));
-
-                        let loaded = match (own, marked) {
-                            (None, false) => linked
-                                .iter()
-                                .find_map(|other| lyrics::load(other, Some(&dir))),
-                            (own, _) => own,
-                        };
+                        let (loaded, marked) =
+                            rox_services::lyrics::find_sheet(&subject, &linked, &lyrics_dir());
 
                         (loaded.map(Arc::new), marked)
                     }
@@ -630,36 +638,45 @@ impl LyricsPanel {
     }
 
     fn tick_wakes(&mut self, cx: &mut Context<Self>) -> bool {
+        let want = self.tick_wants(cx);
+        ask_once(&mut self.asked, &mut self.drawn, want)
+    }
+
+    fn tick_wants(&mut self, cx: &mut Context<Self>) -> Option<Ask> {
         let Some(key) = self.resolved.get(self.config.source, &self.state, cx) else {
-            return self.loaded.is_some() || self.pending.is_some();
+            return (self.loaded.is_some() || self.pending.is_some()).then_some((None, None, None));
         };
         let Some(subject) = self.target(&key, cx).map(|t| t.subject.clone()) else {
-            return self.loaded.is_some() || self.pending.is_some();
+            return (self.loaded.is_some() || self.pending.is_some()).then_some((None, None, None));
         };
 
         if self.loaded.as_ref().map(|(s, ..)| s) != Some(&subject) {
-            return self.pending.as_ref() != Some(&subject);
+            return (self.pending.as_ref() != Some(&subject)).then_some((
+                Some(subject),
+                None,
+                None,
+            ));
         }
-        let Some(lyrics) = self.lyrics_for(&subject).cloned() else {
-            return false;
-        };
+        let lyrics = self.lyrics_for(&subject).cloned()?;
         if !lyrics.synced || !self.can_sync(&key, cx) {
-            return false;
+            return None;
         }
 
         let lyrics = self.display_lyrics(&lyrics);
         let position = self.playback_position(&key, cx);
         let active = position.and_then(|secs| active_line(&lyrics, secs));
-        if active != self.active_line {
-            return true;
-        }
 
         // A paused sheet asks for no frames, so a resume or a seek inside the line wakes the head here.
-        let (true, Some(pos), Some(ix)) = (self.config.word_by_word, position, active) else {
-            return false;
+        let head = match (self.config.word_by_word, position, active) {
+            (true, Some(pos), Some(ix)) => {
+                let until = lyrics.lines[ix + 1..].iter().find_map(|line| line.at);
+                Some(lyrics::read_head(&lyrics.lines[ix], pos, until))
+            }
+            _ => None,
         };
-        let until = lyrics.lines[ix + 1..].iter().find_map(|line| line.at);
-        self.head != Some(lyrics::read_head(&lyrics.lines[ix], pos, until))
+        let behind = active != self.active_line || (head.is_some() && head != self.head);
+
+        behind.then_some((Some(subject), active, head))
     }
 
     /// Nothing is written until the user confirms a pick.
@@ -700,8 +717,10 @@ impl LyricsPanel {
             return;
         };
 
-        if !on && self.auto_tried.as_ref() == Some(&subject) {
-            self.auto_tried = None;
+        if !on {
+            self.state
+                .lyrics_lookup
+                .update(cx, |lookup, cx| lookup.forget(&subject, cx));
         }
 
         let library = self.state.library.clone();
@@ -1058,18 +1077,6 @@ impl PanelSettings for LyricsPanel {
                     self.config.search_button,
                     |this: &mut Self, on, cx| {
                         this.config.search_button = on;
-                        cx.notify();
-                    },
-                    cx,
-                ),
-            )
-            .keyed(
-                "lyrics-auto-search",
-                &["automatic", "lookup"],
-                panel::toggle(
-                    self.config.auto_search,
-                    |this: &mut Self, on, cx| {
-                        this.config.auto_search = on;
                         cx.notify();
                     },
                     cx,
@@ -1439,6 +1446,26 @@ impl Panel for LyricsPanel {
     }
 }
 
+type Ask = (Option<Subject>, Option<usize>, Option<usize>);
+
+fn ask_once(asked: &mut Option<Ask>, drawn: &mut bool, want: Option<Ask>) -> bool {
+    let Some(want) = want else {
+        *asked = None;
+        return false;
+    };
+    let fresh = match asked {
+        Some((subject, line, head)) if *subject == want.0 && *line == want.1 => {
+            *head != want.2 && *drawn
+        }
+        _ => true,
+    };
+    if fresh {
+        *asked = Some(want);
+        *drawn = false;
+    }
+    fresh
+}
+
 impl Render for LyricsPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let chrome = self.config.chrome.clone();
@@ -1450,6 +1477,7 @@ impl Render for LyricsPanel {
 
 impl LyricsPanel {
     fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        self.drawn = true;
         div()
             .size_full()
             .flex()
@@ -1535,32 +1563,38 @@ impl LyricsPanel {
         cx: &mut Context<Self>,
     ) -> Div {
         self.set_blank(true, cx);
-        if let Some(subject) = subject {
-            self.maybe_auto_search(subject, cx);
-        }
         let align = self.config.align;
 
         let inline =
             self.empty_size.height > px(0.) && self.empty_size.height < px(EMPTY_INLINE_MAX_H);
         let marked = subject.is_some_and(|subject| self.marked_for(subject));
 
-        let show_button = self.config.search_button && self.can_look_up() && subject.is_some();
-        let button = show_button.then(|| {
-            if marked {
-                settings_ui::small_button(
-                    rox_i18n::t!("lyrics-look-again"),
-                    icons::REFRESH_CW,
-                    false,
-                    cx.listener(|this, _, _, cx| this.unmark_none(cx)),
-                )
-            } else {
-                settings_ui::small_button(
-                    rox_i18n::t!("lyrics-search-online"),
-                    icons::DOWNLOAD,
-                    false,
-                    cx.listener(|this, _, _, cx| this.open_match(cx)),
-                )
-            }
+        let unsure = subject.and_then(|subject| self.state.lyrics_lookup.read(cx).unsure(subject));
+        let offer = subject
+            .filter(|_| self.can_look_up())
+            .and_then(|_| Offer::of(marked, unsure, self.config.search_button));
+        let button = offer.map(|offer| match offer {
+            Offer::LookAgain => settings_ui::small_button(
+                rox_i18n::t!("lyrics-look-again"),
+                icons::REFRESH_CW,
+                false,
+                cx.listener(|this, _, _, cx| this.unmark_none(cx)),
+            ),
+
+            // The count is on the button because the notice line can be switched off.
+            Offer::Pick(count) => settings_ui::small_button(
+                rox_i18n::t!("lyrics-pick-match", count = count as u64),
+                icons::DOWNLOAD,
+                false,
+                cx.listener(|this, _, _, cx| this.open_match(cx)),
+            ),
+
+            Offer::Search => settings_ui::small_button(
+                rox_i18n::t!("lyrics-search-online"),
+                icons::DOWNLOAD,
+                false,
+                cx.listener(|this, _, _, cx| this.open_match(cx)),
+            ),
         });
         let name = self
             .config
@@ -1593,6 +1627,8 @@ impl LyricsPanel {
         .when(show_notice, |d| {
             let notice = if marked {
                 rox_i18n::t!("lyrics-marked-notice")
+            } else if matches!(offer, Some(Offer::Pick(_))) {
+                rox_i18n::t!("lyrics-unsure-notice")
             } else {
                 rox_i18n::t!("lyrics-no-lyrics-notice")
             };
@@ -1637,78 +1673,6 @@ impl LyricsPanel {
         } else {
             format!("{title} - {artist}").into()
         }
-    }
-
-    fn maybe_auto_search(&mut self, subject: &Subject, cx: &mut Context<Self>) {
-        // The panel it was sent from searches and saves. A save reaches this one too.
-        if rox_panel_api::share::mirrored(cx.entity_id()) {
-            return;
-        }
-
-        let Some(cache) = self.target.as_ref() else {
-            return;
-        };
-        let Some(target) = cache.built.as_ref() else {
-            return;
-        };
-        let lookup = cache.lookup;
-        if !self.config.auto_search || !(lookup || target.plugin.is_some()) {
-            return;
-        }
-        if self.auto_tried.as_ref() == Some(subject) {
-            return;
-        }
-        self.auto_tried = Some(subject.clone());
-        if lyrics::marked_none(subject, Some(&lyrics_dir())) {
-            return;
-        }
-
-        let (query, plugin) = (target.query.clone(), target.plugin.clone());
-        let named = !query.artist.is_empty() && !query.title.is_empty();
-        if plugin.is_none() && !named {
-            return;
-        }
-
-        let subject = subject.clone();
-        cx.spawn(async move |_, cx| {
-            let saved = cx
-                .background_executor()
-                .spawn({
-                    let subject = subject.clone();
-                    async move {
-                        let mine = plugin.as_ref().and_then(|plugin| {
-                            plugin.ask(&query).unwrap_or_else(|e| {
-                                log::warn!("lyrics from {}: {e}", plugin.source);
-                                None
-                            })
-                        });
-
-                        let best = match mine {
-                            Some(mine) => mine,
-                            None if lookup && named => {
-                                let found = rox_services::enrichment::search_lyrics(&query).ok()?;
-                                let best = found.into_iter().next()?;
-                                if best.confidence < AUTO_SAVE_CONFIDENCE {
-                                    return None;
-                                }
-                                best
-                            }
-                            None => return None,
-                        };
-
-                        let target = rox_services::lyrics::save_target(&subject);
-                        lyrics::save(&subject, &target, &best.text, Some(&lyrics_dir())).ok()
-                    }
-                })
-                .await;
-            if saved.is_none() {
-                return;
-            }
-
-            cx.update(|cx| rox_panel_api::openers::lyrics_saved(&subject, cx))
-                .ok();
-        })
-        .detach();
     }
 
     fn synced_face(
@@ -2835,6 +2799,37 @@ mod tests {
     use std::time::Duration;
 
     #[test]
+    fn a_panel_that_never_draws_asks_once_per_change() {
+        let line = |ix| Some((None, Some(ix), None));
+        let (mut asked, mut drawn) = (None, false);
+
+        assert!(ask_once(&mut asked, &mut drawn, line(1)));
+        assert!(
+            !ask_once(&mut asked, &mut drawn, line(1)),
+            "the same line again"
+        );
+        assert!(ask_once(&mut asked, &mut drawn, line(2)));
+        assert!(
+            !ask_once(&mut asked, &mut drawn, None),
+            "drawn and up to date"
+        );
+        assert!(ask_once(&mut asked, &mut drawn, line(2)), "behind again");
+    }
+
+    #[test]
+    fn a_hidden_panel_asks_once_per_line_not_per_character() {
+        let at = |line, head| Some((None, Some(line), Some(head)));
+        let (mut asked, mut drawn) = (None, false);
+
+        assert!(ask_once(&mut asked, &mut drawn, at(1, 0)));
+        assert!(!ask_once(&mut asked, &mut drawn, at(1, 1)));
+        assert!(ask_once(&mut asked, &mut drawn, at(2, 0)));
+
+        drawn = true;
+        assert!(ask_once(&mut asked, &mut drawn, at(2, 1)));
+    }
+
+    #[test]
     fn builtin_presets_round_trip_through_the_dump() {
         for (key, config) in builtin_presets() {
             let info = rox_dock::PanelInfo::panel(serde_json::to_value(&config).unwrap());
@@ -2905,6 +2900,34 @@ mod tests {
 
         let saved = serde_json::to_value(&back).unwrap();
         assert!(saved.get("text_shadow").is_none());
+    }
+
+    #[test]
+    fn a_saved_auto_search_key_is_ignored() {
+        let mut dump = serde_json::to_value(LyricsConfig {
+            search_button: true,
+            ..LyricsConfig::default()
+        })
+        .expect("dumps");
+        dump["auto_search"] = true.into();
+
+        let read: LyricsConfig = serde_json::from_value(dump).expect("reads");
+        assert!(read.search_button);
+
+        let saved = serde_json::to_value(&read).expect("dumps");
+        assert!(saved.get("auto_search").is_none());
+    }
+
+    #[test]
+    fn an_unsure_lookup_offers_its_matches_with_the_search_button_off() {
+        assert_eq!(Offer::of(false, Some(3), false), Some(Offer::Pick(3)));
+        assert_eq!(Offer::of(false, Some(3), true), Some(Offer::Pick(3)));
+
+        assert_eq!(Offer::of(false, None, false), None);
+        assert_eq!(Offer::of(false, None, true), Some(Offer::Search));
+
+        assert_eq!(Offer::of(true, Some(3), true), Some(Offer::LookAgain));
+        assert_eq!(Offer::of(true, Some(3), false), None);
     }
 
     #[test]

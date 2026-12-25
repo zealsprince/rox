@@ -836,7 +836,7 @@ pub struct TrackInfoPanel {
     state: AppState,
     config: TrackInfoConfig,
     meta: Option<(TrackKey, u64, Option<rox_library::store::TrackMeta>)>,
-    queue_info: Option<(u64, usize, Option<String>)>,
+    queue_info: Option<((u64, u64), usize, Option<String>)>,
     scrobbles: Option<(ScrobbleAsk, ScrobbleCounts)>,
     scrobbles_pending: Option<ScrobbleAsk>,
     marks: MarkCache,
@@ -1018,7 +1018,7 @@ impl TrackInfoPanel {
 
     fn queue_info(&mut self, cx: &App) -> (usize, Option<String>) {
         let player = self.state.player.read(cx);
-        let rev = player.queue_rev().unwrap_or(0);
+        let rev = player.queue_version().unwrap_or_default();
         if self.queue_info.as_ref().map(|(r, ..)| *r) != Some(rev) {
             let queued = player.queued();
             let next = queued.first().map(|entry| {

@@ -47,12 +47,13 @@ query-source-selection = 选中
 
 ## Signals and routes
 signal-source = 来源
-    .description = 信号跟随什么：频段跟一段频率范围，电平跟整个混音，起音在这段范围内每次击打时脉冲一下，节拍在音乐密集响亮时也会在这段范围内的每一拍脉冲一下，触发在范围达到阈值时发出脉冲，累加把另一个信号随时间加起来
+    .description = 信号跟随什么：频段跟一段频率范围，电平跟整个混音，起音在这段范围内每次击打时脉冲一下，节拍在音乐密集响亮时也会在这段范围内的每一拍脉冲一下，触发在范围达到阈值时发出脉冲，累加把另一个信号随时间加起来，新曲目在新曲目开始时脉冲一下
 signal-kind-band = 频段
 signal-kind-level = 电平
 signal-kind-onset = 起音
 signal-kind-trigger = 触发
 signal-kind-total = 累加
+signal-kind-track = 新曲目
 
 # A signal's name until the user gives it one, worded from its source.
 # $range is a band's span in hertz, the unit written once when both ends
@@ -478,6 +479,7 @@ panel-copy-title = 复制标题
 panel-copy-artist = 复制艺术家
 panel-copy-album = 复制专辑
 panel-copy-artist-album = 复制艺术家和专辑
+panel-copy-artist-title = 复制艺术家和标题
 panel-copy-filename = 复制文件名
 panel-copy-path = 复制路径
 panel-copy-link = 复制链接
@@ -544,6 +546,7 @@ playback-item-loop = 循环
 playback-item-shuffle = 随机
 playback-item-continue = 续播
 playback-item-crossfade = 交叉淡化
+playback-item-speed = 速度
 playback-item-random = 随机一首
 playback-item-stop-after = 播完即停
 playback-item-ab-repeat = A-B 循环
@@ -622,6 +625,10 @@ library-error-playlist-remove = { $count ->
 library-error-playlist-import = 无法导入“{ $name }”：{ $reason }
 library-error-playlist-undo = 无法撤销对播放列表的更改：{ $reason }
 library-error-playlist-redo = 无法重做对播放列表的更改：{ $reason }
+library-error-playlist-folder-create = 无法创建文件夹“{ $name }”：{ $reason }
+library-error-playlist-folder-rename = 无法把文件夹重命名为“{ $name }”：{ $reason }
+library-error-playlist-folder-delete = 无法删除文件夹：{ $reason }
+library-error-playlist-folder-file = 无法移到文件夹：{ $reason }
 library-error-station-save = { $count ->
    *[other] 无法保存 { $count } 个电台：{ $reason }
 }
@@ -695,6 +702,15 @@ button-state-crossfade-on = 开
 button-state-crossfade-albums = 专辑内交叉淡化
 button-state-crossfade-albums-off = 关
 button-state-crossfade-albums-on = 开
+button-state-speed = 速度
+button-state-speed-normal = 正常
+button-state-speed-changed = 已更改
+button-state-speed-at = 指定速度
+button-state-speed-at-inactive = 关
+button-state-speed-at-active = 开
+button-state-keep-pitch = 保持音高
+button-state-keep-pitch-off = 关
+button-state-keep-pitch-on = 开
 button-state-sleep = 睡眠定时
 button-state-sleep-armed = 已就绪
 button-state-sleep-off = 关
@@ -818,6 +834,9 @@ button-editor-view = 视图
     .description = 点击后显示的视图，显示在窗口中拥有该名称视图的导航里。
 button-editor-view-none = 选择视图
 button-view-missing = 此窗口的导航中没有名为 { $name } 的视图
+button-editor-speed = 速度
+    .description = 点击后的播放速度。
+button-editor-speed-none = 选择速度
 button-editor-plugin-action = 插件操作
     .description = 点击时运行哪个插件操作。曲目操作会作用于正在播放的曲目
 button-editor-plugin-action-none = 选择操作
@@ -1217,6 +1236,13 @@ settings-appearance-margin = 外边距
     .description = 把每个面板从它的格子里往里收；面板可以在自己的设置里覆盖
 settings-appearance-os-decorations = 系统窗口装饰
     .description = 主窗口上的系统标题栏和边框；关掉后就靠“窗口按钮”和“拖动锚点”面板
+settings-appearance-window-background = 窗口底层
+    .description = 背景和各个表面后面是什么：主题自己的颜色、桌面，或模糊后的桌面。能看到多少由表面不透明度和背景强度决定。系统无法模糊时，磨砂看起来和透明一样
+settings-appearance-window-background-clear = 透明
+settings-appearance-window-background-frosted = 磨砂
+settings-appearance-window-background-solid = 实色
+settings-appearance-window-rounding = 窗口圆角
+    .description = 把所有由 rox 绘制边框的窗口的角磨圆；贴着屏幕边缘的角保持直角
 settings-appearance-bare-child-windows = 子窗口也去掉装饰
     .description = 关掉系统窗口装饰时，设置、编辑器和弹出的面板也去掉系统边框，改用 rox 自绘的标题栏；调整大小边框对它们同样生效
 settings-appearance-child-titlebar = 子窗口标题栏
@@ -1347,7 +1373,9 @@ settings-audio-broadcast-mount = 挂载点
 settings-audio-broadcast-name-placeholder = 流名称
 settings-audio-broadcast-password-placeholder = 源密码
 settings-audio-broadcast-server = 服务器
-    .description = icecast 服务器的主机和端口；源协议跑在普通套接字上
+    .description = icecast 服务器的主机和端口
+settings-audio-broadcast-tls = 加密连接
+    .description = 通过 TLS 发送源登录信息和流。端口必须是 icecast 接受 TLS 的端口，证书必须与主机匹配并由公共证书颁发机构签发，否则 rox 不会连接。关闭时，登录信息和流都不加密
 settings-audio-broadcast-user-placeholder = source
 settings-audio-crossfade = 交叉淡化
     .description = 一首曲目和下一首重叠多久。淡化是给随机播放和跳曲用的，所以除非下面那行另有说明，专辑自身的曲目边界保持不变。为零就是关掉
@@ -1698,7 +1726,7 @@ settings-playback-capture-pattern-station = %station% 是电台的名称，%albu
 settings-playback-capture-pattern-source = %source% 是流的来源类型，新的来源类型会保存到各自的文件夹中。
 settings-playback-section-capture = 保存
 settings-playback-play-order = 播放顺序
-    .description = 随机开着时已入队的曲目按什么顺序排。播放控制上的随机按钮负责开关；这里决定开了之后怎么排
+    .description = 随机开着时已入队的曲目按什么顺序排。播放控制上的随机按钮负责开关；这里决定开了之后怎么排。你自己加入队列的曲目会按加入顺序留在最前面
 settings-playback-rating-scale = 评分刻度
     .description = 星星适合随手点，半星多一档，0-10 半档适合细致打分
 settings-playback-rating-scale-half-stars = 半星
@@ -1717,6 +1745,10 @@ settings-playback-step = 步长
     .description = 按一次步进键移动播放位置的距离
 settings-playback-step-preview = 步进试听
     .description = 暂停时每一步试听多长时间，听清落在哪里
+settings-playback-speed = 速度
+    .description = 队列播放的快慢。电台始终按正常速度播放
+settings-playback-keep-pitch = 保持音高
+    .description = 加快或放慢播放时保持录音原本的音高。关闭后音高跟着速度变：快了变高，慢了变低
 settings-playback-shuffle-random = 随机
     .description = 大家说随机时想的就是这个。接下来的曲目没有特定顺序
 settings-playback-shuffle-similar = 相似
@@ -1994,7 +2026,9 @@ settings-plugins-card-host-wildcard = 形如 name.{ $parent } 的任意地址
 settings-plugins-card-host-private = 你自己网络里的一台电脑
 settings-plugins-card-host-plain = 普通 HTTP，不加密
 settings-plugins-card-gap-hosts = 访问它没有列出的地址：这个系统无法给它一个独立的网络
+settings-plugins-card-gap-store = 读取 /nix/store 中的所有内容，包括 Home Manager 存放在那里的点文件：rox 无法向 Nix 查询安装了哪些程序
 settings-plugins-card-gaps-windows = Windows 无法阻止它
+settings-plugins-card-gaps-system = 这个系统无法阻止它
 settings-plugins-card-gap-registry-windows = 读取注册表，Windows 和你的程序把设置存放在那里
 settings-plugins-card-gap-drives-windows = 读取和更改 FAT 或 exFAT 格式驱动器上的任何内容，很多 U 盘和存储卡都是这种格式
 settings-plugins-card-ask-network-note-windows = 互联网上或你的局域网里的任何电脑。这台电脑上的程序和你的桌面仍然无法访问。
@@ -2069,9 +2103,13 @@ settings-providers-itunes = iTunes
     .description = 在 iTunes 搜封面；封面编辑器的搜索会列出候选，先挑再设
 settings-providers-lastfm-art = Last.fm
     .description = 在 Last.fm 搜封面
+settings-providers-suggest-covers = 推荐缺少的封面
+    .description = 开启后，rox 会在播放时联网：封面面板显示的曲目所属专辑没有封面时，把专辑的艺术家和标题发给上面的服务，并以半透明显示最接近的结果。确认之前不会保存任何内容。关闭时，面板只在你要求时才搜索
 settings-providers-lrclib = LRCLIB
     .description = 从 lrclib.net 抓缺失的歌词，有同步版就拿同步版
-settings-providers-lyrics-intro = 只有面板动作要求时才会联网查询；播放和浏览从不碰网络
+settings-providers-lyrics-intro = 只有你要求时才会联网查找歌词，除非开启了“曲目开始时查找”
+settings-providers-lyrics-on-start = 曲目开始时查找
+    .description = 开启后，rox 会在播放时联网：每当没有歌词的曲目开始，就去查找歌词，并保存把握大的匹配，不打开歌词面板也一样。关闭时，播放音乐从不查找歌词
 settings-providers-musicbrainz = MusicBrainz
     .description = 在 musicbrainz.org 上查标签；元数据面板的搜索会列出候选，写入前逐个字段确认
 settings-providers-save-lyrics = 保存抓取的歌词
@@ -2093,6 +2131,11 @@ settings-shader-backdrop-fallback-name = 背景
 settings-shader-backdrop-run-idle = 空闲时运行
     .description = 什么都没播时也继续绘制。动画不论开关都保持静止
 settings-shader-compile-error-title = 这个着色器没编译过
+settings-shader-unread-title = 无法读取这个着色器的文件
+settings-shader-eject-error-title = 无法把这个着色器保存为文件
+settings-shader-image-error-title = 无法加载这个着色器的图片
+settings-shader-unapproved-title = 这个着色器正在等待批准
+settings-shader-unapproved-note = 点击上方的“{ shader-edit-here }”阅读它。编辑器里的“{ workspace-dialog-approve-apply }”会批准并运行它。
 settings-shader-legacy-note = 没有任何路由时，信号池按自己的顺序填充各个槽位：第一个信号进槽位 0，第二个进槽位 1，以此类推。你加的第一条路由会接管整套映射。
 settings-shader-overlay-enabled = 覆盖着色器
     .description = 在整个窗口上跑一个随音乐反应的 WGSL 着色器。只提供那些不会让底下的应用没法用的着色器
@@ -2122,6 +2165,8 @@ settings-sources-stations-url-placeholder = 流地址
 ## Settings: storage
 settings-storage-artist-images = 艺术家图片
     .description = 为艺术家视图抓取的肖像、横幅和小传（artists/）；清掉的会在下次打开视图时重新抓
+settings-storage-backups = 备份
+    .description = 更新改动设置和音乐库之前，rox 为它们留的副本（backup/），每个更新前的版本一个文件夹。不打算再回到那个版本时，可以删掉对应的文件夹
 settings-storage-catalog = 目录
     .description = 扫描建起来的曲目索引：一行一首曲目，带它的标签、文件细节和任何 cue 区段，存在 library.db 里
 settings-storage-cover-thumbnails = 封面缩略图
@@ -2590,6 +2635,9 @@ tasks-window-title = rox - 任务
 tasks-working-out-missing = 正在算出缺哪些
 
 ## Stats window
+stats-artist-chip = 艺术家: { $artist }
+stats-artist-clear = 回到全部
+stats-artists-aside = 点击一位即可将页面聚焦到该艺术家
 stats-bars-daily = 每天一根柱，点击可打开那一天
 stats-bars-days = 每 { $days } 天一根柱，点击可打开该时段
 stats-bars-hourly = 每小时一根柱，已是最细视图
@@ -2599,6 +2647,21 @@ stats-bucket-listens = { $count ->
    *[other] { $count } 次收听，{ $ago }（{ $date }）
 }
 stats-bucket-time = { $time }，{ $ago }（{ $date }）
+stats-card-and = { $rest }
+stats-change-against = { $period ->
+    [week] 与前一周相比
+    [month] 与之前 30 天相比
+    [year] 与前一年相比
+    [day] 与前一天相比
+   *[days] 与之前 { $days } 天相比
+}
+stats-change-none = { $period ->
+    [week] 前一周没有收听
+    [month] 之前 30 天没有收听
+    [year] 前一年没有收听
+    [day] 前一天没有收听
+   *[days] 之前 { $days } 天没有收听
+}
 stats-chart-end-day = 午夜
 stats-chart-start-all = 首次收听
 stats-chart-start-month = 30 天前
@@ -2611,7 +2674,20 @@ stats-count-menu = 计数
 stats-empty-all = 还没有收听记录
 stats-empty-range = 这个区间没有收听记录
 stats-empty-repeats = 这个区间没有播放超过一次的歌曲
+stats-headline-artist = { $artist }, { $range }
+stats-library-aside = 你拥有却没听的
 stats-library-held = { $tracks } 首曲目，占用内存 { $size }
+stats-library-never = 从未播放
+stats-library-never-play = 随机播放
+stats-library-once = 只播放过一次
+stats-library-once-play = 再给一次机会
+stats-library-played = { $count ->
+   *[other] { $tracks } 首中有 { $played } 首至少播放过一次
+}
+stats-library-quiet = { $count ->
+   *[other] 一年未听的专辑
+}
+stats-library-quiet-play = 播放一张
 stats-measure-plays = 播放次数
 stats-measure-time = 时长
 stats-now = 现在
@@ -2626,7 +2702,6 @@ stats-plays-count = { $count ->
 stats-range-all = 全部时间
 stats-range-all-short = 全部
 stats-range-day-short = 日
-stats-range-label = 区间
 stats-range-month = 本月
 stats-range-month-short = 月
 stats-range-span = { $from } 至 { $to }
@@ -2635,7 +2710,13 @@ stats-range-week = 本周
 stats-range-week-short = 周
 stats-range-year = 今年
 stats-range-year-short = 年
+stats-rank-new = 新
 stats-readout-section = 读数
+stats-section-albums-by = { $artist } 的专辑排行
+stats-section-alongside = 同时收听
+stats-section-genres-of = { $artist } 的流派排行
+stats-section-last-listens = 期间最后收听
+stats-section-library = 你的媒体库
 stats-section-listens = 收听
 stats-section-listens-over-time = 收听随时间变化
 stats-section-recent-listens = 最近收听
@@ -2647,10 +2728,12 @@ stats-section-top-genres = 流派排行
 stats-section-top-playlists = 常听歌单
 stats-section-top-stations = 常听电台
 stats-section-top-tracks = 曲目排行
+stats-section-tracks-by = { $artist } 的曲目排行
 stats-show-change = 显示变化
     .description = 加一个小标签，显示这一段和上一段比是升还是降；“全部时间”后面没有可比的
 stats-show-number = 显示数字
     .description = 在图标旁边画出计数；关掉就只剩图标，计数在悬停时显示
+stats-since = 自 { $date } 起
 stats-station-no-songs = 此期间没有听到歌曲名
 stats-title = 统计部件
 stats-tooltip-listens = 收听
@@ -2659,18 +2742,88 @@ stats-window-title = rox - 统计
 
 ## 时间线: 一个自然年的收听汇成一页
 
+recap-all-headline = 自 { $year } 年以来你听了 { $time }
+recap-all-rows = 每年一条线
+recap-all-rows-sub = 点击某一年即可打开
+recap-all-years = 所有年份
+recap-arrivals = 新到
+recap-arrivals-sub = 按出现顺序排列的专辑
+recap-breadth = 广度
+recap-breadth-albums = 专辑
+recap-breadth-artists = 艺术家
+recap-breadth-before = { $year } 年为 { $count }
+recap-breadth-mark = 标记为 { $year } 年所在的位置
+recap-breadth-songs = 歌曲
+recap-breadth-sub = 听了多少不同的音乐
 recap-card-day = 听得最久的一天
 recap-card-hour = 听得最多的时段
 recap-card-measured = 实测 vs 估算
 recap-card-month = 听得最多的月份
 recap-card-new = 首次听到
 recap-card-weekday = 听得最多的星期
+recap-click-play = 点击播放
+recap-clock = 聆听时钟
+recap-clock-usual = 通常是 { $hour }
+recap-colours = 流派颜色
+recap-colours-shift = 偏移
+recap-colours-spectrum = 光谱
+recap-colours-tonal = 同色系
 recap-copy = 复制图片
+recap-day-headline = { $day }你听了 { $time }
+recap-day-longest = { $year } 年最长的一天
+recap-days = 逐日
+recap-days-hint = 点击某一天即可打开
+recap-days-sub = 每一天都用当天听得最多的艺人的颜色
+recap-decade = { $year } 年代
+recap-decade-unknown = 未知
+recap-decades = 按年代划分的音乐
+recap-decades-sub = 你听的音乐发行于何时
 recap-empty = 还没有听过任何内容
+recap-eras = 时期
+recap-eras-sub = 这一年属于谁, 以及何时
 recap-estimated = 按曲目时长计算 { $time }
+recap-genres = 全年流派
+recap-genres-hint = 点击某个月即可打开
+recap-genres-sub = 每个月由什么构成
+recap-habit-concentration = 集中
+recap-habit-concentration-means = 花在前十位艺术家上的时间
+recap-habit-consistency = 持续
+recap-habit-consistency-means = 有聆听的天数
+recap-habit-discovery = 发现
+recap-habit-discovery-means = 花在新歌上的时间
+recap-habit-replay = 重播
+recap-habit-replay-means = 属于重复的播放
+recap-habit-variance = 波动
+recap-habit-variance-means = 每天的不均衡程度
+recap-habits = 指纹
+recap-habits-hint = 持续: 有聆听的天数。发现: 花在新歌上的时间。波动: 每天的不均衡程度。集中: 花在前十位艺术家上的时间。重播: 属于重复的播放。
 recap-headline = { $year } 年你听了 { $time }
+recap-hours = 逐小时
 recap-image-failed = 无法生成图片：{ $error }
+recap-lifelines = 生命线
+recap-lifelines-sub = 第一次听, 最后一次听, 以及高峰
 recap-measured = 播放时实测 { $time }
+recap-moment-arrival = { $songs ->
+   *[other] { $artist } 登场: 一天内听了 { $songs } 首, 之前都没听过
+}
+recap-moment-first = 今年听的第一首是 { $artist } 的 { $title }
+recap-moment-longest = 最长的一天: { $time }
+recap-moment-return = { $months ->
+   *[other] 时隔 { $months } 个月, { $artist } 回来了
+}
+recap-moment-return-years = { $years ->
+   *[other] 时隔 { $years } 年, { $artist } 回来了
+}
+recap-moment-whole = { $times ->
+    [1] { $album } 从头到尾播放了一遍
+   *[other] { $album } 从头到尾播放了 { $times } 遍
+}
+recap-moments = 时刻
+recap-moments-sub = 带日期, 每一个都可以重新播放
+recap-month-busiest = { $year } 年听得最多的月份
+recap-month-headline = { $month }你听了 { $time }
+recap-month-of-year = { $year } 年{ $month }
+recap-month-share = 占 { $year } 年的 { $share }
 recap-new-artists = { $count ->
    *[other] { $count } 位新艺人
 }
@@ -2678,9 +2831,28 @@ recap-new-songs = { $count ->
    *[other] { $count } 首新歌
 }
 recap-open = 时间线
+recap-replay = 重新播放
+recap-replay-day = 重新播放这一天
+recap-replay-nothing = 资料库中没有当时听过的内容可播放
 recap-ridges = 每条线代表一周, 一月在后, 十二月在前, 从左到右是周一到周日, 随收听时长升高
 recap-ridges-hint = 指向一条线即可查看那一周听了什么，点击即可重新播放
+recap-ridges-rows = 每行代表一周, 一月在上, 十二月在下, 从左到右是周一到周日, 听得越多颜色越深
+recap-ridges-rows-hint = 指向一行即可查看那一周听了什么，点击即可重新播放
 recap-save = 保存图片
+recap-sittings-hint = 每个色块是一次连续收听, 点击即可从那里重新播放
+recap-style = 样式
+recap-style-plate = 平板
+recap-style-poster = 海报
+recap-style-print = 印刷
+recap-style-vector = 矢量
+recap-style-wire = 线框
+recap-taste = 你的口味如何变化
+recap-taste-hint = 每一年都画成同样的高度, 所以安静的一年也能看出它由什么构成
+recap-taste-sub = 每年按流派划分的时间, 以占该年的比例表示
+recap-thats = 相当于 { $span }
+recap-tip-time = { $what }: { $time }
+recap-usual-year = 你平常的一年
+recap-weeks = 逐周
 recap-window-title = rox - 时间线
 recap-week = { $from }至{ $to }
 recap-week-click = 点击重新播放这一周
@@ -2691,8 +2863,10 @@ recap-week-nothing = 这一周没有可在资料库中播放的内容
 recap-week-quiet = 没有收听
 recap-week-song = { $artist }的{ $title }
 recap-year-label = 年份
-stats-range-calendar = 自然年
-stats-export = 导出收听记录
+stats-export-range = 导出收听记录：{ $range }
+stats-export-artist = 仅 { $artist }
+stats-export-csv = CSV
+stats-export-json = JSON
 stats-export-failed = 无法导出收听记录
 
 ## 问候面板和统计小部件的卡片
@@ -2834,11 +3008,21 @@ about-major-update = 更新到 v{ $version }
 about-notice-lead = 你应该随本程序收到一份许可证副本。如果没有，请见
 about-release-notes = 发行说明
 about-restart-now = 立即重启
+about-third-party = 第三方许可证
 about-up-to-date = 你用的已经是最新版本
 about-update-failed = 更新失败：{ $error }
 about-version-available = 有新版本 { $version }
 about-version-ready = 版本 { $version } 已就绪
 about-window-title = rox - 关于
+
+## Licenses window
+
+licenses-none-match = 没有匹配的内容。
+licenses-repository = 仓库
+licenses-search = 按名称或许可证搜索
+licenses-source = 来源
+licenses-unnamed = 未注明许可证
+licenses-window-title = rox - 许可证
 
 ## Launch failures
 launch-window-failed = rox 无法打开窗口：{ $reason }。请确认 rox 是在桌面会话中启动的。
@@ -3131,6 +3315,8 @@ keymap-play-similar = 播放相似曲目
     .description = 抽一首听起来像正在播放的曲目。需要先完成媒体库的分析
 keymap-previous-track = 上一首
     .description = 回到上一首曲目
+keymap-hide-app = 隐藏 rox
+    .description = 隐藏 rox 的所有窗口，和其他 Mac 应用一样。点击程序坞图标即可恢复
 keymap-quit = 退出
     .description = 离开 rox。到处都绑着，因为没有哪个窗口不该能用它
 keymap-reset-font-size = 重置文字大小
@@ -3143,6 +3329,10 @@ keymap-stamp-line = 标记歌词行时间
     .description = 把当前播放位置写到正在编辑的那一行歌词上
 keymap-stamp-word = 标记歌词单词时间
     .description = 把当前播放位置写到正在编辑的那一行歌词的下一个词前面
+keymap-playlist-cut = 剪切播放列表或文件夹
+    .description = 标记播放列表面板中光标所在的播放列表或文件夹，以便粘贴到文件夹中
+keymap-playlist-paste = 粘贴到文件夹
+    .description = 把剪切的播放列表或文件夹移到光标所在的文件夹
 keymap-ab-repeat = A-B 循环
     .description = 标记 A，再标记 B，再按清除
 keymap-ab-clear = 清除 A-B 区间
@@ -3219,6 +3409,17 @@ keymap-toggle-crossfade = 切换交叉淡化
     .description = 关闭交叉淡化，或按上次的时长重新打开
 keymap-toggle-crossfade-albums = 切换专辑内交叉淡化
     .description = 切换是否连专辑里相连曲目的衔接处也做淡化
+keymap-toggle-speed = 切换速度
+    .description = 回到正常速度，或回到上次设定的速度
+keymap-speed-up = 加快速度
+    .description = 播放速度提高一格，最高为两倍
+keymap-speed-down = 减慢速度
+    .description = 播放速度降低一格，最低为一半
+keymap-set-speed = 以指定速度播放
+    .description = 以一个固定速度播放
+keymap-set-speed-to = 以 { $speed } 播放
+keymap-toggle-keep-pitch = 切换保持音高
+    .description = 切换改变速度时是否保持音高不变
 keymap-cycle-replaygain-mode = 切换 ReplayGain 模式
     .description = 在引擎使用的调平规则间切换：关、曲目、专辑
 keymap-toggle-exclusive-output = 切换独占输出
@@ -3403,6 +3604,7 @@ lastfm-import-plays-stopped-history = 在 { $count } 条 scrobble 后停止
 
 ## Tag tools
 tags-editor-add-tag = 添加
+tags-editor-as-column = 设为列
 tags-editor-clear-all = 全部清空
 tags-editor-form-view = 表单
 tags-editor-format-unsupported-all = 这种格式的标签读不了也写不了。
@@ -3757,6 +3959,53 @@ smart-playlist-sort-default = 默认顺序
 smart-playlist-sort-added = 添加日期
 smart-playlist-sort-label = 排序
 smart-playlist-unknown-field = “{ $field }:”不是字段，所以这一项按纯文本匹配
+smart-playlist-any-text = 任意文本
+smart-playlist-face-rules = 规则
+smart-playlist-face-text = 文本
+smart-playlist-find-by = 查找方式
+smart-playlist-more-tags = 更多标签
+smart-playlist-no-rule = 规则无法表示“{ $term }”，所以此查询保持为文本
+smart-playlist-op-at-least = 至少为
+smart-playlist-op-at-most = 至多为
+smart-playlist-op-empty = 为空
+smart-playlist-op-has = 包含
+smart-playlist-op-has-not = 不包含
+smart-playlist-op-in = 位于
+smart-playlist-op-is = 等于
+smart-playlist-op-is-not = 不等于
+smart-playlist-op-less = 少于
+smart-playlist-op-more = 多于
+smart-playlist-op-never = 从未
+smart-playlist-op-not-in = 不位于
+smart-playlist-op-not-within = 不在最近
+smart-playlist-op-older = 早于
+smart-playlist-op-within = 在最近
+smart-playlist-rule-add = 添加规则
+smart-playlist-rule-blank = 没有值，此规则会被忽略
+smart-playlist-rule-blank-number = 没有数字，此规则会被忽略
+smart-playlist-rule-every = 曲目必须符合每条规则
+smart-playlist-rule-never-in = 包括从未播放过的曲目
+smart-playlist-rule-never-out = 不包括从未播放过的曲目
+smart-playlist-rule-number = 请输入整数
+smart-playlist-rule-path = 请输入完整路径，例如 /Music/Jazz
+smart-playlist-rule-quote = 搜索无法匹配引号，所以会将其去掉
+smart-playlist-rule-subfolders = 也包括其中的子文件夹
+smart-playlist-slip-and = “{ $word }”按文本搜索。每一项本来就都要匹配，去掉它即可
+smart-playlist-slip-days = “{ $term }”不是天数。请写成 lastplayed:<200d
+smart-playlist-slip-folder = 要指定一个文件夹，请在等号后写完整路径，例如 folder:="/Music/Jazz"
+smart-playlist-slip-hyphen = “{ $term }”按文本搜索。连字符只能对字段排除，例如 -title:live
+smart-playlist-slip-not = “{ $word }”按文本搜索。要排除，请在字段前加连字符，例如 -genre:rock
+smart-playlist-slip-number = “{ $term }”不是数字。请写成 { $field }:>=4
+smart-playlist-slip-or = 没有“或”，所以“{ $word }”按文本搜索。每一项都要匹配
+smart-playlist-slip-stars = 评分范围是 0 到 5
+smart-playlist-slip-unit = “{ $word }”按文本搜索。天数用 d 表示且不加空格，例如 lastplayed:<200d
+smart-playlist-slip-year = 年份不能比较大小。year:199 可以找到 90 年代
+smart-playlist-unit-days = { $count ->
+   *[other] 天内
+}
+smart-playlist-unit-days-ago = { $count ->
+   *[other] 天前
+}
 smart-playlist-window-title = rox - { $verb }
 
 ## Playlist creation
@@ -3764,6 +4013,11 @@ playlist-create-not-savable = 给播放列表起个名字才能保存
 playlist-create-placeholder = 播放列表名称
 playlist-create-rename-title = 重命名播放列表
 playlist-create-title = 新建播放列表
+playlist-create-folder-title = 新建文件夹
+playlist-create-folder-rename-title = 重命名文件夹
+playlist-create-folder-placeholder = 文件夹名称
+playlist-create-folder-not-savable = 给文件夹起个名字才能保存
+playlist-create-in-folder = 在 { $folder } 里
 playlist-create-in-rox = 在 rox 里
 playlist-create-on-service = 在 { $service } 上
 playlist-create-where = 位置
@@ -3840,6 +4094,14 @@ cover-fit = 适配方式
 cover-fit-crop = 裁剪
 cover-fit-letterbox = 完整显示
 cover-fit-stretch = 拉伸
+cover-search-blocked-format = 无法搜索封面：rox 无法把封面保存到这个文件（{ $format }）
+cover-search-blocked-missing = 无法搜索封面：找不到这首曲目的文件
+cover-search-blocked-offline = 无法搜索封面：设置 > { $page } 中的封面来源已全部关闭
+cover-search-blocked-remote = 无法搜索封面：这首曲目不是本机上的文件
+cover-search-blocked-unlisted = 无法搜索封面：这首曲目不在你的媒体库中
+cover-suggest-confirm = 确认
+cover-suggest-confirm-hint = 把这张封面保存到专辑的文件里
+cover-suggest-failed = 无法保存封面：{ $reason }
 cover-title = 封面
 cover-preset-turntable = 唱机
 cover-preset-cd-player = CD 播放器
@@ -3849,8 +4111,6 @@ cover-preset-preview = 预览
 ## Lyrics
 lyrics-always-centered = 始终居中
     .description = 两端补空，第一行和最后一行也能居中
-lyrics-auto-search = 自动搜索
-    .description = 曲目没有歌词时在线搜索，把握大的直接保存，不弹选择器
 lyrics-bold = 粗体
 lyrics-build-word-by-word = 跟着唱到的词走
     .description = 让读头在当前行上走；歌词自带逐词时间时就按它走
@@ -3955,6 +4215,9 @@ lyrics-matcher-synced-tag = { $provider }  已同步
 lyrics-matcher-window-title = rox - 查找歌词
 lyrics-no-lyrics-notice = 没有歌词
 lyrics-no-lyrics-track = 这首曲目没有歌词
+lyrics-pick-match = { $count ->
+   *[other] 从 { $count } 个匹配中选择
+}
 lyrics-read-head-style = 读头
     .description = 当前行怎么展现读头：横扫过去的卡拉 OK 填充，还是轮到哪个词哪个词累加
 lyrics-rest-in-gaps = 间奏休止
@@ -3978,6 +4241,7 @@ lyrics-title-unsynced = 非同步时显示标题
 lyrics-translation = 翻译
 lyrics-translations = 翻译
     .description = 在每行歌词下方用较小的一行显示翻译；有多种语言时在菜单里选择
+lyrics-unsure-notice = 没有把握足够大、可以直接保存的匹配
 lyrics-unsung-dim = 未唱部分变暗
     .description = 填充把当前行还没唱到的部分压暗多少
 lyrics-voice-colours = 声部着色
@@ -4054,6 +4318,25 @@ quick-play-syntax-numeric = 比较数字；plays:0 和 added:<90d 用法相同
 quick-play-syntax-title = 搜索语法
 quick-play-syntax-year = 就是数字，所以前缀能取到整个年代
     .example = year:199
+quick-play-hint-folder = 一个文件夹及其中内容
+quick-play-hint-not-within = 不在最近 { $count } 天内
+quick-play-hint-not-within-or-never = 最近 { $count } 天内没有，或从未
+quick-play-hint-older = { $count } 天以前
+quick-play-hint-played = 至少播放过一次
+quick-play-hint-played-more = 播放超过 { $count } 次
+quick-play-hint-stars = { $count } 星
+quick-play-hint-stars-up = { $count } 星及以上
+quick-play-hint-unplayed = 从未播放
+quick-play-hint-unrated = 未评分
+quick-play-hint-within = 最近 { $count } 天内
+quick-play-syntax-folder = 文件夹及其中内容，可用路径的任意部分
+    .example = folder:"Music/Jazz"
+quick-play-syntax-folder-whole = 仅该文件夹及其中内容，使用完整路径
+    .example = folder:="/Music/Jazz"
+quick-play-syntax-recent = 最近 30 天内播放过
+    .example = lastplayed:<30d
+quick-play-syntax-stale = 最近 200 天内没播放过，或从未播放
+    .example = -lastplayed:<200d
 quick-play-tag-album = 专辑
 quick-play-tag-artist = 艺术家
 
@@ -4161,6 +4444,8 @@ spectrum-hold-on-pause = 暂停时保持
     .description = 暂停时冻住柱子，而不是让它们落到静默
 spectrum-labels-frequency = 频率
 spectrum-labels-pitch = 音高
+spectrum-level-lines = 电平网格线
+    .description = 在固定电平处画出横贯面板的线
 spectrum-level-marks = 电平标记
     .description = 用 dBFS 标注电平网格线
 spectrum-low-bound-description = 柱子分析的最低频率
@@ -4362,8 +4647,6 @@ oscilloscope-preset-zoom = 放大
 oscilloscope-preset-stereo = 立体声
 
 ## Shader panel
-shader-panel-compile-error = 这个着色器没编译过：
-shader-panel-compile-title = 这个着色器没编译过
 shader-panel-enable = 启用
 shader-panel-inspect = 查看
 shader-panel-note-empty-body = 选一个示例，或者给面板指一个定义了 fs_user(uv) 的 .wgsl 文件。
@@ -4496,6 +4779,8 @@ wall-tile-size = 图块大小
     .description = 图块的最长边；各列均分面板宽度
 
 ## Metadata panel
+metadata-always-edit = 始终编辑
+    .description = 将标签字段显示为输入框，并在输入框失去焦点时保存输入的内容
 metadata-copy-field = 复制{ $field }
 metadata-cover-background = 封面背景
     .description = 在字段后面放这首曲目的封面
@@ -4505,7 +4790,13 @@ metadata-display = 显示
     .description = 以标题开头的信息卡，或者从顶部开始的扁平标签值表格
 metadata-display-sheet = 信息卡
 metadata-display-table = 表格
+metadata-custom-add = 按名称添加标签，例如 MOOD
+metadata-custom-owned = { $name } 是面板自带的字段，请在列表中勾选。
+metadata-custom-shown = { $name } 已在列表中。
 metadata-edit-save = 保存
+metadata-edit-too-many = 选中的曲目太多，无法在这里编辑（{ $count }）。请使用标签编辑器。
+metadata-edit-tracks = 正在编辑 { $count } 首曲目
+metadata-several-tracks = 已选择 { $count } 首曲目
 metadata-field-album-artist-sort = 排序专辑艺术家
 metadata-field-album-sort = 排序专辑
 metadata-field-artist-sort = 排序艺术家
@@ -4694,6 +4985,10 @@ playlists-columns = 标题旁边显示哪些曲目列
 playlists-delete = 删除播放列表
 playlists-delete-body = 播放列表会被删除，其中的曲目仍留在媒体库中。
 playlists-delete-body-service = 这个播放列表在 { $service } 上也会被删除。
+playlists-folder-delete = 删除文件夹
+playlists-folder-delete-body = 其中的播放列表和文件夹会移到“{ $folder }”。不会删除任何播放列表。
+playlists-folder-delete-body-top = 其中的播放列表和文件夹会移到最上层。不会删除任何播放列表。
+playlists-folder-delete-body-empty = 文件夹是空的。
 playlists-refuse-foreign = “{ $name }”只能放 { $source } 的曲目
 playlists-refuse-long = “{ $name }”有超过 { $count } 首曲目，超出了 rox 能发给它的服务的数量
 playlists-refuse-not-offered = 无法在 rox 里这样改动“{ $name }”
@@ -4712,6 +5007,11 @@ playlists-import = 导入播放列表...
 playlists-imported-fallback = 已导入
 playlists-new = 新建播放列表...
 playlists-new-smart = 新建智能播放列表...
+playlists-new-folder = 新建文件夹...
+playlists-move-to-folder = 移到文件夹
+playlists-cut = 剪切
+playlists-paste = 粘贴
+playlists-top-level = 最上层
 playlists-refuse-drag-out = 智能播放列表里的曲目拖不出来
 playlists-refuse-edit-query = 编辑查询才能改变智能播放列表的内容
 playlists-refuse-smart-source = 智能播放列表的曲目来自它的查询
@@ -4729,13 +5029,30 @@ playlists-preset-minimal = 极简
 ## Queue panel
 queue-clear = 清空队列
 queue-empty = 队列是空的
+queue-end-stops = “继续播放”已关闭，播放到此为止。
+queue-end-repeats = 重复已开启，队列会从头开始。
+queue-end-repeats-track = 当前曲目会一直重复，直到你关闭重复。
+queue-end-drawing = “继续播放”正在寻找更多曲目...
+queue-end-list = 快结束时，“继续播放”会添加列表中接下来的曲目。
+queue-end-random = 快结束时，“继续播放”会随机添加曲目。
+queue-end-albums = 快结束时，“继续播放”会添加更多专辑。
+queue-end-similar = 快结束时，“继续播放”会添加与当前曲目相似的曲目。
+queue-end-unplayed = 快结束时，“继续播放”会添加更多曲目，从未播放的优先。
+queue-end-source = 快结束时，“继续播放”会从同一来源添加曲目。
 queue-headings = 把队列按连续的同一专辑分段；“展开”还会加上封面和统计
+queue-next = 接下来播放
+queue-next-from = 接下来播放：{ $name }
+queue-next-about = 你加入队列的曲目播完后会播放这些。播放其他内容会替换它们。
+queue-next-refill = 接下来播放：继续播放
+queue-next-refill-about = 这些由“继续播放”添加。播放其他内容会替换它们。
 queue-playing-row = 正在播放的曲目置顶
     .description = 正在播放的曲目显示在队列上方，带播放图标
 queue-play-now = 立即播放
 queue-remove = { $count ->
    *[other] 从队列移除 { $count } 首
 }
+queue-upcoming-rows = 在下方显示接下来的曲目
+    .description = 队列播完后要播放的曲目以较淡的颜色显示在队列下方
 queue-title = 队列
 queue-preset-albums = 专辑
 queue-preset-detailed = 详细
@@ -4905,10 +5222,15 @@ playback-continue-weighted = 继续播放，没播过的优先
 playback-crossfade-inside-albums = 专辑内
 playback-crossfade-off = 交叉淡化已关
 playback-crossfade-tip = 交叉淡化 { $length }
+playback-speed-normal = 正常速度
+playback-speed-tip = 速度 { $speed }
+playback-speed-value = { $speed }x
+playback-speed-keep-pitch = 保持音高
 playback-highlight-circle = 圆形
 playback-highlight-square = 方形
 playback-hold-draw = { $tip }。按住可以选抽取方式
 playback-hold-length = { $tip }。按住可以选时长
+playback-hold-speed = { $tip }。按住可以选速度
 playback-ab-clear = 清除 A-B
 playback-ab-set-a = 设置 A
 playback-ab-set-b = 设置 B
@@ -5318,6 +5640,9 @@ span-days = { $count ->
 span-weeks = { $count ->
    *[other] { $count } 周
 }
+span-months = { $count ->
+   *[other] { $count } 个月
+}
 span-years = { $count ->
    *[other] { $count } 年
 }
@@ -5645,6 +5970,8 @@ canvas-image-fit = 适配
 canvas-image-fit-contain = 完整显示
 canvas-image-fit-cover = 铺满
 canvas-image-fit-stretch = 拉伸
+canvas-image-pixelated = 像素化
+    .description = 以不同大小绘制图片时保持清晰的像素边缘，适合像素画。关闭时会做平滑处理。
 canvas-image-slice = 九宫格
     .description = 以图片自身像素计的内边距。四角保持大小，四边沿各自方向拉伸，中间向两个方向拉伸。切分后的图片会填满它的框。
 canvas-image-slice-left = 左
@@ -5698,7 +6025,11 @@ canvas-route-sway-quiet = 静音时它所在的位置，按该项目在这条轴
 canvas-route-sway-loud = 满信号时它到达的位置；100% 就是整个摆幅，低于“安静”则摆向另一侧
 canvas-route-stacked = 这里每条路由都会生效。偏移量相加，设置的比例相乘。
 canvas-place-aspect = 保持形状
-    .description = 将框保持为此宽高比：在上方宽度和高度范围内该形状的最大框，按锚点放置
+    .description = 将框保持为此宽高比，大小取自上方的宽度和高度，按锚点放置
+canvas-place-sizing = 形状大小
+    .description = “完整显示”让整个框留在上方的宽度和高度之内。“铺满”会盖满它们，超出所在组或舞台的部分会被裁掉。
+canvas-place-sizing-fit = 完整显示
+canvas-place-sizing-fill = 铺满
 canvas-place-aspect-picture = 取自图片
 canvas-place-link = 关联宽度和高度
     .description = 输入一边时，另一边随之改变以保持框的形状，拖动控点时也保持形状。按住 Shift 可在这次拖动中反过来，按住 Alt 则从中心改变大小。
@@ -6017,6 +6348,15 @@ canvas-case-own = 此情况下自有
 canvas-case-items = 与项目相同
 canvas-case-reset = 重置
 canvas-case-place-hint = 先预览这种情况，再移动或缩放项目，即可让它在这种情况下有自己的位置。
+canvas-state-add = 添加状态
+    .description = 同时再跟随一个状态。这样每种情况可以为每个状态指定一个值。
+canvas-state-also = 同时跟随
+canvas-case-any = 任意
+canvas-case-add = 添加情况
+canvas-case-remove = 移除这种情况
+canvas-case-number = 情况 { $n }
+canvas-case-rule = 在符合的情况中，显示指定值最多的一种。数量相同时以靠前的为准。
+canvas-ease-by-state = 按所变化状态的默认值
 canvas-item-hit = 接收指针
     .description = 在设计模式之外点击该项目时生效的范围。选择穿透时，指针会落到后面的内容上。
 canvas-hit-box = 整个方框
@@ -6062,6 +6402,7 @@ addons-rows-tip = 宽松或紧凑的行
 addons-website-tip = 打开附加组件网站，其中有添加你自己的附加组件的步骤
 addons-no-build-why = 没有适用于 { $platform } 的版本。适用于 { $platforms }。
 addons-no-build-none = 没有适用于 { $platform } 的版本。
+addons-unstable = 在 { $platform } 上不稳定：{ $note }
 addons-update-wider-mark = 要求更多
 addons-update-wider = 这个更新比你现有的版本要求更多：
 addons-wider-hosts = 比你现有的版本更多的主机

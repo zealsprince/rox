@@ -130,11 +130,14 @@ pub struct Gaps {
     pub registry: bool,
     /// FAT and exFAT hold no permissions, so an AppContainer reads and changes every file on them.
     pub drives: bool,
+    /// Nix couldn't say which store paths installed programs are made of, so all of /nix/store is
+    /// open, the dotfiles Home Manager keeps there included.
+    pub store: bool,
 }
 
 impl Gaps {
     pub fn any(self) -> bool {
-        self.signals || self.truncate || self.registry || self.drives
+        self.signals || self.truncate || self.registry || self.drives || self.store
     }
 
     /// Network and unix sockets aren't here: the seccomp filter holds those on every ABI.
@@ -256,6 +259,10 @@ impl Tier {
                 if gaps.drives {
                     key.push_str(" gap:drives");
                 }
+                // Last, where `covered_by` looks for it.
+                if gaps.store {
+                    key.push_str(STORE_GAP);
+                }
                 key
             }
             Tier::Unconfined => "unconfined".into(),
@@ -266,7 +273,16 @@ impl Tier {
     pub fn sandboxed(&self) -> bool {
         matches!(self, Tier::Sandboxed { .. })
     }
+
+    /// Whether an approval's key stands for this tier. One given with the whole Nix store open
+    /// also stands for the same tier without it, since asking Nix can fail for one run only.
+    pub fn covered_by(&self, approved: &str) -> bool {
+        let key = self.key();
+        approved == key || approved.strip_suffix(STORE_GAP) == Some(key.as_str())
+    }
 }
+
+const STORE_GAP: &str = " gap:store";
 
 pub const PLUGINS_SANDBOXED_BY_DEFAULT: bool = true;
 
@@ -291,10 +307,9 @@ pub fn support() -> Support {
     {
         static PROBED: std::sync::OnceLock<Support> = std::sync::OnceLock::new();
         let mut support = PROBED.get_or_init(linux::probe).clone();
-        if let Support::Sandbox { gaps, .. } = &mut support
-            && NETWORK_FAILED.load(std::sync::atomic::Ordering::Relaxed)
-        {
-            gaps.hosts = true;
+        if let Support::Sandbox { gaps, .. } = &mut support {
+            gaps.hosts |= NETWORK_FAILED.load(std::sync::atomic::Ordering::Relaxed);
+            gaps.store = nix::failure().is_some();
         }
         support
     }
@@ -392,7 +407,14 @@ pub fn note_network_failure(why: &str) {
 }
 
 #[cfg(target_os = "linux")]
-pub use linux::{Prepared, Profile, interpreter_install, prepare, program_installs};
+pub use linux::{
+    Prepared, Profile, Store, interpreter_install, prepare, program_installs, warm_store,
+};
+
+#[cfg(target_os = "linux")]
+mod elf;
+#[cfg(target_os = "linux")]
+mod nix;
 
 #[cfg(windows)]
 pub mod windows;
@@ -415,7 +437,7 @@ mod linux {
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
-    use super::{Gaps, Support, Unavailable, grantable};
+    use super::{Gaps, Support, Unavailable, grantable, nix};
 
     // ── Landlock's uapi (linux/landlock.h) ──
 
@@ -796,6 +818,37 @@ mod linux {
         pub network: bool,
         pub hosts: Vec<crate::hosts::Target>,
         pub cache: PathBuf,
+        pub store: Store,
+    }
+
+    /// How much of /nix/store a package sees.
+    #[derive(Clone, Debug, PartialEq)]
+    pub enum Store {
+        /// What installed programs are made of, and these programs the manifest declares.
+        Programs(Vec<PathBuf>),
+        /// All of it, where the approval says so.
+        Whole,
+    }
+
+    impl Default for Store {
+        fn default() -> Store {
+            Store::Programs(Vec::new())
+        }
+    }
+
+    /// Learns the store paths behind installed programs ahead of the first start, keeping them in
+    /// `dir`. It can take seconds, so never on the UI thread.
+    pub fn warm_store(dir: &Path) {
+        nix::warm(dir, &granted_etc().collect::<Vec<_>>());
+    }
+
+    /// Links on NixOS, so what they lead to in the store is given with them.
+    fn granted_etc() -> impl Iterator<Item = &'static str> {
+        SYSTEM_READ
+            .iter()
+            .chain(NETWORK_READ)
+            .copied()
+            .filter(|path| path.starts_with("/etc/"))
     }
 
     const SYSTEM_RUN: &[&str] = &[
@@ -1014,6 +1067,7 @@ mod linux {
                 network,
                 hosts: Vec::new(),
                 cache: cache.to_path_buf(),
+                store: Store::default(),
             }
         }
 
@@ -1046,6 +1100,7 @@ mod linux {
                 network,
                 hosts: Vec::new(),
                 cache: home.to_path_buf(),
+                store: Store::default(),
             }
         }
 
@@ -1056,6 +1111,42 @@ mod linux {
             self.network = true;
             self.hosts = hosts;
             self
+        }
+
+        pub fn with_store(mut self, store: Store) -> Profile {
+            self.store = store;
+            self
+        }
+
+        /// The rules for this start's part of the store, in place of one for all of it, and what
+        /// the program needs of it and doesn't get. `command` has its environment by then.
+        pub(crate) fn narrow(
+            &self,
+            command: &Command,
+            package: &Path,
+        ) -> Result<(Profile, Option<String>), String> {
+            let mut profile = self.clone();
+            let Store::Programs(declared) = &self.store else {
+                return Ok((profile, None));
+            };
+            if !nix::present() {
+                return Ok((profile, None));
+            }
+
+            let mut programs = vec![PathBuf::from(command.get_program())];
+            programs.extend(declared.iter().cloned());
+            let etc: Vec<&str> = granted_etc()
+                .filter(|path| self.read.iter().any(|read| read == Path::new(path)))
+                .collect();
+
+            let package = package
+                .canonicalize()
+                .unwrap_or_else(|_| package.to_path_buf());
+            let seen = nix::give(&package, &programs, Some(command), &etc)?;
+            profile.run.retain(|path| path != Path::new(nix::STORE));
+            profile.run.extend(seen.paths());
+
+            Ok((profile, seen.note()))
         }
 
         pub fn environment(&self, command: &mut Command) -> Result<(), String> {
@@ -1263,12 +1354,24 @@ mod linux {
         ];
 
         let mut granted = Vec::new();
+        let mut stored = 0;
         for (rights, paths) in groups {
             for path in paths {
-                if add_rule(&ruleset, rights, path, fs)? {
+                if !add_rule(&ruleset, rights, path, fs)? {
+                    continue;
+                }
+
+                // Thousands of them would bury the rest of the line.
+                if path != Path::new(nix::STORE) && path.starts_with(nix::STORE) {
+                    stored += 1;
+                } else {
                     granted.push(format!("{rights:?} {}", path.display()));
                 }
             }
+        }
+
+        if stored > 0 {
+            granted.push(format!("Run {stored} paths in {}", nix::STORE));
         }
 
         if proxied && net != 0 {
@@ -1673,6 +1776,20 @@ mod tests {
             .key(),
             "sandboxed gap:signals"
         );
+
+        let mut unasked = Gaps::of_abi(4);
+        unasked.store = true;
+        let whole = Tier::of(
+            false,
+            &Access::default(),
+            &Support::Sandbox {
+                abi: 4,
+                gaps: unasked,
+            },
+            Vec::new,
+        );
+        assert_eq!(whole.key(), "sandboxed gap:signals gap:store");
+        assert!(!whole.covered_by("sandboxed gap:signals"));
 
         assert_eq!(Tier::of(true, &asks, &full, Vec::new), Tier::Unconfined);
         assert_eq!(Tier::of(true, &asks, &full, Vec::new).key(), "unconfined");

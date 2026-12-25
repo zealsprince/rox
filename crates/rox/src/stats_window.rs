@@ -1,13 +1,15 @@
+use std::collections::HashMap;
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use chrono::{NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, TimeZone};
+use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, TimeZone};
 use gpui::{
     AnyElement, App, Bounds, Context, Div, Entity, FocusHandle, FontWeight, Global, Image,
-    MouseButton, ObjectFit, ScrollHandle, SharedString, Stateful, Subscription, WeakEntity, Window,
-    WindowHandle, div, img, linear_color_stop, linear_gradient, prelude::*, px, relative, size,
-    svg,
+    MouseButton, ObjectFit, ScrollHandle, SharedString, Stateful, Subscription, Task, WeakEntity,
+    Window, WindowHandle, div, img, linear_color_stop, linear_gradient, prelude::*, px, relative,
+    size, svg,
 };
 use gpui_component::Root;
 use gpui_component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
@@ -15,9 +17,11 @@ use gpui_component::scroll::Scrollbar;
 use gpui_component::tooltip::Tooltip;
 
 use rox_core::fmt::{fmt_ago, fmt_date};
+use rox_library::listen_reach::Reach;
 use rox_library::listen_time::{self, StationTime};
 use rox_library::listens::{self, NamePlays, Rollup, TrackPlays};
 use rox_panel_kit::motif;
+use rox_playback::engine::shuffle_slice;
 
 use rox_core::settings::{Settings, StatsWindowState};
 use rox_design::assets::icons;
@@ -25,6 +29,7 @@ use rox_design::{palette, tokens};
 use rox_panel_api::charts;
 use rox_panel_api::library_read::LibraryRead;
 use rox_panel_api::panel::{self, AppState};
+use rox_panel_api::spin::{self, HOLD_BACK, Spinner};
 use rox_panel_kit::ui::{self as settings_ui, SECTION_GAP, dialog_button, section};
 use rox_services::backdrop::WindowBackdrop;
 use rox_services::catalog::{
@@ -34,6 +39,7 @@ use rox_services::history::HistoryEvent;
 use rox_services::recap;
 
 use crate::listen_play::{self, MenuTarget, TrackList, is_unknown, local_files};
+use crate::recap_window::Show;
 use rox_services::thumbs::Thumb;
 use rox_services::{library_io, listen_export};
 
@@ -41,9 +47,6 @@ const TOP_NAMES: usize = 10;
 const TOP_GENRES: usize = 9;
 const RECENT_ROWS: usize = 15;
 const STATION_SONGS: usize = 5;
-
-const GENRE_COLS: usize = 3;
-const GENRE_CARD_H: f32 = 76.;
 
 const ART: f32 = 40.;
 const ROW_ART: f32 = 28.;
@@ -55,11 +58,16 @@ const HOUR: i64 = 3600;
 
 const ROW_GROUP: &str = "stats-row";
 
-const CARD_GROUP: &str = "stats-card";
-
 const PLAY_SLOT_W: f32 = 28.;
 
-#[derive(Clone, Copy, Default, PartialEq)]
+const FIGURES_W: f32 = 150.;
+
+const TILE_LABEL_H: f32 = 40.;
+
+/// Lists go side by side once each has this much room.
+const PAIR_W: f32 = 400.;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
 enum StatsRange {
     #[default]
     All,
@@ -105,14 +113,9 @@ impl StatsRange {
         }
     }
 
+    /// The range a saved key opens the window on. A calendar year is no window range, so its
+    /// key is all time like any other the window can't show.
     fn from_key(key: &str) -> StatsRange {
-        if let Some(year) = key
-            .strip_prefix(CALENDAR_KEY)
-            .and_then(|year| year.parse().ok())
-        {
-            return StatsRange::Calendar(year);
-        }
-
         match key {
             "year" => StatsRange::Year,
             "month" => StatsRange::Month,
@@ -137,6 +140,13 @@ impl StatsRange {
                 }
                 _ => StatsRange::Month.chart(now, None, measure, tz),
             },
+
+            // A month or two reads by the day.
+            StatsRange::Span { since, until }
+                if (27 * DAY..=62 * DAY).contains(&(until - since)) =>
+            {
+                local_bars(since, now.min(until - 1), TimeDelta::days(1), tz)
+            }
 
             StatsRange::Span { since, until } => {
                 // Time is filed by the hour, so a shorter bar would draw it in lumps.
@@ -183,6 +193,7 @@ impl StatsRange {
                 from = fmt_date(since),
                 to = fmt_date(until - 1)
             )),
+            StatsRange::Calendar(year) => Some(year.to_string().into()),
             _ => None,
         }
     }
@@ -208,6 +219,51 @@ impl StatsRange {
             _ => rox_i18n::t!("stats-now"),
         }
     }
+
+    /// The span of the same length right before this one, that its change is against. All
+    /// time has nothing before it.
+    fn before(self, now: i64) -> Option<(i64, i64)> {
+        match self {
+            StatsRange::All => None,
+
+            StatsRange::Year | StatsRange::Month | StatsRange::Week => {
+                let len = now - self.since(now);
+                Some((now - 2 * len, now - len))
+            }
+
+            StatsRange::Span { since, .. } if self.single_day() => local_day(since - 1),
+
+            StatsRange::Span { since, until } => Some((since - (until - since), since)),
+
+            StatsRange::Calendar(year) => {
+                let (since, until) = calendar(year - 1, &chrono::Local);
+                (since < until).then_some((since, until))
+            }
+        }
+    }
+
+    /// `$period` and `$days` for the line that names the span before.
+    fn before_words(self) -> (&'static str, i64) {
+        match self {
+            StatsRange::Week => ("week", 7),
+            StatsRange::Month => ("month", 30),
+            StatsRange::Year | StatsRange::Calendar(_) | StatsRange::All => ("year", 365),
+            StatsRange::Span { .. } if self.single_day() => ("day", 1),
+            StatsRange::Span { since, until } => ("days", ((until - since + DAY / 2) / DAY).max(1)),
+        }
+    }
+
+    /// What the page heads itself with.
+    fn name(self) -> SharedString {
+        match self {
+            StatsRange::Calendar(year) => year.to_string().into(),
+            _ => self
+                .card()
+                .map(SharedString::from)
+                .or_else(|| self.label())
+                .unwrap_or_default(),
+        }
+    }
 }
 
 const CALENDAR_KEY: &str = "calendar:";
@@ -228,6 +284,50 @@ fn measure_from_key(key: &str) -> Measure {
     match key {
         "time" => Measure::Time,
         _ => Measure::Plays,
+    }
+}
+
+/// The lists that rank names, each with both measures.
+#[derive(Clone, Copy, PartialEq)]
+enum NameList {
+    Artists,
+    Albums,
+    Genres,
+}
+
+impl NameList {
+    fn id(self) -> &'static str {
+        match self {
+            NameList::Artists => "stats-artist",
+            NameList::Albums => "stats-album",
+            NameList::Genres => "stats-genre",
+        }
+    }
+
+    fn by(self) -> Rollup {
+        match self {
+            NameList::Artists => Rollup::Artist,
+            NameList::Albums => Rollup::Album,
+            NameList::Genres => Rollup::Genre,
+        }
+    }
+
+    /// The heading, which follows the artist the page is narrowed to.
+    fn title(self, artist: Option<&str>) -> SharedString {
+        let Some(artist) = artist else {
+            return match self {
+                NameList::Artists => rox_i18n::t!("stats-section-top-artists"),
+                NameList::Albums => rox_i18n::t!("stats-section-top-albums"),
+                NameList::Genres => rox_i18n::t!("stats-section-top-genres"),
+            };
+        };
+
+        let artist = artist.to_string();
+        match self {
+            NameList::Artists => rox_i18n::t!("stats-section-alongside"),
+            NameList::Albums => rox_i18n::t!("stats-section-albums-by", artist = artist),
+            NameList::Genres => rox_i18n::t!("stats-section-genres-of", artist = artist),
+        }
     }
 }
 
@@ -298,35 +398,122 @@ fn shown_range(cx: &App) -> StatsRange {
     }
 }
 
-/// Opens the year in review on the calendar year an open stats window shows, or the latest one.
+/// Opens the year in review on the latest year.
 pub(crate) fn open_recap(state: AppState, cx: &mut App) {
-    let year = match showing(cx).map(|(_, stats)| stats.read(cx).range) {
-        Some(StatsRange::Calendar(year)) => Some(year),
-        _ => None,
+    crate::recap_window::open(state, None, cx);
+}
+
+/// Opens the window measuring the stretch a Timelines page covers, or raises the open one and
+/// turns it there.
+pub(crate) fn open_on(state: AppState, show: Show, cx: &mut App) {
+    open(state, cx);
+
+    let range = range_for(show, &chrono::Local);
+    if let (Some(range), Some((_, stats))) = (range, showing(cx)) {
+        stats.update(cx, |this, cx| this.set_range(range, cx));
+    }
+}
+
+/// The range that measures a Timelines page. None for a month or day the clock can't place.
+fn range_for<Tz: TimeZone>(show: Show, tz: &Tz) -> Option<StatsRange> {
+    let span = |from: NaiveDate, days: u64| {
+        let (since, until) = recap::span_bounds(from, days, i64::MIN, i64::MAX, tz)?;
+        Some(StatsRange::Span { since, until })
     };
 
-    crate::recap_window::open(state, year, cx);
+    match show {
+        Show::All => Some(StatsRange::All),
+
+        Show::Year(year) => Some(StatsRange::Calendar(year)),
+
+        Show::Month(year, month) => {
+            let first = NaiveDate::from_ymd_opt(year, month, 1)?;
+            let next = match month {
+                12 => NaiveDate::from_ymd_opt(year + 1, 1, 1),
+                _ => NaiveDate::from_ymd_opt(year, month + 1, 1),
+            }?;
+
+            span(first, (next - first).num_days() as u64)
+        }
+
+        Show::Day(date) => span(date, 1),
+    }
 }
 
-/// Asks where to save every listen in the stats window's range, then reads and writes it off the
-/// UI thread. The format follows the name: `.json` writes JSON, anything else CSV. gpui's save
-/// dialog takes no file types, so the suggested name carries the default.
+/// The Timelines page nearest a range: the day, month or year that holds all of it, and every
+/// year at once for one that crosses years. A range that rolls with the clock goes by where it
+/// ends.
+fn timelines_for<Tz: TimeZone>(range: StatsRange, now: i64, tz: &Tz) -> Show {
+    let date = |unix: i64| tz.timestamp_opt(unix, 0).single().map(|at| at.date_naive());
+    let month = |date: NaiveDate| (date.year(), date.month());
+
+    match range {
+        StatsRange::All => Show::All,
+
+        StatsRange::Calendar(year) => Show::Year(year),
+
+        StatsRange::Year => date(now).map_or(Show::All, |today| Show::Year(today.year())),
+
+        StatsRange::Month | StatsRange::Week => {
+            date(now).map_or(Show::All, |today| Show::Month(today.year(), today.month()))
+        }
+
+        StatsRange::Span { since, until } => match (date(since), date(until - 1)) {
+            (Some(from), Some(to)) if from == to => Show::Day(from),
+            (Some(from), Some(to)) if month(from) == month(to) => {
+                Show::Month(from.year(), from.month())
+            }
+            (Some(from), Some(to)) if from.year() == to.year() => Show::Year(from.year()),
+            _ => Show::All,
+        },
+    }
+}
+
+/// Exports the stats window's range as CSV, for a command that names no format.
 pub(crate) fn export(state: AppState, cx: &mut App) {
     let range = shown_range(cx);
-    export_range(state, range, cx);
-}
-
-fn export_range(state: AppState, range: StatsRange, cx: &mut App) {
-    let now = unix_now();
-    let span = export_span(range, now);
     let toast_on = showing(cx)
         .map(|(handle, _)| handle.into())
         .or_else(|| rox_panel_api::windows::front_workspace(cx).map(|(handle, _)| handle));
 
+    export_range(state, range, None, listen_export::Format::Csv, toast_on, cx);
+}
+
+/// Asks where to save every listen in `range`, or `artist`'s alone, then reads and writes it
+/// off the UI thread. The format follows the name: `.json` writes JSON, anything else CSV.
+/// gpui's save dialog takes no file types, so the suggested name carries `format`. A failure
+/// is said on `toast_on`.
+fn export_range(
+    state: AppState,
+    range: StatsRange,
+    artist: Option<String>,
+    format: listen_export::Format,
+    toast_on: Option<gpui::AnyWindowHandle>,
+    cx: &mut App,
+) {
+    let now = unix_now();
+    let stem = match &artist {
+        Some(artist) => format!(
+            "{} {}",
+            export_stem(range),
+            rox_core::settings::safe_file_stem(artist, "artist")
+        ),
+        None => export_stem(range),
+    };
+    let mut span = export_span(range, now);
+    span.artist = artist.map(|name| listen_export::OneArtist {
+        name,
+        fold: rox_core::settings::fold_case(),
+    });
+
     let folder = dirs::document_dir()
         .or_else(dirs::home_dir)
         .unwrap_or_default();
-    let name = format!("{}.csv", export_stem(range));
+    let ext = match format {
+        listen_export::Format::Csv => "csv",
+        listen_export::Format::Json => "json",
+    };
+    let name = format!("{stem}.{ext}");
     let rx =
         rox_core::desktop::prompt_for_new_path(cx, "stats: export listening", &folder, Some(&name));
     let library = state.library.clone();
@@ -432,6 +619,7 @@ fn export_span(range: StatsRange, now: i64) -> listen_export::Span {
         name: range.key().unwrap_or_else(|| "span".into()),
         since: range.since(now),
         until: range.until(),
+        artist: None,
     }
 }
 
@@ -468,8 +656,16 @@ struct Chart {
     bucket: i64,
 }
 
+/// What the bar asks the page for: a range, a measure, and the artist it's narrowed to.
+type Pick = (StatsRange, Measure, Option<String>);
+
+/// One pick as it was last read. `range` and `measure` are the pick the numbers were counted
+/// for, and the page words them by that: a play count read as milliseconds is nonsense.
 #[derive(Default)]
 struct StatsData {
+    range: StatsRange,
+    measure: Measure,
+    artist: Option<String>,
     week: u64,
     month: u64,
     year: u64,
@@ -489,16 +685,45 @@ struct StatsData {
     recent_files: Vec<Option<LocalCopy>>,
     playlists: Vec<NamePlays>,
     stations: Vec<StationTime>,
+    week_before: u64,
+    month_before: u64,
+    year_before: u64,
+    before: Option<u64>,
+    other_total: u64,
+    first: Option<i64>,
+    artists_other: Vec<u64>,
+    albums_other: Vec<u64>,
+    genres_other: Vec<u64>,
+    tracks_other: Vec<u64>,
+    artist_moves: Vec<Option<i64>>,
+    artists_new: Vec<bool>,
+    reach: Option<Reach>,
+}
+
+struct Held {
+    data: Rc<StatsData>,
+    /// Listening or the library changed after this was read.
+    stale: bool,
 }
 
 struct StatsWindow {
     state: AppState,
+    /// The range and measure picked in the bar. The page draws `data`, which is another pick's
+    /// until this one's read lands.
     range: StatsRange,
     /// The local years with listening in them, newest first.
     years: Vec<i32>,
     measure: Measure,
-    data: StatsData,
+    /// The artist the page is narrowed to.
+    artist: Option<String>,
+    data: Rc<StatsData>,
+    /// Every pick read since the window opened, so going back to one draws at once.
+    held: HashMap<Pick, Held>,
     listened_read: LibraryRead,
+    /// When a read for a pick with nothing held began. A reread of what's showing lands
+    /// without a wait.
+    asked: Option<Instant>,
+    _wait_wake: Option<Task<()>>,
     bar_hover: charts::BarHover,
     clearing: bool,
     /// The track row a right press last landed on, for the menu it opens.
@@ -519,14 +744,14 @@ impl StatsWindow {
     fn new(state: AppState, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let _history_changed = cx.subscribe(
             &state.history,
-            |this: &mut Self, _, _: &HistoryEvent, cx| this.refresh(cx),
+            |this: &mut Self, _, _: &HistoryEvent, cx| this.changed(cx),
         );
 
         let _library_changed = cx.subscribe(
             &state.library,
             |this: &mut Self, _, event: &LibraryEvent, cx| {
                 if matches!(event, LibraryEvent::Updated | LibraryEvent::PlaysReloaded) {
-                    this.refresh(cx);
+                    this.changed(cx);
                 }
             },
         );
@@ -552,8 +777,12 @@ impl StatsWindow {
             range,
             years: Vec::new(),
             measure,
-            data: StatsData::default(),
+            artist: None,
+            data: Rc::default(),
+            held: HashMap::new(),
             listened_read: LibraryRead::default(),
+            asked: None,
+            _wait_wake: None,
             bar_hover: charts::BarHover::default(),
             clearing: false,
             menu_row: None,
@@ -577,8 +806,8 @@ impl StatsWindow {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
-        let range = self.range;
-        let measure = self.measure;
+        let pick = self.pick();
+        let (range, measure, artist) = pick.clone();
         let fold = rox_core::settings::fold_case();
         let library = self.state.library.clone();
 
@@ -604,23 +833,88 @@ impl StatsWindow {
                     songs: STATION_SONGS,
                     fold,
                     measure,
+                    before: range.before(now),
+                    artist,
                 };
                 let years = recap::years(conn, &chrono::Local)?;
-                Ok((chart, listen_stats(conn, &ask)?, years))
+                Ok((chart, listen_stats(conn, &ask, &chrono::Local)?, years))
             },
-            |this, (chart, stats, years), cx| {
+            move |this, (chart, stats, years), cx| {
                 this.years = years;
-                this.land(chart, stats, cx)
+                this.land(pick, chart, stats, cx)
             },
         );
     }
 
-    fn land(&mut self, chart: Chart, stats: ListenStats, cx: &mut Context<Self>) {
+    fn pick(&self) -> Pick {
+        (self.range, self.measure, self.artist.clone())
+    }
+
+    /// Listening or the library changed. What's held still draws on the way back to a pick,
+    /// with a fresh read behind it.
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        for held in self.held.values_mut() {
+            held.stale = true;
+        }
+        self.refresh(cx);
+    }
+
+    /// Reads a pick with nothing held, with the wait shown if it runs long.
+    fn ask(&mut self, cx: &mut Context<Self>) {
+        self.asked = Some(Instant::now());
+        self.refresh(cx);
+
+        self._wait_wake = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(HOLD_BACK).await;
+            this.update(cx, |_, cx| cx.notify()).ok();
+        }));
+    }
+
+    /// Whether to draw the wait. A read that fails lands nothing, so the wait goes by the read
+    /// and not by what it brought.
+    fn waiting(&self) -> bool {
+        spin::wait_shows(
+            self.asked.map(|since| since.elapsed()),
+            self.listened_read.reading(),
+        )
+    }
+
+    /// Puts the pick on the page: at once when it's held, and under the wait when it has to be
+    /// read first.
+    fn show_pick(&mut self, cx: &mut Context<Self>) {
+        let Some(held) = self.held.get(&self.pick()) else {
+            self.ask(cx);
+            return;
+        };
+
+        let stale = held.stale;
+        self.put(held.data.clone());
+        if stale {
+            self.refresh(cx);
+        }
+        cx.notify();
+    }
+
+    fn put(&mut self, data: Rc<StatsData>) {
+        if (data.range, data.measure, &data.artist)
+            != (self.data.range, self.data.measure, &self.data.artist)
+        {
+            self.bar_hover.clear();
+        }
+
+        self.data = data;
+        self.asked = None;
+    }
+
+    fn land(&mut self, pick: Pick, chart: Chart, stats: ListenStats, cx: &mut Context<Self>) {
         let library = self.state.library.read(cx);
         let recent_files = local_files(library, &stats.recents);
         let top_files = local_files(library, &stats.top_tracks);
 
-        self.data = StatsData {
+        let data = Rc::new(StatsData {
+            range: pick.0,
+            measure: pick.1,
+            artist: pick.2.clone(),
             week: stats.week,
             month: stats.month,
             year: stats.year,
@@ -638,9 +932,34 @@ impl StatsWindow {
             recent_files,
             playlists: stats.playlists,
             stations: stats.stations,
+            week_before: stats.week_before,
+            month_before: stats.month_before,
+            year_before: stats.year_before,
+            before: stats.before,
+            other_total: stats.other_total,
+            first: stats.first,
+            artists_other: stats.artists_other,
+            albums_other: stats.albums_other,
+            genres_other: stats.genres_other,
+            tracks_other: stats.tracks_other,
+            artist_moves: stats.artist_moves,
+            artists_new: stats.artists_new,
+            reach: stats.reach,
             tracks: library.projection().map_or(0, |p| p.browse_len()),
             heap_bytes: library.projection().map_or(0, |p| p.heap_bytes()),
+        });
+
+        let held = Held {
+            data: data.clone(),
+            stale: false,
         };
+        let showing = pick == self.pick();
+        self.held.insert(pick, held);
+
+        // A read for a pick the bar has since left is kept for the way back.
+        if showing {
+            self.put(data);
+        }
         cx.notify();
     }
 
@@ -650,9 +969,12 @@ impl StatsWindow {
         }
         self.range = range;
 
-        self.bar_hover.clear();
-        // Written as picked, since a quit never runs the close hook.
-        if let Some(key) = range.key() {
+        // Written as picked, since a quit never runs the close hook. A calendar year's key
+        // opens the window on all time, so it would only lose the range saved before it.
+        let saved = range
+            .key()
+            .filter(|_| !matches!(range, StatsRange::Calendar(_)));
+        if let Some(key) = saved {
             Settings::update(move |s| {
                 let state = s
                     .windows
@@ -661,7 +983,7 @@ impl StatsWindow {
                 state.range = key;
             });
         }
-        self.refresh(cx);
+        self.show_pick(cx);
     }
 
     fn set_measure(&mut self, measure: Measure, cx: &mut Context<Self>) {
@@ -670,7 +992,6 @@ impl StatsWindow {
         }
         self.measure = measure;
 
-        self.bar_hover.clear();
         let key = measure_key(measure);
         Settings::update(move |s| {
             let state = s
@@ -679,12 +1000,24 @@ impl StatsWindow {
                 .get_or_insert_with(StatsWindowState::default);
             state.measure = key.into();
         });
-        self.refresh(cx);
+        self.show_pick(cx);
+    }
+
+    /// Narrows the page to one artist, or widens it back with None. Not saved: a window opens
+    /// on everything.
+    fn set_artist(&mut self, artist: Option<String>, cx: &mut Context<Self>) {
+        if self.artist == artist {
+            return;
+        }
+
+        self.artist = artist;
+        self.scroll.set_offset(gpui::point(px(0.), px(0.)));
+        self.show_pick(cx);
     }
 
     /// A count as this window reads it: plays as a number, time as a person says it.
     fn amount(&self, n: u64) -> String {
-        match self.measure {
+        match self.data.measure {
             Measure::Plays => rox_i18n::format::format_int(n as i64),
             Measure::Time => fmt_listened(n),
         }
@@ -693,7 +1026,7 @@ impl StatsWindow {
     /// A row's count at the right edge. Time reads wider, and one width for every row keeps
     /// the share bars the same length.
     fn readout(&self, n: u64) -> Div {
-        let width = match self.measure {
+        let width = match self.data.measure {
             Measure::Plays => px(30.),
             Measure::Time => px(150.),
         };
@@ -820,40 +1153,6 @@ impl StatsWindow {
         )
     }
 
-    /// The calendar years with listening, as the range group's last segment.
-    fn year_picker(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let picked = match self.range {
-            StatsRange::Calendar(year) => Some(year),
-            _ => None,
-        };
-        let label: SharedString = match picked {
-            Some(year) => year.to_string().into(),
-            None => rox_i18n::t!("stats-range-calendar"),
-        };
-        let years = self.years.clone();
-        let weak = cx.entity().downgrade();
-
-        settings_ui::segment_select("stats-year", label, picked.is_some()).dropdown_menu(
-            move |mut menu, _, _| {
-                for &year in &years {
-                    let weak = weak.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new(year.to_string())
-                            .checked(picked == Some(year))
-                            .on_click(move |_, _, cx| {
-                                weak.update(cx, |this, cx| {
-                                    this.set_range(StatsRange::Calendar(year), cx)
-                                })
-                                .ok();
-                            }),
-                    );
-                }
-
-                menu
-            },
-        )
-    }
-
     fn pick_bar(&mut self, ix: usize, cx: &mut Context<Self>) {
         let edges = &self.data.chart.edges;
         let (Some(&began), Some(&ended)) = (edges.get(ix), edges.get(ix + 1)) else {
@@ -957,42 +1256,156 @@ impl StatsWindow {
             .update(cx, |portraits, cx| portraits.get(name, cx))
     }
 
+    /// The range's total in both measures, and how it moved against the span before.
+    fn headline_section(&self) -> Stateful<Div> {
+        let data = &self.data;
+        let title = match &data.artist {
+            Some(artist) => rox_i18n::t!(
+                "stats-headline-artist",
+                artist = artist.clone(),
+                range = data.range.name().to_string()
+            ),
+            None => data.range.name(),
+        };
+
+        let figures = |total: u64, measure: Measure| match measure {
+            Measure::Plays => (plays_label(total), None),
+            Measure::Time => card_parts(total),
+        };
+        let other = match data.measure {
+            Measure::Plays => Measure::Time,
+            Measure::Time => Measure::Plays,
+        };
+
+        // A figure with each of its numbers large and the unit beside it on the same baseline.
+        let figure = |(lead, rest): (String, Option<String>), large: bool| {
+            let mut row = div()
+                .flex()
+                .flex_row()
+                .items_baseline()
+                .gap(px(6.))
+                .flex_none();
+
+            // Baseline alignment levels the boxes' bottoms. In a line as tall as its text, a
+            // baseline sits about 0.137 of the size above that, so the smaller unit is lifted
+            // by that share of the difference to land on the number's.
+            let size = if large { 1.875 } else { 1.25 };
+            let lift = gpui::rems((size - 0.875) * 0.137);
+
+            for part in [Some(lead), rest].into_iter().flatten() {
+                let (number, unit) = figure_parts(&part);
+                row = row.child(
+                    div()
+                        .text_size(gpui::rems(size))
+                        .line_height(relative(1.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(palette::text_bright())
+                        .child(SharedString::from(number.to_string())),
+                );
+
+                if !unit.is_empty() {
+                    row = row.child(
+                        div()
+                            .text_sm()
+                            .line_height(relative(1.))
+                            .pb(lift)
+                            .text_color(palette::text_secondary())
+                            .child(SharedString::from(unit.trim().to_string())),
+                    );
+                }
+            }
+
+            row
+        };
+
+        div()
+            .id("stats-headline")
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(6.))
+            .py(tokens::SPACE_SM)
+            .child(
+                div()
+                    .max_w_full()
+                    .truncate()
+                    .text_xs()
+                    .text_color(palette::text_muted())
+                    .child(title),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_baseline()
+                    .justify_center()
+                    .gap_x(tokens::SPACE_MD * 2.)
+                    .child(figure(figures(data.range_total, data.measure), true))
+                    .child(figure(figures(data.other_total, other), false)),
+            )
+            .children(self.change_line())
+    }
+
+    /// How the range moved against the span before it, or since when for all time.
+    fn change_line(&self) -> Option<Div> {
+        let data = &self.data;
+        let muted = |text: SharedString| {
+            div()
+                .truncate()
+                .text_color(palette::text_muted())
+                .child(text)
+        };
+
+        if data.range == StatsRange::All {
+            let first = data.first?;
+            return Some(muted(rox_i18n::t!("stats-since", date = fmt_date(first))));
+        }
+
+        let before = data.before?;
+        let (period, days) = data.range.before_words();
+        let Some(change) = change_percent(data.range_total, before) else {
+            let none = rox_i18n::t!("stats-change-none", period = period, days = days);
+            return (data.range_total > 0).then(|| muted(none));
+        };
+
+        Some(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(tokens::SPACE_XS)
+                .min_w_0()
+                .child(change_mark(change, percent(change)))
+                .child(muted(rox_i18n::t!(
+                    "stats-change-against",
+                    period = period,
+                    days = days
+                ))),
+        )
+    }
+
     fn listens_section(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let data = &self.data;
         let cards = [
-            (
-                rox_i18n::t_static("stats-range-week"),
-                self.data.week,
-                StatsRange::Week,
-            ),
-            (
-                rox_i18n::t_static("stats-range-month"),
-                self.data.month,
-                StatsRange::Month,
-            ),
-            (
-                rox_i18n::t_static("stats-range-year"),
-                self.data.year,
-                StatsRange::Year,
-            ),
-            (
-                rox_i18n::t_static("stats-range-all"),
-                self.data.total,
-                StatsRange::All,
-            ),
+            (StatsRange::Week, data.week, Some(data.week_before)),
+            (StatsRange::Month, data.month, Some(data.month_before)),
+            (StatsRange::Year, data.year, Some(data.year_before)),
+            (StatsRange::All, data.total, None),
         ];
-        let scoped = self.range.card();
-        let held = (self.data.tracks > 0).then(|| {
+        let scoped = data.range.card();
+        let held = (data.tracks > 0).then(|| {
             div()
                 .text_xs()
                 .text_color(palette::text_muted())
                 .child(rox_i18n::t!(
                     "stats-library-held",
-                    tracks = rox_i18n::format::format_int(self.data.tracks as i64),
-                    size = heap_size(self.data.heap_bytes),
+                    tracks = rox_i18n::format::format_int(data.tracks as i64),
+                    size = heap_size(data.heap_bytes),
                 ))
                 .into_any_element()
         });
-        let title = match self.measure {
+        let title = match data.measure {
             Measure::Plays => rox_i18n::t!("stats-section-listens"),
             Measure::Time => rox_i18n::t!("stats-section-time"),
         };
@@ -1003,30 +1416,41 @@ impl StatsWindow {
                 cards
                     .into_iter()
                     .enumerate()
-                    .map(|(i, (label, count, range))| {
-                        let value = self.amount(count);
-                        stat_card(i, label, value, range, Some(label) == scoped, cx)
+                    .map(|(i, (range, count, before))| {
+                        let label = range.card().unwrap_or_default();
+                        let (value, rest) = match data.measure {
+                            Measure::Plays => (self.amount(count), None),
+                            Measure::Time => card_parts(count),
+                        };
+                        let change = before.and_then(|before| change_percent(count, before));
+                        let card = Card {
+                            label,
+                            value,
+                            rest,
+                            change,
+                        };
+                        stat_card(i, card, range, Some(label) == scoped, cx)
                     }),
             ),
         )
     }
 
     fn chart_section(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let title = match self.measure {
+        let title = match self.data.measure {
             Measure::Plays => rox_i18n::t!("stats-section-listens-over-time"),
             Measure::Time => rox_i18n::t!("stats-section-time-over-time"),
         };
         if self.data.range_total == 0 {
-            return section(title, None, empty_note(self.range));
+            return section(title, None, empty_note(self.data.range));
         }
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
-        let start = self.range.chart_start();
-        let end = self.range.chart_end(now);
+        let start = self.data.range.chart_start();
+        let end = self.data.range.chart_end(now);
 
-        let pickable = !self.range.single_day();
+        let pickable = !self.data.range.single_day();
         let picked = self.bar_hover.index().and_then(|ix| {
             let count = *self.data.bars.get(ix)?;
             let began = *self.data.chart.edges.get(ix)?;
@@ -1036,7 +1460,7 @@ impl StatsWindow {
             } else {
                 fmt_date(began)
             };
-            let line = match self.measure {
+            let line = match self.data.measure {
                 Measure::Plays => rox_i18n::t!(
                     "stats-bucket-listens",
                     count = count,
@@ -1092,45 +1516,149 @@ impl StatsWindow {
         )
     }
 
-    fn name_section(
-        &self,
-        label: &'static str,
-        by: Rollup,
-        rows: &[NamePlays],
-        shape: ArtShape,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    /// A row's amounts at the right edge: the measure picked, and the other one under it.
+    /// Time reads wider, and one width for every row keeps the share bars the same length.
+    fn figures(&self, lead: u64, other: u64, moved: Option<Div>) -> Div {
+        let other = match self.data.measure {
+            Measure::Plays => fmt_listened(other),
+            Measure::Time => plays_label(other),
+        };
+
+        div()
+            .flex_none()
+            .min_w(px(FIGURES_W))
+            .flex()
+            .flex_col()
+            .items_end()
+            .gap(px(1.))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(tokens::SPACE_XS)
+                    .children(moved)
+                    .child(
+                        div()
+                            .text_color(palette::text_secondary())
+                            .child(SharedString::from(self.amount(lead))),
+                    ),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(palette::text_muted())
+                    .child(SharedString::from(other)),
+            )
+    }
+
+    /// How many places an artist row moved against the span before, when it moved.
+    fn moved(&self, ix: usize) -> Option<Div> {
+        // New is an artist never heard before the range, whatever the span before held.
+        if self.data.artists_new.get(ix).copied().unwrap_or(false) {
+            return Some(
+                div()
+                    .text_xs()
+                    .text_color(palette::accent())
+                    .child(rox_i18n::t!("stats-rank-new")),
+            );
+        }
+
+        match self.data.artist_moves.get(ix)? {
+            // Unranked in the span before, though heard some time earlier: nothing to say.
+            None | Some(0) => None,
+
+            Some(places) => Some(change_mark(
+                *places,
+                rox_i18n::format::format_int(places.abs()),
+            )),
+        }
+    }
+
+    fn name_section(&self, list: NameList, cx: &mut Context<Self>) -> Stateful<Div> {
+        let data = &self.data;
+        let (rows, other) = match list {
+            NameList::Artists => (&data.artists, &data.artists_other),
+            NameList::Albums => (&data.albums, &data.albums_other),
+            NameList::Genres => (&data.genres, &data.genres_other),
+        };
+        let by = list.by();
+
         let mut body = div().flex().flex_col().gap(px(2.));
         if rows.is_empty() {
-            body = body.child(empty_note(self.range));
+            body = body.child(empty_note(data.range));
         }
 
         let lead = rows.first().map_or(1, |row| row.plays).max(1);
         for (i, row) in rows.iter().enumerate() {
             let name = row.name.clone();
 
-            let art = match shape {
-                ArtShape::Circle => self
-                    .portrait(&row.name, cx)
-                    .or_else(|| self.cover(&row.art, cx)),
-                ArtShape::Square => self.cover(&row.art, cx),
+            let art = match list {
+                NameList::Artists => art_frame(
+                    self.portrait(&row.name, cx)
+                        .or_else(|| self.cover(&row.art, cx)),
+                    ArtShape::Circle,
+                    &row.name,
+                    px(ART),
+                ),
+                NameList::Albums => art_frame(
+                    self.cover(&row.art, cx),
+                    ArtShape::Square,
+                    &row.name,
+                    px(ART),
+                ),
+                NameList::Genres => genre_art(&row.name),
             };
-            body = body.child(ranked_row(
+            let moved = match list {
+                NameList::Artists => self.moved(i),
+                _ => None,
+            };
+
+            let played = name.clone();
+            let line = ranked_row(
                 i,
-                art_frame(art, shape, &row.name, px(ART)),
-                div().truncate().child(SharedString::from(row.name.clone())),
+                art,
+                div().truncate().child(SharedString::from(name.clone())),
                 row.sub.clone(),
                 row.plays as f32 / lead as f32,
                 play_button(
-                    (label, i),
+                    (list.id(), i),
                     rox_i18n::t_static("stats-play-these-tracks"),
-                    move |this, cx| this.play_name(by, &name, cx),
+                    move |this, cx| this.play_name(by, &played, cx),
                     cx,
                 ),
-                self.readout(row.plays),
+                self.figures(row.plays, other.get(i).copied().unwrap_or(0), moved),
+            );
+
+            let item = div().id((list.id(), i)).child(listen_play::with_name_menu(
+                line,
+                self.state.clone(),
+                by,
+                name.clone(),
             ));
+
+            // The play control stops its own press, so a click here is on the row itself.
+            body = body.child(match list {
+                NameList::Artists => item.cursor_pointer().on_click(
+                    cx.listener(move |this, _, _, cx| this.set_artist(Some(name.clone()), cx)),
+                ),
+
+                NameList::Genres => item.cursor_pointer().on_click(
+                    cx.listener(move |this, _, _, cx| this.play_name(Rollup::Genre, &name, cx)),
+                ),
+
+                NameList::Albums => item,
+            });
         }
-        section(label, None, body)
+
+        let aside = (list == NameList::Artists && !rows.is_empty()).then(|| {
+            div()
+                .text_xs()
+                .text_color(palette::text_muted())
+                .child(rox_i18n::t!("stats-artists-aside"))
+                .into_any_element()
+        });
+        section(list.title(data.artist.as_deref()), aside, body)
     }
 
     fn track_section(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -1138,7 +1666,7 @@ impl StatsWindow {
         let mut body = div().flex().flex_col().gap(px(2.));
 
         // Time ranks a song heard once, so only plays can come up empty on repeats alone.
-        if rows.is_empty() && !self.data.recents.is_empty() && self.measure == Measure::Plays {
+        if rows.is_empty() && !self.data.recents.is_empty() && self.data.measure == Measure::Plays {
             body = body.child(
                 div()
                     .py(tokens::SPACE_XS)
@@ -1146,7 +1674,7 @@ impl StatsWindow {
                     .child(rox_i18n::t!("stats-empty-repeats")),
             );
         } else if rows.is_empty() {
-            body = body.child(empty_note(self.range));
+            body = body.child(empty_note(self.data.range));
         }
 
         let lead = rows.first().map_or(1, |row| row.plays).max(1);
@@ -1162,7 +1690,11 @@ impl StatsWindow {
                     track_sub(row),
                     row.plays as f32 / lead as f32,
                     track_play_button(row, TrackList::Top, ("top-track", ix), ix, cx),
-                    self.readout(row.plays),
+                    self.figures(
+                        row.plays,
+                        self.data.tracks_other.get(ix).copied().unwrap_or(0),
+                        None,
+                    ),
                 )
                 .id(("top-track-row", ix))
                 .on_mouse_down(
@@ -1175,106 +1707,18 @@ impl StatsWindow {
             );
         }
         let body = self.track_menu(TrackList::Top, body, cx);
-        section(rox_i18n::t!("stats-section-top-tracks"), None, body)
-    }
-
-    fn genre_section(&self, rows: &[NamePlays], cx: &mut Context<Self>) -> Stateful<Div> {
-        if rows.is_empty() {
-            return section(
-                rox_i18n::t!("stats-section-top-genres"),
-                None,
-                empty_note(self.range),
-            );
-        }
-        let mut grid = div().flex().flex_col().gap(tokens::SPACE_SM);
-        for (lane, chunk) in rows.chunks(GENRE_COLS).enumerate() {
-            let mut cards = div().flex().flex_row().gap(tokens::SPACE_SM);
-            for (col, row) in chunk.iter().enumerate() {
-                cards = cards.child(self.genre_card(lane * GENRE_COLS + col, row, cx));
-            }
-            for _ in chunk.len()..GENRE_COLS {
-                cards = cards.child(div().flex_1().min_w_0());
-            }
-            grid = grid.child(cards);
-        }
-        section(rox_i18n::t!("stats-section-top-genres"), None, grid)
-    }
-
-    fn genre_card(&self, ix: usize, row: &NamePlays, cx: &mut Context<Self>) -> AnyElement {
-        let (color, partner) = palette::genre_color_pair(&row.name);
-        let seed = palette::genre_seed(&row.name);
-        let ink = palette::text_on(color);
-        let name = row.name.clone();
-        let played = name.clone();
-        div()
-            .id(("genre", ix))
-            .group(CARD_GROUP)
-            .flex_1()
-            .min_w_0()
-            .h(px(GENRE_CARD_H))
-            .relative()
-            .overflow_hidden()
-            .rounded(tokens::RADIUS)
-            .cursor_pointer()
-            .bg(linear_gradient(
-                ((seed >> 45) % 360) as f32,
-                linear_color_stop(color, 0.0),
-                linear_color_stop(partner, 1.0),
-            ))
-            .child(motif(seed, ink))
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .p(tokens::SPACE_SM)
-                    .flex()
-                    .flex_col()
-                    .justify_end()
-                    .gap(px(2.))
-                    .overflow_hidden()
-                    .child(
-                        div()
-                            .truncate()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(ink)
-                            .child(SharedString::from(name)),
-                    )
-                    .child(div().text_xs().text_color(palette::alpha(ink, 0xb0)).child(
-                        SharedString::from(match self.measure {
-                            Measure::Plays => plays_label(row.plays),
-                            Measure::Time => fmt_listened(row.plays),
-                        }),
-                    )),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .top(tokens::SPACE_SM)
-                    .left(tokens::SPACE_SM)
-                    .text_xs()
-                    .text_color(palette::alpha(ink, 0x8c))
-                    .child(SharedString::from((ix + 1).to_string())),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .top(tokens::SPACE_SM)
-                    .right(tokens::SPACE_SM)
-                    .opacity(0.)
-                    .group_hover(CARD_GROUP, |s| s.opacity(1.))
-                    .child(svg().path(icons::PLAY).size(px(14.)).text_color(ink)),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.play_name(Rollup::Genre, &played, cx);
-            }))
-            .into_any_element()
+        let title = match &self.data.artist {
+            Some(artist) => rox_i18n::t!("stats-section-tracks-by", artist = artist.clone()),
+            None => rox_i18n::t!("stats-section-top-tracks"),
+        };
+        section(title, None, body)
     }
 
     fn playlist_section(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let rows = &self.data.playlists;
         let mut body = div().flex().flex_col().gap(px(2.));
         if rows.is_empty() {
-            body = body.child(empty_note(self.range));
+            body = body.child(empty_note(self.data.range));
         }
 
         let lead = rows.first().map_or(1, |row| row.plays).max(1);
@@ -1297,7 +1741,7 @@ impl StatsWindow {
         let rows = &self.data.stations;
         let mut body = div().flex().flex_col().gap(px(2.));
         if rows.is_empty() {
-            body = body.child(empty_note(self.range));
+            body = body.child(empty_note(self.data.range));
         }
 
         let lead = rows.first().map_or(1, |row| row.ms).max(1);
@@ -1404,9 +1848,13 @@ impl StatsWindow {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
+        // A range that has ended lists the last of what it heard, by date: every row of a day
+        // ten years back would read the same as an age.
+        let past = self.data.range.until() <= now;
+
         let mut body = div().flex().flex_col().gap(px(2.));
         if self.data.recents.is_empty() {
-            body = body.child(empty_note(self.range));
+            body = body.child(empty_note(self.data.range));
         }
         for (ix, row) in self.data.recents.iter().enumerate() {
             let sub = track_sub(row);
@@ -1464,13 +1912,156 @@ impl StatsWindow {
                             .flex_none()
                             .text_xs()
                             .text_color(palette::text_muted())
-                            .child(SharedString::from(fmt_ago(now - row.last_played))),
+                            .child(SharedString::from(match past {
+                                true => fmt_stamp(row.last_played),
+                                false => fmt_ago(now - row.last_played),
+                            })),
                     ),
             );
         }
         let body = self.track_menu(TrackList::Recent, body, cx);
-        section(rox_i18n::t!("stats-section-recent-listens"), None, body)
+        let title = match past {
+            true => rox_i18n::t!("stats-section-last-listens"),
+            false => rox_i18n::t!("stats-section-recent-listens"),
+        };
+        section(title, None, body)
     }
+
+    /// The local library against its listening, with a way into each part left unheard. None
+    /// while the page is narrowed to an artist.
+    fn reach_section(&self) -> Option<Stateful<Div>> {
+        let reach = self.data.reach?;
+        if reach.tracks == 0 {
+            return None;
+        }
+
+        let line = rox_i18n::t!(
+            "stats-library-played",
+            played = rox_i18n::format::format_int(reach.played as i64),
+            tracks = rox_i18n::format::format_int(reach.tracks as i64),
+            count = reach.tracks
+        );
+        let tiles = [
+            (Unheard::Never, reach.tracks - reach.played),
+            (Unheard::Quiet, reach.quiet_albums),
+            (Unheard::Once, reach.once),
+        ];
+
+        let mut row = div().flex().flex_row().flex_wrap().gap(tokens::SPACE_SM);
+        for (what, count) in tiles {
+            row = row.child(reach_tile(self.state.clone(), what, count));
+        }
+
+        let aside = div()
+            .text_xs()
+            .text_color(palette::text_muted())
+            .child(rox_i18n::t!("stats-library-aside"))
+            .into_any_element();
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(tokens::SPACE_SM)
+            .child(div().text_color(palette::text_secondary()).child(line))
+            .child(share_bar(reach.played as f32 / reach.tracks as f32))
+            .child(row);
+
+        Some(section(
+            rox_i18n::t!("stats-section-library"),
+            Some(aside),
+            body,
+        ))
+    }
+}
+
+/// A part of the library the listening hasn't reached, and what its tile's button plays.
+#[derive(Clone, Copy)]
+enum Unheard {
+    /// Tracks never played, shuffled.
+    Never,
+    /// One album, at random, of those heard before and not in the last year.
+    Quiet,
+    /// Tracks played once, shuffled.
+    Once,
+}
+
+impl Unheard {
+    fn keys(self) -> (&'static str, &'static str) {
+        match self {
+            Unheard::Never => ("stats-library-never", "stats-library-never-play"),
+            Unheard::Quiet => ("stats-library-quiet", "stats-library-quiet-play"),
+            Unheard::Once => ("stats-library-once", "stats-library-once-play"),
+        }
+    }
+
+    fn play(self, state: &AppState, cx: &mut App) {
+        let library = state.library.read(cx);
+
+        let mut ids = match self {
+            Unheard::Never => library.ids_never_played(),
+            Unheard::Once => library.ids_played_once(),
+
+            Unheard::Quiet => {
+                let mut albums = library.quiet_albums(unix_now() - 365 * DAY);
+                shuffle_slice(&mut albums);
+                if let Some(album) = albums.first() {
+                    listen_play::play_name(state, Rollup::Album, album, cx);
+                }
+                return;
+            }
+        };
+
+        shuffle_slice(&mut ids);
+        ids.truncate(rox_core::QUEUE_CAP);
+        listen_play::play_ids(state, &ids, 0, true, cx);
+    }
+}
+
+fn reach_tile(state: AppState, what: Unheard, count: u64) -> Div {
+    let (label, button) = what.keys();
+
+    div()
+        .flex_1()
+        .flex_basis(px(150.))
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(px(2.))
+        .p(tokens::SPACE_SM)
+        .rounded(tokens::RADIUS)
+        .bg(palette::bg_control())
+        .border_1()
+        .border_color(palette::border())
+        .child(
+            div()
+                .text_xl()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(palette::text_bright())
+                .child(SharedString::from(rox_i18n::format::format_int(
+                    count as i64,
+                ))),
+        )
+        // Two lines held for every label, so the buttons line up whether a label wraps or not.
+        .child(
+            div()
+                .w_full()
+                .h(px(TILE_LABEL_H))
+                .overflow_hidden()
+                .text_xs()
+                .text_color(palette::text_muted())
+                .child(rox_i18n::t!(label, count = count)),
+        )
+        .child(
+            div().pt(tokens::SPACE_XS).max_w_full().child(
+                settings_ui::small_button(
+                    rox_i18n::t!(button),
+                    icons::PLAY,
+                    count == 0,
+                    move |_, _, cx| what.play(&state, cx),
+                )
+                .keyed(button),
+            ),
+        )
 }
 
 fn heap_size(bytes: usize) -> String {
@@ -1482,26 +2073,43 @@ fn heap_size(bytes: usize) -> String {
     }
 }
 
-/// Time listened as a person says it: minutes under an hour, hours and minutes past one. The
-/// words are `fmt_span`'s, which would go on to days and weeks.
-pub(crate) fn fmt_listened(ms: u64) -> String {
+/// Time listened as a person says it, in the part a card leads with and what's left over:
+/// minutes under an hour, hours then minutes past one. The words are `fmt_span`'s, which would
+/// go on to days and weeks.
+fn listened_parts(ms: u64) -> (String, Option<String>) {
     let minutes = ms / 60_000;
     let (hours, rest) = (minutes / 60, minutes % 60);
     let unit = |key: &str, count: u64| rox_i18n::t!(key, count = count).to_string();
 
     if hours == 0 {
-        return unit("span-minutes", minutes);
-    }
-    if rest == 0 {
-        return unit("span-hours", hours);
+        return (unit("span-minutes", minutes), None);
     }
 
-    rox_i18n::t!(
-        "span-pair",
-        first = unit("span-hours", hours),
-        second = unit("span-minutes", rest)
-    )
-    .to_string()
+    let rest = (rest > 0).then(|| unit("span-minutes", rest));
+    (unit("span-hours", hours), rest)
+}
+
+/// A card's time, which leads with days once there's a whole one. A total read on its own is
+/// easier in its largest unit. The lists stay in hours so a column compares in one unit.
+fn card_parts(ms: u64) -> (String, Option<String>) {
+    let hours = ms / 3_600_000;
+
+    if hours < 24 {
+        return listened_parts(ms);
+    }
+
+    let unit = |key: &str, count: u64| rox_i18n::t!(key, count = count).to_string();
+    let (days, left) = (hours / 24, hours % 24);
+    let rest = (left > 0).then(|| unit("span-hours", left));
+    (unit("span-days", days), rest)
+}
+
+pub(crate) fn fmt_listened(ms: u64) -> String {
+    match listened_parts(ms) {
+        (lead, None) => lead,
+
+        (lead, Some(rest)) => rox_i18n::t!("span-pair", first = lead, second = rest).to_string(),
+    }
 }
 
 fn fmt_stamp(unix: i64) -> String {
@@ -1509,12 +2117,13 @@ fn fmt_stamp(unix: i64) -> String {
     let Some(local) = Local.timestamp_opt(unix, 0).single() else {
         return String::new();
     };
-    rox_i18n::format::format_datetime(
+    rox_i18n::format::format_datetime_seconds(
         local.year(),
         local.month() as u8,
         local.day() as u8,
         local.hour() as u8,
         local.minute() as u8,
+        local.second() as u8,
     )
 }
 
@@ -1586,14 +2195,41 @@ fn local_instant<Tz: TimeZone>(at: NaiveDateTime, tz: &Tz) -> Option<i64> {
         .map(|t| t.timestamp())
 }
 
-fn stat_card(
-    ix: usize,
+/// A figure as its number and the unit word after it, so a card can draw the number large.
+/// Every locale's spans lead with the number, and a figure that doesn't is all number.
+fn figure_parts(figure: &str) -> (&str, &str) {
+    let numeric =
+        |c: char| c.is_numeric() || c.is_whitespace() || matches!(c, ',' | '.' | '\'' | '\u{2019}');
+    let end = figure.find(|c| !numeric(c)).unwrap_or(figure.len());
+    let (number, unit) = figure.split_at(end);
+
+    if number.trim().is_empty() {
+        return (figure, "");
+    }
+    (number.trim_end(), unit)
+}
+
+/// What a range card shows.
+struct Card {
     label: &'static str,
     value: String,
+    /// The figure's second unit, the minutes past the hours.
+    rest: Option<String>,
+    /// In percent, against the same length of time before.
+    change: Option<i64>,
+}
+
+/// A range's total, and the way to that range. Only the number is drawn large: "3,514 hours" at
+/// that size doesn't fit the card in the narrowest window.
+fn stat_card(
+    ix: usize,
+    card: Card,
     range: StatsRange,
     scoped: bool,
     cx: &mut Context<StatsWindow>,
 ) -> Stateful<Div> {
+    let (number, unit) = figure_parts(&card.value);
+
     div()
         .id(("stats-card", ix))
         .flex_1()
@@ -1616,19 +2252,104 @@ fn stat_card(
         })
         .on_click(cx.listener(move |this, _, _, cx| this.set_range(range, cx)))
         .child(
+            // The second unit sits beside the first while the card has the width, and drops
+            // under it when it doesn't.
             div()
-                .text_xl()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(palette::text_bright())
-                .child(SharedString::from(value)),
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_baseline()
+                .gap_x(px(4.))
+                .gap_y(px(2.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_baseline()
+                        .gap(px(4.))
+                        .min_w_0()
+                        .max_w_full()
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_xl()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(palette::text_bright())
+                                .child(SharedString::from(number.to_string())),
+                        )
+                        .when(!unit.is_empty(), |d| {
+                            d.child(
+                                div()
+                                    .truncate()
+                                    .text_color(palette::text_secondary())
+                                    .child(SharedString::from(unit.to_string())),
+                            )
+                        }),
+                )
+                .when_some(card.rest, |d, rest| {
+                    d.child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(palette::text_secondary())
+                            .child(rox_i18n::t!("stats-card-and", rest = rest)),
+                    )
+                }),
         )
         .child(
             div()
-                .truncate()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(tokens::SPACE_XS)
+                .mt_auto()
+                .min_w_0()
                 .text_xs()
-                .text_color(palette::text_muted())
-                .child(label),
+                .child(
+                    div()
+                        .truncate()
+                        .text_color(palette::text_muted())
+                        .child(card.label),
+                )
+                .when_some(card.change, |d, change| {
+                    d.child(change_mark(change, percent(change)))
+                }),
         )
+}
+
+/// `now` against `before` in whole percent. None with nothing before to compare with.
+fn change_percent(now: u64, before: u64) -> Option<i64> {
+    if before == 0 {
+        return None;
+    }
+
+    let change = (now as f64 - before as f64) / before as f64 * 100.;
+    Some(change.round() as i64)
+}
+
+fn percent(change: i64) -> String {
+    rox_i18n::format::format_percent(change.unsigned_abs() as f64)
+}
+
+/// An arrow up or down with `text` beside it, in the stats widget's colours for a change.
+fn change_mark(change: i64, text: String) -> Div {
+    let (icon, color) = match change.signum() {
+        1 => (icons::ARROW_UP, palette::accent()),
+        -1 => (icons::ARROW_DOWN, palette::text_muted()),
+        _ => (icons::MINUS, palette::text_faint()),
+    };
+
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .flex_none()
+        .whitespace_nowrap()
+        .text_xs()
+        .text_color(color)
+        .child(svg().path(icon).size(px(11.)).flex_none().text_color(color))
+        .child(SharedString::from(text))
 }
 
 fn rank(ix: usize) -> Div {
@@ -1790,6 +2511,25 @@ fn art_frame(image: Option<Arc<Image>>, shape: ArtShape, name: &str, side: gpui:
     div().flex_none().child(content)
 }
 
+/// A genre's colours and motif, as a square the size of a row's art.
+fn genre_art(name: &str) -> Div {
+    let (color, partner) = palette::genre_color_pair(name);
+    let seed = palette::genre_seed(name);
+
+    div()
+        .flex_none()
+        .size(px(ART))
+        .relative()
+        .overflow_hidden()
+        .rounded(tokens::RADIUS)
+        .bg(linear_gradient(
+            ((seed >> 45) % 360) as f32,
+            linear_color_stop(color, 0.0),
+            linear_color_stop(partner, 1.0),
+        ))
+        .child(motif(seed, palette::text_on(color)))
+}
+
 fn initial(name: &str) -> String {
     name.chars()
         .next()
@@ -1850,6 +2590,8 @@ fn play_button(
         .w(px(PLAY_SLOT_W))
         .opacity(0.)
         .group_hover(ROW_GROUP, |s| s.opacity(1.))
+        // A press here plays, and must not reach a row that does something else on a click.
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(panel::icon_control(
             icons::PLAY,
             palette::text_muted(),
@@ -1873,7 +2615,6 @@ fn clear_button(inert: bool, cx: &mut Context<StatsWindow>) -> Stateful<Div> {
     )
 }
 
-/// Opens the year in review on the calendar year the window shows, or the latest one.
 fn recap_button(inert: bool, cx: &mut Context<StatsWindow>) -> Stateful<Div> {
     bar_button(
         "stats-open-recap",
@@ -1881,25 +2622,117 @@ fn recap_button(inert: bool, cx: &mut Context<StatsWindow>) -> Stateful<Div> {
         rox_i18n::t!("recap-open"),
         inert,
         cx.listener(|this: &mut StatsWindow, _, _, cx| {
-            let year = match this.range {
-                StatsRange::Calendar(year) => Some(year),
-                _ => None,
-            };
-            crate::recap_window::open(this.state.clone(), year, cx);
+            let show = timelines_for(this.range, unix_now(), &chrono::Local);
+            crate::recap_window::open_at(this.state.clone(), Some(show), cx);
         }),
     )
 }
 
-fn export_button(inert: bool, cx: &mut Context<StatsWindow>) -> Stateful<Div> {
-    bar_button(
-        "stats-export",
-        icons::DOWNLOAD,
-        rox_i18n::t!("stats-export"),
+/// The export button: a menu of the formats `range`'s listening is written in, and again for
+/// `artist` alone where the page is narrowed to one. It's as tall as whatever row it's put in.
+/// The menu's heading names it and says what it covers, since a tooltip would lie over the
+/// open menu and the file is only ever the stretch on the page.
+fn export_button(
+    id: &'static str,
+    icon: &'static str,
+    state: AppState,
+    (range, covers, artist): (StatsRange, SharedString, Option<String>),
+    inert: bool,
+) -> Stateful<Div> {
+    let mut button = settings_ui::menu_button((id, 0usize), "", icon).h_full();
+    button.style().align_self = Some(gpui::AlignSelf::Stretch);
+
+    let button = if inert {
+        button.opacity(0.5).cursor_default().into_any_element()
+    } else {
+        button
+            .dropdown_menu(move |menu, _, _| {
+                let item = |format: listen_export::Format, artist: Option<String>| {
+                    let state = state.clone();
+                    let label = match format {
+                        listen_export::Format::Csv => rox_i18n::t!("stats-export-csv"),
+                        listen_export::Format::Json => rox_i18n::t!("stats-export-json"),
+                    };
+
+                    PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                        let origin = Some(window.window_handle());
+                        export_range(state.clone(), range, artist.clone(), format, origin, cx)
+                    })
+                };
+
+                let menu = menu
+                    .label(rox_i18n::t!(
+                        "stats-export-range",
+                        range = covers.to_string()
+                    ))
+                    .item(item(listen_export::Format::Csv, None))
+                    .item(item(listen_export::Format::Json, None));
+                let Some(artist) = artist.clone() else {
+                    return menu;
+                };
+
+                menu.separator()
+                    .label(rox_i18n::t!("stats-export-artist", artist = artist.clone()))
+                    .item(item(listen_export::Format::Csv, Some(artist.clone())))
+                    .item(item(listen_export::Format::Json, Some(artist)))
+            })
+            .into_any_element()
+    };
+
+    let mut lane = div().id(id).flex().flex_none().child(button);
+    lane.style().align_self = Some(gpui::AlignSelf::Stretch);
+    lane
+}
+
+/// The export button for the listening a Timelines page covers, named as that page names
+/// itself. None, or a page the clock can't place, leaves it inert.
+pub(crate) fn page_export_button(
+    state: AppState,
+    page: Option<(Show, SharedString)>,
+) -> Stateful<Div> {
+    let page = page.and_then(|(show, name)| Some((range_for(show, &chrono::Local)?, name)));
+    let inert = page.is_none();
+    let (range, name) = page.unwrap_or_default();
+
+    export_button(
+        "recap-export-listening",
+        icons::FILE_TEXT,
+        state,
+        (range, name, None),
         inert,
-        cx.listener(|this: &mut StatsWindow, _, _, cx| {
-            export_range(this.state.clone(), this.range, cx)
-        }),
     )
+}
+
+/// The artist the page is narrowed to, and the way back to everything.
+fn artist_chip(artist: String, cx: &mut Context<StatsWindow>) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(2.))
+        .flex_shrink()
+        .min_w_0()
+        .mr(tokens::SPACE_SM)
+        .pl(tokens::SPACE_SM)
+        .rounded(tokens::RADIUS)
+        .bg(palette::bg_control())
+        .border_1()
+        .border_color(palette::alpha(palette::accent(), 0x80))
+        .child(
+            div()
+                .truncate()
+                .child(rox_i18n::t!("stats-artist-chip", artist = artist)),
+        )
+        .child(panel::icon_control(
+            icons::CLOSE,
+            palette::text_muted(),
+            panel::Tip::keyed(
+                "stats-artist-clear",
+                rox_i18n::t_static("stats-artist-clear"),
+            ),
+            |this: &mut StatsWindow, cx| this.set_artist(None, cx),
+            cx,
+        ))
 }
 
 /// The icon buttons after the range group, a small gap from it and between each other.
@@ -1915,8 +2748,8 @@ fn bar_buttons(buttons: impl IntoIterator<Item = Stateful<Div>>) -> Div {
     lane
 }
 
-/// An icon button at the end of the range bar, as tall as the bar's controls.
-fn bar_button(
+/// An icon button for a window's bar, named by its tooltip and as tall as the row it's put in.
+pub(crate) fn bar_button(
     id: &'static str,
     icon: &'static str,
     label: SharedString,
@@ -1940,6 +2773,19 @@ fn bar_button(
     lane
 }
 
+/// Two lists side by side when each has `PAIR_W`, one over the other when not.
+fn pair(left: impl IntoElement, right: impl IntoElement) -> Div {
+    let half = || div().flex_1().flex_basis(px(PAIR_W)).min_w_0();
+
+    div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .gap(SECTION_GAP)
+        .child(half().child(left))
+        .child(half().child(right))
+}
+
 fn empty_note(range: StatsRange) -> Div {
     div()
         .py(tokens::SPACE_XS)
@@ -1955,15 +2801,6 @@ impl Render for StatsWindow {
         let player = self.state.player.entity_id();
         palette::note_focus(player, window.is_window_active(), cx);
         panel::window_body(player, || {
-            let mut options = vec![
-                (rox_i18n::t!("stats-range-all"), StatsRange::All),
-                (rox_i18n::t!("stats-range-year"), StatsRange::Year),
-                (rox_i18n::t!("stats-range-month"), StatsRange::Month),
-                (rox_i18n::t!("stats-range-week"), StatsRange::Week),
-            ];
-            if let Some(label) = self.range.label() {
-                options.push((label, self.range));
-            }
             let measures = [
                 (rox_i18n::t!("stats-measure-plays"), Measure::Plays),
                 (rox_i18n::t!("stats-measure-time"), Measure::Time),
@@ -1990,56 +2827,51 @@ impl Render for StatsWindow {
                             cx,
                         )),
                 )
+                .children(self.artist.clone().map(|artist| artist_chip(artist, cx)))
+                // A picked bar's span is on no card, so the bar names it.
                 .child(
-                    panel::setting_row(
-                        rox_i18n::t!("stats-range-label"),
-                        None,
-                        panel::choices_shared_then(
-                            &options,
-                            self.range,
-                            |this: &mut Self, range, cx| this.set_range(range, cx),
-                            self.year_picker(cx),
-                            cx,
-                        ),
-                    )
-                    .flex_1()
-                    .min_w_0(),
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(palette::text_secondary())
+                        .children(self.range.label()),
                 )
                 .child(bar_buttons([
                     recap_button(self.years.is_empty(), cx),
-                    export_button(self.data.total == 0, cx),
+                    export_button(
+                        "stats-export",
+                        icons::DOWNLOAD,
+                        self.state.clone(),
+                        (self.range, self.range.name(), self.artist.clone()),
+                        self.data.total == 0,
+                    ),
                     clear_button(self.data.total == 0, cx),
                 ]));
+            let waiting = self.waiting();
+            let loading = !self.listened_read.landed();
+            let held_back = self.asked.is_some_and(|since| since.elapsed() < HOLD_BACK);
             let page = div().flex().flex_col().gap(SECTION_GAP);
-            let page = if !self.listened_read.landed() {
-                page.child(
-                    div()
-                        .text_color(palette::text_muted())
-                        .child(rox_i18n::t!("library-wait-loading")),
-                )
+            let page = if loading {
+                page
             } else {
+                let whole = self.data.artist.is_none();
                 page.child(self.listens_section(cx))
                     .child(self.chart_section(cx))
-                    .child(self.name_section(
-                        rox_i18n::t_static("stats-section-top-artists"),
-                        Rollup::Artist,
-                        &self.data.artists,
-                        ArtShape::Circle,
-                        cx,
+                    .child(self.headline_section())
+                    .child(pair(
+                        self.name_section(NameList::Artists, cx),
+                        self.name_section(NameList::Albums, cx),
                     ))
-                    .child(self.name_section(
-                        rox_i18n::t_static("stats-section-top-albums"),
-                        Rollup::Album,
-                        &self.data.albums,
-                        ArtShape::Square,
-                        cx,
+                    .child(pair(
+                        self.track_section(cx),
+                        self.name_section(NameList::Genres, cx),
                     ))
-                    .child(self.track_section(cx))
-                    .when(self.measure == Measure::Time, |page| {
+                    .when(whole && self.data.measure == Measure::Time, |page| {
                         page.child(self.playlist_section(cx))
                             .child(self.station_section(cx))
                     })
-                    .child(self.genre_section(&self.data.genres, cx))
+                    .children(self.reach_section())
                     .child(self.recents_section(cx))
             };
 
@@ -2080,7 +2912,29 @@ impl Render for StatsWindow {
                                         .absolute()
                                         .inset_0()
                                         .child(Scrollbar::vertical(&self.scroll)),
-                                ),
+                                )
+                                // Nothing has landed yet. A read that's back inside the
+                                // hold-back never shows the wait.
+                                .when(loading && !held_back, |d| {
+                                    d.child(div().absolute().inset_0().child(spin::wait_face(
+                                        rox_i18n::t!("library-wait-loading"),
+                                    )))
+                                })
+                                // Another pick is on its way: the one showing dims under the
+                                // mark and takes no clicks.
+                                .when(waiting && !loading, |d| {
+                                    d.child(
+                                        div()
+                                            .absolute()
+                                            .inset_0()
+                                            .occlude()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .bg(gpui::rgba(0x00000066))
+                                            .child(Spinner::new()),
+                                    )
+                                }),
                         ),
                 )
                 .children(self.clear_overlay(window, cx))
@@ -2253,6 +3107,33 @@ mod tests {
     }
 
     #[test]
+    fn a_card_leads_with_days_from_a_whole_one() {
+        let hours = |h: u64, m: u64| (h * 60 + m) * 60_000;
+        let both = |lead: &str, rest: &str| (lead.to_string(), Some(rest.to_string()));
+
+        assert_eq!(card_parts(hours(0, 32)), ("32 minutes".to_string(), None));
+        assert_eq!(card_parts(hours(23, 59)), both("23 hours", "59 minutes"));
+        assert_eq!(card_parts(hours(24, 59)), ("1 day".to_string(), None));
+        assert_eq!(card_parts(hours(34, 52)), both("1 day", "10 hours"));
+        assert_eq!(card_parts(hours(3_514, 22)), both("146 days", "10 hours"));
+    }
+
+    #[test]
+    fn a_figure_splits_into_its_number_and_its_unit() {
+        assert_eq!(figure_parts("3,514 hours"), ("3,514", "hours"));
+        assert_eq!(figure_parts("36 minutes"), ("36", "minutes"));
+        assert_eq!(figure_parts("56,459"), ("56,459", ""));
+        assert_eq!(figure_parts("3\u{a0}514 часов"), ("3\u{a0}514", "часов"));
+        assert_eq!(figure_parts("1.458 Stunden"), ("1.458", "Stunden"));
+        assert_eq!(figure_parts("3,514 時間"), ("3,514", "時間"));
+        assert_eq!(
+            figure_parts("hours: 3"),
+            ("hours: 3", ""),
+            "no leading number"
+        );
+    }
+
+    #[test]
     fn time_listened_reads_in_minutes_then_hours_and_minutes() {
         rox_i18n::pin_thread_locale("en-CA");
 
@@ -2263,6 +3144,119 @@ mod tests {
             fmt_listened((152 * 60 + 30) * 60_000),
             "152 hours, 30 minutes"
         );
+    }
+
+    #[test]
+    fn a_range_compares_with_the_same_length_of_time_before_it() {
+        let now = 1_765_000_000;
+
+        assert_eq!(
+            StatsRange::All.before(now),
+            None,
+            "all time has nothing before"
+        );
+        assert_eq!(
+            StatsRange::Week.before(now),
+            Some((now - 14 * DAY, now - 7 * DAY))
+        );
+        assert_eq!(
+            StatsRange::Year.before(now),
+            Some((now - 730 * DAY, now - 365 * DAY))
+        );
+
+        let span = StatsRange::Span {
+            since: now - 10 * DAY,
+            until: now - 3 * DAY,
+        };
+        assert_eq!(span.before(now), Some((now - 17 * DAY, now - 10 * DAY)));
+        assert_eq!(span.before_words(), ("days", 7));
+    }
+
+    #[test]
+    fn a_range_opens_the_timelines_page_that_holds_it() {
+        let tz = FixedOffset::east_opt(0).unwrap();
+        let at = |y: i32, m: u32, d: u32, h: u32| {
+            tz.with_ymd_and_hms(y, m, d, h, 0, 0).unwrap().timestamp()
+        };
+        let now = at(2026, 8, 31, 12);
+        let span = |since: i64, until: i64| StatsRange::Span { since, until };
+        let to = |range: StatsRange| timelines_for(range, now, &tz);
+
+        assert_eq!(to(StatsRange::All), Show::All);
+        assert_eq!(to(StatsRange::Calendar(2019)), Show::Year(2019));
+        assert_eq!(to(StatsRange::Year), Show::Year(2026));
+        assert_eq!(to(StatsRange::Month), Show::Month(2026, 8));
+        assert_eq!(to(StatsRange::Week), Show::Month(2026, 8));
+
+        let day = NaiveDate::from_ymd_opt(2026, 3, 9).unwrap();
+        assert_eq!(
+            to(span(at(2026, 3, 9, 0), at(2026, 3, 10, 0))),
+            Show::Day(day)
+        );
+        assert_eq!(
+            to(span(at(2026, 3, 1, 0), at(2026, 4, 1, 0))),
+            Show::Month(2026, 3)
+        );
+        assert_eq!(
+            to(span(at(2026, 3, 20, 0), at(2026, 4, 5, 0))),
+            Show::Year(2026)
+        );
+        assert_eq!(to(span(at(2025, 12, 20, 0), at(2026, 1, 5, 0))), Show::All);
+    }
+
+    #[test]
+    fn a_timelines_page_is_measured_over_its_own_days() {
+        let tz = FixedOffset::east_opt(0).unwrap();
+        let at =
+            |y: i32, m: u32, d: u32| tz.with_ymd_and_hms(y, m, d, 0, 0, 0).unwrap().timestamp();
+        let span = |since: i64, until: i64| Some(StatsRange::Span { since, until });
+
+        assert!(range_for(Show::All, &tz) == Some(StatsRange::All));
+        assert!(range_for(Show::Year(2019), &tz) == Some(StatsRange::Calendar(2019)));
+        assert!(range_for(Show::Month(2026, 12), &tz) == span(at(2026, 12, 1), at(2027, 1, 1)));
+        assert!(range_for(Show::Month(2024, 2), &tz) == span(at(2024, 2, 1), at(2024, 3, 1)));
+        assert!(range_for(Show::Month(2026, 13), &tz).is_none());
+
+        let day = NaiveDate::from_ymd_opt(2026, 8, 31).unwrap();
+        assert!(range_for(Show::Day(day), &tz) == span(at(2026, 8, 31), at(2026, 9, 1)));
+
+        // A month's page and the range it opens name each other.
+        let month = range_for(Show::Month(2026, 8), &tz).unwrap();
+        assert_eq!(
+            timelines_for(month, at(2026, 12, 1), &tz),
+            Show::Month(2026, 8)
+        );
+    }
+
+    #[test]
+    fn a_month_draws_a_bar_a_day() {
+        let tz = FixedOffset::east_opt(0).unwrap();
+        let at = |m: u32, d: u32| {
+            tz.with_ymd_and_hms(2026, m, d, 0, 0, 0)
+                .unwrap()
+                .timestamp()
+        };
+        let august = StatsRange::Span {
+            since: at(8, 1),
+            until: at(9, 1),
+        };
+
+        let chart = august.chart(at(12, 1), None, Measure::Time, &tz);
+        assert_eq!(chart.bucket, DAY);
+        assert_eq!(chart.edges.len(), 32);
+        assert_eq!((chart.edges[0], chart.edges[31]), (at(8, 1), at(9, 1)));
+
+        // A month still running stops at today's bar.
+        let running = august.chart(at(8, 10) + HOUR, None, Measure::Time, &tz);
+        assert_eq!(running.edges.last(), Some(&at(8, 11)));
+    }
+
+    #[test]
+    fn a_change_reads_in_whole_percent_and_needs_something_before() {
+        assert_eq!(change_percent(775, 249), Some(211));
+        assert_eq!(change_percent(3, 4), Some(-25));
+        assert_eq!(change_percent(5, 5), Some(0));
+        assert_eq!(change_percent(5, 0), None);
     }
 
     fn listened(track_id: i64, last_played: i64, path: &str) -> TrackPlays {

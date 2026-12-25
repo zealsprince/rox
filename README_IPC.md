@@ -44,10 +44,11 @@ did without a second round trip.
 
 | Method                                                     | Params                                        | Answers                                                                |
 | ---------------------------------------------------------- | --------------------------------------------- | ---------------------------------------------------------------------- |
-| `transport.status`                                         |                                               | playing, position, duration, volume, mute, A-B section, queue revision, and the current track as a [track row](#track-rows) |
+| `transport.status`                                         |                                               | playing, position, duration, volume, mute, speed, Keep Pitch, A-B section, queue revision, and the current track as a [track row](#track-rows) |
 | `transport.toggle` `.play` `.pause` `.next` `.prev` `.stop` |                                               | status                                                                 |
 | `transport.seek`                                           | `{"to": secs}` or `{"by": secs}`              | status                                                                 |
 | `transport.set_volume`                                     | `{"volume": 0..1}`, 0..2 with Volume Boost    | status                                                                 |
+| `transport.set_speed`                                      | `{"speed": 0.5..2}`                           | status                                                                 |
 | `transport.ab`                                             | `{"action": "mark"/"clear"}` or `{"a": secs, "b": secs}` | status                                                      |
 | `queue.list`                                               |                                               | every entry with its stable id, path, explicit flag, current marker, and its track row under `track` |
 | `queue.add`                                                | `{"paths": [..], "mode": "end"/"next"/"now"}` | `{"queued": n}`                                                        |
@@ -113,6 +114,13 @@ shifts underneath it. `queue.add` takes files and folders, filters to decodable
 audio, and accepts `path#N` for a cue sheet's Nth track, the same spelling the m3u
 export uses. `mode` places the batch: `end` behind what's queued, `next` right after
 the playing track, `now` splices and plays.
+
+`transport.set_volume` and `transport.set_speed` bring a number outside their range to
+the nearer end. Status carries the speed as `speed`, 1 being normal. A station plays at
+1 whatever `speed` says. `keep_pitch` is true when another speed leaves the pitch as
+recorded, and false when the pitch follows the speed. `settings.set` switches it, under
+the key `speed_keep_pitch`. A change to any of them shows up as an `event.playback`
+frame.
 
 `transport.ab` drives the A-B repeat the transport button runs. `mark` steps the
 same three-press cycle: the first marks A at the current position, the second marks
@@ -186,8 +194,14 @@ shader's approval.
 
 Search uses the panels' query language: free terms match title, artist, album artist,
 album, and genre, while a pin like `artist:name` or `year:1990` narrows one field. The
-fields that take a pin are title, artist, albumartist, album, genre, year, folder,
-codec, rating, plays, and added. `limit` defaults to 50 and caps at 500.
+fields that take a pin are title, artist, albumartist, album, genre, year,
+originalyear, folder, codec, source, comment, composer, rating, plays, lastplayed,
+added, releasetype, label, media, releasecountry, work, grouping, conductor, lyricist,
+arranger, and remixer. `rating`, `plays`, `lastplayed` and `added` compare a number, the
+last two in days: `rating:>=4`, `lastplayed:<30d`. A hyphen excludes, so
+`-lastplayed:<200d` finds what hasn't been played in 200 days, tracks never played
+included. `folder:` matches any part of a path, and an equals sign with a full path takes
+one folder and what's inside it: `folder:="/Music/Jazz"`. `limit` defaults to 50 and caps at 500.
 
 ## Track rows
 
@@ -405,6 +419,7 @@ commands:
   seek live [secs]           a station only: jump to the live edge, or that
                              many seconds behind it
   volume <0..1>               up to 2 with Volume Boost on
+  speed <0.5..2>             1 is normal speed. A station always plays at 1
   ab [mark|clear|<a> <b>]    A-B repeat: step the cycle (default), clear
                              it, or set a section in seconds outright
   queue                      the play order with entry ids

@@ -82,6 +82,7 @@ fn a_choice_answers_the_socket_by_the_name_its_file_saves() {
     socket_names_are_saved_names::<ChromeStyle>();
     socket_names_are_saved_names::<ChromeSide>();
     socket_names_are_saved_names::<rox_design::palette::ArtTint>();
+    socket_names_are_saved_names::<rox_design::palette::WindowBackground>();
 
     assert_eq!(RatingStyle::names(), ["stars", "halfstars", "numeric"]);
 }
@@ -121,6 +122,11 @@ fn only_a_value_that_moved_differs() {
 
     settings.fold_case = true;
     assert!(PROBE.differs(&settings), "a hand edit moved it");
+    assert!(PROBE.edited(&Settings::default(), &settings));
+    assert!(
+        !PROBE.edited(&settings, &settings),
+        "the running copy is ahead of a save of rox's own"
+    );
 }
 
 #[test]

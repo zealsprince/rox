@@ -2,7 +2,8 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32};
 
 use gpui::App;
-use rox_design::palette::{self, ArtTint};
+use rox_design::palette::{self, ArtTint, WindowBackground};
+use rox_design::tokens;
 
 use super::{Bounds, Choice, Count, Live, Range, Seed, Toggle};
 use crate::settings::{
@@ -75,6 +76,30 @@ pub static ART_TINT: Choice<AppearanceBundle, ArtTint> = Choice {
     app: OnceLock::new(),
 };
 
+pub static WINDOW_BACKGROUND: Choice<AppearanceBundle, WindowBackground> = Choice {
+    name: "window_background",
+    label: "settings-appearance-window-background",
+    search: &[
+        "transparent",
+        "see-through",
+        "desktop",
+        "glass",
+        "blur",
+        "frosted",
+        "acrylic",
+    ],
+    shape: (),
+    get: |a| a.window_background,
+    put: |a, background| a.window_background = background,
+    live: Live::Elsewhere {
+        load: palette::window_background,
+        store: palette::set_window_background,
+    },
+    after: nothing,
+    socket: true,
+    app: OnceLock::new(),
+};
+
 pub static RATING_STYLE: Choice<AppearanceBundle, RatingStyle> = Choice {
     name: "rating_style",
     label: "settings-playback-rating-scale",
@@ -130,6 +155,25 @@ pub static OS_DECORATIONS: Toggle<AppearanceBundle> = Toggle {
     app: OnceLock::new(),
 };
 
+pub static WINDOW_ROUNDING: Range<AppearanceBundle> = Range {
+    name: "window_rounding",
+    label: "settings-appearance-window-rounding",
+    search: &["corner radius", "rounded", "corners", "frameless"],
+    shape: Bounds {
+        min: 0.0,
+        max: tokens::WINDOW_ROUNDING_MAX,
+    },
+    get: |a| a.window_rounding,
+    put: |a, rounding| a.window_rounding = rounding,
+    live: Live::Elsewhere {
+        load: tokens::window_rounding,
+        store: tokens::set_window_rounding,
+    },
+    after: nothing,
+    socket: true,
+    app: OnceLock::new(),
+};
+
 pub static CHROME_STYLE: Choice<AppearanceBundle, ChromeStyle> = Choice {
     name: "chrome_style",
     label: "settings-appearance-chrome-style",
@@ -175,10 +219,12 @@ pub static LOOK: &[&dyn Seed<AppearanceBundle>] = &[
     &SEAMS,
     &ART_THEMING,
     &ART_TINT,
+    &WINDOW_BACKGROUND,
     &RATING_STYLE,
     &RATING_DOTS,
     &HIDE_MENUBAR,
     &OS_DECORATIONS,
+    &WINDOW_ROUNDING,
     &CHROME_STYLE,
     &CHROME_SIDE,
     &RESIZE_BORDER,
@@ -649,6 +695,14 @@ pub fn seed_look(appearance: &AppearanceBundle, cx: &mut App) {
     }
 }
 
+/// After the look's file changed on disk. A value the edit left alone may be running ahead of its
+/// save, so it stays.
+pub fn reseed_look(before: &AppearanceBundle, after: &AppearanceBundle, cx: &mut App) {
+    for declared in LOOK.iter().filter(|look| look.edited(before, after)) {
+        declared.seed(after, cx);
+    }
+}
+
 pub fn seed_early(settings: &Settings, cx: &mut App) {
     for declared in EARLY {
         declared.seed(settings, cx);
@@ -662,14 +716,15 @@ pub fn seed_core(settings: &Settings, cx: &mut App) {
     super::seeded();
 }
 
-/// After the settings file changed on disk. Only a value that differs from the running one is
-/// applied, so rox's own save changes nothing and can't start a loop. Gives the names it applied.
-pub fn reseed_core(settings: &Settings, cx: &mut App) -> Vec<&'static str> {
+/// After the settings file changed on disk. Only a value the edit itself changed is applied: one
+/// that merely differs from the running copy may be a slider ahead of its save. Gives the names
+/// it applied.
+pub fn reseed_core(before: &Settings, after: &Settings, cx: &mut App) -> Vec<&'static str> {
     let mut applied = Vec::new();
 
     for declared in EARLY.iter().chain(CORE) {
-        if declared.differs(settings) {
-            declared.reseed(settings, cx);
+        if declared.edited(before, after) && declared.differs(after) {
+            declared.reseed(after, cx);
             applied.push(declared.name());
         }
     }

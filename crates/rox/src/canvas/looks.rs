@@ -12,7 +12,7 @@ use rox_panel_kit::ui as settings_ui;
 
 use crate::canvas::fades::Faded;
 use crate::canvas::overlay;
-use crate::canvas::states;
+use crate::canvas::states::{self, Pick};
 use crate::panels::canvas::{self, CanvasPanel};
 
 pub(crate) const EASE: Duration = Duration::from_millis(140);
@@ -264,7 +264,7 @@ impl Which {
 #[derive(Clone, Copy, PartialEq)]
 struct Slot {
     which: Which,
-    case: Option<&'static str>,
+    case: Option<Pick>,
 }
 
 impl Slot {
@@ -276,10 +276,8 @@ impl Slot {
 
         match self.case {
             None => pick(&item.hover, &item.pressed).as_ref(),
-            Some(when) => item
-                .cases
-                .iter()
-                .find(|case| case.when == when)
+            Some(held) => held
+                .of(item)
                 .and_then(|case| pick(&case.hover, &case.pressed).as_ref()),
         }
     }
@@ -287,12 +285,13 @@ impl Slot {
     fn key(self) -> String {
         match self.case {
             None => self.which.key().to_string(),
-            Some(when) => format!("{when}:{}", self.which.key()),
+            Some(case) => format!("{}:{}", case.tag(), self.which.key()),
         }
     }
 
     fn preview(self) -> String {
-        format!("{}:{}", self.case.unwrap_or(""), self.which.key())
+        let case = self.case.map(Pick::tag).unwrap_or_default();
+        format!("{case}:{}", self.which.key())
     }
 
     fn undo_key(self, field: &str) -> &'static str {
@@ -325,8 +324,8 @@ fn edit_look(item: &mut CanvasItem, slot: Slot, edit: impl FnOnce(&mut Look)) {
 
     match slot.case {
         None => apply(&mut item.hover, &mut item.pressed),
-        Some(when) => {
-            states::edit_case(item, when, |case| apply(&mut case.hover, &mut case.pressed))
+        Some(case) => {
+            states::edit_case(item, case, |case| apply(&mut case.hover, &mut case.pressed))
         }
     }
 }
@@ -362,16 +361,16 @@ pub(crate) fn rows(
 pub(crate) fn case_rows(
     panel: &CanvasPanel,
     item: &CanvasItem,
-    when: &'static str,
+    case: Pick,
     cx: &mut Context<CanvasPanel>,
 ) -> Option<AnyElement> {
-    blocks(panel, item, Some(when), cx)
+    blocks(panel, item, Some(case), cx)
 }
 
 fn blocks(
     panel: &CanvasPanel,
     item: &CanvasItem,
-    case: Option<&'static str>,
+    case: Option<Pick>,
     cx: &mut Context<CanvasPanel>,
 ) -> Option<AnyElement> {
     if !covered(&panel.config.canvas, &item.id) {
@@ -792,7 +791,7 @@ mod tests {
 
         let in_case = Slot {
             which: Which::Pressed,
-            case: Some("playing"),
+            case: Some(Pick::When("playing")),
         };
         edit_look(&mut item, in_case, |look| look.asset = "down".into());
         assert_eq!(item.cases.len(), 1);

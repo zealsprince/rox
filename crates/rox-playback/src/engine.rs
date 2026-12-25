@@ -21,14 +21,17 @@ use symphonia::core::io::MediaSourceStream;
 use symphonia::core::units::{Time, TimeBase, Timestamp};
 
 use crate::chain::{Chain, Node};
+use crate::codecs::LeadIn;
 use crate::failure::{Failure, OpenError, RUN_STOPS_AT};
 use crate::gain;
 use crate::http::StationInfo;
 use crate::icy::TitleSink;
 use crate::latency;
 use crate::local::{Ahead, LocalReader, ReadAhead};
+use crate::pace::{self, Pace};
 use crate::plugin::{Opener, PluginSource, Recovery};
 use crate::resample::Resampler;
+use crate::scratch::{self, Scratch};
 use crate::shared::{
     BufferSink, QueueEntry, QueueSnapshot, RefusalSink, Segment, Shared, StreamSink, StreamState,
     TrackInfo,
@@ -39,10 +42,21 @@ pub enum Cmd {
     TogglePause,
     Seek(f64),
     SeekLive(f64),
+    /// By this much from where the last seek or step lands, to the frame. One sent before that
+    /// has landed counts from its target.
+    Step(f64),
+    /// Plays this long through a pause and leaves the position where it is.
     Audition(f64),
     Next,
     Prev,
     Volume(f32),
+    /// How fast the queue plays. A station stays at 1.
+    SetSpeed(f64),
+    /// Whether a speed away from 1 leaves the pitch where it was.
+    SetKeepPitch(bool),
+    /// A hand took the disc. The hold itself is read off the shared state: this only wakes
+    /// the loop, which may be napping on a full ring.
+    Scratch,
     SetLoop(LoopMode),
     SetShuffle(bool),
     ShuffleGroups,
@@ -114,11 +128,17 @@ const LIVE_BUFFER_MIN_SECS: u32 = 30;
 
 const SEEK_END_MARGIN_SECS: f64 = 0.1;
 
+/// How far back a seek that came down late tries first. It doubles from there.
+const LATE_BACK_SECS: f64 = 0.25;
+
 /// How far past the decoder's next read a read-ahead track must be loaded before it decodes.
 /// Several packets of any codec here, so a packet never straddles bytes still on the disk.
 const GATE_BYTES: u64 = 128 * 1024;
 
 const GATE_NAP: StdDuration = StdDuration::from_millis(10);
+
+/// A held disc is wound back only when there's more than this of its track to bring.
+const WIND_LEAST_SECS: f64 = 0.05;
 /// How often a waveform waiting on a track's read-ahead looks again.
 const LOADED_POLL: StdDuration = StdDuration::from_millis(50);
 
@@ -154,6 +174,9 @@ struct Source {
     ahead: Option<Ahead>,
     /// A seek a command called off while its bytes were on a stalled disk, tried again after.
     owed_seek: Option<f64>,
+    /// The file's frame an exact seek landed on. What's decoded before it is dropped.
+    start_at: u64,
+    lead_in: LeadIn,
 }
 
 /// The next local track, read into memory on its own thread while this one plays, so the gapless
@@ -215,6 +238,19 @@ struct AbLoop {
 
 pub const AB_MIN_SECS: f64 = 0.25;
 
+/// Past B it carries on from A, as playback would. Before A it stops at A.
+pub fn seek_in_loop(target: f64, a: f64, b: f64) -> f64 {
+    let len = b - a;
+    if len <= 0.0 || target < a {
+        return a;
+    }
+    if target < b {
+        return target;
+    }
+
+    a + (target - b) % len
+}
+
 pub struct Engine {
     queue: Vec<Locator>,
     groups: Vec<Option<u64>>,
@@ -237,6 +273,10 @@ pub struct Engine {
     pushed_playable: u64,
     pending: Vec<f32>,
     pending_pos: usize,
+    /// The speed asked for, and the stage the mix goes through to play at it.
+    speed: f64,
+    keep_pitch: bool,
+    pace: Pace,
     chain: Chain,
     rule: gain::GainRule,
     fade_secs: f32,
@@ -258,8 +298,18 @@ pub struct Engine {
     marks_rev: u64,
     marks_at: Instant,
     paused_since: Option<Instant>,
+    /// A preview asked for in this pass, held until the flush it follows.
+    audition: Option<f64>,
     roots: Vec<PathBuf>,
     halt: Option<Halt>,
+}
+
+/// What a hand near the oldest frame of the record gets.
+enum Wind {
+    Now,
+    /// Not until the track's download is all in.
+    Later,
+    Never,
 }
 
 struct Fade {
@@ -300,6 +350,9 @@ impl Engine {
         device_rate: u32,
         rx: Receiver<Cmd>,
     ) -> Self {
+        // Before any audio, so the record of what played has no hole at its start.
+        shared.scratch.get_or_init(|| Scratch::new(device_rate));
+
         let StartQueue {
             locators: queue,
             start,
@@ -348,6 +401,9 @@ impl Engine {
             pushed_playable: 0,
             pending: Vec::new(),
             pending_pos: 0,
+            speed: 1.0,
+            keep_pitch: false,
+            pace: Pace::new(device_rate),
             chain: Chain::new(),
             rule: gain::GainRule::default(),
             fade_secs: 0.0,
@@ -367,13 +423,42 @@ impl Engine {
             marks_rev: 0,
             marks_at: Instant::now(),
             paused_since: None,
+            audition: None,
             roots,
             halt: None,
         }
     }
 
-    fn cancel_audition(&self) {
-        self.shared.audition_left.store(0, Ordering::Relaxed);
+    fn cancel_audition(&mut self) {
+        self.audition = None;
+        self.shared.audition_len.store(0, Ordering::Relaxed);
+    }
+
+    fn start_audition(&self, secs: f64) {
+        let frames = (secs.max(0.0) * self.device_rate as f64).round() as u64;
+        let most = (self.producer.buffer().capacity() / 2) as u64;
+
+        self.shared.audition_at.store(0, Ordering::Relaxed);
+        self.shared
+            .audition_len
+            .store(frames.clamp(1, most.max(1)), Ordering::Release);
+    }
+
+    /// With nothing left to decode a preview ends where the ring does. One left waiting would
+    /// play the head of whatever is queued next.
+    fn clip_audition(&self) {
+        let ringed = (self.producer.buffer().capacity() - self.producer.slots()) / 2;
+        self.shared
+            .audition_len
+            .fetch_min(ringed as u64, Ordering::Relaxed);
+    }
+
+    /// Room for the whole of a running preview, which plays without making any.
+    fn audition_room(&self) -> usize {
+        let len = self.shared.audition_len.load(Ordering::Relaxed) as usize;
+        let ringed = self.producer.buffer().capacity() - self.producer.slots();
+
+        (len * 2).saturating_sub(ringed)
     }
 
     pub fn run(mut self) {
@@ -420,14 +505,10 @@ impl Engine {
                             self.shared.playing.store(!now, Ordering::Relaxed);
                         }
                     }
-                    Cmd::Audition(secs) => {
-                        if source.is_some() && !self.shared.playing.load(Ordering::Relaxed) {
-                            let frames = (secs.max(0.0) * self.device_rate as f64).round() as u64;
-                            self.shared
-                                .audition_left
-                                .store(frames.max(1), Ordering::Relaxed);
-                        }
-                    }
+                    Cmd::Audition(secs) => self.audition = Some(secs),
+                    Cmd::SetSpeed(speed) => self.speed = pace::clamp_speed(speed),
+                    Cmd::SetKeepPitch(keep) => self.keep_pitch = keep,
+                    Cmd::Scratch => self.cancel_audition(),
                     Cmd::Volume(v) => {
                         let v = v.clamp(0.0, 2.0);
                         self.shared
@@ -442,6 +523,23 @@ impl Engine {
                             .then_some(FlushAction::Seek(secs.max(0.0)));
                         nav = None;
                         nav_at = None;
+                    }
+                    Cmd::Step(by) => {
+                        self.cancel_audition();
+
+                        let from = match flush_to {
+                            Some(FlushAction::Seek(secs)) => Some(secs),
+                            _ => self.step_from(source.as_ref()),
+                        };
+                        if let Some(from) = from.filter(|_| !self.live_at(self.audible_pos())) {
+                            let target = match self.shared.ab() {
+                                Some((a, b)) => seek_in_loop(from + by, a, b),
+                                None => (from + by).max(0.0),
+                            };
+                            flush_to = Some(FlushAction::Seek(target));
+                            nav = None;
+                            nav_at = None;
+                        }
                     }
                     Cmd::SeekLive(behind) => {
                         self.cancel_audition();
@@ -620,6 +718,14 @@ impl Engine {
                 self.shared.playing.store(true, Ordering::Relaxed);
             }
 
+            // After the flush, or it would start on what the flush is about to throw away.
+            if let Some(secs) = self.audition.take()
+                && source.is_some()
+                && !self.shared.playing.load(Ordering::Relaxed)
+            {
+                self.start_audition(secs);
+            }
+
             if flushed {
                 continue;
             }
@@ -651,9 +757,19 @@ impl Engine {
             source = self.idle_hangup(source);
             source = self.follow_tape(source);
 
+            if let Some((low, track, secs)) = self.wind_due(source.is_some()) {
+                source = self.wind_back(source.take(), low, track, secs);
+                continue;
+            }
+
+            // A hand on the disc takes frames many times faster than playing does, forward or
+            // through a wind, so the ring is filled deep and topped up as soon as there's room.
+            let held = self.shared.scratch.get().is_some_and(Scratch::held);
+
             let capacity = self.producer.buffer().capacity();
-            let deep = self.fills_deep(source.as_ref());
-            let room = latency::push_room(capacity, self.producer.slots(), self.device_rate, deep);
+            let deep = held || self.fills_deep(source.as_ref());
+            let room = latency::push_room(capacity, self.producer.slots(), self.device_rate, deep)
+                .max(self.audition_room());
             let stop = self.pending.len().min(self.pending_pos + room);
 
             if let Ok(chunk) = self.producer.write_chunk_uninit(stop - self.pending_pos) {
@@ -662,7 +778,11 @@ impl Engine {
             }
             if self.pending_pos < self.pending.len() {
                 let live = source.as_ref().is_some_and(|src| src.tape.is_some());
-                let nap = self.ring_nap(live);
+
+                let nap = match held {
+                    true => MIN_NAP,
+                    false => self.ring_nap(live),
+                };
                 self.nap(nap);
                 continue;
             }
@@ -674,6 +794,18 @@ impl Engine {
 
             if self.fade_due(source.as_ref()) {
                 source = self.start_boundary_fade(source.take());
+            }
+
+            self.keep_pace(source.as_ref());
+            if source.is_none() && self.pace.owes() {
+                self.pace.finish(&mut self.pending);
+                self.chain.process(&mut self.pending);
+                crate::broadcast::feed(&self.pending, self.device_rate);
+                continue;
+            }
+
+            if source.is_none() {
+                self.clip_audition();
             }
 
             match source.as_mut() {
@@ -700,6 +832,8 @@ impl Engine {
                     }
 
                     self.mix_fade();
+                    // Before the chain, so an EQ shapes what's heard at any speed.
+                    self.pace.run(&mut self.pending);
                     // The chain is the last step before the ring, so its output rides flushes and the gapless boundary like any sample.
                     self.chain.process(&mut self.pending);
 
@@ -1126,15 +1260,16 @@ impl Engine {
         self.idx = i;
         self.fade_armed = false;
         self.shared.tracks.lock().unwrap()[i] = Some(info);
-        let at_frame = self.pushed_playable + after;
+        let at_frame = self.pushed_playable + self.pace.lead(after);
         let consumed = self.shared.frames_consumed.load(Ordering::Relaxed);
         let mut segments = self.shared.segments.lock().unwrap();
         segments.push(Segment {
             at_frame,
             track: i,
             track_frame: start + after,
+            speed: self.pace.speed(),
         });
-        prune_segments(&mut segments, consumed);
+        prune_segments(&mut segments, self.kept_from(consumed));
     }
 
     fn live_at(&self, p: usize) -> bool {
@@ -1380,7 +1515,7 @@ impl Engine {
         }
         match self.open_at_from(next, len / 2) {
             Some(new) => {
-                self.publish_fade(self.pushed_playable, len, false);
+                self.publish_fade(self.pushed_playable, self.pace.span(len), false);
                 self.fade = Some(Fade::new(old, len));
                 Some(new)
             }
@@ -1420,12 +1555,19 @@ impl Engine {
 
         let (mut src, pos, info) = opened?;
 
-        let landed = at.and_then(|secs| src.seek(secs)).unwrap_or(0.0);
+        let landed = at.and_then(|secs| src.seek_to_frame(secs)).unwrap_or(0.0);
         let midpoint = self.install_skip_fade(leaving, cut, back);
         let start = (landed * self.device_rate as f64).round() as u64;
         self.adopt(pos, info, start, midpoint);
         self.navigated = Some(self.idx);
         Some(src)
+    }
+
+    /// Where a step counts from.
+    fn step_from(&self, source: Option<&Source>) -> Option<f64> {
+        let owed = source.and_then(|src| src.owed_seek);
+
+        owed.or_else(|| self.shared.position(self.device_rate).map(|(_, secs)| secs))
     }
 
     fn seek_to(&mut self, mut source: Option<Source>, secs: f64) -> Option<Source> {
@@ -1445,7 +1587,9 @@ impl Engine {
         };
         self.flush_ring();
         if let Some((src, at, info)) = reopened {
-            self.adopt(at, info, 0, 0);
+            // On the clock at the landing from the start, or the position reads 0 in between.
+            let start = landed.map_or(0, |secs| (secs * self.device_rate as f64).round() as u64);
+            self.adopt(at, info, start, 0);
 
             self.shared.ended.store(false, Ordering::Relaxed);
             source = Some(src);
@@ -1453,16 +1597,134 @@ impl Engine {
         if let Some(landed) = landed {
             self.register_segment(landed);
 
-            // By the position asked for. The decoder can land a frame or a packet before A, which
-            // is where every pass of the loop lands too.
-            let rate = self.device_rate as f64;
-            let outside = self.ab.is_some_and(|ab| {
-                ab.track != self.idx || secs < ab.a as f64 / rate || secs > ab.b as f64 / rate
-            });
+            // In whole frames, or a mark that rounded up would leave its own time outside.
+            let at = (secs * self.device_rate as f64).round() as u64;
+            let outside = self
+                .ab
+                .is_some_and(|ab| ab.track != self.idx || at < ab.a || at > ab.b);
             if outside {
                 self.clear_ab();
             }
         }
+        source
+    }
+
+    /// Where the oldest frame a held disc can reach is in its track, when the hand has nearly
+    /// turned back to it and the track has more before it.
+    fn wind_due(&self, decoding: bool) -> Option<(u64, usize, f64)> {
+        let scratch = self.shared.scratch.get()?;
+        let near = (scratch::WIND_NEAR_SECS * f64::from(self.device_rate)) as u64;
+        let low = scratch.near_low(near)?;
+
+        let at = self
+            .shared
+            .position_at(low, self.device_rate)
+            .filter(|(_, secs)| *secs > WIND_LEAST_SECS);
+        let wind = at.map_or(Wind::Never, |(track, _)| self.winds(track, decoding));
+
+        match wind {
+            Wind::Now => at.map(|(track, secs)| (low, track, secs)),
+
+            // Asked again on the next pass.
+            Wind::Later => None,
+
+            Wind::Never => {
+                scratch.wall_at(low);
+                None
+            }
+        }
+    }
+
+    /// Whether queue entry `track` can be wound back under a hand. A wind has to be a read:
+    /// anything that waits on the network holds every command up with it. A file on disk
+    /// always is. A stream is once all of it is in memory, and only while it's the one being
+    /// decoded, since opening it again is a round trip. An A-B loop keeps to its own bounds.
+    fn winds(&self, track: usize, decoding: bool) -> Wind {
+        if self.ab.is_some() || self.halt.is_some() || self.hung_up.is_some() {
+            return Wind::Never;
+        }
+
+        match self.queue.get(track) {
+            Some(Locator::Local(_)) => Wind::Now,
+
+            Some(stream @ (Locator::Remote(_) | Locator::Plugin(_))) if !stream.live() => {
+                let open = decoding && self.idx == track;
+                match self.shared.buffered(track).filter(|_| open) {
+                    Some(buffered) if buffered.complete() => Wind::Now,
+                    Some(_) => Wind::Later,
+                    None => Wind::Never,
+                }
+            }
+
+            _ => Wind::Never,
+        }
+    }
+
+    /// Takes the track back from frame `low` of what played, which is `secs` into queue entry
+    /// `track`, and plays it again from there. The hand keeps the disc: the callback takes
+    /// this onto a second record and moves the head across once it's covered.
+    fn wind_back(
+        &mut self,
+        mut source: Option<Source>,
+        low: u64,
+        track: usize,
+        secs: f64,
+    ) -> Option<Source> {
+        let shared = Arc::clone(&self.shared);
+        let Some(scratch) = shared.scratch.get() else {
+            return source;
+        };
+
+        // The record can reach back into the track before the one being decoded.
+        let ap = self.order.iter().position(|e| e.idx == track);
+        let mut reopened = None;
+        if ap != Some(self.pos) || source.is_none() {
+            let opened = ap.and_then(|ap| self.open_file_at(ap).filter(|opened| opened.1 == ap));
+            let Some(opened) = opened else {
+                scratch.wall_at(low);
+                return source;
+            };
+
+            reopened = Some(opened);
+            source = None;
+        }
+
+        let target = (secs - scratch::WIND_SECS).max(0.0);
+        let landed = match reopened.as_mut() {
+            Some((src, _, _)) => src.seek(target),
+            None => source.as_mut().and_then(|src| src.seek(target)),
+        };
+
+        // A decoder that wouldn't go is somewhere else now, so the hold ends in a seek to
+        // what's heard.
+        let Some(landed) = landed else {
+            scratch.wall_at(low);
+
+            let heard = shared.position(self.device_rate).map_or(secs, |(_, at)| at);
+            return self.seek_to(source, heard);
+        };
+
+        scratch.ask_wind();
+        let cut = self.flush_ring();
+
+        if let Some((src, at, info)) = reopened {
+            self.adopt(at, info, 0, 0);
+            self.shared.ended.store(false, Ordering::Relaxed);
+            source = Some(src);
+        }
+        self.register_segment(landed);
+        self.keep_pace(source.as_ref());
+
+        // A frame of the record is as far on in the wound audio as the wind went back.
+        let rate = f64::from(self.device_rate);
+        let lead = ((secs - landed) * rate / self.pace.speed()).round() as i64;
+        scratch.map(cut as i64 + lead - low as i64);
+
+        // Landed where it already was: there's no more to bring from here.
+        if lead < (WIND_LEAST_SECS * rate) as i64 {
+            scratch.wall_at(cut + 1);
+        }
+
         source
     }
 
@@ -1478,7 +1740,7 @@ impl Engine {
         let at = self.shared.frames_consumed.load(Ordering::Relaxed);
         let (_, secs) = self.shared.position_at(at, self.device_rate)?;
 
-        let landed = old.seek(secs)?;
+        let landed = old.seek_to_frame(secs)?;
         let short = ((secs - landed) * self.device_rate as f64).round() as i64;
         Some(Wound {
             src: old,
@@ -1497,7 +1759,8 @@ impl Engine {
         if owed > self.device_rate as u64 / 4 {
             return 0;
         }
-        let Some(discard) = skip_fade_discard(owed, short, self.device_rate) else {
+        let heard = self.pace.program(owed);
+        let Some(discard) = skip_fade_discard(heard, short, self.device_rate) else {
             return 0;
         };
         let mut fade = Fade::new(src, 1);
@@ -1512,7 +1775,7 @@ impl Engine {
             return 0;
         }
         fade.len = len;
-        self.publish_fade(cut, len, back);
+        self.publish_fade(cut, self.pace.span(len), back);
         self.fade = Some(fade);
         len / 2
     }
@@ -1580,7 +1843,7 @@ impl Engine {
 
     /// Navigation anchors here, not `pos`, which leads near a boundary.
     fn audible_pos(&self) -> usize {
-        let consumed = self.shared.frames_consumed.load(Ordering::Relaxed);
+        let consumed = self.shared.heard_frame();
         let track = {
             let segments = self.shared.segments.lock().unwrap();
             segments
@@ -1726,19 +1989,33 @@ impl Engine {
             return false;
         }
         let idx = entry.idx;
+        let consumed = self.shared.frames_consumed.load(Ordering::Relaxed);
         let segments = self.shared.segments.lock().unwrap();
+
+        // Only from the segment playing now on: the ones before it are kept for a disc turned
+        // back by hand, and say nothing about what's been fed ahead.
+        let playing = segments
+            .iter()
+            .filter(|s| s.at_frame <= consumed)
+            .map(|s| s.at_frame)
+            .max()
+            .unwrap_or(0);
         segments
             .iter()
-            .any(|s| s.track == idx && s.at_frame < self.pushed_playable)
+            .any(|s| s.track == idx && s.at_frame >= playing && s.at_frame < self.pushed_playable)
     }
 
     /// A reopen can't pull back frames already in the ring, so once the runahead has fed the ring the sort
     /// starts past it: Similar reorders on every batch, and must never splice mid-note.
+    ///
+    /// What was queued by hand stays ahead of the rest in its own order, and `sort` gets only the
+    /// rest. A wrap under Repeat takes in the entries already heard, so there it gets them all.
     fn reorder_tail(&mut self, sort: impl FnOnce(&mut [OrderEntry])) -> bool {
         let len = self.order.len();
         let anchor = self.reorder_anchor();
 
-        let (mut start, mut end) = if anchor + 1 < len {
+        let ahead = anchor + 1 < len;
+        let (mut start, mut end) = if ahead {
             (anchor + 1, len)
         } else if self.loop_mode == LoopMode::All && len > 1 && anchor == len - 1 {
             (0, anchor)
@@ -1761,7 +2038,15 @@ impl Engine {
         let leads = (start..end).contains(&self.pos);
         let watched = start..=if leads { self.pos } else { start };
         let before: Vec<u64> = self.order[watched.clone()].iter().map(|e| e.id).collect();
-        sort(&mut self.order[start..end]);
+        let tail = &mut self.order[start..end];
+        let queued = if ahead {
+            tail.sort_by_key(|e| !e.explicit);
+            tail.partition_point(|e| e.explicit)
+        } else {
+            0
+        };
+        sort(&mut tail[queued..]);
+
         let changed = leads
             && self.order[watched]
                 .iter()
@@ -1844,6 +2129,7 @@ impl Engine {
         self.fade = None;
         self.shared.fade_len.store(0, Ordering::Release);
 
+        self.pace.reset();
         self.chain.reset(self.device_rate);
         let seq = self.shared.flush_seq.fetch_add(1, Ordering::Release) + 1;
 
@@ -1906,11 +2192,12 @@ impl Engine {
         let consumed = self.shared.frames_consumed.load(Ordering::Relaxed);
         let mut segments = self.shared.segments.lock().unwrap();
         segments.push(Segment {
-            at_frame: self.pushed_playable + after,
+            at_frame: self.pushed_playable + self.pace.lead(after),
             track: self.idx,
             track_frame: (track_secs * self.device_rate as f64).round() as u64,
+            speed: self.pace.speed(),
         });
-        prune_segments(&mut segments, consumed);
+        prune_segments(&mut segments, self.kept_from(consumed));
     }
 
     fn claim_segment(&self) {
@@ -1920,8 +2207,64 @@ impl Engine {
             at_frame: consumed,
             track: self.idx,
             track_frame: 0,
+            speed: self.pace.speed(),
         });
-        prune_segments(&mut segments, consumed);
+        prune_segments(&mut segments, self.kept_from(consumed));
+    }
+
+    /// Brings the speed stage to the speed asked for, and the clock with it. Under a station
+    /// that's 1: a live stream arrives as fast as it plays, so it can be neither outrun nor
+    /// fallen behind. Only with nothing pending, when everything the stage gave is counted.
+    fn keep_pace(&mut self, source: Option<&Source>) {
+        // The same speed either way, so the clock's segments stand as they are.
+        if self.pace.keeps_pitch() != self.keep_pitch && !self.pace.set_keep_pitch(self.keep_pitch)
+        {
+            self.keep_pitch = self.pace.keeps_pitch();
+        }
+
+        let live = source.is_some_and(|src| src.tape.is_some());
+        let want = match live {
+            true => 1.0,
+            false => self.speed,
+        };
+
+        let was = self.pace.speed();
+        if was == want {
+            return;
+        }
+        if !self.pace.set_speed(want) {
+            self.speed = was;
+            return;
+        }
+
+        let now = self.pushed_playable;
+        let consumed = self.shared.frames_consumed.load(Ordering::Relaxed);
+        let mut segments = self.shared.segments.lock().unwrap();
+        let Some(i) = segments.iter().rposition(|s| s.at_frame <= now) else {
+            return;
+        };
+
+        // What's already pushed keeps its speed. From here the track in force runs at the new
+        // one, and what was registered further on comes that much sooner or later.
+        let seg = &segments[i];
+        let here = Segment {
+            at_frame: now,
+            track: seg.track,
+            track_frame: seg.track_frame + ((now - seg.at_frame) as f64 * seg.speed).round() as u64,
+            speed: want,
+        };
+        for later in segments.iter_mut().filter(|s| s.at_frame > now) {
+            later.at_frame = now + ((later.at_frame - now) as f64 * was / want).round() as u64;
+            later.speed = want;
+        }
+        segments.insert(i + 1, here);
+        prune_segments(&mut segments, self.kept_from(consumed));
+    }
+
+    /// The oldest frame a disc turned back by hand can reach, which the clock still has to
+    /// place on a track.
+    fn kept_from(&self, consumed: u64) -> u64 {
+        consumed.saturating_sub(u64::from(self.device_rate) * u64::from(scratch::KEEP_SECS))
     }
 
     fn clear_ab(&mut self) {
@@ -1956,6 +2299,7 @@ fn ring_nap(ringed_samples: usize, device_rate: u32, held: bool, live: bool) -> 
     StdDuration::from_secs_f64(buffered / share).clamp(MIN_NAP, cap)
 }
 
+/// Drops the segments that ended before `consumed`. The one in force there stays.
 fn prune_segments(segments: &mut Vec<Segment>, consumed: u64) {
     let cutoff = segments
         .iter()
@@ -2660,6 +3004,9 @@ impl Source {
         let file_frames =
             stated_frames.or_else(|| file_secs.map(|s| (s * sample_rate as f64).round() as u64));
 
+        let matroska = format.format_info().short_name == "matroska";
+        let lead_in = LeadIn::of(params, track.delay.unwrap_or(0), sample_rate, matroska);
+
         let decoder = guard_decode("decoder setup", &origin, || {
             crate::codecs::registry().make_audio_decoder(params, &AudioDecoderOptions::default())
         })?
@@ -2723,9 +3070,22 @@ impl Source {
             live_ext: String::new(),
             ahead: None,
             owed_seek: None,
+            start_at: 0,
+            lead_in,
         };
 
-        if span_frames.is_some_and(|sf| sf.start > 0) && source.seek_file(start_secs).is_none() {
+        // A Matroska track with an encoder's delay doesn't start at zero.
+        if matroska
+            && source.tape.is_none()
+            && let Some(first) = source.seek_reader(0.0)
+            && let Some(at) = time_base.and_then(|tb| tb.calc_time(first))
+        {
+            source.lead_in.first_stamped(at.as_secs_f64());
+        }
+
+        if let Some(start) = span_frames.map(|sf| sf.start).filter(|start| *start > 0)
+            && source.seek_file_to_frame(start).is_none()
+        {
             return Err(format!("seek to span start {start_secs}s failed").into());
         }
 
@@ -2823,6 +3183,15 @@ impl Source {
                 continue;
             }
 
+            // A packet the decoder gives nothing for, as some do right after a seek, still
+            // moves the count.
+            if self.src_frame < self.start_at
+                && let Some(at) = self.secs_of(packet.pts)
+            {
+                let at = at * self.resampler.src_rate() as f64;
+                self.src_frame = self.src_frame.max(at.round() as u64);
+            }
+
             let decoded = {
                 let (origin, decoder, scratch) =
                     (&self.origin, &mut self.decoder, &mut self.scratch);
@@ -2888,9 +3257,8 @@ impl Source {
                 }
             };
 
-            if let Some(start) = self.span.map(|s| s.start)
-                && self.src_frame < start
-            {
+            let start = self.span.map_or(0, |s| s.start).max(self.start_at);
+            if self.src_frame < start {
                 let skip = ((start - self.src_frame) as usize).min(frames);
                 stereo.drain(..skip * 2);
                 self.src_frame += skip as u64;
@@ -2928,7 +3296,7 @@ impl Source {
         }
         let over = self.pos_frames.saturating_sub(b) as usize * 2;
         out.truncate(out.len().saturating_sub(over));
-        self.seek(a as f64 / self.device_rate as f64)
+        self.seek_to_frame(a as f64 / self.device_rate as f64)
     }
 
     /// False while the decoder's next read would wait on the disk, or a seek is still owed.
@@ -2951,26 +3319,62 @@ impl Source {
 
     /// A seek a command calls off is owed rather than lost, so it lands once the bytes come in.
     fn seek_owing(&mut self, secs: f64) -> Option<f64> {
-        let landed = self.seek(secs);
+        let landed = self.seek_to_frame(secs);
 
-        let called_off = self
-            .ahead
-            .as_ref()
-            .is_some_and(|ahead| ahead.called_off.load(Ordering::Relaxed));
-        self.owed_seek = (landed.is_none() && called_off).then_some(secs);
+        self.owed_seek = (landed.is_none() && self.called_off()).then_some(secs);
 
         landed
     }
 
+    fn called_off(&self) -> bool {
+        self.ahead
+            .as_ref()
+            .is_some_and(|ahead| ahead.called_off.load(Ordering::Relaxed))
+    }
+
+    /// Lands on the frame at `secs`. The decoder comes down on a packet before it, and what it
+    /// decodes up to there is dropped.
+    fn seek_to_frame(&mut self, secs: f64) -> Option<f64> {
+        let target = self.inside_track(secs).max(0.0);
+        let rate = self.resampler.src_rate() as f64;
+        let start = self.span.map_or(0, |span| span.start);
+        let at = start + (target * rate).round() as u64;
+
+        self.unless_called_off(|src| src.seek_file_to_frame(at))?;
+
+        // Later than asked only when the decoder couldn't come down before the target.
+        let landed = match self.src_frame > at {
+            true => (self.src_frame - start) as f64 / rate,
+            false => target,
+        };
+        self.pos_frames = (landed * self.device_rate as f64).round() as u64;
+
+        Some(landed)
+    }
+
+    fn seek_file_to_frame(&mut self, at: u64) -> Option<f64> {
+        let secs = at as f64 / self.resampler.src_rate() as f64;
+        let landed = self.seek_file(self.lead_in.before(secs))?;
+        self.start_at = at;
+
+        Some(landed)
+    }
+
+    /// Lands at the start of the packet holding `secs`, or a few before it, for a caller that
+    /// works from wherever it comes down.
     fn seek(&mut self, secs: f64) -> Option<f64> {
-        // Only a seek may be called off by a command: a packet read cut short would leave the
-        // decoder mid-frame.
+        self.unless_called_off(|src| src.seek_packet(secs))
+    }
+
+    /// Only a seek may be called off by a command: a packet read cut short would leave the
+    /// decoder mid-frame.
+    fn unless_called_off(&mut self, seek: impl FnOnce(&mut Self) -> Option<f64>) -> Option<f64> {
         if let Some(ahead) = &self.ahead {
             ahead.called_off.store(false, Ordering::Relaxed);
             ahead.armed.store(true, Ordering::Relaxed);
         }
 
-        let landed = self.seek_unarmed(secs);
+        let landed = seek(self);
 
         if let Some(ahead) = &self.ahead {
             ahead.armed.store(false, Ordering::Relaxed);
@@ -2979,7 +3383,7 @@ impl Source {
         landed
     }
 
-    fn seek_unarmed(&mut self, secs: f64) -> Option<f64> {
+    fn seek_packet(&mut self, secs: f64) -> Option<f64> {
         let secs = self.inside_track(secs);
         let Some(span) = self.span else {
             let landed = self.seek_file(secs)?;
@@ -3009,45 +3413,88 @@ impl Source {
         secs.min(end.max(0.0))
     }
 
+    /// Where in the audio a container's timestamp is.
+    fn secs_of(&self, ts: Timestamp) -> Option<f64> {
+        let at = self.time_base?.calc_time(ts)?.as_secs_f64();
+
+        Some(self.lead_in.heard(at))
+    }
+
     fn seek_file(&mut self, secs: f64) -> Option<f64> {
+        self.start_at = 0;
+
+        let mut from = secs;
+        let mut back = LATE_BACK_SECS;
+        if self.lead_in.from_the_start(secs) {
+            from = 0.0;
+        } else if self.lead_in.matroska {
+            from -= back;
+        }
+        let half_frame = 0.5 / self.resampler.src_rate() as f64;
+
+        // Matroska comes down on the packet after the one asked for. Asked for anything but a
+        // cluster's start, it goes on to the next cluster, and fails in the last one.
+        let landed = loop {
+            // The Matroska reader holds on to the packet its last seek found, and finds it again.
+            if self.lead_in.matroska {
+                let (origin, format) = (&self.origin, &mut self.format);
+                let _ = guard_decode("packet read", origin, || format.next_packet());
+            }
+
+            let landed = self
+                .seek_reader(self.lead_in.stamp(from))
+                .map(|stamp| self.secs_of(stamp).unwrap_or(from.max(0.0)));
+            let in_time = landed.is_some_and(|at| at <= secs.max(0.0) + half_frame);
+            let final_try = !self.lead_in.matroska || self.poisoned || self.called_off();
+            if in_time || final_try || from <= 0.0 {
+                let Some(landed) = landed else {
+                    log::warn!("seek to {secs:.3} s failed");
+                    return None;
+                };
+
+                break landed;
+            }
+
+            from = (secs - back).max(0.0);
+            back *= 2.0;
+        };
+
+        let (origin, decoder) = (&self.origin, &mut self.decoder);
+        if guard_decode("decoder reset", origin, || decoder.reset()).is_err() {
+            self.poisoned = true;
+            return None;
+        }
+
+        // Re-arm, don't rebuild: the sinc table costs 1.5 ms, and an A-B wrap pays this every pass.
+        self.resampler.reset();
+        self.src_frame = (landed * self.resampler.src_rate() as f64).round() as u64;
+
+        Some(landed)
+    }
+
+    /// The timestamp of the packet the reader comes down on.
+    fn seek_reader(&mut self, secs: f64) -> Option<Timestamp> {
         let time = Time::try_from_secs_f64(secs).unwrap_or(Time::ZERO);
 
-        let seeked = {
-            let (origin, format, track_id) = (&self.origin, &mut self.format, self.track_id);
-            guard_decode("seek", origin, || {
-                format.seek(
-                    SeekMode::Accurate,
-                    SeekTo::Time {
-                        time,
-                        track_id: Some(track_id),
-                    },
-                )
-            })
-        };
+        let (origin, format, track_id) = (&self.origin, &mut self.format, self.track_id);
+        let seeked = guard_decode("seek", origin, || {
+            format.seek(
+                SeekMode::Accurate,
+                SeekTo::Time {
+                    time,
+                    track_id: Some(track_id),
+                },
+            )
+        });
         let Ok(seeked) = seeked else {
             self.poisoned = true;
             return None;
         };
-        match seeked {
-            Ok(seeked) => {
-                let (origin, decoder) = (&self.origin, &mut self.decoder);
-                if guard_decode("decoder reset", origin, || decoder.reset()).is_err() {
-                    self.poisoned = true;
-                    return None;
-                }
-                // Re-arm, don't rebuild: the sinc table costs 1.5 ms, and an A-B wrap pays this every pass.
-                self.resampler.reset();
-                let landed = self
-                    .time_base
-                    .and_then(|tb| tb.calc_time(seeked.actual_ts))
-                    .map(|t| t.as_secs_f64().max(0.0))
-                    .unwrap_or(secs);
 
-                self.src_frame = (landed * self.resampler.src_rate() as f64).round() as u64;
-                Some(landed)
-            }
+        match seeked {
+            Ok(seeked) => Some(seeked.actual_ts),
             Err(e) => {
-                log::warn!("seek failed: {e}");
+                log::debug!("seek to {secs:.3} s failed: {e}");
 
                 None
             }
@@ -3232,6 +3679,55 @@ mod tests {
     }
 
     #[test]
+    fn no_shuffle_moves_what_was_queued_by_hand() {
+        let queued = |e: &Engine| -> Vec<u64> { e.order[1..3].iter().map(|en| en.id).collect() };
+        let mut e = test_engine(8);
+        set_audible(&e, 0);
+        e.pos = 0;
+
+        // Queued last, so pool order alone would send them to the end.
+        for id in [7, 6] {
+            let at = e.order.iter().position(|en| en.id == id).unwrap();
+            let mut entry = e.order.remove(at);
+            entry.explicit = true;
+            e.order.insert(if id == 7 { 1 } else { 2 }, entry);
+        }
+        assert_eq!(queued(&e), [7, 6]);
+
+        e.set_shuffle(true);
+        assert_eq!(queued(&e), [7, 6], "random");
+
+        e.order_tail(&[5, 6, 4]);
+        assert_eq!(queued(&e), [7, 6], "similar");
+        assert_eq!(e.order[3].id, 5);
+
+        e.shuffle_groups();
+        assert_eq!(queued(&e), [7, 6], "albums");
+
+        e.set_shuffle(false);
+        assert_eq!(
+            e.order.iter().map(|en| en.id).collect::<Vec<_>>(),
+            vec![0, 7, 6, 1, 2, 3, 4, 5],
+            "off, the rest is back in its own order"
+        );
+    }
+
+    #[test]
+    fn a_wrapped_shuffle_leaves_heard_picks_where_the_order_puts_them() {
+        let mut e = test_engine(4);
+        e.loop_mode = LoopMode::All;
+        e.order[2].explicit = true;
+        set_audible(&e, 3);
+        e.pos = 3;
+
+        e.set_shuffle(false);
+        assert_eq!(
+            e.order.iter().map(|en| en.id).collect::<Vec<_>>(),
+            vec![0, 1, 2, 3]
+        );
+    }
+
+    #[test]
     fn order_tail_wraps_to_the_front_under_loop_all() {
         let mut e = test_engine(4);
         e.loop_mode = LoopMode::All;
@@ -3388,7 +3884,7 @@ mod tests {
         let b = rate as u64;
 
         let (mut probe, _) = Source::open(&local(&path), rate, None).expect("the fixture opens");
-        probe.seek(a_secs).expect("the probe lands on A");
+        probe.seek_to_frame(a_secs).expect("the probe lands on A");
         let mut want = Vec::new();
         while want.len() < 128 {
             assert!(
@@ -3411,10 +3907,7 @@ mod tests {
                 Some(landed) => {
                     wraps += 1;
                     cut.get_or_insert(played.len() / 2 + out.len() / 2);
-                    assert!(
-                        (landed - a_secs).abs() < 0.05,
-                        "the wrap lands on A, got {landed}"
-                    );
+                    assert_eq!(landed, a_secs, "the wrap lands on A");
                 }
                 None => assert!(more, "a loop set means the source never runs out"),
             }
@@ -3491,6 +3984,26 @@ mod tests {
 
         e.clear_ab();
         assert_eq!(e.shared.ab(), None, "and clearing it is heard downstream");
+    }
+
+    #[test]
+    fn a_relative_seek_stays_inside_a_looping_section() {
+        assert_eq!(seek_in_loop(14.0, 12.0, 18.0), 14.0);
+
+        assert_eq!(seek_in_loop(9.0, 12.0, 18.0), 12.0, "before A stops at A");
+        assert_eq!(seek_in_loop(12.0, 12.0, 18.0), 12.0);
+
+        assert_eq!(seek_in_loop(18.0, 12.0, 18.0), 12.0, "B is the wrap point");
+        assert_eq!(
+            seek_in_loop(20.0, 12.0, 18.0),
+            14.0,
+            "past B carries on from A"
+        );
+        assert_eq!(
+            seek_in_loop(27.0, 12.0, 18.0),
+            15.0,
+            "more than a lap past B"
+        );
     }
 
     #[test]
@@ -3647,6 +4160,7 @@ mod tests {
             at_frame: 0,
             track,
             track_frame: 0,
+            speed: 1.0,
         });
     }
 
@@ -3656,6 +4170,7 @@ mod tests {
             at_frame: 20,
             track,
             track_frame: 0,
+            speed: 1.0,
         });
     }
 
@@ -3716,21 +4231,25 @@ mod tests {
                 at_frame: 0,
                 track: 0,
                 track_frame: 0,
+                speed: 1.0,
             },
             Segment {
                 at_frame: 100,
                 track: 1,
                 track_frame: 0,
+                speed: 1.0,
             },
             Segment {
                 at_frame: 200,
                 track: 2,
                 track_frame: 0,
+                speed: 1.0,
             },
             Segment {
                 at_frame: 300,
                 track: 3,
                 track_frame: 0,
+                speed: 1.0,
             },
         ];
 
@@ -3746,11 +4265,13 @@ mod tests {
                 at_frame: 100,
                 track: 0,
                 track_frame: 0,
+                speed: 1.0,
             },
             Segment {
                 at_frame: 200,
                 track: 1,
                 track_frame: 0,
+                speed: 1.0,
             },
         ];
         prune_segments(&mut segments, 50);
@@ -4697,10 +5218,7 @@ mod tests {
             .expect("the second fixture opens");
 
         let landed = src.pos_frames;
-        assert!(
-            (landed as i64 - 72_000).abs() < 4_800,
-            "the source stands about a second and a half in, got {landed}"
-        );
+        assert_eq!(landed, 72_000, "a second and a half in");
         let segments = e.shared.segments.lock().unwrap();
         let last = segments.last().expect("the skip registered its track");
         assert_eq!(last.track, 1);
@@ -7799,6 +8317,709 @@ mod tests {
             }
             released.store(true, Ordering::Relaxed);
         }
+    }
+
+    /// A minute whose every frame says where it is: the left channel counts blocks of 4,096
+    /// frames and the right counts frames through the block.
+    fn numbered_wav(fx: &Fixtures, name: &str, secs: u32) -> PathBuf {
+        let frames = secs * 48_000;
+        let data_len = frames * 4;
+        let mut out: Vec<u8> = Vec::with_capacity(44 + data_len as usize);
+        out.extend_from_slice(b"RIFF");
+        out.extend_from_slice(&(36 + data_len).to_le_bytes());
+        out.extend_from_slice(b"WAVEfmt ");
+        out.extend_from_slice(&16u32.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&2u16.to_le_bytes());
+        out.extend_from_slice(&48_000u32.to_le_bytes());
+        out.extend_from_slice(&(48_000u32 * 4).to_le_bytes());
+        out.extend_from_slice(&4u16.to_le_bytes());
+        out.extend_from_slice(&16u16.to_le_bytes());
+        out.extend_from_slice(b"data");
+        out.extend_from_slice(&data_len.to_le_bytes());
+
+        for i in 0..frames {
+            let block = (i / 4_096) as i16;
+            let within = (i % 4_096) as i16 * 4 - 8_192;
+            out.extend_from_slice(&block.to_le_bytes());
+            out.extend_from_slice(&within.to_le_bytes());
+        }
+
+        let path = fx.0.join(name);
+        std::fs::write(&path, out).expect("writing the fixture");
+        path
+    }
+
+    /// The frame of `numbered_wav` a played frame is.
+    fn numbered(l: f32, r: f32) -> i64 {
+        let block = (f64::from(l) * 32_768.0).round() as i64;
+        let within = ((f64::from(r) * 32_768.0).round() as i64 + 8_192) / 4;
+
+        block * 4_096 + within
+    }
+
+    /// A paused queue behind the real callback, ten milliseconds a block. `heard` holds the
+    /// frames of `numbered_wav` that came out of it, silence left out.
+    struct PausedDeck {
+        shared: Arc<Shared>,
+        tx: mpsc::Sender<Cmd>,
+        ring: rtrb::Consumer<f32>,
+        tap: Producer<f32>,
+        heard: Vec<i64>,
+        decode: std::thread::JoinHandle<()>,
+    }
+
+    impl PausedDeck {
+        fn at(secs: f64, locators: Vec<Locator>) -> PausedDeck {
+            let shared = Arc::new(Shared::new(locators.len()));
+            shared.playing.store(false, Ordering::Relaxed);
+            let (producer, ring) = rtrb::RingBuffer::<f32>::new(FULL_RING * 5);
+            let (tap, _) = rtrb::RingBuffer::<f32>::new(64);
+            let (tx, rx) = mpsc::channel::<Cmd>();
+            let queue = StartQueue {
+                locators,
+                ..StartQueue::default()
+            };
+            let engine = Engine::new(queue, Arc::clone(&shared), producer, 48_000, rx);
+
+            let mut deck = PausedDeck {
+                shared,
+                tx,
+                ring,
+                tap,
+                heard: Vec::new(),
+                decode: std::thread::spawn(move || engine.run()),
+            };
+            deck.send([Cmd::Step(secs)]);
+            deck.rest_at(secs);
+            deck
+        }
+
+        fn send<const N: usize>(&self, cmds: [Cmd; N]) {
+            for cmd in cmds {
+                self.tx.send(cmd).expect("the engine is listening");
+            }
+        }
+
+        fn step(&self, by: f64, preview: f64) {
+            self.send([Cmd::Step(by), Cmd::Audition(preview)]);
+        }
+
+        fn block(&mut self) {
+            let mut block = [0.0f32; 960];
+            crate::output::fill::<f32>(&mut block, 2, &self.shared, &mut self.ring, &mut self.tap);
+            self.heard.extend(
+                block
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .filter(|frame| **frame != [0.0, 0.0])
+                    .map(|frame| numbered(frame[0], frame[1])),
+            );
+        }
+
+        fn secs(&self) -> f64 {
+            self.shared.position(48_000).map_or(-1.0, |(_, secs)| secs)
+        }
+
+        fn rest_at(&mut self, secs: f64) {
+            wait_for(&format!("a landing at {secs}"), || {
+                self.block();
+                (self.secs() - secs).abs() < 1e-4
+            });
+        }
+
+        fn auditioning(&self) -> bool {
+            self.shared.audition_at.load(Ordering::Relaxed)
+                < self.shared.audition_len.load(Ordering::Relaxed)
+        }
+
+        /// Runs until `frames` have been heard since the last time `heard` was emptied.
+        fn hear(&mut self, frames: usize) {
+            wait_for("the preview", || {
+                self.block();
+                self.heard.len() >= frames
+            });
+        }
+
+        fn quit(self) {
+            self.tx.send(Cmd::Quit).expect("the engine is listening");
+            self.decode.join().expect("the decode thread ends cleanly");
+        }
+    }
+
+    #[test]
+    fn a_paused_step_previews_from_its_landing_and_rests_there() {
+        let fx = Fixtures::new("step-preview");
+        let path = numbered_wav(&fx, "numbered.wav", 60);
+
+        for (step, preview) in [(0.025, 0.1), (0.001, 0.01), (0.04, 1.5), (5.0, 5.0)] {
+            let mut deck = PausedDeck::at(30.0, vec![local(&path)]);
+            let mut at = 30.0;
+
+            for by in [-step, -step, -step, step, step, step, step] {
+                deck.heard.clear();
+                deck.step(by, preview);
+                at += by;
+                let frames = (preview * 48_000.0) as usize;
+                deck.hear(frames);
+                for _ in 0..5 {
+                    deck.block();
+                }
+
+                let from = (at * 48_000.0).round() as i64;
+                assert_eq!(deck.heard.len(), frames, "{preview} s is heard once");
+                assert_eq!(deck.heard[0], from, "from the landing");
+                assert!(deck.heard.windows(2).all(|pair| pair[1] == pair[0] + 1));
+                assert!((deck.secs() - at).abs() < 1e-4, "it rests at {at}");
+            }
+
+            deck.quit();
+        }
+    }
+
+    #[test]
+    fn a_step_during_a_preview_counts_from_the_landing_before_it() {
+        let fx = Fixtures::new("step-interrupts");
+        let path = numbered_wav(&fx, "numbered.wav", 60);
+        let mut deck = PausedDeck::at(30.0, vec![local(&path)]);
+
+        deck.step(-0.025, 0.1);
+        deck.hear(2_000);
+        assert!(deck.auditioning(), "partway through");
+
+        deck.heard.clear();
+        deck.step(-0.025, 0.1);
+        deck.rest_at(29.95);
+        deck.heard.clear();
+        deck.hear(4_000);
+        assert_eq!(*deck.heard.last().unwrap(), 1_437_600 + 4_799);
+
+        // Faster than any of them can land.
+        for _ in 0..20 {
+            deck.step(0.025, 0.1);
+        }
+        deck.rest_at(30.45);
+        deck.quit();
+    }
+
+    #[test]
+    fn play_during_a_preview_starts_from_the_landing() {
+        let fx = Fixtures::new("step-play");
+        let path = numbered_wav(&fx, "numbered.wav", 60);
+        let mut deck = PausedDeck::at(30.0, vec![local(&path)]);
+
+        deck.step(-0.025, 0.1);
+        deck.hear(2_000);
+        deck.send([Cmd::TogglePause]);
+        let shared = Arc::clone(&deck.shared);
+        wait_for("the play", || shared.playing.load(Ordering::Relaxed));
+
+        deck.heard.clear();
+        deck.hear(9_600);
+        assert_eq!(deck.heard[0], 1_438_800);
+        assert!(deck.heard.windows(2).all(|pair| pair[1] == pair[0] + 1));
+        deck.quit();
+    }
+
+    #[test]
+    fn a_step_stays_inside_the_section() {
+        let fx = Fixtures::new("step-section");
+        let path = numbered_wav(&fx, "numbered.wav", 60);
+        let mut deck = PausedDeck::at(12.0, vec![local(&path)]);
+        deck.send([Cmd::SetAbLoop(Some((12.0, 13.0)))]);
+        let shared = Arc::clone(&deck.shared);
+        wait_for("the section", || {
+            deck.block();
+            shared.ab().is_some()
+        });
+        let (a, b) = shared.ab().unwrap();
+        deck.rest_at(a);
+
+        deck.step(-0.025, 0.1);
+        deck.hear(4_800);
+        assert_eq!(deck.secs(), a);
+
+        deck.step(b - a - 0.01, 0.1);
+        deck.rest_at(b - 0.01);
+        deck.step(0.025, 0.1);
+        deck.rest_at(a + 0.015);
+        assert_eq!(shared.ab(), Some((a, b)));
+        deck.quit();
+    }
+
+    #[test]
+    fn a_preview_past_the_end_of_the_queue_leaves_it_there() {
+        let fx = Fixtures::new("step-end");
+        let path = numbered_wav(&fx, "numbered.wav", 10);
+        let mut deck = PausedDeck::at(9.875, vec![local(&path)]);
+
+        deck.step(0.025, 1.0);
+        deck.hear(4_800);
+        wait_for("the preview to give up", || {
+            deck.block();
+            !deck.auditioning()
+        });
+        assert!((deck.secs() - 9.9).abs() < 1e-4);
+        assert!(!deck.shared.ended.load(Ordering::Relaxed));
+        deck.quit();
+    }
+
+    #[test]
+    fn a_step_on_a_paused_station_is_dropped_and_its_preview_plays() {
+        let fx = Fixtures::new("step-station");
+        let (mut run, _fake) = hung_up_station(&fx);
+        let shared = Arc::clone(&run.shared);
+
+        run.tx.send(Cmd::TogglePause).unwrap();
+        wait_for("the station to come through", || {
+            run.pump();
+            run.samples > 0
+        });
+        run.tx.send(Cmd::TogglePause).unwrap();
+        wait_for("the pause", || !shared.playing.load(Ordering::Relaxed));
+
+        let cuts = run.cuts();
+        run.send_in_one_drain(vec![Cmd::Step(-0.025), Cmd::Audition(0.01)]);
+        wait_for("the preview", || {
+            shared.audition_len.load(Ordering::Relaxed) == 480
+        });
+        assert_eq!(run.cuts(), cuts, "the ring was left alone");
+        run.quit();
+    }
+
+    /// The numbered audio in Matroska, in 20 ms packets and five second clusters with cues to them,
+    /// as the usual muxers lay it out.
+    fn numbered_mka(fx: &Fixtures, name: &str, secs: u32) -> PathBuf {
+        const PACKET_MS: u32 = 20;
+        const CLUSTER_MS: u32 = 5_000;
+
+        fn element(id: &[u8], body: &[u8]) -> Vec<u8> {
+            let mut out = id.to_vec();
+            out.extend((body.len() as u32 | 0x1000_0000).to_be_bytes());
+            out.extend_from_slice(body);
+            out
+        }
+
+        fn uint(id: &[u8], value: u32) -> Vec<u8> {
+            element(id, &value.to_be_bytes())
+        }
+
+        let wav = std::fs::read(numbered_wav(fx, "source.wav", secs)).expect("the numbered audio");
+        let audio = [
+            element(&[0xb5], &48_000f32.to_be_bytes()),
+            uint(&[0x9f], 2),
+            uint(&[0x62, 0x64], 16),
+        ];
+        let track = [
+            uint(&[0xd7], 1),
+            uint(&[0x73, 0xc5], 1),
+            uint(&[0x83], 2),
+            element(&[0x86], b"A_PCM/INT/LIT"),
+            element(&[0xe1], &audio.concat()),
+        ];
+
+        let info = [
+            uint(&[0x2a, 0xd7, 0xb1], 1_000_000),
+            element(&[0x4d, 0x80], b"rox"),
+            element(&[0x57, 0x41], b"rox"),
+        ];
+        let index = |cues_at: u32| {
+            let seek = [
+                element(&[0x53, 0xab], &[0x1c, 0x53, 0xbb, 0x6b]),
+                uint(&[0x53, 0xac], cues_at),
+            ];
+            element(
+                &[0x11, 0x4d, 0x9b, 0x74],
+                &element(&[0x4d, 0xbb], &seek.concat()),
+            )
+        };
+
+        let mut segment = index(0);
+        segment.extend(element(&[0x15, 0x49, 0xa9, 0x66], &info.concat()));
+        segment.extend(element(
+            &[0x16, 0x54, 0xae, 0x6b],
+            &element(&[0xae], &track.concat()),
+        ));
+
+        let mut cues = Vec::new();
+        let packets: Vec<&[u8]> = wav[44..].chunks(PACKET_MS as usize * 48 * 4).collect();
+        for (n, blocks) in packets
+            .chunks((CLUSTER_MS / PACKET_MS) as usize)
+            .enumerate()
+        {
+            let at = n as u32 * CLUSTER_MS;
+            let mut cluster = uint(&[0xe7], at);
+            let place = [
+                uint(&[0xf7], 1),
+                uint(&[0xf1], segment.len() as u32),
+                uint(&[0xf0], cluster.len() as u32),
+            ];
+            cues.extend(element(
+                &[0xbb],
+                &[uint(&[0xb3], at), element(&[0xb7], &place.concat())].concat(),
+            ));
+
+            for (n, packet) in blocks.iter().enumerate() {
+                let stamp = (n as u32 * PACKET_MS) as i16;
+                let mut block = vec![0x81];
+                block.extend(stamp.to_be_bytes());
+                block.push(0x80);
+                block.extend_from_slice(packet);
+                cluster.extend(element(&[0xa3], &block));
+            }
+            segment.extend(element(&[0x1f, 0x43, 0xb6, 0x75], &cluster));
+        }
+        let index = index(segment.len() as u32);
+        segment[..index.len()].copy_from_slice(&index);
+        segment.extend(element(&[0x1c, 0x53, 0xbb, 0x6b], &cues));
+
+        let head = element(&[0x42, 0x82], b"matroska");
+        let mut out = element(&[0x1a, 0x45, 0xdf, 0xa3], &head);
+        out.extend(element(&[0x18, 0x53, 0x80, 0x67], &segment));
+
+        let path = fx.0.join(name);
+        std::fs::write(&path, out).expect("writing the fixture");
+        path
+    }
+
+    #[test]
+    fn a_matroska_seek_lands_on_its_frame() {
+        let fx = Fixtures::new("mka-seek");
+        let path = numbered_mka(&fx, "numbered.mka", 22);
+        let (mut src, _) = Source::open(&local(&path), 48_000, None).expect("it opens");
+
+        // Forwards and back, either side of a cluster's start, and inside the first and the last.
+        for secs in [
+            10.123, 10.1, 3.0, 4.995, 5.01, 0.0, 14.999, 15.0, 7.0, 21.5, 20.01, 21.0,
+        ] {
+            assert_eq!(src.seek_to_frame(secs), Some(secs), "the landing at {secs}");
+
+            let mut out = Vec::new();
+            assert!(src.next_chunk(48_000, &mut out));
+            let from = (secs * 48_000.0).round() as i64;
+            assert_eq!(numbered(out[0], out[1]), from, "the audio at {secs}");
+        }
+    }
+
+    #[test]
+    fn an_opus_seek_gives_what_a_straight_decode_gives() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+
+        let path = fixtures.join("dense-transients.opus");
+        let whole = decode_all(&path, None);
+        let (mut src, _) = Source::open(&local(&path), 48_000, None).expect("it opens");
+        for secs in [1.234, 0.0, 0.003, 0.7, 1.5] {
+            assert_eq!(src.seek_to_frame(secs), Some(secs));
+
+            let from = (secs * 48_000.0).round() as usize;
+            let got = drain_source(&mut src);
+            assert_eq!(got.len(), whole.len() - from * 2);
+            assert!(
+                got.iter()
+                    .zip(&whole[from * 2..])
+                    .all(|(got, want)| (got - want).abs() < 1e-4),
+                "the audio at {secs}"
+            );
+        }
+
+        // Matroska's timestamps are whole milliseconds, so the audio is within one of the target.
+        let path = fixtures.join("dense-transients.mka");
+        let whole = decode_all(&path, None);
+        for secs in [0.1, 0.25, 0.4] {
+            let (mut src, _) = Source::open(&local(&path), 48_000, None).expect("it opens");
+            assert_eq!(src.seek_to_frame(secs), Some(secs));
+
+            let got = drain_source(&mut src);
+            let from = (secs * 48_000.0).round() as usize;
+            assert!(
+                (from - 48..=from + 48).any(|at| {
+                    got.iter()
+                        .take(960)
+                        .zip(&whole[at * 2..])
+                        .all(|(got, want)| (got - want).abs() < 1e-4)
+                }),
+                "the audio at {secs}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_seek_lands_on_its_frame_paused_and_playing() {
+        let fx = Fixtures::new("seek-frame");
+        let path = numbered_wav(&fx, "numbered.wav", 60);
+        let mut deck = PausedDeck::at(5.0, vec![local(&path)]);
+
+        deck.send([Cmd::Seek(30.0123)]);
+        deck.rest_at(30.0123);
+
+        deck.heard.clear();
+        deck.shared.playing.store(true, Ordering::Relaxed);
+        deck.hear(9_600);
+        assert_eq!(deck.heard[0], 1_440_590, "it plays from the landing");
+
+        for target in [41.0077, 12.5001, 0.1009] {
+            let from = (target * 48_000.0_f64).round() as i64;
+            let left_at = deck.secs();
+            deck.heard.clear();
+            deck.send([Cmd::Seek(target)]);
+
+            wait_for("the landing", || {
+                deck.block();
+                let at = deck.secs();
+                assert!(
+                    (left_at..left_at + 5.0).contains(&at)
+                        || (from as f64 / 48_000.0..target + 5.0).contains(&at),
+                    "the position goes to {target} with nothing in between, got {at}"
+                );
+                deck.heard
+                    .last()
+                    .is_some_and(|last| (from + 4_800..from + 240_000).contains(last))
+            });
+            let landed = deck
+                .heard
+                .iter()
+                .position(|frame| *frame == from)
+                .expect("the target's own frame is heard");
+            assert!(
+                deck.heard[landed..]
+                    .windows(2)
+                    .all(|pair| pair[1] == pair[0] + 1)
+            );
+        }
+
+        deck.quit();
+    }
+
+    #[test]
+    fn a_drag_of_seeks_rests_on_the_last() {
+        let fx = Fixtures::new("seek-drag");
+        let path = numbered_wav(&fx, "numbered.wav", 60);
+        let mut deck = PausedDeck::at(5.0, vec![local(&path)]);
+
+        for n in 0..120 {
+            deck.send([Cmd::Seek(10.0 + f64::from(n) * 0.3337)]);
+            deck.block();
+        }
+        let last = 10.0 + 119.0 * 0.3337;
+        deck.rest_at(last);
+
+        deck.heard.clear();
+        deck.shared.playing.store(true, Ordering::Relaxed);
+        deck.hear(4_800);
+        assert_eq!(deck.heard[0], (last * 48_000.0).round() as i64);
+
+        deck.quit();
+    }
+
+    #[test]
+    fn a_loop_is_the_same_frames_every_pass() {
+        const PASSES: usize = 50;
+
+        let fx = Fixtures::new("ab-passes");
+        let path = numbered_wav(&fx, "numbered.wav", 60);
+        let (a, b) = (30.0123, 30.6234);
+        let mut deck = PausedDeck::at(5.0, vec![local(&path)]);
+        deck.send([Cmd::SetAbLoop(Some((a, b)))]);
+        deck.rest_at(a);
+
+        let (first, end) = (1_440_590, 1_469_923);
+        let marks = deck.shared.ab().expect("the section is set");
+        assert!((marks.0 - a).abs() < 1e-4 && (marks.1 - b).abs() < 1e-4);
+
+        let pass = (end - first) as usize;
+        deck.heard.clear();
+        deck.shared.playing.store(true, Ordering::Relaxed);
+        let began = Instant::now();
+        while deck.heard.len() < PASSES * pass {
+            assert!(
+                began.elapsed() < std::time::Duration::from_secs(60),
+                "it keeps going"
+            );
+            deck.block();
+            std::thread::yield_now();
+        }
+
+        for (n, frame) in deck.heard[..PASSES * pass].iter().enumerate() {
+            assert_eq!(*frame, first + (n % pass) as i64, "frame {n}");
+        }
+
+        deck.quit();
+    }
+
+    #[test]
+    fn an_output_swap_keeps_the_frame() {
+        let fx = Fixtures::new("swap-frame");
+        let mut e = engine_over(vec![local(numbered_wav(&fx, "numbered.wav", 5))]);
+        let source = ready_to_skip(&mut e, 0);
+        let source = e.seek_to(source, 2.3456);
+
+        let (producer, _ring) = rtrb::RingBuffer::<f32>::new(FULL_RING * 5);
+        let source = e.swap_output(producer, source).expect("it stays open");
+        assert_eq!(source.pos_frames, 112_589);
+    }
+
+    #[test]
+    fn a_wind_and_a_decode_window_keep_the_packets_start() {
+        let fx = Fixtures::new("packet-landing");
+        let path = flac_fixture(&fx, "tone.flac", 3.0);
+        let whole = decode_all(&path, None);
+
+        // 1.5 s is 2,368 frames into its packet.
+        let packet = 17 * 4_096;
+        let (mut src, _) = Source::open(&local(&path), 48_000, None).expect("it opens");
+        src.seek(1.5).expect("it lands");
+        assert_eq!(src.pos_frames, packet as u64);
+        assert_eq!(drain_source(&mut src), whole[packet * 2..]);
+
+        let window = decode_window(&local(&path), 1.5, 48_000, 4_800).expect("it decodes");
+        assert_eq!(window[..4_800], whole[packet * 2..][..4_800]);
+    }
+
+    #[test]
+    fn a_step_lands_on_its_frame_inside_a_packet() {
+        let fx = Fixtures::new("step-frame");
+        let path = flac_fixture(&fx, "tone.flac", 3.0);
+        let whole = decode_all(&path, None);
+
+        let (mut src, _) = Source::open(&local(&path), 48_000, None).expect("it opens");
+        for secs in [1.5, 1.475, 0.001, 2.0] {
+            assert_eq!(src.seek_to_frame(secs), Some(secs));
+            let from = (secs * 48_000.0).round() as usize;
+            assert_eq!(src.pos_frames, from as u64);
+            assert_eq!(drain_source(&mut src), whole[from * 2..]);
+        }
+
+        let part = span(500, Some(2_500));
+        let (mut src, _) = Source::open(&local(&path), 48_000, Some(part)).expect("it opens");
+        assert_eq!(src.seek_to_frame(1.0), Some(1.0));
+        assert_eq!(drain_source(&mut src), whole[72_000 * 2..120_000 * 2]);
+    }
+
+    #[test]
+    fn a_held_disc_winds_back_past_a_seek_to_the_start_of_the_track() {
+        let fx = Fixtures::new("wind");
+        let path = numbered_wav(&fx, "numbered.wav", 60);
+
+        wound_to_its_start(StartQueue {
+            locators: vec![local(path)],
+            ..StartQueue::default()
+        });
+    }
+
+    #[test]
+    fn a_stream_all_in_memory_winds_back_the_same() {
+        let fx = Fixtures::new("wind-stream");
+        numbered_wav(&fx, "numbered.wav", 60);
+
+        wound_to_its_start(StartQueue {
+            locators: vec![plugin("numbered.wav")],
+            opener: Some(fixture_opener(&fx, Default::default())),
+            ..StartQueue::default()
+        });
+    }
+
+    #[test]
+    fn a_stream_winds_only_once_its_all_in_and_still_open() {
+        let fx = Fixtures::new("wind-stream-when");
+        let bytes = std::fs::read(fx.wav("tone.wav", 4.0)).unwrap();
+        let (_download, buffered) = crate::download::Download::start(
+            Box::new(Trickle(bytes.clone())),
+            bytes.len() as u64,
+            "wav",
+        )
+        .unwrap();
+
+        let mut e = engine_over(vec![plugin("tone.wav"), local("t1")]);
+        assert!(matches!(e.winds(1, true), Wind::Now), "a file always");
+        assert!(matches!(e.winds(0, true), Wind::Never), "nothing open");
+
+        e.shared.publish_buffered(0, Arc::downgrade(&buffered));
+        assert!(matches!(e.winds(0, true), Wind::Later), "still coming down");
+
+        wait_for("the download", || buffered.complete());
+        assert!(matches!(e.winds(0, true), Wind::Now));
+        assert!(matches!(e.winds(0, false), Wind::Never), "not decoding it");
+
+        e.idx = 1;
+        assert!(
+            matches!(e.winds(0, true), Wind::Never),
+            "decoding the next one"
+        );
+    }
+
+    /// Plays the one track in `queue`, seeks to 0:40, and turns the disc back by hand to the
+    /// start through the real callback.
+    fn wound_to_its_start(queue: StartQueue) {
+        let shared = Arc::new(Shared::new(1));
+        shared.playing.store(true, Ordering::Relaxed);
+        let (producer, mut ring) = rtrb::RingBuffer::<f32>::new(FULL_RING);
+        let (mut tap, _taps) = rtrb::RingBuffer::<f32>::new(64);
+        let (tx, rx) = mpsc::channel::<Cmd>();
+        let engine = Engine::new(queue, Arc::clone(&shared), producer, 48_000, rx);
+        let decode = std::thread::spawn(move || engine.run());
+        let scratch = shared.scratch.get().expect("made with the engine");
+
+        // The device, ten milliseconds a block, with the decode thread given a moment between.
+        let mut block = vec![0.0f32; 960];
+        let mut play = |block: &mut Vec<f32>| {
+            crate::output::fill::<f32>(block, 2, &shared, &mut ring, &mut tap);
+            std::thread::sleep(StdDuration::from_micros(300));
+        };
+        let secs = || shared.position(48_000).map_or(0.0, |(_, secs)| secs);
+
+        wait_for("the first second", || {
+            play(&mut block);
+            secs() > 1.0
+        });
+        tx.send(Cmd::Seek(40.0)).unwrap();
+        wait_for("a second past the seek", || {
+            play(&mut block);
+            (41.0..42.0).contains(&secs())
+        });
+        let cuts = shared.flush_seq.load(Ordering::Relaxed);
+
+        // Turned back at four times its speed, all the way to the start.
+        scratch.take();
+        tx.send(Cmd::Scratch).unwrap();
+
+        let (mut offset, mut last) = (0.0, secs());
+        wait_for("the start of the track", || {
+            offset -= 480.0 * 4.0;
+            scratch.turn(offset, -4.0);
+            play(&mut block);
+
+            // A block takes the head back no further than its fastest, and never forward.
+            let now = secs();
+            assert!(
+                now < last + 0.02 && now > last - 0.2,
+                "the clock stepped from {last} to {now}"
+            );
+            last = now;
+            now < 0.01
+        });
+        assert!(scratch.near_low(48_000).is_none(), "nothing before it");
+        assert_eq!(
+            shared.flush_seq.load(Ordering::Relaxed),
+            cuts + 4,
+            "forty seconds takes four winds of ten"
+        );
+
+        // Let go, it plays on from there, and what comes out is what the clock says.
+        scratch.let_go();
+        wait_for("the head back on the ring", || {
+            play(&mut block);
+            !scratch.engaged()
+        });
+        for _ in 0..50 {
+            let at = (secs() * 48_000.0).round() as i64;
+            play(&mut block);
+            let heard = numbered(block[0], block[1]);
+            assert!((heard - at).abs() <= 1, "heard frame {heard} at {at}");
+        }
+
+        tx.send(Cmd::Quit).unwrap();
+        decode.join().expect("the decode thread ends cleanly");
     }
 
     #[test]

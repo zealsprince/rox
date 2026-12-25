@@ -175,11 +175,19 @@ impl Place {
     pub fn size_in(&self, parent: [f32; 2]) -> [f32; 2] {
         let space = self.space_in(parent);
         match self.aspect() {
-            Some(aspect) => fitted(space, aspect),
+            Some(aspect) => shaped(space, aspect, self.fill),
             None => space,
         }
     }
 
+    /// Whether the box can hang over the space it's given. What hangs over the parent is cut off.
+    pub fn fills(&self) -> bool {
+        self.fill && self.aspect().is_some()
+    }
+
+    /// The room the item's width and height ask for, which its shape then sits in or covers.
+    /// The limits hold this room, so a covering box can pass a maximum on the side that hangs
+    /// over, and never falls under a minimum.
     pub fn space_in(&self, parent: [f32; 2]) -> [f32; 2] {
         [0, 1].map(|axis| self.limited(axis, self.size[axis].resolve(parent[axis])))
     }
@@ -260,13 +268,15 @@ impl Place {
     }
 }
 
-pub fn fitted(space: [f32; 2], aspect: f32) -> [f32; 2] {
+/// The largest box of the shape inside `space`, or with `fill` the smallest one that covers it.
+pub fn shaped(space: [f32; 2], aspect: f32, fill: bool) -> [f32; 2] {
     let [width, height] = space;
     if !(width > 0. && height > 0.) {
         return space;
     }
 
-    if width / height > aspect {
+    let wider = width / height > aspect;
+    if wider != fill {
         [height * aspect, height]
     } else {
         [width, width / aspect]
@@ -285,8 +295,8 @@ pub(crate) fn no_margin(margin: &[f32; 2]) -> bool {
     *margin == [0.; 2]
 }
 
-pub(crate) fn no_link(linked: &bool) -> bool {
-    !*linked
+pub(crate) fn is_off(flag: &bool) -> bool {
+    !*flag
 }
 
 pub(crate) const CENTRE: [f32; 2] = [0.5, 0.5];
@@ -311,6 +321,8 @@ pub struct PlaceOverride {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub aspect: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub rotation: Option<[f32; 3]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale: Option<f32>,
@@ -327,6 +339,7 @@ impl PlaceOverride {
             min_size: self.min_size.unwrap_or(place.min_size),
             max_size: self.max_size.unwrap_or(place.max_size),
             aspect: self.aspect.or(place.aspect),
+            fill: self.fill.unwrap_or(place.fill),
             rotation: self.rotation.unwrap_or(place.rotation),
             scale: self.scale.unwrap_or(place.scale),
             pivot: self.pivot.unwrap_or(place.pivot),
@@ -353,6 +366,9 @@ impl PlaceOverride {
         if now.aspect != was.aspect {
             // None would mean the item's own lock, so an unlock saves as 0.
             self.aspect = Some(now.aspect.unwrap_or(0.));
+        }
+        if now.fill != was.fill {
+            self.fill = Some(now.fill);
         }
         if now.rotation != was.rotation {
             self.rotation = Some(now.rotation);
@@ -521,10 +537,10 @@ mod tests {
         assert_eq!(place.size_in([600., 1200.]), [300., 300.]);
         assert_eq!(place.space_in([600., 1200.]), [300., 600.]);
 
-        assert_eq!(fitted([400., 400.], 2.), [400., 200.]);
-        assert_eq!(fitted([1000., 100.], 2.), [200., 100.]);
+        assert_eq!(shaped([400., 400.], 2., false), [400., 200.]);
+        assert_eq!(shaped([1000., 100.], 2., false), [200., 100.]);
 
-        assert_eq!(fitted([0., 300.], 1.), [0., 300.]);
+        assert_eq!(shaped([0., 300.], 1., false), [0., 300.]);
     }
 
     #[test]
@@ -541,6 +557,88 @@ mod tests {
 
         assert_eq!(place.space_in([400., 200.]), [300., 180.]);
         assert_eq!(place.size_in([400., 200.]), [180., 180.]);
+    }
+
+    fn filling(size: [Length; 2]) -> Place {
+        Place {
+            size,
+            aspect: Some(16. / 9.),
+            fill: true,
+            ..Place::default()
+        }
+    }
+
+    #[test]
+    fn a_filling_box_covers_a_wide_and_a_tall_parent() {
+        let place = filling([Length::Stage(1.); 2]);
+
+        for parent in [[3440., 1440.], [1080., 1920.], [1920., 1080.]] {
+            let [width, height] = place.size_in(parent);
+            assert!(
+                width > parent[0] - 1e-2 && height > parent[1] - 1e-2,
+                "{parent:?}"
+            );
+            assert!((width / height - 16. / 9.).abs() < 1e-4, "{parent:?}");
+
+            let snug = (width - parent[0]).abs() < 1e-2 || (height - parent[1]).abs() < 1e-2;
+            assert!(snug, "one side meets the parent: {parent:?}");
+        }
+    }
+
+    #[test]
+    fn the_limits_bound_the_space_a_filling_box_covers() {
+        let mut place = filling([Length::Stage(1.); 2]);
+        place.aspect = Some(1.);
+        place.max_size = [Some(300.), Some(200.)];
+        assert_eq!(place.size_in([2000., 2000.]), [300., 300.]);
+
+        place.max_size = [None; 2];
+        place.min_size = [Some(300.), Some(200.)];
+        assert_eq!(place.size_in([100., 100.]), [300., 300.]);
+    }
+
+    #[test]
+    fn filling_needs_a_held_shape_and_saves_only_when_its_on() {
+        let mut place = filling([Length::Units(400.), Length::Units(100.)]);
+        let saved = serde_json::to_value(place).unwrap();
+        assert_eq!(saved["fill"], json!(true));
+        assert_eq!(serde_json::from_value::<Place>(saved).unwrap(), place);
+
+        place.aspect = None;
+        assert!(!place.fills());
+        assert_eq!(place.size_in([800., 600.]), [400., 100.]);
+
+        let saved = serde_json::to_value(Place::default()).unwrap();
+        assert!(saved.get("fill").is_none(), "{saved}");
+
+        let old: Place = serde_json::from_value(json!({
+            "size": [{ "stage": 1.0 }, { "stage": 1.0 }],
+            "aspect": 2.0,
+        }))
+        .unwrap();
+        assert!(!old.fills());
+        assert_eq!(old.size_in([1000., 1000.]), [1000., 500.]);
+    }
+
+    #[test]
+    fn a_case_can_fill_and_can_stop_filling() {
+        let fit = Place {
+            fill: false,
+            ..filling([Length::Stage(1.); 2])
+        };
+        let fill = Place { fill: true, ..fit };
+
+        for (own, wanted) in [(fit, fill), (fill, fit)] {
+            let mut taken = PlaceOverride::default();
+            taken.take(&own, &wanted);
+            assert_eq!(taken.fill, Some(wanted.fill));
+            assert_eq!(taken.over(own), wanted);
+
+            let saved = serde_json::to_value(taken).unwrap();
+            assert_eq!(saved, json!({ "fill": wanted.fill }));
+        }
+
+        assert_eq!(PlaceOverride::default().over(fill), fill);
     }
 
     #[test]

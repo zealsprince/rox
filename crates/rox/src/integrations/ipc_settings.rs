@@ -91,6 +91,19 @@ static KEYS: &[Key] = &[
         write: |s, v| s.check_updates = v.on(),
         apply: |_, _| {},
     },
+    Key {
+        name: "speed_keep_pitch",
+        kind: Kind::Bool,
+        read: |s| Val::Bool(s.speed_keep_pitch),
+        write: |s, v| s.speed_keep_pitch = v.on(),
+        apply: |v, cx| {
+            for state in crate::workspace::running_states(cx) {
+                state
+                    .player
+                    .update(cx, |player, cx| player.set_keep_pitch(v.on(), cx));
+            }
+        },
+    },
 ];
 
 impl Reach for Key {
@@ -235,6 +248,20 @@ mod tests {
             kind("app_font_size").parse(&json!(14)),
             Ok(Val::Number(14.0))
         );
+    }
+
+    #[test]
+    fn keep_pitch_is_a_setting_and_the_speed_is_the_transports() {
+        let key = key_named("speed_keep_pitch").unwrap();
+        let mut store = Settings::default();
+
+        key.write(&mut store, &Val::Bool(true));
+        assert!(store.speed_keep_pitch);
+        assert!(key.kind().parse(&json!("on")).is_err());
+
+        for name in ["speed", "volume"] {
+            assert!(key_named(name).is_err(), "{name}");
+        }
     }
 
     #[test]

@@ -1,4 +1,5 @@
 use std::sync::RwLock;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use gpui::{App, Pixels, px};
 use serde::{Deserialize, Serialize};
@@ -26,6 +27,29 @@ pub const PLAYHEAD_W: f32 = 2.0;
 
 pub const BAR_W: f32 = 3.0;
 pub const BAR_GAP: f32 = 2.0;
+
+/// How far the corners of a window that draws its own frame round, in px.
+pub const WINDOW_ROUNDING_MAX: f32 = 24.0;
+
+static WINDOW_ROUNDING: AtomicU32 = AtomicU32::new(0);
+
+pub fn window_rounding() -> f32 {
+    f32::from_bits(WINDOW_ROUNDING.load(Ordering::Relaxed))
+}
+
+/// The value is kept on every system, since a workspace carries it between them. gpui-component
+/// draws the frame, so it holds a copy.
+pub fn set_window_rounding(rounding: f32, cx: &mut App) {
+    let rounding = if rounding.is_finite() {
+        rounding.clamp(0.0, WINDOW_ROUNDING_MAX)
+    } else {
+        0.0
+    };
+
+    WINDOW_ROUNDING.store(rounding.to_bits(), Ordering::Relaxed);
+    gpui_component::set_window_rounding(px(rounding));
+    cx.refresh_windows();
+}
 
 /// How every value slider draws: the volume strips and the settings sliders.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]

@@ -197,7 +197,7 @@ pub fn read_path(path: &Path) -> Option<u8> {
         .guess_file_type()
         .ok()?
         .file_type()?;
-    read(path, kind)
+    read(path, crate::tag_source::settled(path, kind))
 }
 
 #[cfg(test)]

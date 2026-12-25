@@ -79,6 +79,7 @@ pub fn scan(
     }
 
     let mut known = store::local_files(conn)?;
+    let unread = store::unread_files(conn)?;
 
     // Only this root's images: another root's would read as unclaimed and lose their tracks.
     let mut stored_cues = store::cue_subs(conn)?;
@@ -115,7 +116,7 @@ pub fn scan(
         let outcomes: Vec<Outcome> = chunk
             .par_iter()
             .map(|path| {
-                let outcome = process_file(path, &known);
+                let outcome = process_file(path, &known, &unread);
                 let done = scanned.fetch_add(1, Ordering::Relaxed) + 1;
                 if !progress(done, total, path.as_path()) {
                     cancelled.store(true, Ordering::Relaxed);
@@ -250,7 +251,7 @@ pub fn reindex(conn: &mut Connection, paths: &[PathBuf]) -> rusqlite::Result<usi
                 CueOutcome::Indexed(rows) => rows,
                 _ => Vec::new(),
             },
-            None => match process_file(path, &known) {
+            None => match process_file(path, &known, &HashSet::new()) {
                 Outcome::Indexed { row, .. } => vec![*row],
                 _ => Vec::new(),
             },
@@ -293,7 +294,12 @@ enum Outcome {
     Indexed { row: Box<TrackRow>, untagged: bool },
 }
 
-fn process_file(path: &Path, known: &HashMap<String, (i64, u64)>) -> Outcome {
+/// `unread` files get another try when they haven't changed, since what a build can read grows.
+fn process_file(
+    path: &Path,
+    known: &HashMap<String, (i64, u64)>,
+    unread: &HashSet<String>,
+) -> Outcome {
     let Ok(meta) = std::fs::metadata(path) else {
         return Outcome::Missing;
     };
@@ -312,11 +318,17 @@ fn process_file(path: &Path, known: &HashMap<String, (i64, u64)>) -> Outcome {
         .unwrap_or(0);
 
     let path_str = path.to_string_lossy();
-    if known.get(path_str.as_ref()) == Some(&(mtime, size)) {
+    let unchanged = known.get(path_str.as_ref()) == Some(&(mtime, size));
+    if unchanged && !unread.contains(path_str.as_ref()) {
         return Outcome::Unchanged;
     }
 
-    let (row, untagged) = match read_tags(path) {
+    let tags = read_tags(path);
+    if unchanged && tags.as_ref().is_none_or(|tags| tags.duration_ms == 0) {
+        return Outcome::Unchanged;
+    }
+
+    let (row, untagged) = match tags {
         Some(tags) => (tags, false),
         None => (fallback_row(path), true),
     };
@@ -800,7 +812,11 @@ fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
         let probe = probe.options(crate::parse_opts());
         let opts = crate::parse_opts();
 
-        match probe.file_type() {
+        let kind = probe
+            .file_type()
+            .map(|kind| crate::tag_source::settled(path, kind));
+
+        match kind {
             Some(lofty::file::FileType::Mpeg) => {
                 let mut reader = probe.into_inner();
                 let mpeg = MpegFile::read_from(&mut reader, opts).ok()?;
@@ -2051,6 +2067,37 @@ mod tests {
 
         let outcome = rx.recv_timeout(std::time::Duration::from_secs(20));
         assert_eq!(outcome.expect("the reindex finished"), 0);
+    }
+
+    #[test]
+    fn a_rescan_reads_a_file_stored_without_a_length_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("music");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = crate::writer::mp3_file(&dir, "track.mp3");
+
+        let mut conn = store::open(&tmp.path().join("library.db")).unwrap();
+        store::init_schema(&conn).unwrap();
+        let rescan = |conn: &mut Connection| {
+            scan(conn, &dir, &Exclusions::default(), |_, _, _| true)
+                .unwrap()
+                .indexed
+        };
+
+        rescan(&mut conn);
+        assert_eq!(rescan(&mut conn), 0, "an unchanged file is skipped");
+
+        conn.execute("UPDATE tracks SET duration_ms = 0", [])
+            .unwrap();
+        assert_eq!(rescan(&mut conn), 1);
+        let length: i64 = conn
+            .query_row(
+                "SELECT duration_ms FROM tracks WHERE path = ?1",
+                [path.to_str().unwrap()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(length > 0);
     }
 
     #[test]

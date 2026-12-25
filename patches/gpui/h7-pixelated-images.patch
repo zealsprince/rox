@@ -1,0 +1,157 @@
+A polychrome sprite can draw its texels as hard-edged blocks, for pixel
+art on the canvas drawn at another size than its own.
+
+The sprite sampler is linear, and it's one sampler for every sprite in a
+batch. `paint_image_patch` takes `pixelated: bool`, which the sprite
+carries in the slot `pad2` held, so its layout doesn't move on any
+backend. The fragment stage then moves the sample to the center of the
+texel it lands in, where the linear filter returns that texel alone. No
+second sampler or pipeline, and sprites of both kinds still share a
+batch. `paint_image_quad` and `paint_image` pass it off, and the sample
+position is untouched for them.
+
+Atlas tiles hold the image's own pixels, uploaded unscaled with one mip
+level, so nothing blurs them before the sampler does.
+
+Blade (wgsl) and DirectX 11 (hlsl) both. The Metal renderer is compiled
+out (rox builds gpui with `macos-blade`).
+
+Not droppable on a gpui bump: no release has a perspective image face.
+
+Diffed against the tree with every earlier patch applied.
+
+--- a/src/platform/blade/shaders.wgsl
++++ b/src/platform/blade/shaders.wgsl
+@@ -1205,9 +1205,10 @@
+     // rox patch: the same per-sprite transform MonochromeSprite carries.
+     transformation: TransformationMatrix,
+     // rox patch: the sides that draw hard (1 left, 2 top, 4 right, 8
+-    // bottom), and vec4 alignment for the fields below.
++    // bottom), and whether each texel draws as a hard-edged block. Together
++    // they keep vec4 alignment for the fields below.
+     inner_edges: u32,
+-    pad2: u32,
++    pixelated: u32,
+     // rox patch: the homography's perspective row as (gx, gy, w0, 0) with
+     // w = w0 + gx * px + gy * py ((0, 0, 1, 0) = affine), the per-corner
+     // alpha ramp (tl, tr, br, bl), and a straight-alpha wash mixed over
+@@ -1283,7 +1284,15 @@
+     let edge_b = vec2<f32>(sprite.tile.bounds.origin + sprite.tile.bounds.size);
+     let tile_min = (min(edge_a, edge_b) + 0.5) / atlas_size;
+     let tile_max = (max(edge_a, edge_b) - 0.5) / atlas_size;
+-    let sample = textureSample(t_sprite, s_sprite, clamp(input.tile_position, tile_min, tile_max));
++    var tile_position = clamp(input.tile_position, tile_min, tile_max);
++    // rox patch: a pixelated sprite samples at the center of the texel it
++    // lands in, where the linear filter returns that texel alone. The nudge
++    // sends a position right on a texel boundary, as every third pixel is at
++    // 1.5x, to the same side each time instead of leaving it to rounding.
++    if (sprite.pixelated != 0u) {
++        tile_position = (floor(tile_position * atlas_size + 1.0 / 128.0) + 0.5) / atlas_size;
++    }
++    let sample = textureSample(t_sprite, s_sprite, tile_position);
+     // Alpha clip after using the derivatives.
+     if (any(input.clip_distances < vec4<f32>(0.0))) {
+         return vec4<f32>(0.0);
+--- a/src/platform/windows/shaders.hlsl
++++ b/src/platform/windows/shaders.hlsl
+@@ -1137,9 +1137,10 @@
+     // rox patch: the same per-sprite transform MonochromeSprite carries.
+     TransformationMatrix transformation;
+     // rox patch: the sides that draw hard (1 left, 2 top, 4 right, 8
+-    // bottom), and alignment for the fields below.
++    // bottom), and whether each texel draws as a hard-edged block. Together
++    // they keep alignment for the fields below.
+     uint inner_edges;
+-    uint pad2;
++    uint pixelated;
+     // rox patch: the homography's perspective row as (gx, gy, w0, 0) with
+     // w = w0 + gx * px + gy * py ((0, 0, 1, 0) = affine), the per-corner
+     // alpha ramp (tl, tr, br, bl), and a straight-alpha wash mixed over
+@@ -1225,7 +1226,15 @@
+     float2 edge_b = float2(sprite.tile.bounds.origin + sprite.tile.bounds.size);
+     float2 tile_min = (min(edge_a, edge_b) + 0.5) / atlas_size;
+     float2 tile_max = (max(edge_a, edge_b) - 0.5) / atlas_size;
+-    float4 sample = t_sprite.Sample(s_sprite, clamp(input.tile_position, tile_min, tile_max));
++    float2 tile_position = clamp(input.tile_position, tile_min, tile_max);
++    // rox patch: a pixelated sprite samples at the center of the texel it
++    // lands in, where the linear filter returns that texel alone. The nudge
++    // sends a position right on a texel boundary, as every third pixel is at
++    // 1.5x, to the same side each time instead of leaving it to rounding.
++    if (sprite.pixelated != 0) {
++        tile_position = (floor(tile_position * atlas_size + 1.0 / 128.0) + 0.5) / atlas_size;
++    }
++    float4 sample = t_sprite.Sample(s_sprite, tile_position);
+     float distance = quad_sdf(input.local_position, sprite.bounds, sprite.corner_radii);
+     // rox patch: a side that meets another patch draws hard, so only the
+     // soft sides measure the edge fade. Patches are never rounded.
+--- a/src/scene.rs
++++ b/src/scene.rs
+@@ -946,8 +946,10 @@
+     // half-pixel edge fade, so patches laid edge to edge show no seam
+     // (paint_image_patch). Zero is the stock edge on every side.
+     pub inner_edges: u32,
+-    // rox patch: pads the fields below to vec4 alignment on the GPU side.
+-    pub pad2: u32,
++    // rox patch: nonzero draws each texel as a hard-edged block instead of
++    // blending it into its neighbors (paint_image_patch). It also fills the
++    // slot that aligns the fields below to vec4 on the GPU side.
++    pub pixelated: u32,
+     // rox patch: the perspective row of a homography as (gx, gy, w0, 0),
+     // making w = w0 + gx * px + gy * py; (0, 0, 1, 0) is affine. The
+     // constant rides along because the map is normalized at the quad's
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -3227,7 +3227,7 @@
+                 opacity,
+                 transformation: TransformationMatrix::unit(),
+                 inner_edges: 0,
+-                pad2: 0,
++                pixelated: 0,
+                 perspective: [0., 0., 1., 0.],
+                 fade: [1.; 4],
+                 wash: [0.; 4],
+@@ -3378,7 +3378,7 @@
+             opacity,
+             transformation,
+             inner_edges: 0,
+-            pad2: 0,
++            pixelated: 0,
+             perspective: [0., 0., 1., 0.],
+             fade: [1.; 4],
+             wash: [0.; 4],
+@@ -3421,6 +3421,7 @@
+             fade,
+             wash,
+             [false; 4],
++            false,
+         )
+     }
+ 
+@@ -3430,7 +3431,9 @@
+     /// every other side keeps the half-pixel fade that smooths a lone
+     /// quad's edge. Two patches sharing a side at the same corners cover
+     /// each pixel along it once, so the seam shows neither a gap nor a
+-    /// doubled line at any scale or tilt.
++    /// doubled line at any scale or tilt. `pixelated` takes the nearest
++    /// texel instead of blending between neighbors, so small art keeps
++    /// hard edges at any size.
+     ///
+     /// This method should only be called as part of the paint phase of element drawing.
+     ///
+@@ -3446,6 +3449,7 @@
+         fade: [f32; 4],
+         wash: Hsla,
+         inner: [bool; 4],
++        pixelated: bool,
+     ) -> Result<()> {
+         self.invalidator.debug_assert_paint();
+ 
+@@ -3517,7 +3521,7 @@
+                 .enumerate()
+                 .filter(|(_, inner)| **inner)
+                 .fold(0, |bits, (side, _)| bits | 1 << side),
+-            pad2: 0,
++            pixelated: pixelated.into(),
+             perspective,
+             fade,
+             wash: {

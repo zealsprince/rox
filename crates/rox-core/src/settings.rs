@@ -47,6 +47,8 @@ pub use files::*;
 use legacy::*;
 pub use live::*;
 pub use paths::*;
+pub use pending::lay_changes;
+pub use snapshot::FileEdit;
 pub use state::*;
 
 pub const MIN_WINDOW_SIZE: gpui::Size<gpui::Pixels> = gpui::Size {
@@ -187,6 +189,11 @@ pub struct Settings {
     pub crossfade_secs: f32,
     pub crossfade_restore_secs: f32,
     pub crossfade_albums: bool,
+    /// How fast the queue plays, pitch following it. 1 is as recorded.
+    pub speed: f32,
+    pub speed_restore: f32,
+    /// A speed away from 1 plays at the pitch the track was recorded at.
+    pub speed_keep_pitch: bool,
     pub step_ms: f32,
     pub step_preview_ms: f32,
     pub replay_gain: ReplayGainSettings,
@@ -304,6 +311,9 @@ pub struct WindowsState {
     pub milkdrop_picker: Option<MilkdropPickerWindowState>,
     #[serde(deserialize_with = "lenient::option")]
     pub icons: Option<IconsWindowState>,
+    /// How Settings > Workspace shows the workspace's files.
+    #[serde(deserialize_with = "lenient::or_default")]
+    pub assets: IconsView,
     #[serde(deserialize_with = "lenient::option")]
     pub signals: Option<SignalsWindowState>,
     #[serde(deserialize_with = "lenient::option")]
@@ -313,7 +323,7 @@ pub struct WindowsState {
     #[serde(deserialize_with = "lenient::option")]
     pub cover_inspector: Option<LayoutSize>,
     #[serde(deserialize_with = "lenient::option")]
-    pub recap: Option<LayoutSize>,
+    pub recap: Option<RecapWindowState>,
     pub queue_view: Option<serde_json::Value>,
     #[serde(
         skip_serializing_if = "BTreeMap::is_empty",
@@ -485,6 +495,8 @@ pub struct UpdateCache {
 pub const ADDONS_ORIGIN: &str = "https://addons.rox.music";
 
 pub const DEFAULT_CROSSFADE_SECS: f32 = 4.0;
+/// The speed a first toggle away from 1 lands on.
+pub const DEFAULT_SPEED_RESTORE: f32 = 1.25;
 
 /// Volume Boost's ceiling, and every stored volume's outer bound.
 pub const VOLUME_BOOST_MAX: f32 = 2.0;
@@ -928,7 +940,7 @@ impl BackdropVisualConfig {
 }
 
 /// Last.fm binds a session to the api key that authorized it.
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LastfmSession {
     pub key: String,
@@ -941,7 +953,7 @@ impl LastfmSession {
     }
 }
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Lastfm {
     pub api_key: String,
@@ -1022,7 +1034,7 @@ impl Lastfm {
     }
 }
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ListenBrainz {
     pub token: String,
@@ -1140,12 +1152,14 @@ pub fn artists_dir() -> PathBuf {
 #[serde(default)]
 pub struct Providers {
     pub lrclib: bool,
+    pub lyrics_on_start: bool,
     #[serde(deserialize_with = "lenient::or_default")]
     pub lyrics_save: LyricsSave,
     pub musicbrainz: bool,
     pub itunes: bool,
     pub deezer: bool,
     pub lastfm_art: bool,
+    pub suggest_covers: bool,
     pub artist: bool,
     pub acoustid: bool,
     pub acoustid_key: String,
@@ -1155,10 +1169,12 @@ impl Providers {
     fn off() -> Providers {
         Providers {
             lrclib: false,
+            lyrics_on_start: false,
             musicbrainz: false,
             itunes: false,
             deezer: false,
             lastfm_art: false,
+            suggest_covers: false,
             artist: false,
             acoustid: false,
             ..Providers::default()
@@ -1170,11 +1186,13 @@ impl Default for Providers {
     fn default() -> Self {
         Providers {
             lrclib: true,
+            lyrics_on_start: false,
             lyrics_save: LyricsSave::default(),
             musicbrainz: true,
             itunes: true,
             deezer: true,
             lastfm_art: true,
+            suggest_covers: false,
             artist: true,
             acoustid: true,
             acoustid_key: String::new(),
@@ -1351,6 +1369,7 @@ pub struct BroadcastSettings {
     pub enabled: bool,
     pub host: String,
     pub port: u16,
+    pub tls: bool,
     pub mount: String,
     pub user: String,
     pub password: String,
@@ -1364,6 +1383,7 @@ impl Default for BroadcastSettings {
             enabled: false,
             host: String::new(),
             port: 8000,
+            tls: false,
             mount: "/rox".into(),
             user: "source".into(),
             password: String::new(),
@@ -1460,6 +1480,20 @@ impl Default for DiscordSettings {
     }
 }
 
+/// A look from its file's text. One from a newer format is refused.
+pub fn read_look(text: &str) -> Result<LookState, String> {
+    let look: LookState = serde_json::from_str(text).map_err(|e| e.to_string())?;
+
+    if look.bundle.version > WORKSPACE_VERSION {
+        return Err(format!(
+            "the look is version {}, newer than this build reads ({WORKSPACE_VERSION})",
+            look.bundle.version
+        ));
+    }
+
+    Ok(look)
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LookState {
@@ -1517,6 +1551,17 @@ pub struct QueuedTrack {
         deserialize_with = "lenient::option"
     )]
     pub from: Option<QueuedFrom>,
+    /// The name of what was played when the entry was queued, a folder's or an album's, for the
+    /// Queue panel to show.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient::option"
+    )]
+    pub origin: Option<String>,
+    /// Added by Keep Playing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refill: bool,
 }
 
 /// The listen-time context columns, as `rox_library::listen_time::Context::columns` spells them.
@@ -1537,6 +1582,8 @@ pub struct TagEditorState {
     pub hidden: Vec<String>,
     pub shown: Vec<String>,
     pub tag_columns: BTreeMap<String, f32>,
+    /// The table's column keys, left to right.
+    pub column_order: Vec<String>,
     pub sort_fields: bool,
     pub pattern: String,
     pub replace_regex: bool,
@@ -1571,6 +1618,17 @@ pub struct StatsWindowState {
     pub range: String,
     /// "time" counts time listened; anything else counts plays.
     pub measure: String,
+}
+
+#[derive(Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct RecapWindowState {
+    pub width: f32,
+    pub height: f32,
+    /// The style the page is drawn in. Empty or unknown is the workspace's own.
+    pub style: String,
+    /// How the genre bands are coloured. Empty or unknown is the shifted hues.
+    pub colours: String,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize, Default)]
@@ -1741,6 +1799,9 @@ impl Default for Settings {
             step_ms: DEFAULT_STEP_MS,
             step_preview_ms: DEFAULT_STEP_PREVIEW_MS,
             crossfade_albums: false,
+            speed: 1.0,
+            speed_restore: DEFAULT_SPEED_RESTORE,
+            speed_keep_pitch: false,
             replay_gain: ReplayGainSettings::default(),
             output: OutputSettings::default(),
             broadcast: BroadcastSettings::default(),
@@ -1799,19 +1860,54 @@ impl Default for Settings {
 impl Settings {
     /// The settings file's text after a hand edit. None when it doesn't parse, which may be a
     /// save caught halfway. It skips the guard, which would set such a file aside and hand back
-    /// the defaults.
-    pub fn from_edit(text: &str) -> Option<Settings> {
+    /// the defaults. A change rox holds isn't in the text.
+    fn from_edit(text: &str) -> Option<Settings> {
         let mut settings: Settings = serde_json::from_str(text).ok()?;
         declared::bound_all(&mut settings, &Settings::default());
         settings.fold_legacy_addons();
-
-        // A change rox holds isn't in the user's text yet, and reads as running all the same.
-        snapshot::STORE.overlay_core(&data_dir_unmade(), &mut settings);
         Some(settings)
+    }
+
+    /// The text of workspace.json as a load would read it, with everything else at its default.
+    fn from_look_edit(text: &str, paths: &snapshot::Paths) -> Result<Settings, String> {
+        let mut settings = Settings {
+            look: read_look(text)?,
+            ..Settings::default()
+        };
+
+        Self::drain_v1_look(&mut settings.look, paths);
+        settings.normalize();
+        Ok(settings)
+    }
+
+    /// What was changed in settings.json by hand since the last call.
+    pub fn take_edit() -> FileEdit {
+        snapshot::STORE.take_core_edit(&data_dir_unmade())
+    }
+
+    /// The same for workspace.json.
+    pub fn take_look_edit() -> FileEdit {
+        snapshot::STORE.take_look_edit(&data_dir_unmade())
     }
 
     pub fn load() -> Settings {
         snapshot::STORE.load(&data_dir_unmade(), data_dir)
+    }
+
+    /// The library's folders as settings.json has them, without the checks and repairs `load`
+    /// makes. For a launch that hasn't looked at its data folder yet.
+    pub fn library_roots_on_disk() -> Vec<PathBuf> {
+        #[derive(Default, Deserialize)]
+        #[serde(default)]
+        struct Folders {
+            library_roots: Vec<PathBuf>,
+        }
+
+        std::fs::read_to_string(data_dir_unmade().join("settings.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str::<Folders>(&text).ok())
+            .unwrap_or_default()
+            .library_roots
     }
 
     /// For quit: a file still unparsable gets its last good text back with the held changes.

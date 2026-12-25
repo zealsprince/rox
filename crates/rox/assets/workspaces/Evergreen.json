@@ -1449,6 +1449,7 @@
       "comfortable": true
     },
     "hide_menubar": true,
-    "os_decorations": false
+    "os_decorations": false,
+    "window_rounding": 16.0
   }
 }

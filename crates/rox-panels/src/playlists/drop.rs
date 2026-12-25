@@ -19,7 +19,7 @@ impl PlaylistsPanel {
 
             Some(Row::Track(t)) => Some((t.playlist_id, Some(t.member_id))),
 
-            Some(Row::Album(_) | Row::AlbumMeta(_)) | None => None,
+            Some(Row::Folder { .. } | Row::Album { .. } | Row::AlbumMeta { .. }) | None => None,
         }
     }
 

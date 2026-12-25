@@ -20,8 +20,11 @@ pub mod memory;
 pub mod mount;
 pub mod opus;
 pub mod output;
+pub mod pace;
 pub mod plugin;
 pub mod resample;
+pub mod scratch;
+mod stretch;
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 mod rt;

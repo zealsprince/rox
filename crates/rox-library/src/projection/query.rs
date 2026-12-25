@@ -28,6 +28,22 @@ pub enum QueryField {
 }
 
 impl QueryField {
+    /// The field a search names `name`, in lower case.
+    pub fn named(name: &str) -> Option<QueryField> {
+        QUERY_FIELDS
+            .iter()
+            .find(|(known, _)| *known == name)
+            .map(|&(_, field)| field)
+    }
+
+    /// The name a search gives the field.
+    pub fn name(self) -> &'static str {
+        QUERY_FIELDS
+            .iter()
+            .find(|(_, field)| *field == self)
+            .map_or("", |(name, _)| name)
+    }
+
     pub fn text(self) -> Option<crate::text_tags::TextTag> {
         match self {
             QueryField::Text(tag) => Some(tag),
@@ -151,95 +167,193 @@ pub enum TermMode {
     Absent,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Term {
     pub field: Option<QueryField>,
     pub needle: String,
     pub num: Option<NumTerm>,
     pub mode: TermMode,
+    /// The needle is one whole folder, as [`folder_needle`] writes it, rather than a part of a
+    /// path.
+    pub whole: bool,
 }
 
 impl Term {
     pub(super) fn negated(&self) -> bool {
         self.mode == TermMode::Exclude
     }
+
+    /// Whether both ask for the same thing. `rating:=5` and `rating:5` spell one comparison
+    /// two ways, so a number's spelling doesn't count.
+    pub(super) fn same(&self, other: &Term) -> bool {
+        self.field == other.field
+            && self.mode == other.mode
+            && self.whole == other.whole
+            && self.num == other.num
+            && (self.num.is_some() || self.needle == other.needle)
+    }
 }
 
-pub fn parse_query(query: &str) -> Vec<Term> {
-    let mut tokens: Vec<String> = Vec::new();
-    let mut token = String::new();
+/// `query` cut on whitespace outside double quotes, each token as it was typed.
+pub(super) fn tokens(query: &str) -> Vec<&str> {
+    let mut tokens = Vec::new();
+    let mut start = None;
     let mut in_quotes = false;
-    for c in query.chars() {
-        match c {
-            '"' => {
-                in_quotes = !in_quotes;
-                token.push(c);
-            }
-            c if c.is_whitespace() && !in_quotes => {
-                if !token.is_empty() {
-                    tokens.push(std::mem::take(&mut token));
-                }
-            }
-            c => token.push(c),
+
+    for (i, c) in query.char_indices() {
+        if c == '"' {
+            in_quotes = !in_quotes;
         }
-    }
-    if !token.is_empty() {
-        tokens.push(token);
+
+        if c.is_whitespace() && !in_quotes {
+            if let Some(start) = start.take() {
+                tokens.push(&query[start..i]);
+            }
+        } else {
+            start.get_or_insert(i);
+        }
     }
 
-    let strip = |s: &str| -> String { s.chars().filter(|&c| c != '"').collect() };
-    let pin = |body: &str, mode: TermMode| -> Option<Term> {
-        let i = body.find(':')?;
-        let name = &body[..i];
-        if name.contains('"') {
-            return None;
+    tokens.extend(start.map(|start| &query[start..]));
+    tokens
+}
+
+pub(super) fn unquoted(text: &str) -> String {
+    text.chars().filter(|&c| c != '"').collect()
+}
+
+/// The field a token names before its colon, and what follows it. A quote in the name makes
+/// the token text.
+pub(super) fn pinned(body: &str) -> Option<(QueryField, &str)> {
+    let (name, value) = body.split_once(':')?;
+    if name.contains('"') {
+        return None;
+    }
+
+    QueryField::named(&name.to_lowercase()).map(|field| (field, value))
+}
+
+/// Where a path came from, by how it starts: a slash, or a drive or a share.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PathStyle {
+    Posix,
+    Windows,
+}
+
+fn path_style(path: &str) -> Option<PathStyle> {
+    if path.starts_with('/') {
+        return Some(PathStyle::Posix);
+    }
+
+    let bytes = path.as_bytes();
+    let drive = bytes.first().is_some_and(u8::is_ascii_alphabetic)
+        && bytes.get(1) == Some(&b':')
+        && matches!(bytes.get(2), None | Some(b'\\' | b'/'));
+    let share = path
+        .strip_prefix(r"\\")
+        .is_some_and(|share| share.starts_with(|c| c != '\\'));
+
+    (drive || share).then_some(PathStyle::Windows)
+}
+
+/// Whether `path` names a folder from the root down, which a whole folder match needs.
+pub fn full_path(path: &str) -> bool {
+    path_style(path).is_some()
+}
+
+/// The folder a term matches whole, when its value asks for one: an equals sign, then a full
+/// path. Without a full path, or with the sign in quotes, the value is a part of a path that
+/// happens to start with the sign.
+pub(super) fn whole_folder(value: &str) -> Option<String> {
+    let path = unquoted(value.strip_prefix('=')?);
+    full_path(&path).then_some(path)
+}
+
+/// `path` folded, with one separator at its end however it was typed.
+fn folder_needle(path: &str) -> String {
+    let folded = crate::fold::fold(path);
+
+    match path_style(path) {
+        Some(PathStyle::Windows) => {
+            let folded = folded.replace('/', r"\");
+            format!(r"{}\", folded.trim_end_matches('\\'))
         }
-        let name = name.to_lowercase();
-        let &(_, field) = QUERY_FIELDS.iter().find(|(n, _)| *n == name)?;
-        let needle = crate::fold::fold(&strip(&body[i + 1..]));
+        _ => format!("{}/", folded.trim_end_matches('/')),
+    }
+}
+
+/// Whether `folder` is the one `needle` names or is somewhere inside it. Both are folded. A
+/// track that isn't a local file has no folder and is in none.
+pub(super) fn in_folder(folder: &str, needle: &str) -> bool {
+    if folder.is_empty() {
+        return false;
+    }
+
+    if needle.starts_with('/') {
+        return within(folder, needle, '/');
+    }
+
+    within(&folder.replace('/', r"\"), needle, '\\')
+}
+
+fn within(folder: &str, needle: &str, separator: char) -> bool {
+    needle
+        .strip_suffix(separator)
+        .and_then(|named| folder.strip_prefix(named))
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(separator))
+}
+
+/// What one token asks for, or none when it has nothing to match.
+pub(super) fn term(raw: &str) -> Option<Term> {
+    let pin = |body: &str, mode: TermMode| -> Option<Term> {
+        let (field, value) = pinned(body)?;
+        let folder = (field == QueryField::Folder)
+            .then(|| whole_folder(value))
+            .flatten();
+        let needle = match &folder {
+            Some(path) => folder_needle(path),
+            None => crate::fold::fold(&unquoted(value)),
+        };
         let num = field.numeric().then(|| parse_num(&needle));
         if matches!(num, Some(None)) {
             return None;
         }
+
         Some(Term {
             field: Some(field),
             needle,
             num: num.flatten(),
             mode,
+            whole: folder.is_some(),
         })
     };
-    tokens
-        .iter()
-        .map(|raw| {
-            match raw.strip_prefix('-') {
-                Some(body) => {
-                    if let Some(term) = pin(body, TermMode::Exclude) {
-                        return term;
-                    }
-                    let name = body.to_lowercase();
-                    if let Some(&(_, field)) = QUERY_FIELDS.iter().find(|(n, _)| *n == name)
-                        && field.absence()
-                    {
-                        return Term {
-                            field: Some(field),
-                            needle: String::new(),
-                            num: None,
-                            mode: TermMode::Absent,
-                        };
-                    }
-                }
-                None => {
-                    if let Some(term) = pin(raw, TermMode::Match) {
-                        return term;
-                    }
-                }
-            }
-            Term {
-                field: None,
-                needle: crate::fold::fold(&strip(raw)),
-                num: None,
-                mode: TermMode::Match,
-            }
+    let absent = |body: &str| -> Option<Term> {
+        let field = QueryField::named(&body.to_lowercase()).filter(|field| field.absence())?;
+
+        Some(Term {
+            field: Some(field),
+            needle: String::new(),
+            num: None,
+            mode: TermMode::Absent,
+            whole: false,
         })
-        .filter(|t| t.mode == TermMode::Absent || !t.needle.is_empty())
-        .collect()
+    };
+
+    let named = match raw.strip_prefix('-') {
+        Some(body) => pin(body, TermMode::Exclude).or_else(|| absent(body)),
+        None => pin(raw, TermMode::Match),
+    };
+    let term = named.unwrap_or_else(|| Term {
+        field: None,
+        needle: crate::fold::fold(&unquoted(raw)),
+        num: None,
+        mode: TermMode::Match,
+        whole: false,
+    });
+
+    (term.mode == TermMode::Absent || !term.needle.is_empty()).then_some(term)
+}
+
+pub fn parse_query(query: &str) -> Vec<Term> {
+    tokens(query).into_iter().filter_map(term).collect()
 }

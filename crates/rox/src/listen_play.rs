@@ -2,8 +2,8 @@
 //! its list, and the menu on a song row. The stats window and the year in review both draw
 //! these lists and play them the same way.
 
-use gpui::{App, Window};
-use gpui_component::menu::PopupMenu;
+use gpui::{App, ParentElement, Styled, Window};
+use gpui_component::menu::{ContextMenu, ContextMenuExt, PopupMenu};
 
 use rox_core::QUEUE_CAP;
 use rox_library::listens::{Rollup, TrackPlays};
@@ -107,7 +107,11 @@ pub(crate) fn play_name(state: &AppState, by: Rollup, name: &str, cx: &mut App) 
         return;
     }
 
-    state.player.update(cx, |player, cx| player.play(keys, cx));
+    let name = name.to_string();
+    state.player.update(cx, |player, cx| {
+        player.play_whole(keys, cx);
+        player.set_played_from(name);
+    });
 }
 
 /// Plays a list of song rows from row `ix`, with the rows before it queued ahead.
@@ -132,12 +136,13 @@ pub(crate) fn play_rows(
         })
         .collect();
 
-    play_ids(state, &ids, ix, cx);
+    play_ids(state, &ids, ix, false, cx);
 }
 
 /// Plays track ids as a queue from `ids[ix]`. Ids the library can't resolve drop out, and
-/// nothing plays when the starting one is among them.
-pub(crate) fn play_ids(state: &AppState, ids: &[i64], ix: usize, cx: &mut App) {
+/// nothing plays when the starting one is among them. A list played as a `whole` takes the place
+/// of what's queued by hand, one row picked out of it keeps that.
+pub(crate) fn play_ids(state: &AppState, ids: &[i64], ix: usize, whole: bool, cx: &mut App) {
     if ix >= ids.len() {
         return;
     }
@@ -162,7 +167,10 @@ pub(crate) fn play_ids(state: &AppState, ids: &[i64], ix: usize, cx: &mut App) {
         &plugins::searchable_sources(),
     );
     state.player.update(cx, |player, cx| {
-        player.play_at(keys, start, cx);
+        match whole {
+            true => player.play_whole_from(keys, start, cx),
+            false => player.play_at(keys, start, cx),
+        }
 
         player.set_unknown_source(source);
     });
@@ -278,6 +286,115 @@ pub(crate) fn track_menu(
     )
 }
 
+/// An artist or album row's menu: the track actions on the name's library tracks, with the
+/// play item playing what a click on the row plays. A name the library holds nothing of has
+/// no menu.
+pub(crate) fn name_menu(
+    menu: PopupMenu,
+    state: AppState,
+    by: Rollup,
+    name: String,
+    window: &mut Window,
+    cx: &mut App,
+) -> PopupMenu {
+    let ids = state.library.read(cx).ids_for_rollup(by, &name, QUEUE_CAP);
+    if ids.is_empty() {
+        return menu;
+    }
+
+    let label = rox_i18n::t!("library-play");
+    panel::track_actions(menu, state.clone(), ids, label, window, cx, move |_, cx| {
+        play_name(&state, by, &name, cx)
+    })
+}
+
+/// `row` with `name_menu` on a right press.
+/// Plays the library's tracks released in a decade, shuffled from all of them as an artist's
+/// are. A decade with none plays nothing.
+pub(crate) fn play_decade(state: &AppState, decade: i32, cx: &mut App) {
+    let library = state.library.read(cx);
+    let mut ids = library.ids_for_decade(decade, usize::MAX);
+    shuffle_slice(&mut ids);
+    ids.truncate(QUEUE_CAP);
+
+    let Ok(keys) = library.keys_for(&ids) else {
+        return;
+    };
+    if keys.is_empty() {
+        return;
+    }
+
+    state
+        .player
+        .update(cx, |player, cx| player.play_whole(keys, cx));
+}
+
+/// The track actions menu on a decade, opened by a right press.
+pub(crate) fn with_decade_menu<E: ParentElement + Styled>(
+    row: E,
+    state: AppState,
+    decade: i32,
+) -> ContextMenu<E> {
+    row.context_menu(move |menu, window, cx| {
+        let ids = state.library.read(cx).ids_for_decade(decade, QUEUE_CAP);
+        if ids.is_empty() {
+            return menu;
+        }
+
+        let label = rox_i18n::t!("library-play");
+        let play = state.clone();
+        panel::track_actions(menu, state.clone(), ids, label, window, cx, move |_, cx| {
+            play_decade(&play, decade, cx)
+        })
+    })
+}
+
+pub(crate) fn with_name_menu<E: ParentElement + Styled>(
+    row: E,
+    state: AppState,
+    by: Rollup,
+    name: String,
+) -> ContextMenu<E> {
+    row.context_menu(move |menu, window, cx| {
+        name_menu(menu, state.clone(), by, name.clone(), window, cx)
+    })
+}
+
+/// A stretch of listens as a queue that opens with whoever it went to most. `heard` is each
+/// listen, oldest first, as its artist, its time and what it plays. The artists in `lead` go
+/// first in that order, and the rest follow by their time in the stretch, the earlier heard of
+/// two alike before the later. An artist's listens stay in the order they were heard. Past
+/// `cap` the end is cut. None when nothing plays.
+pub(crate) fn heard_by_artist(
+    heard: &[(&str, u64, Option<i64>)],
+    lead: &[&str],
+    cap: usize,
+) -> Option<Vec<i64>> {
+    // Names match whatever their case, as a folded top list merges them.
+    let key = |name: &str| name.to_lowercase();
+
+    let mut order: Vec<(String, u64)> = lead.iter().map(|name| (key(name), u64::MAX)).collect();
+    for &(artist, ms, _) in heard {
+        let artist = key(artist);
+        match order.iter_mut().find(|(name, _)| *name == artist) {
+            Some((_, time)) => *time = time.saturating_add(ms),
+            None => order.push((artist, ms)),
+        }
+    }
+
+    // Stable, so the lead keeps its order at the top and a tie keeps who was heard first.
+    order.sort_by_key(|&(_, time)| std::cmp::Reverse(time));
+
+    let mut ids = Vec::new();
+    for (name, _) in &order {
+        let theirs = heard.iter().filter(|(artist, ..)| key(artist) == *name);
+        ids.extend(theirs.filter_map(|&(.., id)| id));
+    }
+    ids.truncate(cap);
+
+    (!ids.is_empty()).then_some(ids)
+}
+
 #[cfg(test)]
 mod tests {
     use rox_library::listens;
@@ -386,6 +503,34 @@ mod tests {
             heard_queue(&heard, day(2), 50),
             Some((vec![1, 2, 3, 1, 4], 2))
         );
+    }
+
+    #[test]
+    fn a_week_can_open_with_whoever_it_went_to_most() {
+        let heard = [
+            ("Cy", 100, Some(1)),
+            ("Ana", 300, Some(2)),
+            ("Bo", 250, Some(3)),
+            ("cy", 100, Some(4)),
+            ("Ana", 300, None),
+            ("Dee", 900, Some(5)),
+            ("Bo", 250, Some(6)),
+        ];
+
+        // The named artists first, in the order named, then the rest by their time.
+        assert_eq!(
+            heard_by_artist(&heard, &["Ana", "Bo"], 50),
+            Some(vec![2, 3, 6, 5, 1, 4])
+        );
+        // With none named it's time alone: Dee 900, Ana 600, Bo 500, Cy 200.
+        assert_eq!(
+            heard_by_artist(&heard, &[], 50),
+            Some(vec![5, 2, 3, 6, 1, 4])
+        );
+        assert_eq!(heard_by_artist(&heard, &["Ana"], 2), Some(vec![2, 5]));
+
+        assert_eq!(heard_by_artist(&[("Ana", 300, None)], &["Ana"], 50), None);
+        assert_eq!(heard_by_artist(&[], &[], 50), None);
     }
 
     #[test]

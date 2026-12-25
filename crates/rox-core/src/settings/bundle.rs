@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use rox_design::palette::ArtTint;
+use rox_design::palette::{ArtTint, WindowBackground};
 use rox_design::tokens::SliderLook;
 use rox_package::kind::Kind;
 use rox_viz::signal::Signal;
@@ -339,6 +339,10 @@ pub struct AppearanceBundle {
     pub surface_opacity: f32,
     /// How strongly the backdrop shows behind the surfaces, 0 to 1.
     pub backdrop_strength: f32,
+    /// What's behind the backdrop and the surfaces: the theme's own color, the
+    /// desktop, or the desktop blurred. Blur needs a system that offers it.
+    #[serde(deserialize_with = "lenient::or_default")]
+    pub window_background: WindowBackground,
     /// Whether child windows paint the cover backdrop too.
     pub backdrop_all_windows: bool,
     /// The frame defaults every panel inherits, in px.
@@ -382,6 +386,9 @@ pub struct AppearanceBundle {
     pub menubar_buttons: MenubarButtons,
     /// Whether the main windows get the OS's own titlebar and borders.
     pub os_decorations: bool,
+    /// How far the corners of every window round where rox draws the frame,
+    /// in px, up to 24. Linux only, while `os_decorations` is off.
+    pub window_rounding: f32,
     /// Whether child windows go bare too while `os_decorations` is off.
     pub bare_child_windows: bool,
     /// Whether those bare child windows draw the fallback titlebar.
@@ -401,6 +408,7 @@ impl Default for AppearanceBundle {
         AppearanceBundle {
             surface_opacity: 1.0,
             backdrop_strength: 1.0,
+            window_background: WindowBackground::Solid,
             backdrop_all_windows: true,
             frame: Frame::DEFAULT,
             seams: true,
@@ -418,6 +426,7 @@ impl Default for AppearanceBundle {
             hide_menubar: false,
             menubar_buttons: MenubarButtons::default(),
             os_decorations: true,
+            window_rounding: 0.0,
             bare_child_windows: false,
             child_titlebar: true,
             chrome_style: ChromeStyle::default(),
@@ -534,8 +543,11 @@ impl BackdropRendererConfig {
 
 pub(crate) const SHADER_PANEL: &str = "shader";
 const SOURCE_BROWSER_PANEL: &str = "source browser";
+const PLAYLISTS_PANEL: &str = "playlists";
 
-pub(super) fn scrub_dump_paths(value: &mut serde_json::Value) {
+/// Drops every shader's file path. A file at that path runs as the user's own pick, past the
+/// approval gate, so a dump arriving from elsewhere never carries one.
+pub fn scrub_dump_paths(value: &mut serde_json::Value) {
     match value {
         serde_json::Value::Object(map) => {
             if let Some(serde_json::Value::Object(shader)) = map.get_mut("shader") {
@@ -557,18 +569,24 @@ pub(super) fn scrub_dump_paths(value: &mut serde_json::Value) {
     }
 }
 
-/// Drops the places a source browser remembers an order for, saying whether it held any.
-/// Their entries are node ids and typed searches, so a file that leaves the machine must
-/// not carry them. Saved workspaces keep them, which is how switching back finds them.
+/// Drops the places a source browser remembers an order for and the playlist folders a
+/// Playlists panel has folded, saying whether it held any. The places are node ids and typed
+/// searches, and a folder's id names another folder in someone else's library, so a file that
+/// leaves the machine must not carry them. Saved workspaces keep them, which is how switching back finds them.
 pub fn scrub_dump_places(value: &mut serde_json::Value) -> bool {
     match value {
         serde_json::Value::Object(map) => {
             let mut dropped = false;
-            if map.get("panel_name").and_then(|name| name.as_str()) == Some(SOURCE_BROWSER_PANEL)
+            let key = match map.get("panel_name").and_then(|name| name.as_str()) {
+                Some(SOURCE_BROWSER_PANEL) => Some("orders"),
+                Some(PLAYLISTS_PANEL) => Some("folded_folders"),
+                _ => None,
+            };
+            if let Some(key) = key
                 && let Some(serde_json::Value::Object(config)) =
                     map.get_mut("info").and_then(|info| info.get_mut("panel"))
             {
-                dropped = config.remove("orders").is_some();
+                dropped = config.remove(key).is_some();
             }
 
             map.values_mut()
@@ -811,6 +829,9 @@ impl WorkspaceBundle {
         }
         for layout in &mut self.layouts {
             scrub_dump_paths(&mut layout.dump);
+        }
+        for preset in &mut self.panel_presets {
+            scrub_dump_paths(&mut preset.panel);
         }
     }
 

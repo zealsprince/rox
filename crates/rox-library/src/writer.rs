@@ -29,7 +29,7 @@ pub(crate) use self::commit::tmp_path;
 pub use self::commit::{
     CLONE_SUFFIX, Failure, HOP_SUFFIX, Refusal, WriteError, Writing, break_hard_links, commit,
     commit_batch, commit_embedding, commit_key, commit_replay_gain, commit_with, hold, hop_path,
-    is_clone_path, restore_hops, set_break_hard_links, sweep_clones, writes_to_file,
+    is_clone_path, restore_hops, set_break_hard_links, sweep_clones, takes_tempo, writes_to_file,
 };
 
 mod cue;
@@ -369,11 +369,13 @@ fn write_tags(
         .map_err(|e| format!("open for write: {e}"))?;
     match kind {
         FileType::Mpeg => {
+            // A tag this can't walk goes through lofty alone, without the frame check. The fold
+            // below can leave audio bytes in the padding, which reads as such a tag.
+            let before = id3_frames(tmp).ok().flatten();
+
             // Padding past the tag's declared size makes lofty's write probe miss the audio.
             fold_tag_gap(&mut file)?;
 
-            // A tag this can't walk goes through lofty alone, without the frame check.
-            let before = id3_frames(tmp).ok().flatten();
             let owned_pictures = !pictures.is_empty() || rescue.is_some();
 
             let mut source = crate::tag_source::open(tmp).map_err(|e| format!("open: {e}"))?;
@@ -585,15 +587,21 @@ fn apply_unknown_generic(generic: &mut Tag, tag_type: lofty::tag::TagType, chang
             continue;
         };
 
-        // Every other cleared row went with its frame or atom in apply_unknown_mpeg or _mp4.
+        // A total is cleared by the row's key, whichever of its spellings the file holds.
         if let (Some(total), None) = (total_row(tag_type, key), &change.value) {
             generic.remove_key(total);
             continue;
         }
 
-        let Some(v) = &change.value else { continue };
-        if let Some(item_key) = mapped_key(tag_type, key) {
-            generic.insert_text(item_key, v.clone());
+        let Some(item_key) = mapped_key(tag_type, key) else {
+            continue;
+        };
+
+        // A name the format spells another way has no frame or atom of its own to go with:
+        // its value sits here under the mapped key, to set and to clear.
+        match &change.value {
+            Some(v) => drop(generic.insert_text(item_key, v.clone())),
+            None => generic.remove_key(item_key),
         }
     }
 }
@@ -737,9 +745,17 @@ impl Touched {
             "gnre" => return self.items.contains(&ItemKey::Genre),
             _ => {}
         }
-        self.keys.iter().any(|k| ilst_addresses(ident, k))
-            || ItemKey::from_key(lofty::tag::TagType::Mp4Ilst, &full)
-                .is_some_and(|item| self.items.contains(&item))
+        let mapped = ItemKey::from_key(lofty::tag::TagType::Mp4Ilst, &full);
+
+        // A touched name the format maps is written under the format's spelling of it, so
+        // `Mood` owns the `MOOD` atom.
+        let spelled =
+            |k: &String| mapped.is_some() && mapped_key(lofty::tag::TagType::Mp4Ilst, k) == mapped;
+
+        self.keys
+            .iter()
+            .any(|k| ilst_addresses(ident, k) || spelled(k))
+            || mapped.is_some_and(|item| self.items.contains(&item))
     }
 }
 
@@ -803,6 +819,7 @@ fn verify_fields(tmp: &Path, kind: FileType, changes: &[Change]) -> Result<(), S
         }
         _ => unreachable!("file_type only passes writable formats"),
     };
+    let tag_type = kind.primary_tag_type();
     let unknowns: Vec<(String, UnknownValue)> =
         if changes.iter().any(|c| matches!(c.field, Field::Unknown(_))) {
             read_unknown_inner(tmp)?
@@ -880,9 +897,17 @@ fn verify_fields(tmp: &Path, kind: FileType, changes: &[Change]) -> Result<(), S
                 .iter()
                 .find(|(k, _)| k == key)
                 .and_then(|(_, v)| v.clone()),
+            // A name the format maps is stored, and listed, under the format's spelling of it:
+            // `Mood` comes back as `MOOD`. Looking only under the name as given would refuse
+            // a write that landed.
             Field::Unknown(key) => unknowns
                 .iter()
                 .find(|(k, _)| k == key)
+                .or_else(|| {
+                    let label = mapped_key(tag_type, key)
+                        .and_then(|mapped| read::mapped_label(mapped, tag_type))?;
+                    unknowns.iter().find(|(k, _)| *k == label)
+                })
                 .map(|(_, v)| v.display()),
             named => read_named(&generic, named),
         };
@@ -929,6 +954,7 @@ fn file_type(path: &Path) -> Result<FileType, WriteError> {
                 format!("unrecognized format: {}", path.display()),
             )
         })?;
+    let kind = crate::tag_source::settled(path, kind);
     match kind {
         FileType::Mpeg | FileType::Flac | FileType::Opus | FileType::WavPack | FileType::Ape => {
             Ok(kind)

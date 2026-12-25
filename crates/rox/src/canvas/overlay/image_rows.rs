@@ -9,6 +9,7 @@ use rox_panel_kit::ui as settings_ui;
 use super::slice_rows;
 use crate::panels::canvas::{self, CanvasPanel};
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn image_rows(
     panel: &CanvasPanel,
     id: &str,
@@ -16,6 +17,7 @@ pub(super) fn image_rows(
     drawn: &str,
     fit: ImageFit,
     slice: Option<[u32; 4]>,
+    pixelated: bool,
     cx: &mut Context<CanvasPanel>,
 ) -> AnyElement {
     let fits = [
@@ -72,6 +74,28 @@ pub(super) fn image_rows(
     )
     .keyed("canvas-image-asset");
 
+    let pixelated_id = id.to_string();
+    let hard = panel::toggle(
+        pixelated,
+        move |this: &mut CanvasPanel, on, cx| {
+            let id = pixelated_id.clone();
+            this.change_later(
+                "image.pixelated",
+                move |s| {
+                    if let Some(CanvasItem {
+                        content: Content::Image { pixelated, .. },
+                        ..
+                    }) = s.find_mut(&id)
+                    {
+                        *pixelated = on;
+                    }
+                },
+                cx,
+            )
+        },
+        cx,
+    );
+
     let fit_id = id.to_string();
     let sliced = slice.is_some();
     div()
@@ -106,6 +130,11 @@ pub(super) fn image_rows(
                 ),
             ))
         })
+        .child(setting_row(
+            rox_i18n::t!("canvas-image-pixelated"),
+            Some(rox_i18n::t!("canvas-image-pixelated.description")),
+            hard,
+        ))
         .child(slice_rows::rows(panel, id, drawn, slice, cx))
         .into_any_element()
 }

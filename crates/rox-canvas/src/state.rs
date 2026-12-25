@@ -5,7 +5,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
 use crate::place::{
-    CENTRE, PlaceOverride, Position, centred, no_growth, no_limits, no_link, no_margin,
+    CENTRE, PlaceOverride, Position, centred, is_off, no_growth, no_limits, no_margin,
 };
 use crate::stack::{Stack, StackAlign};
 
@@ -112,6 +112,12 @@ pub struct CanvasItem {
     pub action: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub state: String,
+    /// The states it follows besides `state`, which a build that knows only one still reads.
+    #[serde(
+        deserialize_with = "lenient_states",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub also: Vec<String>,
     #[serde(
         deserialize_with = "lenient_cases",
         skip_serializing_if = "Vec::is_empty"
@@ -151,6 +157,7 @@ impl Default for CanvasItem {
             sway: Sway::default(),
             action: String::new(),
             state: String::new(),
+            also: Vec::new(),
             cases: Vec::new(),
             hover: None,
             pressed: None,
@@ -163,6 +170,19 @@ impl Default for CanvasItem {
 }
 
 impl CanvasItem {
+    /// Every state it follows, the first first, each once.
+    pub fn states(&self) -> impl Iterator<Item = &str> {
+        let also = self.also.iter().enumerate().filter_map(|(ix, state)| {
+            let fresh = *state != self.state && !self.also[..ix].contains(state);
+            fresh.then_some(state)
+        });
+
+        std::iter::once(&self.state)
+            .chain(also)
+            .map(String::as_str)
+            .filter(|state| !state.is_empty())
+    }
+
     pub fn assets(&self) -> impl Iterator<Item = &str> {
         let looks = [&self.hover, &self.pressed].into_iter().flatten();
         let case_looks = self
@@ -246,7 +266,11 @@ fn lenient_hit<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Hit, D::Err
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Case {
+    /// The value it names for the item's first state. Empty names none.
     pub when: String,
+    /// The values it names for the item's other states, by state id.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub also: BTreeMap<String, String>,
     pub visible: bool,
     pub opacity: f32,
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -279,6 +303,7 @@ impl Default for Case {
     fn default() -> Self {
         Self {
             when: String::new(),
+            also: BTreeMap::new(),
             visible: true,
             opacity: 1.,
             asset: String::new(),
@@ -296,8 +321,21 @@ impl Case {
         *self
             == Case {
                 when: self.when.clone(),
+                also: self.also.clone(),
                 ..Case::default()
             }
+    }
+
+    /// The state and value pairs it names, where `first` is its item's first state.
+    pub fn names<'a>(&'a self, first: &'a str) -> impl Iterator<Item = (&'a str, &'a str)> {
+        let also = self
+            .also
+            .iter()
+            .map(|(state, value)| (state.as_str(), value.as_str()));
+
+        std::iter::once((first, self.when.as_str()))
+            .chain(also)
+            .filter(|(_, value)| !value.is_empty())
     }
 
     pub fn moves(&self) -> bool {
@@ -375,9 +413,13 @@ pub struct Place {
     pub max_size: [Option<f32>; 2],
     #[serde(skip_serializing_if = "Option::is_none")]
     pub aspect: Option<f32>,
+    /// A held shape covers its width and height instead of sitting inside them. Read it through
+    /// `Place::fills`.
+    #[serde(skip_serializing_if = "is_off")]
+    pub fill: bool,
     /// Width and height edit together at their current ratio. An editing aid, unlike `aspect`,
     /// which holds the drawn shape.
-    #[serde(skip_serializing_if = "no_link")]
+    #[serde(skip_serializing_if = "is_off")]
     pub linked: bool,
     pub rotation: [f32; 3],
     pub scale: f32,
@@ -402,6 +444,7 @@ impl Default for Place {
             min_size: [None; 2],
             max_size: [None; 2],
             aspect: None,
+            fill: false,
             linked: false,
             rotation: [0.; 3],
             scale: 1.,
@@ -522,6 +565,10 @@ pub enum Content {
         fit: ImageFit,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         slice: Option<[u32; 4]>,
+        /// Hard pixel edges at any size, for every picture the item shows, its cases and looks
+        /// included.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pixelated: bool,
     },
     Text {
         text: String,
@@ -690,6 +737,15 @@ fn lenient_items<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Canva
             }
         })
         .collect())
+}
+
+fn lenient_states<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+
+    Vec::<String>::deserialize(value).or_else(|e| {
+        log::warn!("canvas: dropping an item's other states, which don't parse: {e}");
+        Ok(Vec::new())
+    })
 }
 
 fn lenient_cases<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Case>, D::Error> {
@@ -897,6 +953,7 @@ mod tests {
                             asset: "a1b2".into(),
                             fit: ImageFit::Cover,
                             slice: None,
+                            pixelated: false,
                         },
                         ..CanvasItem::default()
                     }],
@@ -1015,8 +1072,34 @@ mod tests {
                 asset: "x".into(),
                 fit: ImageFit::Contain,
                 slice: None,
+                pixelated: false,
             }
         );
+    }
+
+    #[test]
+    fn a_pixelated_image_saves_the_switch_and_a_smooth_one_writes_nothing() {
+        let smooth = r#"{"kind":"image","asset":"x","fit":"cover","slice":[1,2,3,4]}"#;
+        let content: Content = serde_json::from_str(smooth).unwrap();
+        assert!(matches!(
+            content,
+            Content::Image {
+                pixelated: false,
+                ..
+            }
+        ));
+        assert_eq!(serde_json::to_string(&content).unwrap(), smooth);
+
+        let hard = r#"{"kind":"image","asset":"x","fit":"contain","pixelated":true}"#;
+        let content: Content = serde_json::from_str(hard).unwrap();
+        assert!(matches!(
+            content,
+            Content::Image {
+                pixelated: true,
+                ..
+            }
+        ));
+        assert_eq!(serde_json::to_string(&content).unwrap(), hard);
     }
 
     #[test]
@@ -1316,6 +1399,7 @@ mod tests {
                 asset: "play".into(),
                 fit: ImageFit::Contain,
                 slice: None,
+                pixelated: false,
             },
             cases: vec![
                 Case {
@@ -1393,6 +1477,7 @@ mod tests {
                 asset: "play".into(),
                 fit: ImageFit::Contain,
                 slice: None,
+                pixelated: false,
             },
             hover: Some(Look {
                 asset: "lit".into(),
@@ -1484,6 +1569,87 @@ mod tests {
         assert_eq!(serde_json::to_string(&item).unwrap(), saved);
     }
 
+    fn four_ways() -> Value {
+        json!({
+            "id": "play",
+            "state": "player.playback",
+            "also": ["app.theme"],
+            "cases": [
+                { "when": "playing", "visible": true, "opacity": 1.0, "asset": "pause",
+                  "hover": { "opacity": 1.0, "asset": "pause-lit" } },
+                { "when": "", "also": { "app.theme": "light" }, "visible": true, "opacity": 1.0,
+                  "asset": "play-light", "pressed": { "opacity": 1.0, "asset": "play-light-down" } },
+                { "when": "playing", "also": { "app.theme": "light" }, "visible": true,
+                  "opacity": 1.0, "asset": "pause-light" },
+            ],
+            "content": { "kind": "image", "asset": "play", "fit": "contain" },
+        })
+    }
+
+    #[test]
+    fn an_item_following_two_states_round_trips_and_names_every_asset() {
+        let saved = four_ways();
+        let mut item: CanvasItem = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(
+            item.states().collect::<Vec<_>>(),
+            ["player.playback", "app.theme"]
+        );
+        assert_eq!(
+            item.cases[2].names(&item.state).collect::<Vec<_>>(),
+            [("player.playback", "playing"), ("app.theme", "light")]
+        );
+
+        let again = serde_json::to_value(&item).unwrap();
+        assert_eq!(again["also"], saved["also"]);
+        assert_eq!(again["cases"], saved["cases"]);
+
+        let every = [
+            "play",
+            "pause",
+            "play-light",
+            "pause-light",
+            "pause-lit",
+            "play-light-down",
+        ];
+        assert_eq!(item.assets().collect::<Vec<_>>(), every);
+
+        item.assets_mut(&mut |asset| asset.push_str("-2"));
+        assert!(item.assets().all(|asset| asset.ends_with("-2")));
+        assert_eq!(item.assets().count(), every.len());
+    }
+
+    #[test]
+    fn other_states_that_dont_parse_cost_only_themselves() {
+        let item: CanvasItem = serde_json::from_value(json!({
+            "id": "x",
+            "state": "player.mute",
+            "also": 7,
+            "cases": [
+                { "when": "muted", "asset": "a" },
+                { "when": "muted", "also": "light", "asset": "b" },
+            ],
+        }))
+        .unwrap();
+
+        assert_eq!(item.states().collect::<Vec<_>>(), ["player.mute"]);
+        assert_eq!(item.cases.len(), 1, "a case never loses a value it named");
+        assert_eq!(item.cases[0].asset, "a");
+    }
+
+    #[test]
+    fn each_state_is_followed_once() {
+        let item: CanvasItem = serde_json::from_value(json!({
+            "state": "app.theme",
+            "also": ["player.mute", "app.theme", "", "player.mute"],
+        }))
+        .unwrap();
+
+        assert_eq!(
+            item.states().collect::<Vec<_>>(),
+            ["app.theme", "player.mute"]
+        );
+    }
+
     #[test]
     fn a_plain_case_changes_nothing() {
         let plain = Case {
@@ -1520,6 +1686,7 @@ mod tests {
             asset: "a".into(),
             fit: ImageFit::Stretch,
             slice: None,
+            pixelated: false,
         };
 
         assert_eq!(image.asset(), Some("a"));
@@ -1528,6 +1695,7 @@ mod tests {
                 asset: String::new(),
                 fit: ImageFit::Contain,
                 slice: None,
+                pixelated: false,
             }
             .asset(),
             None

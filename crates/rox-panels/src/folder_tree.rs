@@ -1,6 +1,6 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
-use std::path::{MAIN_SEPARATOR, PathBuf};
+use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -1190,7 +1190,16 @@ impl FolderTreePanel {
         track_columns::cover_thumb(&self.state, Some(key.path.as_path()), true, cx)
     }
 
-    fn play_rows(&mut self, rows: &[u32], start: usize, cx: &mut Context<Self>) {
+    /// Plays a folder's `rows`: the whole of it, or from the track at `start`.
+    fn play_rows(
+        &mut self,
+        folder: &str,
+        rows: &[u32],
+        start: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        let whole = start.is_none();
+        let start = start.unwrap_or(0);
         let lo = start
             .saturating_sub(QUEUE_CAP / 2)
             .min(rows.len().saturating_sub(QUEUE_CAP));
@@ -1210,12 +1219,23 @@ impl FolderTreePanel {
         if keys.is_empty() {
             return;
         }
-        self.state
-            .player
-            .update(cx, |player, cx| player.play_at(keys, start - lo, cx));
+
+        let name = Path::new(folder)
+            .file_name()
+            .map_or(folder.into(), |name| name.to_string_lossy())
+            .into_owned();
+        self.state.player.update(cx, |player, cx| {
+            match whole {
+                true => player.play_whole(keys, cx),
+                false => player.play_at(keys, start - lo, cx),
+            }
+            // After the play: starting a session clears the name.
+            player.set_played_from(name);
+        });
     }
 
-    fn play_ids(&mut self, ids: &[i64], cx: &mut Context<Self>) {
+    /// Plays exactly `ids`: a cue image's tracks by its `name`, or a selection.
+    fn play_ids(&mut self, ids: &[i64], name: Option<SharedString>, cx: &mut Context<Self>) {
         let capped = &ids[..ids.len().min(QUEUE_CAP)];
         let Ok(keys) = self.state.library.read(cx).keys_for(capped) else {
             return;
@@ -1223,14 +1243,17 @@ impl FolderTreePanel {
         if keys.is_empty() {
             return;
         }
-        self.state
-            .player
-            .update(cx, |player, cx| player.play_at(keys, 0, cx));
+        self.state.player.update(cx, |player, cx| {
+            player.play_whole(keys, cx);
+            if let Some(name) = name {
+                player.set_played_from(name);
+            }
+        });
     }
 
     fn play_folder(&mut self, path: &str, cx: &mut Context<Self>) {
         let rows = self.subtree_rows(path);
-        self.play_rows(&rows, 0, cx);
+        self.play_rows(path, &rows, None, cx);
     }
 
     fn play_track(&mut self, folder: &str, pos: usize, cx: &mut Context<Self>) {
@@ -1240,7 +1263,7 @@ impl FolderTreePanel {
         if pos >= rows.len() {
             return;
         }
-        self.play_rows(&rows, pos, cx);
+        self.play_rows(folder, &rows, Some(pos), cx);
     }
 
     fn song_drag(&mut self, ix: usize, title: &SharedString, cx: &App) -> Option<PlayDrag> {
@@ -1643,6 +1666,7 @@ impl FolderTreePanel {
             let built = match &row.kind {
                 RowKind::Cue { expanded, ids, .. } => {
                     let image_ids = ids.clone();
+                    let image_name = row.label.clone();
                     base.on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, event: &MouseDownEvent, window, cx| {
@@ -1651,7 +1675,7 @@ impl FolderTreePanel {
                             this.cursor = Some(ix);
 
                             if event.click_count > 1 {
-                                this.play_ids(&image_ids, cx);
+                                this.play_ids(&image_ids, Some(image_name.clone()), cx);
                             } else {
                                 this.toggle_expand(ix, cx);
                             }
@@ -2390,7 +2414,7 @@ impl FolderTreePanel {
                 return menu;
             };
             enum Target {
-                Cue { ids: Vec<i64> },
+                Cue { name: SharedString, ids: Vec<i64> },
                 Folder { path: String, scoped: bool },
                 Track { id: i64, folder: String, pos: usize },
             }
@@ -2398,7 +2422,10 @@ impl FolderTreePanel {
                 let panel = this.read(cx);
                 panel.menu_row.and_then(|ix| {
                     panel.visible.get(ix).map(|row| match &row.kind {
-                        RowKind::Cue { ids, .. } => Target::Cue { ids: ids.clone() },
+                        RowKind::Cue { ids, .. } => Target::Cue {
+                            name: row.label.clone(),
+                            ids: ids.clone(),
+                        },
                         RowKind::Folder { path, .. } => Target::Folder {
                             scoped: panel
                                 .state
@@ -2424,14 +2451,16 @@ impl FolderTreePanel {
             };
             let state = this.read(cx).state.clone();
             let menu = match target {
-                Target::Cue { ids } => {
+                Target::Cue { name, ids } => {
                     let label = rox_i18n::t!("folder-tree-play-songs", count = ids.len() as u64)
                         .to_string();
                     let play_ids = ids.clone();
                     let play_panel = weak.clone();
                     panel::track_actions(menu, state, ids, label, window, cx, move |_, cx| {
                         if let Some(this) = play_panel.upgrade() {
-                            this.update(cx, |this, cx| this.play_ids(&play_ids, cx));
+                            this.update(cx, |this, cx| {
+                                this.play_ids(&play_ids, Some(name.clone()), cx)
+                            });
                         }
                     })
                 }
@@ -2529,7 +2558,7 @@ impl FolderTreePanel {
                         };
                         this.update(cx, |this, cx| {
                             if play_ids.len() > 1 {
-                                this.play_ids(&play_ids, cx);
+                                this.play_ids(&play_ids, None, cx);
                             } else {
                                 this.play_track(&folder.clone(), pos, cx);
                             }

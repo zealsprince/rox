@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, RwLock};
 use std::time::{Duration, Instant};
 
-use gpui::{App, EntityId, Rgba, px, rgb};
+use gpui::{App, EntityId, Rgba, WindowBackgroundAppearance, px, rgb};
 use gpui_component::{Theme, ThemeColor, ThemeMode};
 use serde::{Deserialize, Serialize};
 
@@ -904,6 +904,26 @@ pub struct Scope {
     slider_knob: Option<bool>,
 }
 
+impl Scope {
+    /// A scope that draws the named roles in the given colours, on surfaces that stay solid
+    /// whatever the look's opacity is. A name that isn't a role's is left out, and the first
+    /// colour given for a role is the one it takes.
+    pub fn solid(colors: impl IntoIterator<Item = (&'static str, Rgba)>) -> Scope {
+        let colors: Vec<(&'static str, ScopeColor)> = colors
+            .into_iter()
+            .filter(|(name, _)| ROLES.iter().any(|role| role.name == *name))
+            .map(|(name, color)| (name, ScopeColor::Literal(color)))
+            .collect();
+
+        Scope {
+            colors: colors.into(),
+            surface_opacity: Some(1.0),
+            slider_rounding: None,
+            slider_knob: None,
+        }
+    }
+}
+
 thread_local! {
     static SCOPES: RefCell<Vec<Scope>> = const { RefCell::new(Vec::new()) };
 }
@@ -1092,6 +1112,7 @@ struct Base {
     surface_opacity: f32,
     backdrop_strength: f32,
     backdrop_all_windows: bool,
+    window_background: WindowBackground,
     font_size: f32,
 }
 
@@ -1321,6 +1342,7 @@ static BASE: LazyLock<RwLock<Base>> = LazyLock::new(|| {
         surface_opacity: 1.0,
         backdrop_strength: 1.0,
         backdrop_all_windows: true,
+        window_background: WindowBackground::Solid,
         font_size: FONT_SIZE_DEFAULT,
     })
 });
@@ -1356,9 +1378,60 @@ fn base_surface_opacity() -> f32 {
     BASE.read().unwrap().surface_opacity
 }
 
+/// What a window shows behind the backdrop and every surface.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum WindowBackground {
+    /// The theme's own color.
+    #[default]
+    Solid,
+    /// The desktop.
+    Clear,
+    /// The desktop, blurred by the system where it can.
+    Frosted,
+}
+
+pub fn window_background() -> WindowBackground {
+    BASE.read().unwrap().window_background
+}
+
+pub fn set_window_background(background: WindowBackground, cx: &mut App) {
+    BASE.write().unwrap().window_background = background;
+    cx.refresh_windows();
+}
+
+/// What the system puts behind a window. A child window shows the desktop only while All Windows
+/// lets its surfaces go see-through.
+pub fn window_appearance(workspace: bool) -> WindowBackgroundAppearance {
+    let base = BASE.read().unwrap();
+    appearance_of(base.window_background, workspace, base.backdrop_all_windows)
+}
+
+fn appearance_of(
+    background: WindowBackground,
+    workspace: bool,
+    all_windows: bool,
+) -> WindowBackgroundAppearance {
+    if !workspace && !all_windows {
+        return WindowBackgroundAppearance::Opaque;
+    }
+
+    match background {
+        WindowBackground::Solid => WindowBackgroundAppearance::Opaque,
+        WindowBackground::Clear => WindowBackgroundAppearance::Transparent,
+        WindowBackground::Frosted => WindowBackgroundAppearance::Blurred,
+    }
+}
+
+/// Whether the window being drawn has the desktop behind it.
+pub fn shows_desktop() -> bool {
+    let workspace = BACKDROPPED.with(std::cell::Cell::get);
+    window_appearance(workspace) != WindowBackgroundAppearance::Opaque
+}
+
 pub fn backdrop_floor() -> Rgba {
     Rgba {
-        a: 1.0,
+        a: if shows_desktop() { 0.0 } else { 1.0 },
         ..active_role(|p| p.bg_elevated)
     }
 }
@@ -1587,6 +1660,14 @@ pub fn set_keep_theme(on: bool, cx: &mut App) {
 
 pub fn app_surface_opacity() -> f32 {
     BASE.read().unwrap().surface_opacity
+}
+
+pub fn app_backdrop_strength() -> f32 {
+    BASE.read().unwrap().backdrop_strength
+}
+
+pub fn keep_theme() -> bool {
+    BASE.read().unwrap().keep_theme
 }
 
 pub fn resolved() -> Palette {

@@ -8,9 +8,9 @@ use std::time::{Duration, Instant};
 
 use gpui::Task;
 use rox_library::cue::TrackKey;
-use rox_library::listen_time::Context as ListenContext;
 
 use crate::player::Prefetched;
+use crate::queue_context::EntryFrom;
 use crate::queue_undo::Op;
 
 /// What the caller wanted done once the session exists.
@@ -48,7 +48,7 @@ pub(crate) struct PendingPlay {
     pub(crate) prefetched: Option<Prefetched>,
     /// What each entry of `queue` was queued from. Shorter than the queue leaves the rest
     /// untagged, `added` included.
-    pub(crate) contexts: Vec<ListenContext>,
+    pub(crate) contexts: Vec<EntryFrom>,
 }
 
 /// How long after its ask a parked play may still start when its open finally answers. Past it,
@@ -168,6 +168,41 @@ impl PendingPlay {
         self.queue.extend(added);
     }
 
+    /// The tracks queued by hand that would still have been ahead, in the order they'd have
+    /// played: what `play_at` moved behind its start, what the queue already held, then the adds.
+    pub(crate) fn queued(&self) -> Vec<TrackKey> {
+        let moved: &[TrackKey] = match &self.then {
+            Then::Nothing => &[],
+            Then::Splice { queued, .. } => queued,
+        };
+
+        // A paused start at the top hasn't been heard, so it's still ahead.
+        let unheard = self.start == 0 && !self.will_play() && self.paused_at.get() == Some(0.0);
+        let ahead = self.start + usize::from(!unheard);
+        let held = self
+            .queue
+            .iter()
+            .zip(&self.explicit)
+            .skip(ahead)
+            .filter(|(_, explicit)| **explicit)
+            .map(|(key, _)| key);
+
+        moved
+            .iter()
+            .chain(held)
+            .chain(&self.added)
+            .cloned()
+            .collect()
+    }
+
+    /// The undo step the play was going to record, for the play that takes its place.
+    pub(crate) fn take_replaced(&mut self) -> Option<Op> {
+        match &mut self.then {
+            Then::Nothing => None,
+            Then::Splice { replaced, .. } => replaced.take(),
+        }
+    }
+
     /// What persistence saves for it: the queue with the adds, its cursor and position.
     pub(crate) fn persisted(&self) -> crate::player::QueueStatePersist {
         let queued = self.queue.iter().enumerate().map(|(i, key)| {
@@ -180,7 +215,7 @@ impl PendingPlay {
         let added = self
             .added
             .iter()
-            .map(|key| (key.clone(), true, ListenContext::None));
+            .map(|key| (key.clone(), true, EntryFrom::default()));
         let entries = queued.chain(added).collect();
 
         (entries, self.start, self.paused_at.get().unwrap_or(0.0))
@@ -190,6 +225,8 @@ impl PendingPlay {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+
+    use rox_library::listen_time::Context as ListenContext;
 
     use super::*;
 
@@ -316,7 +353,7 @@ mod tests {
 
         let (entries, cursor, at) = pending.persisted();
         assert_eq!(entries.len(), 4);
-        assert_eq!(entries[3], (key("d"), true, ListenContext::None));
+        assert_eq!(entries[3], (key("d"), true, EntryFrom::default()));
         assert_eq!((cursor, at), (1, 0.0));
 
         pending.fold_added();
@@ -328,15 +365,16 @@ mod tests {
 
     #[test]
     fn a_pending_play_tags_only_the_queue_it_opened_with() {
-        let mix = ListenContext::Playlist {
+        let mix: EntryFrom = ListenContext::Playlist {
             id: 7,
             name: "Mix".into(),
-        };
+        }
+        .into();
         let mut pending = play(None);
         pending.contexts = vec![mix.clone(); pending.queue.len()];
         pending.added.push(key("d"));
 
-        let tags = |pending: &PendingPlay| -> Vec<ListenContext> {
+        let tags = |pending: &PendingPlay| -> Vec<EntryFrom> {
             pending
                 .persisted()
                 .0
@@ -344,10 +382,38 @@ mod tests {
                 .map(|(_, _, context)| context)
                 .collect()
         };
-        let opened_with = [mix.clone(), mix.clone(), mix.clone(), ListenContext::None];
+        let opened_with = [mix.clone(), mix.clone(), mix.clone(), EntryFrom::default()];
         assert_eq!(tags(&pending), opened_with);
 
         pending.fold_added();
         assert_eq!(tags(&pending), opened_with, "a fold keeps the add untagged");
+    }
+
+    #[test]
+    fn what_was_queued_by_hand_is_read_back_in_the_order_it_would_have_played() {
+        let mut pending = play(None);
+        assert!(pending.queued().is_empty());
+
+        pending.then = Then::Splice {
+            at: 1,
+            queued: vec![key("x"), key("y")],
+            replaced: None,
+        };
+        pending.added.push(key("z"));
+        assert_eq!(pending.queued(), [key("x"), key("y"), key("z")]);
+    }
+
+    #[test]
+    fn a_restored_queue_keeps_what_was_picked_and_drops_what_was_heard() {
+        let held = |start, paused_at| {
+            let mut pending = play(Some(paused_at));
+            pending.start = start;
+            pending.explicit = vec![true, true, true];
+            pending.queued()
+        };
+
+        assert_eq!(held(0, 0.0), [key("a"), key("b"), key("c")], "none heard");
+        assert_eq!(held(0, 12.0), [key("b"), key("c")], "partway in");
+        assert_eq!(held(1, 0.0), [key("c")]);
     }
 }

@@ -429,19 +429,30 @@ impl SettingsWindow {
                     &["bit perfect", "wasapi", "asio", "hog"],
                     exclusive,
                 )
-                .custom(
+                .described(
+                    rox_i18n::t!("settings-audio-output-device").as_ref(),
+                    self.output_device_description().as_ref(),
                     &["device", "soundcard", "headphones", "interface", "rescan"],
                     || self.output_devices_block(cx).into_any_element(),
                 )
-                .custom(&["sample rate", "hz", "khz", "resample"], || {
-                    self.output_rate_row(cx).into_any_element()
-                })
-                .custom(&["format", "bit depth", "float", "integer"], || {
-                    self.output_format_row(cx).into_any_element()
-                })
-                .custom(&["buffer", "latency", "period", "underrun"], || {
-                    self.output_period_row(cx).into_any_element()
-                })
+                .described(
+                    rox_i18n::t!("settings-audio-output-sample-rate").as_ref(),
+                    rox_i18n::t!("settings-audio-output-sample-rate.description").as_ref(),
+                    &["sample rate", "hz", "khz", "resample"],
+                    || self.output_rate_row(cx).into_any_element(),
+                )
+                .described(
+                    rox_i18n::t!("settings-audio-output-format").as_ref(),
+                    rox_i18n::t!("settings-audio-output-format.description").as_ref(),
+                    &["format", "bit depth", "float", "integer"],
+                    || self.output_format_row(cx).into_any_element(),
+                )
+                .described(
+                    rox_i18n::t!("settings-audio-output-buffer").as_ref(),
+                    rox_i18n::t!("settings-audio-output-buffer.description").as_ref(),
+                    &["buffer", "latency", "period", "underrun"],
+                    || self.output_period_row(cx).into_any_element(),
+                )
                 .custom(&["status", "negotiated", "stream", "fallback"], || {
                     self.output_status_block(cx).into_any_element()
                 })
@@ -543,6 +554,16 @@ impl SettingsWindow {
         )
     }
 
+    fn output_device_description(&self) -> SharedString {
+        if self.exclusive_only() {
+            rox_i18n::t!("settings-audio-output-device.description-default")
+        } else if cfg!(target_os = "linux") {
+            rox_i18n::t!("settings-audio-output-device.description-linux")
+        } else {
+            rox_i18n::t!("settings-audio-output-device.description-other")
+        }
+    }
+
     fn output_devices_block(&self, cx: &mut Context<Self>) -> Div {
         let mut options: Vec<(Option<String>, SharedString)> = vec![(
             None,
@@ -554,16 +575,9 @@ impl SettingsWindow {
                 .map(|device| (Some(device.id.clone()), device.name.clone().into())),
         );
 
-        let description = if self.exclusive_only() {
-            rox_i18n::t!("settings-audio-output-device.description-default")
-        } else if cfg!(target_os = "linux") {
-            rox_i18n::t!("settings-audio-output-device.description-linux")
-        } else {
-            rox_i18n::t!("settings-audio-output-device.description-other")
-        };
         panel::setting_row(
             rox_i18n::t!("settings-audio-output-device"),
-            Some(description),
+            Some(self.output_device_description()),
             div()
                 .flex()
                 .flex_row()

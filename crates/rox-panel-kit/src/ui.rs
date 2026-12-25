@@ -63,8 +63,13 @@ pub const MIN_SIZE: gpui::Size<Pixels> = gpui::Size {
     height: px(400.),
 };
 
-pub fn grid_columns(window: &Window) -> usize {
-    let page_w = window.viewport_size().width - SIDEBAR_W - tokens::SPACE_MD * 2.;
+/// The room a page's rows have beside a sidebar drawn `sidebar_w` wide.
+pub fn page_width(sidebar_w: Pixels, window: &Window) -> Pixels {
+    window.viewport_size().width - sidebar_w - tokens::SPACE_MD * 2.
+}
+
+/// How many color cells fit side by side on a page `page_w` wide.
+pub fn grid_columns(page_w: Pixels) -> usize {
     usize::clamp((page_w / COLOR_CELL_MIN_W) as usize, 2, 4)
 }
 
@@ -558,6 +563,31 @@ impl<'a> Rows<'a> {
         self
     }
 
+    /// `keyed` with notes under the row. The two show together, and a word from either finds both.
+    pub fn keyed_noted(
+        mut self,
+        key: &'static str,
+        keywords: &[&str],
+        control: impl IntoElement,
+        notes: Vec<SharedString>,
+        draw: impl FnOnce(Vec<SharedString>) -> AnyElement,
+    ) -> Self {
+        let mut terms = keywords.to_vec();
+        terms.extend(notes.iter().map(|note| note.as_ref()));
+
+        if let Some((label, description)) = self.keep_key(key, &terms) {
+            self.body = self
+                .body
+                .child(crate::setting_row_dyn(label, description, control));
+            self.hits += 1;
+
+            if !notes.is_empty() {
+                self.body = self.body.child(draw(notes));
+            }
+        }
+        self
+    }
+
     pub fn block(
         mut self,
         key: &'static str,
@@ -586,6 +616,21 @@ impl<'a> Rows<'a> {
         self
     }
 
+    /// `labelled` for a row that shows a description, so a word from it finds the row too.
+    pub fn described(
+        mut self,
+        label: &str,
+        description: &str,
+        keywords: &[&str],
+        build: impl FnOnce() -> AnyElement,
+    ) -> Self {
+        if self.keep(keywords, label, Some(description)) {
+            self.body = self.body.child(build());
+            self.hits += 1;
+        }
+        self
+    }
+
     pub fn row_dyn(
         mut self,
         keywords: &[&str],
@@ -594,7 +639,7 @@ impl<'a> Rows<'a> {
         control: impl IntoElement,
     ) -> Self {
         let label = label.into();
-        if self.keep(keywords, &label, None) {
+        if self.keep(keywords, &label, description.as_ref().map(|d| d.as_ref())) {
             self.body = self
                 .body
                 .child(crate::setting_row_dyn(label, description, control));
@@ -1327,99 +1372,6 @@ impl RenderOnce for SelectField {
                     palette::text_muted()
                 }),
         )
-    }
-}
-
-/// A dropdown drawn as the last segment of a `choices_shared_then` row: the segments' height,
-/// padding and corners, and their fill when `picked`.
-pub fn segment_select(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    picked: bool,
-) -> SegmentSelect {
-    SegmentSelect {
-        base: div()
-            .id(id)
-            .flex()
-            .flex_row()
-            .flex_none()
-            .items_center()
-            .gap(tokens::SPACE_XS)
-            .ml(px(1.))
-            .px(tokens::SPACE_SM)
-            .py(tokens::SPACE_XS)
-            .rounded_r(tokens::RADIUS)
-            .cursor_pointer(),
-        label: label.into(),
-        picked,
-        open: false,
-    }
-}
-
-#[derive(IntoElement)]
-pub struct SegmentSelect {
-    base: Stateful<Div>,
-    label: SharedString,
-    picked: bool,
-    open: bool,
-}
-
-impl Styled for SegmentSelect {
-    fn style(&mut self) -> &mut StyleRefinement {
-        self.base.style()
-    }
-}
-
-impl InteractiveElement for SegmentSelect {
-    fn interactivity(&mut self) -> &mut Interactivity {
-        self.base.interactivity()
-    }
-}
-
-impl Selectable for SegmentSelect {
-    fn selected(mut self, selected: bool) -> Self {
-        self.open = selected;
-        self
-    }
-
-    fn is_selected(&self) -> bool {
-        self.open
-    }
-}
-
-impl gpui_component::menu::DropdownMenu for SegmentSelect {}
-
-impl RenderOnce for SegmentSelect {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let SegmentSelect {
-            base,
-            label,
-            picked,
-            open,
-        } = self;
-
-        let ink = if picked {
-            palette::text_on_accent()
-        } else {
-            palette::text()
-        };
-        let fill = match (picked, open) {
-            (true, _) => palette::accent(),
-            (false, true) => palette::bg_control_active(),
-            (false, false) => palette::bg_control(),
-        };
-
-        base.bg(fill)
-            .when(!picked, |d| d.hover(|d| d.bg(palette::bg_control_hover())))
-            .text_color(ink)
-            .child(label)
-            .child(
-                svg()
-                    .path(icons::CHEVRON_DOWN)
-                    .size(px(10.))
-                    .flex_none()
-                    .text_color(ink),
-            )
     }
 }
 
@@ -2170,8 +2122,18 @@ pub fn role_grid(columns: usize, mut cell: impl FnMut(usize) -> AnyElement) -> D
 #[cfg(test)]
 mod tests {
     use super::{
-        OVER, Query, ceiling, fmt_duration_secs, parse_duration_secs, role_label, span, span_secs,
+        COLOR_CELL_MIN_W, OVER, Query, ceiling, fmt_duration_secs, grid_columns,
+        parse_duration_secs, role_label, span, span_secs,
     };
+
+    #[test]
+    fn a_color_grid_adds_a_column_only_when_the_page_has_room_for_it() {
+        assert_eq!(grid_columns(COLOR_CELL_MIN_W * 2.9), 2);
+        assert_eq!(grid_columns(COLOR_CELL_MIN_W * 3.), 3);
+        assert_eq!(grid_columns(COLOR_CELL_MIN_W * 3.9), 3);
+        assert_eq!(grid_columns(COLOR_CELL_MIN_W * 1.), 2);
+        assert_eq!(grid_columns(COLOR_CELL_MIN_W * 9.), 4);
+    }
 
     #[test]
     fn a_role_label_comes_from_the_locale() {
@@ -2359,5 +2321,63 @@ mod search_tests {
         assert_eq!(count("colu"), 1);
         assert_eq!(count("field"), 1);
         assert_eq!(count("stripes"), 0);
+    }
+
+    #[test]
+    fn a_described_row_matches_its_description_too() {
+        let count = |text: &str| {
+            Section::bare(&Query::parse(text), |rows| {
+                rows.described("Columns", "Which fields to show", &["table"], || {
+                    div().into_any_element()
+                })
+            })
+            .hits
+        };
+        assert_eq!(count("colu"), 1);
+        assert_eq!(count("which fields"), 1);
+        assert_eq!(count("table show"), 1);
+        assert_eq!(count("stripes"), 0);
+    }
+
+    #[test]
+    fn a_dynamic_row_matches_its_description() {
+        let count = |text: &str| {
+            Section::bare(&Query::parse(text), |rows| {
+                rows.row_dyn(
+                    &["table"],
+                    "Columns",
+                    Some("Which fields to show".into()),
+                    div(),
+                )
+            })
+            .hits
+        };
+        assert_eq!(count("colu"), 1);
+        assert_eq!(count("which fields"), 1);
+        assert_eq!(count("table show"), 1);
+        assert_eq!(count("stripes"), 0);
+    }
+
+    #[test]
+    fn a_noted_row_matches_its_title_and_its_note() {
+        let drawn = |text: &str| {
+            let mut drawn = false;
+            let section = Section::bare(&Query::parse(text), |rows| {
+                rows.keyed_noted(
+                    "panel-max-fps",
+                    &["fps"],
+                    div(),
+                    vec!["Held by the application".into()],
+                    |_| {
+                        drawn = true;
+                        div().into_any_element()
+                    },
+                )
+            });
+            (section.hits, drawn)
+        };
+        assert_eq!(drawn("maximum"), (1, true));
+        assert_eq!(drawn("held by"), (1, true));
+        assert_eq!(drawn("stripes"), (0, false));
     }
 }

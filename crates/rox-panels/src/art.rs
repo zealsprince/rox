@@ -893,6 +893,13 @@ impl ArtPanel {
         Some(projection.resolve(row).artist.to_string())
     }
 
+    fn cell_album(&self, ix: usize, cx: &App) -> Option<String> {
+        let cell = self.cells.get(ix)?;
+        let row = *self.view.get(cell.start)?;
+        let library = self.state.library.read(cx);
+        Some(library.projection()?.resolve(row).album.to_string())
+    }
+
     fn art_path(&mut self, ix: usize, cx: &Context<Self>) -> Option<PathBuf> {
         if let Some(art) = self.cells.get(ix).and_then(|cell| cell.art.clone()) {
             return art;
@@ -944,13 +951,20 @@ impl ArtPanel {
             .flat_map(|&ix| self.ids_for(ix, cx))
             .take(QUEUE_CAP)
             .collect();
+        let name = match ixs[..] {
+            [ix] => self.cell_album(ix, cx),
+            _ => None,
+        };
         let result = self.state.library.read(cx).keys_for(&ids);
         match result {
             Ok(keys) => {
                 self.error = None;
-                self.state
-                    .player
-                    .update(cx, |player, cx| player.play(keys, cx));
+                self.state.player.update(cx, |player, cx| {
+                    player.play_whole(keys, cx);
+                    if let Some(name) = name {
+                        player.set_played_from(name);
+                    }
+                });
             }
             Err(e) => {
                 self.error = Some(crate::catalog::read_failed(e));

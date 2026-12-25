@@ -5,12 +5,14 @@ use std::rc::Rc;
 
 use gpui::{
     Action, AnyElement, App, AppContext, Context, Div, Entity, EntityInputHandler, EventEmitter,
-    FocusHandle, Focusable, InteractiveElement, KeyDownEvent, ParentElement, Styled, Subscription,
-    Window, div,
+    FocusHandle, Focusable, InteractiveElement, KeyDownEvent, ParentElement, SharedString, Styled,
+    Subscription, Window, div,
 };
 use gpui_component::input::{
-    CompletionProvider, Enter, IndentInline, Input, InputEvent, InputState, MoveDown, MoveUp,
+    CompletionProvider, Copy, Cut, Enter, IndentInline, Input, InputEvent, InputState, MoveDown,
+    MoveUp, Paste, SelectAll,
 };
+use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_component::{ActiveTheme, Icon, Sizable};
 use rox_panel_kit::PlaceholderKey as _;
 
@@ -142,6 +144,46 @@ impl SearchBox {
         })
     }
 
+    /// The field's own right-click rows, for a menu that opens in place of it.
+    pub fn edit_items(
+        &self,
+        menu: PopupMenu,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> PopupMenu {
+        let selected = self.input.update(cx, |input, cx| {
+            input
+                .selected_text_range(true, window, cx)
+                .is_some_and(|selection| !selection.range.is_empty())
+        });
+        let has_paste = cx.read_from_clipboard().is_some();
+        let focus = self.focus_handle(cx);
+
+        let row = |label: SharedString, enabled: bool, action: Box<dyn Action>| {
+            let focus = focus.clone();
+            PopupMenuItem::new(label)
+                .disabled(!enabled)
+                // The menu's own actions go to the panel's focus, which isn't the field's.
+                .on_click(move |_, window, cx| {
+                    window.focus(&focus);
+                    window.dispatch_action(action.boxed_clone(), cx);
+                })
+        };
+
+        menu.item(row(rox_i18n::t!("playlists-cut"), selected, Box::new(Cut)))
+            .item(row(rox_i18n::t!("panel-copy"), selected, Box::new(Copy)))
+            .item(row(
+                rox_i18n::t!("playlists-paste"),
+                has_paste,
+                Box::new(Paste),
+            ))
+            .item(row(
+                rox_i18n::t!("canvas-menu-select-all"),
+                true,
+                Box::new(SelectAll),
+            ))
+    }
+
     pub fn query(&self) -> &str {
         &self.query
     }
@@ -187,6 +229,13 @@ impl SearchBox {
                     cx.propagate();
                 }
             }))
+            // The input's own handler lets an Enter its menu took go on to the window, where it
+            // would save a dialog the pick was meant to fill in.
+            .capture_action(cx.listener(|this, _: &Enter, window, cx| {
+                if this.menu_action(Box::new(Enter { secondary: false }), window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
             // The input only hands up/down to its menu on a multi-line box, so do it here.
             .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
                 if !this.menu_action(Box::new(MoveUp), window, cx) {
@@ -221,8 +270,8 @@ mod tests {
     use std::sync::Arc;
 
     use gpui::{
-        Axis, EntityId, KeyBinding, Render, TestAppContext, VisualTestContext, WeakEntity, div,
-        prelude::*,
+        Axis, EntityId, KeyBinding, Render, TestAppContext, VisualTestContext, WeakEntity, actions,
+        div, prelude::*,
     };
     use rox_dock::{DockArea, DockItem, Panel, PanelEvent, PanelView, TabPanel};
 
@@ -377,6 +426,140 @@ mod tests {
         cx.run_until_parked();
 
         (made.expect("the window was built"), cx)
+    }
+
+    actions!(search_box_tests, [Confirm]);
+
+    // Stands in for a dialog that saves on Enter.
+    struct Dialog {
+        search: Entity<SearchBox>,
+        confirmed: Rc<Cell<usize>>,
+    }
+
+    impl Render for Dialog {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .key_context("Dialog")
+                .on_action(cx.listener(|this, _: &Confirm, _, _| {
+                    this.confirmed.set(this.confirmed.get() + 1);
+                }))
+                .child(self.search.update(cx, |search, cx| search.element(cx)))
+        }
+    }
+
+    #[gpui::test]
+    fn enter_on_an_open_menu_picks_and_goes_no_further(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            cx.bind_keys([KeyBinding::new("enter", Confirm, Some("Dialog"))]);
+        });
+
+        let confirmed = Rc::new(Cell::new(0));
+        let mut made = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let search = cx.new(|cx| SearchBox::new("source-browser-search", "", window, cx));
+            search.update(cx, |search, cx| {
+                search.set_completions(Some(crate::suggest::criteria_provider()), cx)
+            });
+            made = Some(search.clone());
+
+            let confirmed = confirmed.clone();
+            let dialog = cx.new(|_| Dialog { search, confirmed });
+            gpui_component::Root::new(dialog, window, cx)
+        });
+        let search = made.expect("the window was built");
+        let handle = cx.update(|_, cx| search.read(cx).focus_handle(cx));
+        cx.update(|window, _| window.focus(&handle));
+        cx.run_until_parked();
+
+        cx.simulate_input("art");
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        let query = cx.update(|_, cx| search.read(cx).query().to_string());
+        assert_eq!(query, "artist:", "the menu took the press");
+        assert_eq!(confirmed.get(), 0, "and the dialog never saw it");
+
+        cx.simulate_keystrokes("enter");
+        assert!(
+            confirmed.get() > 0,
+            "with no menu the press is the dialog's"
+        );
+    }
+
+    // A box with something else holding the focus, and its rows in a menu that isn't its own.
+    struct Menued {
+        elsewhere: FocusHandle,
+        search: Entity<SearchBox>,
+        menu: Option<Entity<PopupMenu>>,
+    }
+
+    impl Render for Menued {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .child(div().track_focus(&self.elsewhere).child("elsewhere"))
+                .child(self.search.update(cx, |search, cx| search.element(cx)))
+                .children(self.menu.clone())
+        }
+    }
+
+    fn pick(view: &Entity<Menued>, keys: &str, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            view.update(cx, |this, cx| {
+                window.focus(&this.elsewhere);
+                let (search, elsewhere) = (this.search.clone(), this.elsewhere.clone());
+                let menu = PopupMenu::build(window, cx, move |menu, window, cx| {
+                    let menu = menu.action_context(elsewhere);
+                    search.update(cx, |search, cx| search.edit_items(menu, window, cx))
+                });
+                window.focus(&menu.focus_handle(cx));
+                this.menu = Some(menu);
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn the_edit_rows_act_on_a_box_that_was_not_focused(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let mut made = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| Menued {
+                elsewhere: cx.focus_handle(),
+                search: cx.new(|cx| SearchBox::new("source-browser-search", "tide", window, cx)),
+                menu: None,
+            });
+            made = Some(view.clone());
+            gpui_component::Root::new(view, window, cx)
+        });
+        let view = made.expect("the window was built");
+        let clipboard = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+        };
+        let query = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| view.read(cx).search.read(cx).query().to_string())
+        };
+
+        // The first press lands on Cut even while it's off. The next skips to a row that's on:
+        // Select All, with nothing selected or copied yet.
+        pick(&view, "down down enter", cx);
+        assert_eq!(clipboard(cx), None);
+
+        pick(&view, "down down enter", cx);
+        assert_eq!(clipboard(cx).as_deref(), Some("tide"), "Copy took it");
+        assert_eq!(query(cx), "tide");
+
+        pick(&view, "down enter", cx);
+        assert_eq!(query(cx), "", "Cut emptied the box");
+
+        // The selection went with the cut, so the second press skips Copy.
+        pick(&view, "down down enter", cx);
+        assert_eq!(query(cx), "tide", "Paste filled it again");
     }
 
     fn focus(panel: &Entity<Boxed>, cx: &mut VisualTestContext) {

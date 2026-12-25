@@ -27,11 +27,12 @@ impl PanelSettings for MetadataPanel {
         &mut self,
         _page: &'static str,
         q: &Query,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PageBody {
         let sheet = self.config.display == MetadataDisplay::Sheet;
         let cover = self.config.cover;
+        let field_list = self.field_list(window, cx);
         PageBody::new().section(Section::bare(q, |rows| {
             let rows = rows.keyed(
                 "metadata-source",
@@ -140,7 +141,20 @@ impl PanelSettings for MetadataPanel {
                 ),
             );
 
-            rows.block("metadata-fields", &["fields", "tags"], self.field_list(cx))
+            let rows = rows.keyed(
+                "metadata-always-edit",
+                &["edit", "tag", "write", "save"],
+                panel::toggle(
+                    self.config.always_edit,
+                    |this: &mut Self, on, cx| {
+                        this.config.always_edit = on;
+                        cx.notify();
+                    },
+                    cx,
+                ),
+            );
+
+            rows.block("metadata-fields", &["fields", "tags", "custom"], field_list)
         }))
     }
 

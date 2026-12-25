@@ -84,6 +84,7 @@ pub(crate) fn arranged(
 
         Arrange::Fit => {
             out.aspect = Some(place.aspect().unwrap_or(size[0] / size[1]));
+            out.fill = false;
             filled(&mut out, scale, parent);
         }
     }
@@ -518,6 +519,31 @@ mod tests {
             Some(0.5),
             "a lock it already has is the shape it keeps"
         );
+    }
+
+    #[test]
+    fn a_covering_box_aligns_by_what_it_draws_and_fit_stops_it_covering() {
+        let mut cover = place(Anchor::Center, [0., 0.], [Length::Stage(1.); 2]);
+        cover.aspect = Some(1.);
+        cover.fill = true;
+        assert!(close(
+            drawn_box(&cover, STAGE, None, true),
+            [0., -250., 1000., 1000.]
+        ));
+        assert!(close(
+            after(&cover, true, Arrange::Align(Line::Top)),
+            [0., 0., 1000., 1000.]
+        ));
+
+        let filled = arranged(&cover, STAGE, None, true, Arrange::Fill).unwrap();
+        assert!(filled.fills());
+
+        let fit = arranged(&cover, STAGE, None, true, Arrange::Fit).unwrap();
+        assert!(!fit.fills());
+        assert!(close(
+            drawn_box(&fit, STAGE, None, true),
+            [250., 0., 500., 500.]
+        ));
     }
 
     #[test]

@@ -7,7 +7,7 @@ use gpui::{
     AnyElement, AnyWindowHandle, App, Bounds, Context, Div, ElementId, Entity, EntityId,
     FocusHandle, Global, Hsla, MouseButton, MouseDownEvent, PathPromptOptions, Pixels,
     ScrollHandle, SharedString, Stateful, Subscription, Task, WeakEntity, Window, WindowHandle,
-    div, prelude::*, px, size, svg,
+    div, prelude::*, px, rems, size, svg,
 };
 use gpui_component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -47,17 +47,19 @@ use rox_net::sources::stream_probe::Probe;
 use rox_panel_api::library_read::LibraryRead;
 use rox_panel_api::library_wait::LibraryWait;
 use rox_panel_api::panel::{self, AppState, PatternNote};
-use rox_panel_api::panel_settings::{ShaderNameField, ShaderSource};
+use rox_panel_api::panel_settings::{ShaderNameField, ShaderSource, source_note};
 use rox_panel_api::query::search::{SearchBox, SearchEvent};
 use rox_panel_api::signal_ui::{self, routes::RouteEditState};
-use rox_panel_kit::ScrubState;
 use rox_panel_kit::ui::{
     self as settings_ui, PageBody, Query, Rows, SECTION_GAP, Section, Seg, SidesScrub,
-    dialog_button, dialog_card, grid_columns, icon_button, kbd, kbd_line, sidebar, small_button,
+    dialog_button, dialog_card, grid_columns, icon_button, kbd, kbd_line, page_width, sidebar,
+    small_button,
 };
+use rox_panel_kit::{ScrubState, nav_width, text_width};
 use rox_playback::continuation;
 use rox_playback::engine;
 use rox_playback::output;
+use rox_playback::pace;
 use rox_services::backdrop::{NowPlayingArt, WindowBackdrop};
 use rox_services::capture;
 use rox_services::catalog::{Library, LibraryEvent, LibraryJob};
@@ -72,6 +74,7 @@ use rox_viz::signal::Route;
 mod analysis;
 mod appearance_page;
 mod application_page;
+mod asset_previews;
 mod audio_page;
 mod icon_editor;
 mod integrations_page;
@@ -335,12 +338,15 @@ struct SettingsWindow {
     backdrop_visual_sensitivity_scrub: ScrubState,
     backdrop_visual_fade_scrub: ScrubState,
     backdrop_visual_persist_gen: u64,
+    /// What ran before the edits still waiting to be saved. The save writes what changed from it.
+    backdrop_visual_was: Option<settings::BackdropVisualConfig>,
     backdrop_renderer_strength_scrub: ScrubState,
     backdrop_renderer_fps_scrub: ScrubState,
     visuals_fps_scrub: ScrubState,
     visuals_background_scrub: ScrubState,
     backdrop_renderer_scrubs: std::cell::RefCell<std::collections::HashMap<String, ScrubState>>,
     backdrop_renderer_persist_gen: u64,
+    backdrop_renderer_was: Option<settings::BackdropRendererConfig>,
     font_size: f32,
     frame: Frame,
     restore_last_track: bool,
@@ -372,6 +378,7 @@ struct SettingsWindow {
     padding_scrub: SidesScrub,
     rounding_scrub: ScrubState,
     slider_rounding_scrub: ScrubState,
+    window_rounding_scrub: ScrubState,
     border_scrub: SidesScrub,
     margin_split: bool,
     padding_split: bool,
@@ -394,6 +401,7 @@ struct SettingsWindow {
     player: EntityId,
     playback: Entity<Player>,
     crossfade_scrub: ScrubState,
+    speed_scrub: ScrubState,
     step_scrub: ScrubState,
     step_preview_scrub: ScrubState,
     live_buffer_scrub: ScrubState,
@@ -424,6 +432,7 @@ struct SettingsWindow {
     broadcast_password: Entity<InputState>,
     broadcast_name: Entity<InputState>,
     broadcast_bitrate: u32,
+    broadcast_tls: bool,
     broadcast_dirty: bool,
     capture_folder: PathBuf,
     capture_pattern: Entity<InputState>,
@@ -463,6 +472,7 @@ struct SettingsWindow {
     workspace_name: Entity<InputState>,
     workspace_card: Option<workspace_page::CardEditor>,
     workspace_authors: BTreeMap<String, String>,
+    asset_previews: Entity<asset_previews::AssetPreviews>,
     primary_layout: Option<String>,
     layout_lists: layout_page::LayoutLists,
     mini_layout: Option<String>,
@@ -525,10 +535,11 @@ struct SettingsWindow {
     backdrop_save_name: ShaderNameField,
     backdrop_route_persist_gen: u64,
     backdrop_manual_persist_gen: u64,
+    backdrop_shader_was: Option<Option<settings::PostShaderConfig>>,
     route_persist_gen: u64,
     manual_persist_gen: u64,
     persist_gen: u64,
-    persist_palette: bool,
+    look_was: Option<appearance_page::Running>,
     _picker_changes: Vec<Subscription>,
     _lastfm_changes: Vec<Subscription>,
     typed: TypedFields,
@@ -1000,12 +1011,14 @@ impl SettingsWindow {
             backdrop_visual_sensitivity_scrub: ScrubState::default(),
             backdrop_visual_fade_scrub: ScrubState::default(),
             backdrop_visual_persist_gen: 0,
+            backdrop_visual_was: None,
             backdrop_renderer_strength_scrub: ScrubState::default(),
             backdrop_renderer_fps_scrub: ScrubState::default(),
             visuals_fps_scrub: ScrubState::default(),
             visuals_background_scrub: ScrubState::default(),
             backdrop_renderer_scrubs: Default::default(),
             backdrop_renderer_persist_gen: 0,
+            backdrop_renderer_was: None,
             font_size: settings.app_font_size,
             frame: appearance_frame,
             restore_last_track: settings.restore_last_track,
@@ -1033,6 +1046,7 @@ impl SettingsWindow {
             padding_scrub: SidesScrub::default(),
             rounding_scrub: ScrubState::default(),
             slider_rounding_scrub: ScrubState::default(),
+            window_rounding_scrub: ScrubState::default(),
             border_scrub: SidesScrub::default(),
             margin_split: appearance_frame.margin.uniform().is_none(),
             padding_split: appearance_frame.padding.uniform().is_none(),
@@ -1052,6 +1066,7 @@ impl SettingsWindow {
             backdrop: WindowBackdrop::default(),
             player,
             crossfade_scrub: ScrubState::default(),
+            speed_scrub: ScrubState::default(),
             step_scrub: ScrubState::default(),
             step_preview_scrub: ScrubState::default(),
             live_buffer_scrub: ScrubState::default(),
@@ -1083,6 +1098,7 @@ impl SettingsWindow {
             broadcast_password,
             broadcast_name,
             broadcast_bitrate: settings.broadcast.bitrate,
+            broadcast_tls: settings.broadcast.tls,
             broadcast_dirty: false,
             capture_folder: settings.capture.folder.clone(),
             capture_pattern,
@@ -1133,6 +1149,11 @@ impl SettingsWindow {
             }),
             workspace_card: None,
             workspace_authors: crate::workspaces::saved_authors(),
+            asset_previews: {
+                let previews = cx.new(asset_previews::AssetPreviews::new);
+                cx.observe(&previews, |_, _, cx| cx.notify()).detach();
+                previews
+            },
             primary_layout: settings.look.bundle.primary_layout.clone(),
             layout_lists: Default::default(),
             mini_layout: settings.look.bundle.mini_layout.clone(),
@@ -1198,10 +1219,11 @@ impl SettingsWindow {
             backdrop_save_name: ShaderNameField::default(),
             backdrop_route_persist_gen: 0,
             backdrop_manual_persist_gen: 0,
+            backdrop_shader_was: None,
             route_persist_gen: 0,
             manual_persist_gen: 0,
             persist_gen: 0,
-            persist_palette: false,
+            look_was: None,
             keymap: settings.keymap.clone(),
             keymap_undo: None,
             recording: None,
@@ -1381,12 +1403,12 @@ impl SettingsWindow {
         &mut self,
         page: Page,
         q: &Query,
-        columns: usize,
+        page_w: Pixels,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PageBody {
         match page {
-            Page::Appearance => self.appearance_page(q, columns, cx),
+            Page::Appearance => self.appearance_page(q, grid_columns(page_w), cx),
             Page::Audio => self.audio_page(q, cx),
             Page::Application => self.application_page(q, cx),
             Page::Integrations => self.integrations_page(q, cx),
@@ -1401,8 +1423,8 @@ impl SettingsWindow {
             Page::Radio => self.radio_page(q, cx),
             Page::Renderers => self.renderers_page(q, cx),
             Page::Storage => self.storage_page(q, cx),
-            Page::Workspace => self.workspace_page(q, cx),
-            Page::Layout => self.layout_page(q, cx),
+            Page::Workspace => self.workspace_page(q, page_w, window, cx),
+            Page::Layout => self.layout_page(q, page_w, window, cx),
         }
     }
 
@@ -1515,10 +1537,138 @@ impl SettingsWindow {
                 svg()
                     .path(icon)
                     .size(px(12.))
+                    .flex_none()
                     .text_color(palette::text_muted()),
             )
-            .child(label)
+            .child(div().min_w_0().child(label))
     }
+}
+
+/// A saved item's line: its name, then its actions, which drop below the name when both don't fit.
+fn table_row(id: impl Into<ElementId>) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap_y(tokens::SPACE_XS)
+        .py(tokens::SPACE_XS)
+}
+
+fn row_name() -> Div {
+    div().flex_1().min_w(rems(NAME_FLOOR))
+}
+
+/// The least room a saved item's name keeps, in rems, before its actions drop below it.
+const NAME_FLOOR: f32 = 7.5;
+
+/// How a saved item's line fits the page.
+#[derive(Clone, Copy)]
+struct RowFit {
+    /// The four labelled buttons don't fit on one line, so Export shows its icon alone.
+    tight: bool,
+}
+
+impl RowFit {
+    fn new(page_w: Pixels, window: &Window) -> Self {
+        /// A small button's padding, icon and gap.
+        const BUTTON: Pixels = px(8. * 2. + 12. + 4.);
+
+        let labels = [
+            rox_i18n::t!("workspace-dialog-apply"),
+            rox_i18n::t!("workspace-dialog-export"),
+            rox_i18n::t!("workspace-dialog-overwrite"),
+        ];
+        let buttons = labels
+            .into_iter()
+            .map(|label| {
+                let text = text_width(label, SMALL_TEXT, settings::app_font(), window);
+                text.ceil() + BUTTON + tokens::SPACE_SM
+            })
+            .fold(tokens::SPACE_SM + TRASH_W, |sum, width| sum + width);
+
+        RowFit {
+            tight: buttons > page_w,
+        }
+    }
+
+    /// The name's own width, up to a cap past which it's cut with an ellipsis. A tight row caps it
+    /// lower, so the first group of actions stays beside it.
+    fn name_floor(self, name: Pixels, rem: Pixels) -> Pixels {
+        let cap = if self.tight { 5.5 } else { NAME_FLOOR };
+        name.ceil().min(rem * cap)
+    }
+
+    fn export(
+        self,
+        id: String,
+        on_click: impl Fn(&settings_ui::Press, &mut Window, &mut App) + 'static,
+    ) -> AnyElement {
+        let label = rox_i18n::t!("workspace-dialog-export");
+        if !self.tight {
+            return small_button(label, icons::UPLOAD, false, on_click).into_any_element();
+        }
+
+        let id = SharedString::from(id);
+        div()
+            .id(id.clone())
+            .child(
+                icon_button(icons::UPLOAD, false, on_click)
+                    .keyed(SharedString::from(format!("{id}-button"))),
+            )
+            .tooltip(move |window, cx| {
+                gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
+            })
+            .into_any_element()
+    }
+}
+
+/// `text_sm` and `text_xs`, in rems.
+const BODY_TEXT: f32 = 0.875;
+const SMALL_TEXT: f32 = 0.75;
+
+/// An icon button: its icon and the padding around it.
+const TRASH_W: Pixels = px(22.);
+
+/// The field a new saved item is named in, wide enough for its placeholder on one line.
+fn name_field(
+    input: &Entity<InputState>,
+    placeholder: SharedString,
+    window: &Window,
+) -> impl IntoElement {
+    /// The input's padding and border, and the caret's room.
+    const CHROME: Pixels = px(8. * 2. + 2. + 6.);
+
+    let text = text_width(placeholder, BODY_TEXT, settings::app_font(), window);
+    Input::new(input)
+        .small()
+        .w((text + CHROME).ceil().max(px(150.)))
+        .max_w_full()
+}
+
+fn row_actions() -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .justify_end()
+        .gap(tokens::SPACE_SM)
+        .min_w_0()
+        .ml_auto()
+        // Padding rather than a column gap: taffy counts the gap against a wrapped line too.
+        .pl(tokens::SPACE_SM)
+}
+
+/// Two actions that wrap as one, so a lone trash can never gets a line to itself.
+fn button_pair() -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .flex_none()
+        .items_center()
+        .gap(tokens::SPACE_SM)
 }
 
 fn action_cell(actions: impl IntoElement) -> Div {
@@ -1570,14 +1720,12 @@ impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::integrations::frames::frame_begins(window, cx);
 
-        let columns = grid_columns(window);
-
         let player = self.player;
         palette::note_focus(player, window.is_window_active(), cx);
 
         self.sync_editor_side(window, cx);
 
-        self.sync_font_size();
+        self.sync_running_look();
 
         self.sync_post_shader();
 
@@ -1599,12 +1747,23 @@ impl Render for SettingsWindow {
 
         self.sync_layout_lists(self.page == Page::Layout || (q.active() && !scoped));
         self.sync_dictionary_disk(self.page == Page::Library || (q.active() && !scoped), cx);
+        if self.page == Page::Workspace || (q.active() && !scoped) {
+            self.asset_previews
+                .update(cx, |previews, cx| previews.sync(cx));
+        }
 
         let pages: Vec<(Page, &str, &str)> = PAGES
             .iter()
             .copied()
             .filter(|&(page, ..)| self.ai_enabled || !matches!(page, Page::Mcp | Page::MlModels))
             .collect();
+        let labels: Vec<SharedString> = pages
+            .iter()
+            .map(|&(_, label, _)| rox_i18n::t!(label))
+            .collect();
+        let nav_w = nav_width(&labels, settings::app_font(), window);
+        let page_w = page_width(nav_w, window);
+
         let results: Option<Vec<_>> = (q.active() && !scoped).then(|| {
             pages
                 .iter()
@@ -1613,7 +1772,7 @@ impl Render for SettingsWindow {
                         page,
                         label,
                         icon,
-                        self.build_page(page, &q, columns, window, cx),
+                        self.build_page(page, &q, page_w, window, cx),
                     )
                 })
                 .collect()
@@ -1626,6 +1785,7 @@ impl Render for SettingsWindow {
 
         panel::window_body(player, || {
             let sidebar = sidebar()
+                .w(nav_w)
                 .child(
                     div()
                         .on_mouse_down_out(cx.listener(|this, _, window, cx| {
@@ -1689,7 +1849,7 @@ impl Render for SettingsWindow {
             let page = match results {
                 Some(results) => self.search_results(&text, results, cx),
                 None => {
-                    let body = self.build_page(self.page, &q, columns, window, cx);
+                    let body = self.build_page(self.page, &q, page_w, window, cx);
                     if q.active() && body.hits() == 0 {
                         Self::no_matches(&text)
                     } else {
@@ -1774,8 +1934,21 @@ impl ToggleRow for Rows<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{PAGES, Page};
+    use super::{NAME_FLOOR, PAGES, Page, RowFit};
+    use gpui::px;
     use rox_design::assets::icons;
+
+    #[test]
+    fn a_row_name_keeps_its_own_width_up_to_a_cap() {
+        let rem = px(16.);
+        let roomy = RowFit { tight: false };
+        let tight = RowFit { tight: true };
+
+        assert_eq!(roomy.name_floor(px(29.4), rem), px(30.));
+        assert_eq!(roomy.name_floor(px(900.), rem), rem * NAME_FLOOR);
+        assert_eq!(tight.name_floor(px(29.4), rem), px(30.));
+        assert!(tight.name_floor(px(900.), rem) < roomy.name_floor(px(900.), rem));
+    }
 
     fn label(page: Page) -> &'static str {
         match page {

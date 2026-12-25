@@ -130,7 +130,11 @@ fn base_tools() -> Value {
             "description": "What rox is playing right now: the track's stored row (the \
                             shape track_info gives, with a station's announced song \
                             over its tags), where its clock sits, and whether audio is \
-                            moving. On a radio station \
+                            moving. speed is how fast the queue plays, 1 being \
+                            normal. A station plays at 1 whatever speed says. \
+                            keep_pitch is true when another speed leaves the \
+                            pitch as recorded, and false when the pitch follows. \
+                            On a radio station \
                             live is true and there is no position to speak of: the clock \
                             counts the listen, and shift says where the playhead sits \
                             against the broadcast (behind_secs from the live edge, \
@@ -143,15 +147,18 @@ fn base_tools() -> Value {
         },
         {
             "name": "transport",
-            "description": "Drive playback: toggle, play, pause, next, prev, or stop. \
-                            Answers with the resulting player state.",
+            "description": "Drive playback: toggle, play, pause, next, prev, stop, or \
+                            set_speed. set_speed takes speed, from 0.5 to 2 with 1 \
+                            being normal, and a number outside that lands on the \
+                            nearer end. Answers with the resulting player state.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["toggle", "play", "pause", "next", "prev", "stop"],
+                        "enum": ["toggle", "play", "pause", "next", "prev", "stop", "set_speed"],
                     },
+                    "speed": { "type": "number", "minimum": 0.5, "maximum": 2 },
                 },
                 "required": ["action"],
             },
@@ -179,8 +186,18 @@ fn base_tools() -> Value {
             "description": "Search the music library. Free terms match title, artist, \
                             album artist, album, and genre; a field: prefix narrows to \
                             one, as in artist:name or year:1990. Fields: title, artist, \
-                            albumartist, album, genre, year, folder, codec, rating, \
-                            plays, added. Each hit is the stored row track_info \
+                            albumartist, album, genre, year, originalyear, folder, \
+                            codec, source, comment, composer, rating, plays, \
+                            lastplayed, added, releasetype, label, media, \
+                            releasecountry, work, grouping, conductor, lyricist, \
+                            arranger, remixer. rating, plays, lastplayed and added \
+                            compare a number, the last two in days: rating:>=4, \
+                            lastplayed:<30d. A hyphen excludes, so \
+                            -lastplayed:<200d finds what hasn't been played in 200 \
+                            days, tracks never played included. folder: matches \
+                            any part of a path, and an equals sign with a full \
+                            path takes one folder and what's inside it: \
+                            folder:=\"/Music/Jazz\". Each hit is the stored row track_info \
                             gives, and its key field is the string add_to_queue and \
                             track_info take for that exact track. Radio stations \
                             match by name and come last, with source set to radio, \
@@ -592,9 +609,16 @@ fn call(rox: &mut Option<Client>, sockets: &[PathBuf], params: &Value, dev: bool
             Some("next") => ("transport.next", json!({})),
             Some("prev") => ("transport.prev", json!({})),
             Some("stop") => ("transport.stop", json!({})),
+
+            Some("set_speed") => match speed_params(&args) {
+                Ok(params) => ("transport.set_speed", params),
+                Err(reason) => return refusal(&reason),
+            },
+
             _ => {
                 return refusal(
-                    "transport takes an action: toggle, play, pause, next, prev, or stop",
+                    "transport takes an action: toggle, play, pause, next, prev, stop, or \
+                     set_speed",
                 );
             }
         },
@@ -679,6 +703,14 @@ fn call(rox: &mut Option<Client>, sockets: &[PathBuf], params: &Value, dev: bool
         }
         Err(reason) => refusal(&reason),
     }
+}
+
+fn speed_params(args: &Value) -> Result<Value, String> {
+    let Some(speed) = args.get("speed").and_then(Value::as_f64) else {
+        return Err("transport set_speed takes speed, a number from 0.5 to 2".into());
+    };
+
+    Ok(json!({ "speed": speed }))
 }
 
 fn track_info_params(args: &Value) -> Result<Value, String> {
@@ -901,6 +933,44 @@ mod tests {
             result["enrichment"]["album_artist"]["bio"],
             json!("built in")
         );
+    }
+
+    #[test]
+    fn transport_offers_a_speed_and_now_playing_explains_it() {
+        assert_eq!(
+            speed_params(&json!({ "action": "set_speed", "speed": 1.5 })).unwrap(),
+            json!({ "speed": 1.5 })
+        );
+        assert!(speed_params(&json!({ "action": "set_speed" })).is_err());
+        assert!(speed_params(&json!({ "speed": "fast" })).is_err());
+
+        let tools = base_tools();
+        let tool = |name: &str| {
+            tools
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|tool| tool["name"] == name)
+                .unwrap()
+        };
+
+        let transport = tool("transport");
+        let properties = &transport["inputSchema"]["properties"];
+        let actions = properties["action"]["enum"].as_array().unwrap();
+        assert!(actions.contains(&json!("set_speed")));
+        assert_eq!(properties["speed"]["type"], "number");
+
+        let now_playing = tool("now_playing")["description"].as_str().unwrap();
+        assert!(now_playing.contains("keep_pitch"));
+
+        for name in ["transport", "now_playing"] {
+            assert!(
+                tool(name)["description"]
+                    .as_str()
+                    .unwrap()
+                    .contains("speed")
+            );
+        }
     }
 
     #[test]

@@ -1,5 +1,6 @@
-//! Symphonia 0.6 has no Opus decoder, and its Ogg reader always gives Opus a zero `trim_start`,
-//! so the pre-skip comes from `OpusHead`, keyed off `packet.pts` so a seek can't redo it.
+//! Symphonia 0.6 has no Opus decoder, and its readers always give Opus a zero `trim_start`, so the
+//! pre-skip comes from `OpusHead`. It's counted in decoded frames, since `packet.pts` ticks in the
+//! container's time base: 48 kHz samples in Ogg, usually milliseconds in Matroska.
 
 use symphonia::core::audio::{
     AsGenericAudioBufferRef, AudioBuffer, AudioMut, AudioSpec, GenericAudioBufferRef,
@@ -19,11 +20,15 @@ const MAX_FRAMES_PER_PACKET: usize = 5760;
 
 const OPUS_RATE: u32 = 48_000;
 
+const FRAMES_PER_MS: usize = OPUS_RATE as usize / 1000;
+
 pub struct OpusDecoder {
     params: AudioCodecParameters,
     inner: opus_pure::OpusDecoder,
     gain: Option<f32>,
-    pre_skip: u64,
+    pre_skip: usize,
+    /// What's left of the pre-skip. `None` until a packet decodes after an open or a reset.
+    skip_left: Option<usize>,
     gapless: bool,
     channels: usize,
     buf: AudioBuffer<f32>,
@@ -52,6 +57,7 @@ impl OpusDecoder {
             inner,
             gain,
             pre_skip,
+            skip_left: None,
             gapless: opts.gapless,
             channels: count,
             buf: AudioBuffer::new(AudioSpec::new(OPUS_RATE, channels), MAX_FRAMES_PER_PACKET),
@@ -100,8 +106,16 @@ impl OpusDecoder {
         }
 
         if self.gapless {
-            let pts = packet.pts.get().max(0) as u64;
-            let skip = self.pre_skip.saturating_sub(pts).min(frames as u64) as usize;
+            // The first packet is stamped 0 in Ogg. In Matroska it's off zero by the codec delay in
+            // milliseconds: symphonia 0.6.0 adds the delay, 0.6.1 subtracts it. Later packets sit
+            // above that in either time base, so a seek past the start has nothing to drop.
+            let at_start = packet.pts.get() <= (self.pre_skip / FRAMES_PER_MS) as i64;
+            let left = self
+                .skip_left
+                .unwrap_or(if at_start { self.pre_skip } else { 0 });
+            let skip = left.min(frames);
+            self.skip_left = Some(left - skip);
+
             self.buf.trim(skip, packet.trim_end.get() as usize);
         }
 
@@ -109,11 +123,16 @@ impl OpusDecoder {
     }
 }
 
+/// The frames of encoder delay at the front of the stream.
+pub fn pre_skip(params: &AudioCodecParameters) -> usize {
+    parse_head(params.extra_data.as_deref().unwrap_or(&[])).0
+}
+
 /// Pre-skip (u16 at byte 10) and output gain (Q7.8 dB i16 at byte 16), RFC 7845 5.1.
-fn parse_head(head: &[u8]) -> (u64, Option<f32>) {
+fn parse_head(head: &[u8]) -> (usize, Option<f32>) {
     let pre_skip = head
         .get(10..12)
-        .map(|b| u64::from(u16::from_le_bytes([b[0], b[1]])))
+        .map(|b| usize::from(u16::from_le_bytes([b[0], b[1]])))
         .unwrap_or(0);
     let q78 = head
         .get(16..18)
@@ -128,6 +147,7 @@ impl AudioDecoder for OpusDecoder {
         if let Err(e) = self.inner.reset_state() {
             log::warn!("opus: decoder reset failed ({e})");
         }
+        self.skip_left = None;
         self.buf.clear();
     }
 
@@ -338,5 +358,86 @@ mod opus_tests {
             (hz - 440.0).abs() / 440.0 < 0.01,
             "the tone is 440 Hz within 1%, measured {hz}"
         );
+    }
+
+    /// The fixture is the Ogg one's first 26 packets, untouched. Symphonia's Matroska reader
+    /// drops `DiscardPadding`, so only the pre-skip comes off.
+    #[test]
+    fn matroska_plays_the_same_samples_as_ogg() {
+        let window = |name: &str, frames: usize| {
+            crate::engine::decode_window(&named(name), 0.0, OPUS_RATE, frames)
+                .expect("the fixture decodes")
+        };
+        let mka = window("dense-transients.mka", 1_000_000);
+        assert_eq!(mka.len() / 2, 26 * 960 - 312, "the pre-skip comes off once");
+
+        let ogg = window("dense-transients.opus", mka.len() / 2);
+        assert_eq!(
+            mka[..],
+            ogg[..mka.len()],
+            "sample for sample from the start"
+        );
+    }
+
+    #[test]
+    fn a_seek_drops_the_pre_skip_only_at_the_start() {
+        use symphonia::core::formats::{SeekMode, SeekTo, TrackType, probe::Hint};
+        use symphonia::core::io::MediaSourceStream;
+        use symphonia::core::units::Time;
+
+        for name in ["dense-transients.mka", "dense-transients.opus"] {
+            let file = std::fs::File::open(fixtures().join(name)).unwrap();
+            let mss = MediaSourceStream::new(Box::new(file), Default::default());
+            let mut format = symphonia::default::get_probe()
+                .probe(&Hint::new(), mss, Default::default(), Default::default())
+                .unwrap();
+            let track = format.default_track(TrackType::Audio).unwrap();
+            let params = track.codec_params.as_ref().unwrap().audio().unwrap();
+            let mut dec = OpusDecoder::try_new(params, &AudioDecoderOptions::default()).unwrap();
+
+            let mut lengths = |seek: Option<f64>| -> Vec<usize> {
+                if let Some(secs) = seek {
+                    let to = SeekTo::Time {
+                        time: Time::try_from_secs_f64(secs).unwrap(),
+                        track_id: None,
+                    };
+                    format.seek(SeekMode::Accurate, to).unwrap();
+                    dec.reset();
+                }
+
+                (0..3)
+                    .map(|_| {
+                        let packet = format.next_packet().unwrap().unwrap();
+                        dec.decode(&packet).unwrap().frames()
+                    })
+                    .collect()
+            };
+
+            assert_eq!(lengths(None), [648, 960, 960], "{name} from the open");
+            assert_eq!(lengths(Some(0.25)), [960, 960, 960], "{name} mid-file");
+            assert_eq!(lengths(Some(0.0)), [648, 960, 960], "{name} back at zero");
+        }
+    }
+
+    /// 2.5 ms packets, so the pre-skip spans three. Matroska stamps under both signs of the codec
+    /// delay, then Ogg's.
+    #[test]
+    fn a_pre_skip_longer_than_a_packet_carries_over() {
+        use symphonia::core::units::{Duration, Timestamp};
+
+        let stereo = Channels::Positioned(Position::FRONT_LEFT | Position::FRONT_RIGHT);
+        let params = params(stereo, &head(2, 312, 0, 0));
+        let mut dec = OpusDecoder::try_new(&params, &AudioDecoderOptions::default()).unwrap();
+
+        // CELT fullband stereo, 2.5 ms, silence.
+        let data = [0xE4, 0xFF, 0xFE];
+        for stamps in [[-6i64, -4, -1, 1], [6, 8, 11, 13], [0, 120, 240, 360]] {
+            dec.reset();
+            let frames = stamps.map(|pts| {
+                let packet = PacketRef::new(0, Timestamp::from(pts), Duration::from(0u64), &data);
+                dec.decode_ref(&packet).unwrap().frames()
+            });
+            assert_eq!(frames, [0, 0, 48, 120], "stamped {stamps:?}");
+        }
     }
 }

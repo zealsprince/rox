@@ -52,6 +52,9 @@ pub(crate) enum MenuAction {
     AbRepeat,
     GoToTime,
     Sleep(SleepPick),
+    /// A speed in hundredths, so 150 is one and a half times.
+    Speed(u16),
+    ToggleKeepPitch,
     Next,
     Previous,
     OpenSettings,
@@ -122,6 +125,8 @@ impl MenuAction {
             MenuAction::AbRepeat => "ab-repeat".into(),
             MenuAction::GoToTime => "go-to-time".into(),
             MenuAction::Sleep(pick) => format!("sleep:{}", pick.id()),
+            MenuAction::Speed(percent) => format!("speed:{percent}"),
+            MenuAction::ToggleKeepPitch => "toggle-keep-pitch".into(),
             MenuAction::Next => "next".into(),
             MenuAction::Previous => "previous".into(),
             MenuAction::OpenHealth => "health".into(),
@@ -167,6 +172,12 @@ impl MenuAction {
         if let Some(pick) = id.strip_prefix("sleep:") {
             return SleepPick::from_id(pick).map(MenuAction::Sleep);
         }
+        if let Some(percent) = id.strip_prefix("speed:") {
+            return speed_items()
+                .into_iter()
+                .map(|item| item.action)
+                .find(|action| matches!(action, MenuAction::Speed(p) if p.to_string() == percent));
+        }
         if let Some(name) = id.strip_prefix("panel:") {
             return catalog::sections()
                 .flat_map(|section| section.panels.iter())
@@ -177,6 +188,7 @@ impl MenuAction {
             "new-window" => MenuAction::NewWindow,
             "empty-window" => MenuAction::EmptyWindow,
             "stop" => MenuAction::Stop,
+            "toggle-keep-pitch" => MenuAction::ToggleKeepPitch,
             "ab-repeat" => MenuAction::AbRepeat,
             "go-to-time" => MenuAction::GoToTime,
             "next" => MenuAction::Next,
@@ -494,6 +506,10 @@ pub(super) fn run_menu_command(command: &str, cx: &mut App) {
     }
 }
 
+pub(crate) fn panel_items(panels: &'static [PanelDef]) -> Vec<MenuItem> {
+    panels.iter().map(panel_menu_item).collect()
+}
+
 pub(crate) fn panel_menu_item(def: &'static PanelDef) -> MenuItem {
     MenuItem {
         label: def.label,
@@ -509,6 +525,14 @@ pub(super) fn nudge_volume(delta: f32, cx: &mut App) {
         ws.state
             .player
             .update(cx, |player, cx| player.nudge_volume(delta, cx));
+    });
+}
+
+pub(super) fn step_speed(steps: f64, cx: &mut App) {
+    with_front_workspace(cx, move |ws, _, cx| {
+        ws.state
+            .player
+            .update(cx, |player, cx| player.step_speed(steps, cx));
     });
 }
 

@@ -222,6 +222,8 @@ pub(crate) struct Motion {
     edge: Option<(Instant, f32)>,
     held: HashMap<String, Live>,
     born: Option<Instant>,
+    /// Whether the canvas has drawn since `ask` last said yes.
+    drawn: bool,
 }
 
 pub(crate) struct Pose {
@@ -258,7 +260,18 @@ impl Motion {
         }
     }
 
-    pub(crate) fn wants(&self, running: bool) -> bool {
+    /// Whether a player tick should redraw the canvas. One that hasn't drawn since the last ask is
+    /// off screen or already has a frame coming.
+    pub(crate) fn ask(&mut self, running: bool) -> bool {
+        if !self.drawn || !self.wants(running) {
+            return false;
+        }
+
+        self.drawn = false;
+        true
+    }
+
+    fn wants(&self, running: bool) -> bool {
         running || self.running != Some(running)
     }
 
@@ -316,6 +329,7 @@ pub(crate) fn pose(
     still: bool,
     hub: &SignalHub,
 ) -> Pose {
+    motion.drawn = true;
     let now = Instant::now();
 
     let music = routes
@@ -829,6 +843,21 @@ mod tests {
 
         motion.pose(&canvas, false, Instant::now(), || (factors.clone(), false));
         assert!(!motion.wants(false));
+    }
+
+    #[test]
+    fn a_canvas_asks_once_a_draw_and_never_off_screen() {
+        let (canvas, routes) = drifting(true);
+        let hub = SignalHub::unfed(Vec::new());
+        let mut motion = Motion::default();
+        assert!(!motion.ask(true), "it has never drawn");
+
+        for _ in 0..3 {
+            pose(&mut motion, &canvas, &routes, true, false, &hub);
+            assert!(motion.ask(true));
+            assert!(!motion.ask(true));
+            assert!(!motion.ask(false), "its next draw reads the flip itself");
+        }
     }
 
     fn drifting(enabled: bool) -> (CanvasState, Vec<Route>) {

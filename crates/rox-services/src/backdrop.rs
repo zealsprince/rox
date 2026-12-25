@@ -441,6 +441,18 @@ fn sheet(image: &Arc<RenderImage>, opacity: f32, overscan: Pixels) -> AnyElement
         .into_any_element()
 }
 
+/// The leaving and the arriving sheet's opacity, `u` of the way through a fade. Together they
+/// cover what's behind them by `strength` throughout, or the desktop flashes through mid-fade.
+fn sheet_opacities(u: f32, strength: f32, arriving: bool) -> (f32, f32) {
+    let to = u * strength;
+    let from = (1.0 - u) * strength;
+    if !arriving || to >= 1.0 {
+        return (from, to);
+    }
+
+    (from / (1.0 - to), to)
+}
+
 fn overscan(window: &Window) -> Pixels {
     let viewport = window.viewport_size();
     viewport.width.max(viewport.height) / BAKE_SIZE as f32 * OVERSCAN_TEXELS
@@ -509,14 +521,26 @@ impl WindowBackdrop {
 
         let mut root = div().absolute().inset_0().overflow_hidden();
         let overscan = overscan(window);
-        if let Some(from) = &self.from {
-            let opacity = if self.to.is_some() { 1.0 } else { 1.0 - u };
-            root = root.child(sheet(from, opacity, overscan));
+        let desktop = palette::shows_desktop();
+        // A shade can be see-through, and so is art that's still fading in.
+        if !desktop {
+            root = root.child(div().absolute().inset_0().bg(palette::backdrop_floor()));
         }
-        if let Some(to) = &self.to {
-            root = root.child(sheet(to, u, overscan));
+
+        // Over the desktop the wash would be a floor of its own, so the art thins instead.
+        let strength = if desktop {
+            1.0 - palette::backdrop_wash().a
+        } else {
+            1.0
+        };
+        let (from, to) = sheet_opacities(u, strength, self.to.is_some());
+        if let Some(image) = &self.from {
+            root = root.child(sheet(image, from, overscan));
         }
-        if baked {
+        if let Some(image) = &self.to {
+            root = root.child(sheet(image, to, overscan));
+        }
+        if baked && !desktop {
             root = root.child(div().absolute().inset_0().bg(palette::backdrop_wash()));
         }
         Some(root.children(shade).into_any_element())
@@ -527,6 +551,20 @@ impl WindowBackdrop {
 mod tests {
     use super::*;
     use gpui::rgb;
+
+    #[test]
+    fn a_fade_between_covers_never_lets_more_desktop_through() {
+        for strength in [0.3, 0.8, 1.0] {
+            for step in 0..=10 {
+                let u = step as f32 / 10.0;
+                let (from, to) = sheet_opacities(u, strength, true);
+                let covered = 1.0 - (1.0 - from) * (1.0 - to);
+                assert!((covered - strength).abs() < 1e-5, "{strength} at {u}");
+            }
+        }
+
+        assert_eq!(sheet_opacities(0.25, 0.8, false).0, 0.75 * 0.8);
+    }
 
     fn hue_of(color: Rgba) -> f32 {
         palette::rgba_to_oklch(color).2

@@ -45,6 +45,8 @@ impl Clock {
 struct Turns {
     clock: Clock,
     waiting: bool,
+    /// Whether the view has drawn since `Pace::notify` last asked.
+    drawn: bool,
 }
 
 /// A view's frame requests held to a rate. One request that arrives before its slot becomes a
@@ -64,9 +66,20 @@ impl Pace {
         }
     }
 
-    /// `cx.notify()`, held to `fps`.
+    /// Call it from the view's render: [`Pace::notify`] stays quiet until it's been called.
+    pub fn drawn(&mut self) {
+        self.turns.borrow_mut().drawn = true;
+    }
+
+    /// `cx.notify()`, held to `fps`. A view that hasn't drawn since the last ask is off screen or
+    /// already has a frame coming, and asking again would redraw its window for nothing.
     pub fn notify<V: 'static>(&mut self, fps: Option<u32>, cx: &mut Context<V>) {
+        if !self.turns.borrow().drawn {
+            return;
+        }
+
         if self.take_turn(fps, cx.entity_id(), cx) {
+            self.turns.borrow_mut().drawn = false;
             cx.notify();
         }
     }
@@ -75,7 +88,9 @@ impl Pace {
         visuals::note_drawn();
         if fps.is_none() {
             if self.timer.take().is_some() {
-                *self.turns.borrow_mut() = Turns::default();
+                let mut turns = self.turns.borrow_mut();
+                turns.clock = Clock::default();
+                turns.waiting = false;
             }
             return true;
         }
@@ -103,6 +118,7 @@ impl Pace {
             cx.update(|cx| {
                 let mut turns = shared.borrow_mut();
                 turns.waiting = false;
+                turns.drawn = false;
                 turns.clock.went(fps, Instant::now());
                 drop(turns);
                 cx.notify(view);
@@ -191,19 +207,17 @@ impl VisualRows for Rows<'_> {
         control: impl IntoElement,
         panel: Option<u32>,
     ) -> Self {
-        let notes = limit_notes(panel);
-
-        self.keyed(key, keywords, control)
-            .when(!notes.is_empty(), |rows| {
-                rows.custom(keywords, || note(notes).into_any_element())
-            })
+        self.keyed_noted(key, keywords, control, limit_notes(panel), |lines| {
+            note(lines).into_any_element()
+        })
     }
 
     fn scale_row(self, key: &'static str, keywords: &[&str], control: impl IntoElement) -> Self {
-        self.keyed(key, keywords, control)
-            .when_some(scale_note(), |rows, line| {
-                rows.custom(keywords, || note(vec![line]).into_any_element())
-            })
+        let notes = scale_note().into_iter().collect();
+
+        self.keyed_noted(key, keywords, control, notes, |lines| {
+            note(lines).into_any_element()
+        })
     }
 }
 
@@ -247,6 +261,8 @@ pub fn max_fps_control<P: 'static>(
 
 #[cfg(test)]
 mod tests {
+    use gpui::{AnyView, Entity, StyleRefinement, TestAppContext, VisualTestContext};
+
     use super::*;
 
     fn after(start: Instant, millis: u64) -> Instant {
@@ -322,5 +338,161 @@ mod tests {
 
         clock.went(None, after(start, 1));
         assert_eq!(clock.due(Some(10), after(start, 2)), None);
+    }
+
+    struct Visual {
+        pace: Pace,
+        fps: Option<u32>,
+        draws: usize,
+    }
+
+    impl Render for Visual {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.pace.drawn();
+            self.draws += 1;
+            div().size_full()
+        }
+    }
+
+    /// Reads the visual whether or not it shows it, as a tab strip does for a tab's title, so
+    /// the visual's notify redraws the window either way.
+    struct Tabs {
+        visual: Entity<Visual>,
+        front: bool,
+        draws: usize,
+    }
+
+    impl Render for Tabs {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            self.draws += 1;
+            let _title = self.visual.read(cx).fps;
+
+            div().size_full().children(self.front.then(|| {
+                AnyView::from(self.visual.clone()).cached(StyleRefinement::default().size_full())
+            }))
+        }
+    }
+
+    struct Rig<'a> {
+        tabs: Entity<Tabs>,
+        visual: Entity<Visual>,
+        cx: &'a mut VisualTestContext,
+    }
+
+    impl Rig<'_> {
+        fn new(fps: Option<u32>, cx: &mut TestAppContext) -> Rig<'_> {
+            let (tabs, cx) = cx.add_window_view(|_, cx| Tabs {
+                visual: cx.new(|_| Visual {
+                    pace: Pace::default(),
+                    fps,
+                    draws: 0,
+                }),
+                front: true,
+                draws: 0,
+            });
+            let visual = tabs.read_with(cx, |tabs, _| tabs.visual.clone());
+            cx.run_until_parked();
+
+            Rig { tabs, visual, cx }
+        }
+
+        /// The window's redraws and the visual's own over `ticks` playback ticks.
+        fn tick(&mut self, ticks: usize) -> (usize, usize) {
+            let before = self.draws();
+            for _ in 0..ticks {
+                self.visual
+                    .update(self.cx, |visual, cx| visual.pace.notify(visual.fps, cx));
+                self.cx.run_until_parked();
+            }
+
+            self.since(before)
+        }
+
+        fn wait(&mut self, length: Duration) -> (usize, usize) {
+            let before = self.draws();
+            self.cx.executor().advance_clock(length);
+            self.cx.run_until_parked();
+
+            self.since(before)
+        }
+
+        fn show(&mut self, front: bool) {
+            self.tabs.update(self.cx, |tabs, cx| {
+                tabs.front = front;
+                cx.notify();
+            });
+            self.cx.run_until_parked();
+        }
+
+        fn draws(&mut self) -> (usize, usize) {
+            let window = self.tabs.read_with(self.cx, |tabs, _| tabs.draws);
+            (window, self.visual.read_with(self.cx, |v, _| v.draws))
+        }
+
+        fn since(&mut self, before: (usize, usize)) -> (usize, usize) {
+            let now = self.draws();
+            (now.0 - before.0, now.1 - before.1)
+        }
+    }
+
+    const SLOT: Duration = Duration::from_secs(1);
+
+    #[gpui::test]
+    fn a_visual_on_screen_draws_on_every_tick(cx: &mut TestAppContext) {
+        let mut rig = Rig::new(None, cx);
+
+        assert_eq!(rig.tick(20), (20, 20));
+    }
+
+    #[gpui::test]
+    fn a_hidden_visual_asks_once_until_it_shows_again(cx: &mut TestAppContext) {
+        let mut rig = Rig::new(None, cx);
+        rig.tick(3);
+
+        rig.show(false);
+        assert_eq!(rig.tick(20), (1, 0), "one redraw, without the visual in it");
+        assert_eq!(rig.tick(20), (0, 0));
+
+        rig.show(true);
+        assert_eq!(rig.tick(20), (20, 20));
+    }
+
+    // The slots run on the real clock, so they're a second long and a slow machine still lands
+    // its ticks inside one.
+    #[gpui::test]
+    fn a_limited_visual_on_screen_draws_once_a_slot(cx: &mut TestAppContext) {
+        let mut rig = Rig::new(Some(1), cx);
+        assert_eq!(rig.tick(5), (1, 1), "the first goes at once");
+
+        for _ in 0..3 {
+            assert_eq!(rig.wait(SLOT), (1, 1));
+            assert_eq!(rig.tick(5), (0, 0), "the rest wait for the slot");
+        }
+    }
+
+    #[gpui::test]
+    fn a_slot_that_comes_up_hidden_is_the_last_ask(cx: &mut TestAppContext) {
+        let mut rig = Rig::new(Some(1), cx);
+        rig.tick(2);
+
+        rig.show(false);
+        assert_eq!(rig.wait(SLOT), (1, 0));
+        for _ in 0..3 {
+            assert_eq!(rig.tick(5), (0, 0));
+            assert_eq!(rig.wait(SLOT), (0, 0));
+        }
+
+        rig.show(true);
+        rig.tick(2);
+        assert_eq!(rig.wait(SLOT), (1, 1));
+    }
+
+    #[gpui::test]
+    fn lifting_the_limit_while_a_slot_waits_keeps_a_visual_drawing(cx: &mut TestAppContext) {
+        let mut rig = Rig::new(Some(1), cx);
+        rig.tick(2);
+
+        rig.visual.update(rig.cx, |visual, _| visual.fps = None);
+        assert_eq!(rig.tick(10), (10, 10));
     }
 }

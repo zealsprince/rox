@@ -1784,7 +1784,7 @@ settings-playback-capture-pattern-station = %station% es el nombre de la emisora
 settings-playback-capture-pattern-source = %source% es el tipo de fuente de la que viene la transmisión, así que un tipo nuevo se guarda en su propia carpeta.
 settings-playback-section-capture = Captura
 settings-playback-play-order = Orden de reproducción
-    .description = Cómo se ordenan las pistas ya encoladas mientras el modo aleatorio está activo. El botón de aleatorio del transporte lo activa y lo desactiva; esto es lo que hace una vez activo
+    .description = Cómo se ordenan las pistas ya encoladas mientras el modo aleatorio está activo. El botón de aleatorio del transporte lo activa y lo desactiva; esto es lo que hace una vez activo. Las pistas que pones tú en la cola siguen delante, en el orden en que las pusiste
 settings-playback-rating-scale = Escala de valoración
     .description = Estrellas para clics rápidos, medias estrellas para un paso intermedio, 0-10 en medios pasos para notas de reseña más finas
 settings-playback-rating-scale-half-stars = Medias estrellas
@@ -5298,7 +5298,22 @@ playlists-preset-minimal = Mínimo
 ## Queue panel
 queue-clear = Vaciar la cola
 queue-empty = La cola está vacía
+queue-end-stops = La reproducción termina aquí: Seguir reproduciendo está desactivado.
+queue-end-repeats = La cola vuelve a empezar desde el principio: la repetición está activada.
+queue-end-repeats-track = La pista actual se repite hasta que desactives la repetición.
+queue-end-drawing = Seguir reproduciendo está buscando más pistas...
+queue-end-list = Cerca del final, Seguir reproduciendo añade las siguientes de la lista.
+queue-end-random = Cerca del final, Seguir reproduciendo añade más al azar.
+queue-end-albums = Cerca del final, Seguir reproduciendo añade más álbumes.
+queue-end-similar = Cerca del final, Seguir reproduciendo añade pistas que suenan parecido a la actual.
+queue-end-unplayed = Cerca del final, Seguir reproduciendo añade más, primero las nunca reproducidas.
+queue-end-source = Cerca del final, Seguir reproduciendo añade más de la misma fuente.
 queue-headings = Parte la cola en tandas por álbum; Ampliado añade la carátula y las estadísticas
+queue-next = A continuación
+queue-next-from = A continuación, de «{ $name }»
+queue-next-about = Suenan cuando terminan las pistas que pusiste en la cola. Si reproduces otra cosa, se sustituyen.
+queue-next-refill = A continuación, de Seguir reproduciendo
+queue-next-refill-about = Las añadió Seguir reproduciendo. Si reproduces otra cosa, se sustituyen.
 queue-playing-row = Pista en curso arriba
     .description = La pista que suena va encima de la cola, marcada con un icono de reproducción
 queue-play-now = Reproducir ahora
@@ -5306,6 +5321,8 @@ queue-remove = { $count ->
     [one] Quitar de la cola
    *[other] Quitar { $count } de la cola
 }
+queue-upcoming-rows = Pistas siguientes debajo
+    .description = Lo que suena después de la cola aparece debajo, atenuado
 queue-title = Cola
 queue-preset-albums = Álbumes
 queue-preset-detailed = Detallado

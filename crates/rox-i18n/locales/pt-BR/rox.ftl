@@ -1761,7 +1761,7 @@ settings-playback-capture-pattern-station = %station% é o nome da estação, e 
 settings-playback-capture-pattern-source = %source% é o tipo de fonte de onde vem a transmissão, então um tipo novo vai para uma pasta própria.
 settings-playback-section-capture = Captura
 settings-playback-play-order = Ordem de reprodução
-    .description = Como as faixas já enfileiradas ficam arrumadas enquanto o embaralhar está ligado. O botão de embaralhar do transporte liga e desliga; isto é o que ele faz depois de ligado
+    .description = Como as faixas já enfileiradas ficam arrumadas enquanto o embaralhar está ligado. O botão de embaralhar do transporte liga e desliga; isto é o que ele faz depois de ligado. As faixas que você põe na fila ficam na frente, na ordem em que as pôs
 settings-playback-rating-scale = Escala de avaliação
     .description = Estrelas para cliques rápidos, meias estrelas para um passo intermediário, 0-10 em meios passos para notas de resenha mais finas
 settings-playback-rating-scale-half-stars = Meias estrelas
@@ -5229,7 +5229,22 @@ playlists-preset-minimal = Mínimo
 ## Queue panel
 queue-clear = Limpar a fila
 queue-empty = A fila está vazia
+queue-end-stops = A reprodução para aqui: Continuar tocando está desativado.
+queue-end-repeats = A fila recomeça do início: a repetição está ativada.
+queue-end-repeats-track = A faixa atual se repete até você desativar a repetição.
+queue-end-drawing = Continuar tocando está procurando mais faixas...
+queue-end-list = Perto do fim, Continuar tocando adiciona as próximas da lista.
+queue-end-random = Perto do fim, Continuar tocando adiciona mais faixas ao acaso.
+queue-end-albums = Perto do fim, Continuar tocando adiciona mais álbuns.
+queue-end-similar = Perto do fim, Continuar tocando adiciona faixas parecidas com a atual.
+queue-end-unplayed = Perto do fim, Continuar tocando adiciona mais faixas, primeiro as nunca tocadas.
+queue-end-source = Perto do fim, Continuar tocando adiciona mais faixas da mesma fonte.
 queue-headings = Quebrar a fila em sequências de álbum; Expandido acrescenta a capa e os números
+queue-next = A seguir
+queue-next-from = A seguir, de “{ $name }”
+queue-next-about = Tocam quando as faixas que você pôs na fila terminarem. Tocar outra coisa substitui estas.
+queue-next-refill = A seguir, de Continuar tocando
+queue-next-refill-about = Adicionadas por Continuar tocando. Tocar outra coisa substitui estas.
 queue-playing-row = Faixa tocando no topo
     .description = A faixa que está tocando fica acima da fila, marcada com um ícone de reprodução
 queue-play-now = Tocar agora
@@ -5237,6 +5252,8 @@ queue-remove = { $count ->
     [one] Remover da fila
    *[other] Remover { $count } da fila
 }
+queue-upcoming-rows = Próximas faixas embaixo
+    .description = O que toca depois da fila aparece embaixo dela, esmaecido
 queue-title = Fila
 queue-preset-albums = Álbuns
 queue-preset-detailed = Detalhado

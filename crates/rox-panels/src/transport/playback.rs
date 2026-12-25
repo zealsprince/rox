@@ -396,7 +396,7 @@ struct ModePress {
     opened: bool,
 }
 
-fn shuffle_label(mode: ShuffleMode) -> gpui::SharedString {
+pub(crate) fn shuffle_label(mode: ShuffleMode) -> gpui::SharedString {
     match mode {
         ShuffleMode::Random => rox_i18n::t!("settings-playback-shuffle-random"),
         ShuffleMode::Similar => rox_i18n::t!("settings-playback-shuffle-similar"),
@@ -404,7 +404,16 @@ fn shuffle_label(mode: ShuffleMode) -> gpui::SharedString {
     }
 }
 
-fn mode_icon(mode: ShuffleMode) -> &'static str {
+/// The shuffle that's on, as a phrase.
+pub(crate) fn shuffle_on(mode: ShuffleMode) -> gpui::SharedString {
+    match mode {
+        ShuffleMode::Random => rox_i18n::t!("playback-shuffle-random"),
+        ShuffleMode::Similar => rox_i18n::t!("playback-shuffle-similar"),
+        ShuffleMode::Albums => rox_i18n::t!("playback-shuffle-albums"),
+    }
+}
+
+pub(crate) fn mode_icon(mode: ShuffleMode) -> &'static str {
     match mode {
         ShuffleMode::Random => icons::SHUFFLE,
         ShuffleMode::Similar => icons::RADIO,
@@ -1154,12 +1163,7 @@ impl TransportPanel {
             palette::text_faint()
         };
         let shuffle_tip = if player.shuffle() {
-            match shuffle_mode {
-                ShuffleMode::Random => rox_i18n::t!("playback-shuffle-random"),
-                ShuffleMode::Similar => rox_i18n::t!("playback-shuffle-similar"),
-                ShuffleMode::Albums => rox_i18n::t!("playback-shuffle-albums"),
-            }
-            .to_string()
+            shuffle_on(shuffle_mode).to_string()
         } else {
             rox_i18n::t!("playback-shuffle-off").to_string()
         };
@@ -1400,7 +1404,7 @@ impl TransportPanel {
                     loop_icon,
                     loop_color,
                     panel::Tip::keyed("loop", loop_tip.clone()),
-                    |this: &mut Self, cx| this.state.player.update(cx, |p, _| p.cycle_loop()),
+                    |this: &mut Self, cx| this.state.player.update(cx, |p, cx| p.cycle_loop(cx)),
                     cx,
                 )
                 .into_any_element(),

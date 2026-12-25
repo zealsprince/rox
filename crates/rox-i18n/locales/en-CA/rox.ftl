@@ -1812,7 +1812,7 @@ settings-playback-capture-pattern-station = %station% is what the station calls 
 settings-playback-capture-pattern-source = %source% is the kind of source the stream came from, so a new kind files under a folder of its own.
 settings-playback-section-capture = Capture
 settings-playback-play-order = Play Order
-    .description = How the tracks already queued are arranged while shuffle is on. The transport's shuffle button turns it on and off; this sets what it does once it's on
+    .description = How the tracks already queued are arranged while shuffle is on. The transport's shuffle button turns it on and off; this sets what it does once it's on. Tracks you queue yourself stay in front, in the order you queued them
 settings-playback-rating-scale = Rating Scale
     .description = Stars for quick clicks, half stars for a step between, 0-10 in half steps for finer review scores
 settings-playback-rating-scale-half-stars = Half Stars
@@ -5292,7 +5292,22 @@ playlists-preset-minimal = Minimal
 
 queue-clear = Clear Queue
 queue-empty = Queue is empty
+queue-end-stops = Playback stops here, since Keep Playing is off.
+queue-end-repeats = The queue starts over from the top, since repeat is on.
+queue-end-repeats-track = The playing track repeats until you turn repeat off.
+queue-end-drawing = Keep Playing is finding more tracks...
+queue-end-list = Near the end, Keep Playing adds more from down the list.
+queue-end-random = Near the end, Keep Playing adds more at random.
+queue-end-albums = Near the end, Keep Playing adds more albums.
+queue-end-similar = Near the end, Keep Playing adds more that sounds like the playing track.
+queue-end-unplayed = Near the end, Keep Playing adds more, never played tracks first.
+queue-end-source = Near the end, Keep Playing adds more from the same source.
 queue-headings = Break the queue into album runs; Expanded adds the cover and stats
+queue-next = Next
+queue-next-from = Next from { $name }
+queue-next-about = These play once the tracks you queued are done. Playing something else replaces them.
+queue-next-refill = Next from Keep Playing
+queue-next-refill-about = Keep Playing added these. Playing something else replaces them.
 queue-playing-row = Playing Track on Top
     .description = The track that's playing sits above the queue, marked with a play icon
 queue-play-now = Play Now
@@ -5300,6 +5315,8 @@ queue-remove = { $count ->
     [one] Remove from Queue
    *[other] Remove { $count } from Queue
 }
+queue-upcoming-rows = Upcoming Tracks Below
+    .description = The tracks that play after the queue sit under it, dimmed
 queue-title = Queue
 queue-preset-albums = Albums
 queue-preset-detailed = Detailed

@@ -426,7 +426,7 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &CycleLoop, cx| {
         with_front_workspace(cx, |ws, _, cx| {
             ws.state.player.update(cx, |player, cx| {
-                player.cycle_loop();
+                player.cycle_loop(cx);
                 cx.notify();
             });
         });

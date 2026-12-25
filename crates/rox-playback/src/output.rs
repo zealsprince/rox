@@ -19,7 +19,7 @@ mod coreaudio;
 mod owned;
 mod wasapi;
 
-pub use owned::{Hold, Opened, Opening, Released, open_owned};
+pub use owned::{Hold, Opened, Opening, Released, open_owned, owned};
 
 /// Room for the longest preview, the deepest the ring is ever filled. How full it gets is the
 /// decode thread's call (`latency::fill_limit`), so the allocation alone changes nothing that's

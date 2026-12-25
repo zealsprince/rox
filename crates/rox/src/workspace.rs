@@ -414,7 +414,11 @@ pub(crate) fn play_launch_paths(
 
     let keys: Vec<TrackKey> = paths.into_iter().map(TrackKey::from).collect();
     state.player.update(cx, |player, cx| match mode {
+        // One file opened is one track. More of them, or a folder's, are played as they are.
+        rox_library::open_files::LaunchMode::Play if keys.len() > 1 => player.play_whole(keys, cx),
+
         rox_library::open_files::LaunchMode::Play => player.play(keys, cx),
+
         rox_library::open_files::LaunchMode::Enqueue => player.enqueue(keys, cx),
     });
 }

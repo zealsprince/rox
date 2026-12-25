@@ -954,7 +954,7 @@ impl Scrobbler {
         };
         let playing = player.is_playing();
         let speed = player.heard_speed();
-        let context = player.entry_context(now.audible_idx);
+        let context = player.entry_from(now.audible_idx).heard;
 
         let changed = self
             .watch

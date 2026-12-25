@@ -1796,7 +1796,7 @@ settings-playback-capture-pattern-station = %station% est le nom de la station, 
 settings-playback-capture-pattern-source = %source% est le type de source d'où vient le flux, ainsi un nouveau type se range dans son propre dossier.
 settings-playback-section-capture = Enregistrement
 settings-playback-play-order = Ordre de lecture
-    .description = Comment les pistes déjà en file sont rangées quand l'aléatoire est actif. Le bouton aléatoire du transport l'active et le désactive ; ceci décide de ce qu'il fait une fois actif
+    .description = Comment les pistes déjà en file sont rangées quand l'aléatoire est actif. Le bouton aléatoire du transport l'active et le désactive ; ceci décide de ce qu'il fait une fois actif. Les morceaux que vous mettez vous-même en file d'attente restent devant, dans votre ordre
 settings-playback-rating-scale = Échelle de note
     .description = Des étoiles pour cliquer vite, des demi-étoiles pour un cran entre deux, 0-10 par demi-points pour des notes de critique plus fines
 settings-playback-rating-scale-half-stars = Demi-étoiles
@@ -5291,7 +5291,22 @@ playlists-preset-minimal = Minimal
 ## Queue panel
 queue-clear = Vider la file
 queue-empty = La file est vide
+queue-end-stops = La lecture s'arrête ici : Continuer la lecture est désactivé.
+queue-end-repeats = La file d'attente reprend depuis le début : la répétition est activée.
+queue-end-repeats-track = Le morceau en cours se répète jusqu'à ce que vous désactiviez la répétition.
+queue-end-drawing = Continuer la lecture cherche d'autres morceaux...
+queue-end-list = Vers la fin, Continuer la lecture ajoute la suite de la liste.
+queue-end-random = Vers la fin, Continuer la lecture ajoute des morceaux au hasard.
+queue-end-albums = Vers la fin, Continuer la lecture ajoute d'autres albums.
+queue-end-similar = Vers la fin, Continuer la lecture ajoute des morceaux proches de celui en cours.
+queue-end-unplayed = Vers la fin, Continuer la lecture ajoute des morceaux, les jamais écoutés d'abord.
+queue-end-source = Vers la fin, Continuer la lecture ajoute des morceaux de la même source.
 queue-headings = Découper la file en séries d'albums ; Étendu ajoute la pochette et les stats
+queue-next = À suivre
+queue-next-from = À suivre depuis « { $name } »
+queue-next-about = Ces morceaux passent après ceux que vous avez mis en file d'attente. Lancer autre chose les remplace.
+queue-next-refill = À suivre depuis Continuer la lecture
+queue-next-refill-about = Ajoutés par Continuer la lecture. Lancer autre chose les remplace.
 queue-playing-row = Morceau en cours en haut
     .description = Le morceau en cours se place au-dessus de la file, marqué d'une icône de lecture
 queue-play-now = Lire maintenant
@@ -5299,6 +5314,8 @@ queue-remove = { $count ->
     [one] Retirer de la file
    *[other] Retirer { $count } de la file
 }
+queue-upcoming-rows = Morceaux à suivre en dessous
+    .description = Ce qui passe après la file s'affiche dessous, en estompé
 queue-title = File d'attente
 queue-preset-albums = Albums
 queue-preset-detailed = Détaillé

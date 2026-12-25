@@ -2012,7 +2012,7 @@ impl Unheard {
 
         shuffle_slice(&mut ids);
         ids.truncate(rox_core::QUEUE_CAP);
-        listen_play::play_ids(state, &ids, 0, cx);
+        listen_play::play_ids(state, &ids, 0, true, cx);
     }
 }
 

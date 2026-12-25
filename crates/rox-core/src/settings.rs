@@ -1551,6 +1551,17 @@ pub struct QueuedTrack {
         deserialize_with = "lenient::option"
     )]
     pub from: Option<QueuedFrom>,
+    /// The name of what was played when the entry was queued, a folder's or an album's, for the
+    /// Queue panel to show.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient::option"
+    )]
+    pub origin: Option<String>,
+    /// Added by Keep Playing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refill: bool,
 }
 
 /// The listen-time context columns, as `rox_library::listen_time::Context::columns` spells them.

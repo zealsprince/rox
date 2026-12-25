@@ -5,8 +5,8 @@ use std::sync::Arc;
 use gpui::{
     App, Context, Div, Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable, KeyDownEvent,
     Modifiers, MouseButton, MouseDownEvent, Pixels, ScrollStrategy, SharedString, Stateful,
-    Subscription, UniformListScrollHandle, WeakEntity, Window, canvas, div, prelude::*, px, svg,
-    uniform_list,
+    Subscription, Task, UniformListScrollHandle, WeakEntity, Window, canvas, div, prelude::*, px,
+    svg, uniform_list,
 };
 use gpui_component::Icon;
 use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
@@ -17,8 +17,13 @@ use serde::{Deserialize, Serialize};
 use rox_library::cue::{Origin, SourceId, TrackKey};
 use rox_library::projection::{FilterSet, Filterable, TrackFields, parse_query};
 use rox_library::store::TrackMeta;
+use rox_playback::shared::QueueEntry;
 
 use rox_panel_api::actions::{FocusSearch, QUEUE_UNDO_CONTEXT, Redo, Undo};
+
+use gpui_component::tooltip::Tooltip;
+
+use rox_services::player::{AtTheEnd, Refill, Shown};
 
 use crate::assets::icons;
 use crate::catalog::LibraryEvent;
@@ -32,14 +37,20 @@ use crate::query::shared_query::{
     QueryFields, QueryFieldsMut, QueryFilter, QuerySource, SharedQueryEvent,
 };
 use crate::selection::SelectionEvent;
-use crate::settings::Settings;
+use crate::settings::{Settings, ShuffleMode};
 use crate::track_ui::track_cells;
 use crate::track_ui::track_columns::{
     self, Column, ColumnGroup, ColumnHost, GroupTrack, HeadingHost,
 };
 use crate::track_ui::track_drag::PlayDrag;
+use crate::transport::playback::{mode_icon, shuffle_label, shuffle_on};
 
 const ROW_H: f32 = 30.;
+
+/// How strongly the rows after the queue show.
+const UPCOMING: f32 = 0.7;
+
+const TIP_W: f32 = 320.;
 
 fn columns() -> Vec<Column> {
     vec![
@@ -127,6 +138,9 @@ pub struct QueueConfig {
     pub query: String,
     #[serde(skip_serializing_if = "is_true")]
     pub playing_row: bool,
+    /// Lists what plays after the hand-queued tracks, below them.
+    #[serde(skip_serializing_if = "is_true")]
+    pub upcoming_rows: bool,
 }
 
 /// The most of `room` that whole rows fill, or all of it when not even one fits.
@@ -157,6 +171,7 @@ impl Default for QueueConfig {
             query_source: QuerySource::default(),
             query: String::new(),
             playing_row: true,
+            upcoming_rows: true,
         }
     }
 }
@@ -186,6 +201,10 @@ pub fn builtin_presets() -> Vec<(&'static str, QueueConfig)> {
 }
 
 enum QRow {
+    /// Over what plays after the queue, with what it was played from.
+    Next(Option<Shown>),
+    /// Under all of it: what happens when it runs out.
+    End,
     Album(u32),
     AlbumMeta(u32),
     Track(u32),
@@ -193,6 +212,10 @@ enum QRow {
 
 struct TrackRow {
     entry_id: u64,
+    /// Queued by hand. The rest is what plays after those.
+    explicit: bool,
+    /// What the entry was played from, for the rows after the queue.
+    from: Option<Shown>,
     track_id: Option<i64>,
     pos: u32,
     origin: Origin,
@@ -231,6 +254,21 @@ impl Filterable for TrackRow {
             source: &self.source,
         }
     }
+}
+
+/// The headings over the rows after the queue, each with the stretch it covers: one for every
+/// name in a row. A shuffle can mix what two plays left, and no name holds for a stretch then,
+/// so one plain heading covers all of it.
+fn upcoming_runs(names: &[Option<Shown>]) -> Vec<(Option<Shown>, usize)> {
+    let mut runs: Vec<(Option<Shown>, usize)> = Vec::new();
+    for run in names.chunk_by(|a, b| a == b) {
+        if runs.iter().any(|(name, _)| *name == run[0]) {
+            return vec![(None, names.len())];
+        }
+        runs.push((run[0].clone(), run.len()));
+    }
+
+    runs
 }
 
 fn origin_glyph(origin: Origin) -> Option<&'static str> {
@@ -327,12 +365,19 @@ pub struct QueuePanel {
     applied_filter: FilterSet,
     rows: Vec<QRow>,
     albums: Vec<track_columns::AlbumGroup>,
+    /// The first of `albums` that's over rows after the queue.
+    upcoming_albums: usize,
     favourites: HashSet<i64>,
     loose_tags: HashMap<PathBuf, Option<rox_library::TrackRow>>,
+    /// Reads the tags of files after the queue that no library row covers.
+    reading_loose: Option<Task<()>>,
     playing: Option<Playing>,
-    rev: Option<u64>,
+    rev: Option<(u64, u64)>,
     playing_key: Option<TrackKey>,
     live_rev: Option<u64>,
+    at_the_end: AtTheEnd,
+    /// The order what plays next is in, None in its own.
+    shuffled: Option<ShuffleMode>,
     selected: HashSet<u64>,
     drag_gen: u64,
     drag_set: Option<(u64, Arc<[u64]>)>,
@@ -412,12 +457,16 @@ impl QueuePanel {
             applied_filter: FilterSet::default(),
             rows: Vec::new(),
             albums: Vec::new(),
+            upcoming_albums: 0,
             favourites: HashSet::new(),
             loose_tags: HashMap::new(),
+            reading_loose: None,
             playing: None,
             rev: None,
             playing_key: None,
             live_rev: None,
+            at_the_end: AtTheEnd::Stops,
+            shuffled: None,
             selected: HashSet::new(),
             drag_gen: 0,
             drag_set: None,
@@ -466,22 +515,52 @@ impl QueuePanel {
     }
 
     fn sync(&mut self, cx: &mut Context<Self>) {
-        let rev = self.state.player.read(cx).queue_rev();
+        let rev = self.state.player.read(cx).queue_version();
         let live_rev = self.state.player.read(cx).title_rev();
         let playing_key = self.state.player.read(cx).now_playing().map(|now| now.key);
+        let (at_the_end, shuffled) = {
+            let player = self.state.player.read(cx);
+            let shuffled = player.shuffle().then(|| player.shuffle_mode());
+            (player.at_the_end(), shuffled)
+        };
+        if at_the_end != self.at_the_end || shuffled != self.shuffled {
+            self.at_the_end = at_the_end;
+            self.shuffled = shuffled;
+            cx.notify();
+        }
         if rev == self.rev && live_rev == self.live_rev && playing_key == self.playing_key {
             return;
         }
         self.rev = rev;
         self.live_rev = live_rev;
         self.playing_key = playing_key;
-        let queued = self.state.player.read(cx).queued();
+
+        // The hand-queued tracks go first. A shuffle switched on after the queueing mixes them
+        // into the rest, so each keeps the number of its real turn.
+        let upcoming = {
+            let player = self.state.player.read(cx);
+            match self.config.upcoming_rows {
+                true => player.upcoming(),
+                false => player.queued(),
+            }
+        };
+        let mut queued: Vec<(usize, QueueEntry)> = upcoming.into_iter().enumerate().collect();
+        queued.sort_by_key(|(_, entry)| !entry.explicit);
+
         // Through the pool mirror: the engine's entries hold a bare path, so two cue tracks of one
         // image would resolve to the same row.
         let keys: Vec<TrackKey> = {
             let player = self.state.player.read(cx);
-            queued.iter().map(|e| player.key_for(e)).collect()
+            queued.iter().map(|(_, e)| player.key_for(e)).collect()
         };
+        let names: Vec<Option<Shown>> = {
+            let player = self.state.player.read(cx);
+            queued
+                .iter()
+                .map(|(_, e)| player.entry_from(e.idx).shown())
+                .collect()
+        };
+
         let library = self.state.library.read(cx);
 
         let resolved: Vec<Option<(i64, TrackMeta)>> =
@@ -504,15 +583,30 @@ impl QueuePanel {
             library.plays_for(&ids)
         };
 
-        for (path, meta) in keys.iter().map(|key| &key.path).zip(resolved.iter()).chain(
-            self.playing_key
-                .as_ref()
-                .map(|key| (&key.path, &playing_resolved)),
-        ) {
-            if meta.is_none() && !self.loose_tags.contains_key(path) {
-                self.loose_tags
-                    .insert(path.clone(), rox_library::scanner::read_one(path));
+        let mut loose = Vec::new();
+        for (key, meta, wait) in keys
+            .iter()
+            .zip(&resolved)
+            .zip(&queued)
+            .map(|((key, meta), (_, entry))| (key, meta, !entry.explicit))
+            .chain(
+                self.playing_key
+                    .as_ref()
+                    .map(|key| (key, &playing_resolved, false)),
+            )
+        {
+            if meta.is_some() || self.loose_tags.contains_key(&key.path) {
+                continue;
             }
+
+            // A folder opened from outside the library can put a thousand files after the queue.
+            if wait {
+                loose.push(key.path.clone());
+                continue;
+            }
+
+            self.loose_tags
+                .insert(key.path.clone(), rox_library::scanner::read_one(&key.path));
         }
         let playing_sort = playing_resolved
             .as_ref()
@@ -576,12 +670,13 @@ impl QueuePanel {
         self.tracks = queued
             .iter()
             .zip(&keys)
+            .zip(names)
             .zip(resolved)
-            .enumerate()
-            .map(|(i, ((entry, key), resolved))| {
+            .map(|((((at, entry), key), from), resolved)| {
+                let pos = (at + 1) as u32;
+                let explicit = entry.explicit;
                 let track_id = resolved.as_ref().map(|(id, _)| *id);
                 let origin = key.origin();
-                let pos = (i + 1) as u32;
                 let count = track_id.and_then(|id| plays.get(&id).copied()).unwrap_or(0);
                 let sort = track_id
                     .map(|id| library.sort_names_for_id(id))
@@ -589,6 +684,8 @@ impl QueuePanel {
                 match resolved {
                     Some((_, m)) => TrackRow {
                         entry_id: entry.id,
+                        explicit,
+                        from,
                         track_id,
                         pos,
                         origin,
@@ -614,6 +711,8 @@ impl QueuePanel {
                     None => match self.loose_tags.get(&key.path).and_then(Option::as_ref) {
                         Some(r) => TrackRow {
                             entry_id: entry.id,
+                            explicit,
+                            from,
                             track_id,
                             pos,
                             origin,
@@ -638,6 +737,8 @@ impl QueuePanel {
                         },
                         None => TrackRow {
                             entry_id: entry.id,
+                            explicit,
+                            from,
                             track_id,
                             pos,
                             origin,
@@ -673,7 +774,38 @@ impl QueuePanel {
         self.menu_row = None;
         self.refresh_query(cx);
         self.rebuild_rows();
+        self.read_loose(loose, cx);
         cx.notify();
+    }
+
+    /// Reads the tags of `paths` off the UI thread. Their rows show file names until it lands.
+    fn read_loose(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if paths.is_empty() {
+            self.reading_loose = None;
+            return;
+        }
+
+        self.reading_loose = Some(cx.spawn(async move |this, cx| {
+            let read = cx
+                .background_executor()
+                .spawn(async move {
+                    paths
+                        .into_iter()
+                        .map(|path| {
+                            let tags = rox_library::scanner::read_one(&path);
+                            (path, tags)
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .await;
+
+            this.update(cx, |this, cx| {
+                this.loose_tags.extend(read);
+                this.rev = None;
+                this.sync(cx);
+            })
+            .ok();
+        }));
     }
 
     fn patch_ratings(&mut self, cx: &mut Context<Self>) {
@@ -729,14 +861,40 @@ impl QueuePanel {
         let visible: Vec<u32> = (0..self.tracks.len() as u32)
             .filter(|&i| self.matches(&terms, &self.tracks[i as usize]))
             .collect();
-        let mut rows = Vec::new();
-        let mut albums = Vec::new();
+        let queued = visible.partition_point(|&i| self.tracks[i as usize].explicit);
+        let (queued, upcoming) = visible.split_at(queued);
+
+        self.rows = Vec::new();
+        self.albums = Vec::new();
+        self.push_rows(queued);
+        self.upcoming_albums = self.albums.len();
+
+        let names: Vec<_> = upcoming
+            .iter()
+            .map(|&i| self.tracks[i as usize].from.clone())
+            .collect();
+        let mut rest = upcoming;
+        for (name, len) in upcoming_runs(&names) {
+            let (run, after) = rest.split_at(len);
+            self.rows.push(QRow::Next(name));
+            self.push_rows(run);
+            rest = after;
+        }
+
+        // Under a search the last row isn't the end of the queue.
+        let all = visible.len() == self.tracks.len() && !visible.is_empty();
+        if all && self.config.upcoming_rows {
+            self.rows.push(QRow::End);
+        }
+    }
+
+    /// Adds the `visible` tracks to the rows, under album headings when they're on.
+    fn push_rows(&mut self, visible: &[u32]) {
         if self.config.headers == Headers::Off {
-            rows.extend(visible.into_iter().map(QRow::Track));
-            self.rows = rows;
-            self.albums = albums;
+            self.rows.extend(visible.iter().copied().map(QRow::Track));
             return;
         }
+
         let mut i = 0;
         while i < visible.len() {
             let mut j = i + 1;
@@ -751,17 +909,16 @@ impl QueuePanel {
                 .iter()
                 .map(|&ti| group_track(&self.tracks[ti as usize]))
                 .collect();
-            albums.push(track_columns::album_group(&group));
-            let g = (albums.len() - 1) as u32;
-            rows.push(QRow::Album(g));
+            self.albums.push(track_columns::album_group(&group));
+            let g = (self.albums.len() - 1) as u32;
+            self.rows.push(QRow::Album(g));
             if self.config.headers == Headers::Expanded {
-                rows.push(QRow::AlbumMeta(g));
+                self.rows.push(QRow::AlbumMeta(g));
             }
-            rows.extend(visible[i..j].iter().copied().map(QRow::Track));
+            self.rows
+                .extend(visible[i..j].iter().copied().map(QRow::Track));
             i = j;
         }
-        self.rows = rows;
-        self.albums = albums;
     }
 
     fn on_search_event(
@@ -807,13 +964,15 @@ impl QueuePanel {
         })
     }
 
+    /// The selected tracks that can be moved and removed, the hand-queued ones.
     fn selected_ids(&self) -> Vec<u64> {
         self.rows
             .iter()
             .filter_map(|row| match row {
                 QRow::Track(ti) => {
-                    let id = self.tracks.get(*ti as usize)?.entry_id;
-                    self.selected.contains(&id).then_some(id)
+                    let track = self.tracks.get(*ti as usize)?;
+                    let id = track.entry_id;
+                    (track.explicit && self.selected.contains(&id)).then_some(id)
                 }
                 _ => None,
             })
@@ -909,11 +1068,28 @@ impl QueuePanel {
         let Some(id) = self.entry_at(ix) else {
             return;
         };
-        self.state.player.read(cx).play_queued(id);
+        self.play_entry(id, cx);
+    }
+
+    fn play_entry(&self, id: u64, cx: &App) {
+        let player = self.state.player.read(cx);
+        match self.is_queued(id) {
+            true => player.play_queued(id),
+            false => player.jump_ahead(id),
+        }
+    }
+
+    fn is_queued(&self, id: u64) -> bool {
+        self.tracks.iter().any(|t| t.entry_id == id && t.explicit)
     }
 
     fn clear(&mut self, cx: &mut Context<Self>) {
-        let ids: Vec<u64> = self.tracks.iter().map(|t| t.entry_id).collect();
+        let ids: Vec<u64> = self
+            .tracks
+            .iter()
+            .filter(|t| t.explicit)
+            .map(|t| t.entry_id)
+            .collect();
         self.remove_ids(&ids, cx);
     }
 
@@ -928,15 +1104,23 @@ impl QueuePanel {
 
         let drop: HashSet<u64> = ids.iter().copied().collect();
         let landing = self.tracks.iter().position(|t| drop.contains(&t.entry_id));
-        self.tracks.retain(|t| !drop.contains(&t.entry_id));
-        for (i, t) in self.tracks.iter_mut().enumerate() {
-            t.pos = (i + 1) as u32;
+        let mut gone: Vec<u32> = Vec::with_capacity(drop.len());
+        self.tracks.retain(|t| {
+            let keep = !drop.contains(&t.entry_id);
+            if !keep {
+                gone.push(t.pos);
+            }
+            keep
+        });
+        gone.sort_unstable();
+        for t in &mut self.tracks {
+            t.pos -= gone.partition_point(|&pos| pos < t.pos) as u32;
         }
         self.selected.clear();
         self.anchor = None;
         self.cursor = None;
         if let Some(id) = landing
-            .filter(|&ti| ti < self.tracks.len())
+            .filter(|&ti| self.tracks.get(ti).is_some_and(|t| t.explicit))
             .map(|ti| self.tracks[ti].entry_id)
         {
             self.selected.insert(id);
@@ -1087,8 +1271,15 @@ impl QueuePanel {
         range
             .filter_map(|ix| {
                 Some(match self.rows.get(ix)? {
+                    QRow::Next(from) => {
+                        next_heading(ix, from.as_ref(), self.shuffled, self.at_the_end)
+                    }
+
+                    QRow::End => end_row(ix, self.at_the_end),
+
                     QRow::Album(g) => {
                         let g = *g;
+                        let upcoming = g as usize >= self.upcoming_albums;
                         let headers = self.config.headers;
                         track_columns::album_name_row(
                             ix,
@@ -1101,9 +1292,12 @@ impl QueuePanel {
                             &self.state,
                             cx,
                         )
+                        .when(upcoming, |d| d.opacity(UPCOMING))
                     }
+
                     QRow::AlbumMeta(g) => {
                         let g = *g;
+                        let upcoming = g as usize >= self.upcoming_albums;
                         track_columns::album_meta_row(
                             ix,
                             &mut self.albums[g as usize],
@@ -1114,7 +1308,9 @@ impl QueuePanel {
                             &self.state,
                             cx,
                         )
+                        .when(upcoming, |d| d.opacity(UPCOMING))
                     }
+
                     QRow::Track(ti) => {
                         let ti = *ti as usize;
                         self.track_row(ix, ti, multi_drag.as_ref(), cx)
@@ -1161,21 +1357,25 @@ impl QueuePanel {
             .cursor_pointer()
             .when(selected, |d| d.bg(palette::alpha(palette::accent(), 0x26)))
             .hover(|d| d.bg(palette::bg_control_hover()))
-            .on_drag(drag, |drag, _pos, _window, cx| {
-                cx.new(|_| QueueDragPreview {
-                    title: drag.title.clone(),
-                    extra: drag.ids.len().saturating_sub(1),
+            .when(!t.explicit, |d| d.opacity(UPCOMING))
+            // Only what's queued by hand has a place of its own to move.
+            .when(t.explicit, |d| {
+                d.on_drag(drag, |drag, _pos, _window, cx| {
+                    cx.new(|_| QueueDragPreview {
+                        title: drag.title.clone(),
+                        extra: drag.ids.len().saturating_sub(1),
+                    })
                 })
-            })
-            .drag_over::<QueueDrag>(|style, _, _, _| {
-                style.bg(palette::alpha(palette::accent(), 0x1a))
+                .drag_over::<QueueDrag>(|style, _, _, _| {
+                    style.bg(palette::alpha(palette::accent(), 0x1a))
+                })
+                .on_drop(cx.listener(move |this, drag: &QueueDrag, _, cx| {
+                    this.reorder(&drag.ids, ix, cx);
+                }))
             })
             .drag_over::<PlayDrag>(|style, _, _, _| {
                 style.bg(palette::alpha(palette::accent(), 0x1a))
             })
-            .on_drop(cx.listener(move |this, drag: &QueueDrag, _, cx| {
-                this.reorder(&drag.ids, ix, cx);
-            }))
             .on_drop(cx.listener(move |this, drag: &PlayDrag, _, cx| {
                 this.enqueue_dropped(drag, cx);
             }))
@@ -1399,6 +1599,20 @@ impl PanelSettings for QueuePanel {
                     cx,
                 ),
             )
+            .keyed(
+                "queue-upcoming-rows",
+                &["next", "after", "context", "folder", "album"],
+                panel::toggle(
+                    self.config.upcoming_rows,
+                    |this: &mut Self, on, cx| {
+                        this.config.upcoming_rows = on;
+                        this.rev = None;
+                        this.sync(cx);
+                        this.save_config(cx);
+                    },
+                    cx,
+                ),
+            )
         }))
     }
 
@@ -1506,7 +1720,7 @@ impl Panel for QueuePanel {
         let menu = menu.item(
             PopupMenuItem::new(rox_i18n::t!("queue-clear"))
                 .icon(Icon::default().path(icons::TRASH))
-                .disabled(self.tracks.is_empty())
+                .disabled(!self.tracks.iter().any(|t| t.explicit))
                 .on_click(move |_, _, cx| {
                     if let Some(this) = clear.upgrade() {
                         this.update(cx, |this, cx| this.clear(cx));
@@ -1761,36 +1975,39 @@ impl QueuePanel {
                         .filter(|t| panel.selected.contains(&t.entry_id))
                         .filter_map(|t| t.track_id)
                         .collect();
-                    (entry, track_ids, panel.selected.len().max(1))
+                    let count = panel
+                        .is_queued(entry)
+                        .then(|| panel.selected_ids().len().max(1));
+                    (entry, track_ids, count)
                 })
             };
-            let Some((entry, track_ids, count)) = target else {
+            let Some((entry, track_ids, removable)) = target else {
                 return this.update(cx, |this, cx| this.dropdown_menu(menu, window, cx));
             };
             let jump_panel = weak.clone();
             let remove_panel = weak.clone();
-            let remove_label = rox_i18n::t!("queue-remove", count = count as u64).to_string();
-            let mut menu = menu
-                .item(
-                    PopupMenuItem::new(rox_i18n::t!("library-play"))
-                        .icon(Icon::default().path(icons::PLAY))
-                        .on_click(move |_, _, cx| {
-                            if let Some(this) = jump_panel.upgrade() {
-                                this.update(cx, |this, cx| {
-                                    this.state.player.read(cx).play_queued(entry)
-                                });
-                            }
-                        }),
-                )
-                .item(
-                    PopupMenuItem::new(remove_label)
-                        .icon(Icon::default().path(icons::CLOSE))
-                        .on_click(move |_, _, cx| {
-                            if let Some(this) = remove_panel.upgrade() {
-                                this.update(cx, |this, cx| this.remove(entry, cx));
-                            }
-                        }),
+            let mut menu = menu.item(
+                PopupMenuItem::new(rox_i18n::t!("library-play"))
+                    .icon(Icon::default().path(icons::PLAY))
+                    .on_click(move |_, _, cx| {
+                        if let Some(this) = jump_panel.upgrade() {
+                            this.read(cx).play_entry(entry, cx);
+                        }
+                    }),
+            );
+            if let Some(count) = removable {
+                menu = menu.item(
+                    PopupMenuItem::new(
+                        rox_i18n::t!("queue-remove", count = count as u64).to_string(),
+                    )
+                    .icon(Icon::default().path(icons::CLOSE))
+                    .on_click(move |_, _, cx| {
+                        if let Some(this) = remove_panel.upgrade() {
+                            this.update(cx, |this, cx| this.remove(entry, cx));
+                        }
+                    }),
                 );
+            }
             if !track_ids.is_empty() {
                 let state = this.read(cx).state.clone();
                 menu = panel::track_actions(
@@ -1804,9 +2021,7 @@ impl QueuePanel {
                         let panel = weak.clone();
                         move |_, cx| {
                             if let Some(this) = panel.upgrade() {
-                                this.update(cx, |this, cx| {
-                                    this.state.player.read(cx).play_queued(entry)
-                                });
+                                this.read(cx).play_entry(entry, cx);
                             }
                         }
                     },
@@ -1817,6 +2032,119 @@ impl QueuePanel {
             })
         }))
     }
+}
+
+/// The words for what follows the last track, as a sentence.
+fn end_words(end: AtTheEnd) -> SharedString {
+    match end {
+        AtTheEnd::Stops => rox_i18n::t!("queue-end-stops"),
+        AtTheEnd::Repeats => rox_i18n::t!("queue-end-repeats"),
+        AtTheEnd::RepeatsTrack => rox_i18n::t!("queue-end-repeats-track"),
+        AtTheEnd::Drawing => rox_i18n::t!("queue-end-drawing"),
+        AtTheEnd::Refills(Refill::List) => rox_i18n::t!("queue-end-list"),
+        AtTheEnd::Refills(Refill::Random) => rox_i18n::t!("queue-end-random"),
+        AtTheEnd::Refills(Refill::Albums) => rox_i18n::t!("queue-end-albums"),
+        AtTheEnd::Refills(Refill::Similar) => rox_i18n::t!("queue-end-similar"),
+        AtTheEnd::Refills(Refill::Unplayed) => rox_i18n::t!("queue-end-unplayed"),
+        AtTheEnd::Refills(Refill::Source) => rox_i18n::t!("queue-end-source"),
+    }
+}
+
+fn note_row(ix: usize, icon: &'static str, label: SharedString) -> Stateful<Div> {
+    div()
+        .id(("queue-note", ix))
+        .w_full()
+        .h(palette::scaled_px(ROW_H))
+        .px(tokens::SPACE_SM)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(tokens::SPACE_SM)
+        .text_color(palette::text_muted())
+        .child(
+            div().flex_none().w(px(22.)).flex().justify_center().child(
+                svg()
+                    .path(icon)
+                    .size(px(14.))
+                    .text_color(palette::text_muted()),
+            ),
+        )
+        .child(div().min_w_0().truncate().child(label))
+}
+
+fn next_heading(
+    ix: usize,
+    from: Option<&Shown>,
+    shuffled: Option<ShuffleMode>,
+    end: AtTheEnd,
+) -> Stateful<Div> {
+    let label = match from {
+        Some(Shown::Named(name)) => rox_i18n::t!("queue-next-from", name = name.to_string()),
+        Some(Shown::Refill) => rox_i18n::t!("queue-next-refill"),
+        None => rox_i18n::t!("queue-next"),
+    };
+    let about = match from {
+        Some(Shown::Refill) => rox_i18n::t!("queue-next-refill-about"),
+        _ => rox_i18n::t!("queue-next-about"),
+    };
+
+    note_row(ix, icons::INFO, label)
+        .when_some(shuffled, |row, mode| {
+            row.child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(tokens::SPACE_XS)
+                    .text_color(palette::text_faint())
+                    .child(
+                        svg()
+                            .path(mode_icon(mode))
+                            .size(px(12.))
+                            .text_color(palette::text_faint()),
+                    )
+                    .child(shuffle_label(mode)),
+            )
+        })
+        .border_t_1()
+        .border_color(palette::border())
+        .tooltip(move |window, cx| {
+            let about = about.clone();
+            let width = px(TIP_W).min(window.viewport_size().width * 0.8);
+
+            // A set width: under a cap the block is measured unwrapped and the text spills out.
+            Tooltip::element(move |_, _| {
+                div()
+                    .w(width)
+                    .flex()
+                    .flex_col()
+                    .gap(tokens::SPACE_SM)
+                    .child(about.clone())
+                    .when_some(shuffled, |tip, mode| tip.child(shuffle_on(mode)))
+                    .child(end_words(end))
+            })
+            .build(window, cx)
+        })
+}
+
+fn end_row(ix: usize, end: AtTheEnd) -> Stateful<Div> {
+    let icon = match end {
+        AtTheEnd::Stops => icons::STOP,
+        AtTheEnd::Repeats => icons::REPEAT,
+        AtTheEnd::RepeatsTrack => icons::REPEAT,
+        AtTheEnd::Refills(_) | AtTheEnd::Drawing => icons::REFRESH_CW,
+    };
+
+    let words = end_words(end);
+    note_row(ix, icon, words.clone())
+        .border_t_1()
+        .border_color(palette::border())
+        .tooltip(move |window, cx| {
+            let words = words.clone();
+            Tooltip::element(move |_, _| div().max_w(px(TIP_W)).child(words.clone()))
+                .build(window, cx)
+        })
 }
 
 fn file_label(path: &Path) -> String {
@@ -1835,6 +2163,40 @@ mod tests {
         assert_eq!(whole_rows(px(120.), px(26.25)), px(105.));
         assert_eq!(whole_rows(px(119.8), px(30.)), px(120.));
         assert_eq!(whole_rows(px(20.), px(30.)), px(20.));
+    }
+
+    #[test]
+    fn each_name_in_a_row_gets_a_heading_and_a_mix_gets_one_plain_one() {
+        let named = |name: &'static str| Some(Shown::Named(name.into()));
+        assert!(upcoming_runs(&[]).is_empty());
+
+        // An album, then what the continuation picked after it.
+        let after = [named("Alpha"), named("Alpha"), None];
+        assert_eq!(upcoming_runs(&after), [(named("Alpha"), 2), (None, 1)]);
+
+        let mixed = [named("Alpha"), None, named("Alpha")];
+        assert_eq!(upcoming_runs(&mixed), [(None, 3)]);
+    }
+
+    #[test]
+    fn a_saved_layout_shows_what_plays_next_and_says_nothing_of_it() {
+        let old: QueueConfig = serde_json::from_value(serde_json::json!({
+            "columns": ["name"],
+            "playing_row": false,
+        }))
+        .unwrap();
+        assert!(old.upcoming_rows);
+
+        let saved = serde_json::to_value(&old).unwrap();
+        assert!(saved.get("upcoming_rows").is_none());
+
+        let hidden = QueueConfig {
+            upcoming_rows: false,
+            ..old
+        };
+        let back: QueueConfig =
+            serde_json::from_value(serde_json::to_value(&hidden).unwrap()).unwrap();
+        assert!(!back.upcoming_rows);
     }
 
     #[test]

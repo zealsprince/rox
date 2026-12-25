@@ -107,7 +107,11 @@ pub(crate) fn play_name(state: &AppState, by: Rollup, name: &str, cx: &mut App) 
         return;
     }
 
-    state.player.update(cx, |player, cx| player.play(keys, cx));
+    let name = name.to_string();
+    state.player.update(cx, |player, cx| {
+        player.play_whole(keys, cx);
+        player.set_played_from(name);
+    });
 }
 
 /// Plays a list of song rows from row `ix`, with the rows before it queued ahead.
@@ -132,12 +136,13 @@ pub(crate) fn play_rows(
         })
         .collect();
 
-    play_ids(state, &ids, ix, cx);
+    play_ids(state, &ids, ix, false, cx);
 }
 
 /// Plays track ids as a queue from `ids[ix]`. Ids the library can't resolve drop out, and
-/// nothing plays when the starting one is among them.
-pub(crate) fn play_ids(state: &AppState, ids: &[i64], ix: usize, cx: &mut App) {
+/// nothing plays when the starting one is among them. A list played as a `whole` takes the place
+/// of what's queued by hand, one row picked out of it keeps that.
+pub(crate) fn play_ids(state: &AppState, ids: &[i64], ix: usize, whole: bool, cx: &mut App) {
     if ix >= ids.len() {
         return;
     }
@@ -162,7 +167,10 @@ pub(crate) fn play_ids(state: &AppState, ids: &[i64], ix: usize, cx: &mut App) {
         &plugins::searchable_sources(),
     );
     state.player.update(cx, |player, cx| {
-        player.play_at(keys, start, cx);
+        match whole {
+            true => player.play_whole_from(keys, start, cx),
+            false => player.play_at(keys, start, cx),
+        }
 
         player.set_unknown_source(source);
     });
@@ -316,7 +324,9 @@ pub(crate) fn play_decade(state: &AppState, decade: i32, cx: &mut App) {
         return;
     }
 
-    state.player.update(cx, |player, cx| player.play(keys, cx));
+    state
+        .player
+        .update(cx, |player, cx| player.play_whole(keys, cx));
 }
 
 /// The track actions menu on a decade, opened by a right press.

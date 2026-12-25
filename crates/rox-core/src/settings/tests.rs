@@ -2594,12 +2594,16 @@ fn a_saved_entry_keeps_what_it_was_queued_from_and_an_old_file_reads_without_it(
                 sub: 0,
                 explicit: false,
                 from: Some(from.clone()),
+                origin: Some("Alpha".into()),
+                refill: false,
             },
             QueuedTrack {
                 id: 2,
                 sub: 0,
                 explicit: true,
                 from: None,
+                origin: None,
+                refill: false,
             },
         ],
         ..QueueState::default()
@@ -2610,13 +2614,16 @@ fn a_saved_entry_keeps_what_it_was_queued_from_and_an_old_file_reads_without_it(
         text["entries"][1].get("from").is_none(),
         "an untagged entry writes what an older rox wrote"
     );
+    assert!(text["entries"][1].get("origin").is_none());
     let back: QueueState = serde_json::from_value(text).unwrap();
     assert_eq!(back.entries[0].from, Some(from));
+    assert_eq!(back.entries[0].origin.as_deref(), Some("Alpha"));
     assert_eq!(back.entries[1].from, None);
 
     let old = serde_json::json!({ "entries": [{ "id": 3, "explicit": false }] });
     let old: QueueState = serde_json::from_value(old).unwrap();
     assert_eq!(old.entries[0].from, None);
+    assert_eq!(old.entries[0].origin, None);
 
     let damaged = serde_json::json!({ "entries": [{ "id": 4, "explicit": false, "from": 5 }] });
     let damaged: QueueState = serde_json::from_value(damaged).unwrap();
@@ -2643,18 +2650,24 @@ fn a_saved_queue_round_trips_its_subs() {
                     sub: 3,
                     explicit: false,
                     from: None,
+                    origin: None,
+                    refill: false,
                 },
                 QueuedTrack {
                     id: 8,
                     sub: 4,
                     explicit: true,
                     from: None,
+                    origin: None,
+                    refill: false,
                 },
                 QueuedTrack {
                     id: 9,
                     sub: 0,
                     explicit: false,
                     from: None,
+                    origin: None,
+                    refill: false,
                 },
             ],
             cursor: 1,

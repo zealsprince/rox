@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use rox_library::cue::TrackKey;
 
+use crate::queue_context::EntryFrom;
 use crate::undo;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -24,6 +25,7 @@ pub struct Item {
     pub key: TrackKey,
     pub explicit: bool,
     pub group: Option<u64>,
+    pub from: EntryFrom,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -173,27 +175,33 @@ impl Order {
         EntryRef::new(self.session, id)
     }
 
-    pub fn rebuild_back(&self) -> Option<Op> {
-        self.around_playing(true)
+    /// The step that brings this order back around whatever plays by then. A playing entry that
+    /// was `heard` comes back as played, any other as the next one up.
+    pub fn rebuild_back(&self, heard: bool) -> Option<Op> {
+        let at = self.position(self.playing?)?;
+
+        let split = at + usize::from(heard);
+        Some(self.split_at(split, split))
     }
 
-    fn around_playing(&self, with_playing: bool) -> Option<Op> {
+    fn around_playing(&self) -> Option<Op> {
         let at = self.position(self.playing?)?;
+
+        Some(self.split_at(at, at + 1))
+    }
+
+    fn split_at(&self, before: usize, after: usize) -> Op {
         let held = |slice: &[(u64, Item)]| {
             slice
                 .iter()
                 .map(|(id, item)| (self.entry(*id), item.clone()))
                 .collect()
         };
-        let before = match with_playing {
-            true => &self.entries[..=at],
-            false => &self.entries[..at],
-        };
 
-        Some(Op::Rebuild {
-            before: held(before),
-            after: held(&self.entries[at + 1..]),
-        })
+        Op::Rebuild {
+            before: held(&self.entries[..before]),
+            after: held(&self.entries[after..]),
+        }
     }
 
     pub fn apply(&mut self, step: QueueStep) -> Applied {
@@ -359,7 +367,7 @@ impl Order {
         let Some(playing) = self.playing else {
             return (None, HashMap::new());
         };
-        let Some(undo) = self.around_playing(false) else {
+        let Some(undo) = self.around_playing() else {
             return (None, HashMap::new());
         };
 
@@ -498,6 +506,7 @@ mod tests {
             key: TrackKey::from(PathBuf::from(name)),
             explicit: true,
             group: None,
+            from: EntryFrom::default(),
         }
     }
 
@@ -665,7 +674,7 @@ mod tests {
     #[test]
     fn a_replace_comes_back_around_the_track_that_plays_now() {
         let old = order(1, &["h", "x", "u1", "u2"], "x");
-        let undo = QueueStep::new(vec![old.rebuild_back().expect("playing")]);
+        let undo = QueueStep::new(vec![old.rebuild_back(true).expect("playing")]);
 
         let mut album = order(2, &["a0", "a1", "a2"], "a1");
         let playing = album.playing();

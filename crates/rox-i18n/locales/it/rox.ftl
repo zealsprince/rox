@@ -1768,7 +1768,7 @@ settings-playback-capture-pattern-station = %station% è il nome della stazione,
 settings-playback-capture-pattern-source = %source% è il tipo di sorgente da cui arriva il flusso, così un tipo nuovo finisce in una cartella tutta sua.
 settings-playback-section-capture = Registrazione
 settings-playback-play-order = Ordine di riproduzione
-    .description = Come sono disposte le tracce già in coda mentre il casuale è attivo. Il pulsante casuale del trasporto lo attiva e disattiva; questo decide cosa fa una volta attivo
+    .description = Come sono disposte le tracce già in coda mentre il casuale è attivo. Il pulsante casuale del trasporto lo attiva e disattiva; questo decide cosa fa una volta attivo. I brani che metti in coda tu restano davanti, nell'ordine in cui li hai messi
 settings-playback-rating-scale = Scala di valutazione
     .description = Stelle per un clic veloce, mezze stelle per un passo intermedio, 0-10 a mezzi passi per punteggi da recensione più fini
 settings-playback-rating-scale-half-stars = Mezze stelle
@@ -5261,7 +5261,22 @@ playlists-preset-minimal = Minimale
 ## Queue panel
 queue-clear = Svuota la coda
 queue-empty = La coda è vuota
+queue-end-stops = La riproduzione finisce qui: Continua a suonare è disattivato.
+queue-end-repeats = La coda ricomincia dall'inizio: la ripetizione è attiva.
+queue-end-repeats-track = Il brano in riproduzione si ripete finché non disattivi la ripetizione.
+queue-end-drawing = Continua a suonare sta cercando altri brani...
+queue-end-list = Verso la fine, Continua a suonare aggiunge i brani successivi dell'elenco.
+queue-end-random = Verso la fine, Continua a suonare aggiunge altri brani a caso.
+queue-end-albums = Verso la fine, Continua a suonare aggiunge altri album.
+queue-end-similar = Verso la fine, Continua a suonare aggiunge brani simili a quello in riproduzione.
+queue-end-unplayed = Verso la fine, Continua a suonare aggiunge altri brani, prima quelli mai ascoltati.
+queue-end-source = Verso la fine, Continua a suonare aggiunge altri brani dalla stessa sorgente.
 queue-headings = Spezza la coda in blocchi per album; Espanse aggiunge la copertina e le statistiche
+queue-next = A seguire
+queue-next-from = A seguire da «{ $name }»
+queue-next-about = Partono quando finiscono i brani che hai messo in coda. Se riproduci altro, vengono sostituiti.
+queue-next-refill = A seguire da Continua a suonare
+queue-next-refill-about = Li ha aggiunti Continua a suonare. Se riproduci altro, vengono sostituiti.
 queue-playing-row = Brano in riproduzione in alto
     .description = Il brano in riproduzione sta sopra la coda, segnato da un'icona di riproduzione
 queue-play-now = Riproduci ora
@@ -5269,6 +5284,8 @@ queue-remove = { $count ->
     [one] Rimuovi dalla coda
    *[other] Rimuovi { $count } dalla coda
 }
+queue-upcoming-rows = Brani successivi in basso
+    .description = Quello che suona dopo la coda sta sotto di essa, attenuato
 queue-title = Coda
 queue-preset-albums = Album
 queue-preset-detailed = Dettagliato

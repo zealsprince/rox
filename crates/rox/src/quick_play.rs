@@ -12,7 +12,7 @@ use gpui_component::input::{MoveDown, MovePageDown, MovePageUp, MoveUp, SelectAl
 use gpui_component::menu::ContextMenuExt;
 use rox_core::QUEUE_CAP;
 use rox_core::fmt::fmt_ms;
-use rox_library::cue::Origin;
+use rox_library::cue::{Origin, TrackKey};
 use rox_library::projection::{FilterSet, Projection, QUERY_FIELDS};
 use rox_playback::engine::shuffle_slice;
 
@@ -26,6 +26,7 @@ use rox_panel_api::query::syntax::{syntax_button, syntax_sheet};
 use rox_panel_api::suggest;
 use rox_panel_api::track_ui::track_columns;
 use rox_services::catalog::LibraryEvent;
+use rox_services::player::Player;
 use rox_services::thumbs::Thumb;
 
 const ROW_H: f32 = 30.;
@@ -546,7 +547,37 @@ impl QuickPlay {
         ids
     }
 
-    fn queue_ids(&mut self, ids: Vec<i64>, cx: &mut Context<Self>) {
+    /// The name of the artist or album at `ix`, None for a track.
+    fn head_name(&self, ix: usize, cx: &App) -> Option<String> {
+        let library = self.state.library.read(cx);
+        let projection = library.projection()?;
+        let name = match *self.heads.get(ix)? {
+            Head::Artist { album_artist, .. } => {
+                &projection.album_artists.strings[album_artist as usize]
+            }
+
+            Head::Album { album, .. } => &projection.albums.strings[album as usize],
+        };
+
+        Some(name.clone())
+    }
+
+    /// Plays all of `ids` by the `name` of the artist or album they are, or as a selection.
+    fn play_whole(&mut self, ids: Vec<i64>, name: Option<String>, cx: &mut Context<Self>) {
+        self.play_with(ids, cx, |player, keys, cx| {
+            player.play_whole(keys, cx);
+            if let Some(name) = name {
+                player.set_played_from(name);
+            }
+        });
+    }
+
+    fn play_with(
+        &mut self,
+        ids: Vec<i64>,
+        cx: &mut Context<Self>,
+        play: impl FnOnce(&mut Player, Vec<TrackKey>, &mut Context<Player>),
+    ) {
         if ids.is_empty() {
             return;
         }
@@ -555,7 +586,7 @@ impl QuickPlay {
             Ok(keys) => {
                 self.state
                     .player
-                    .update(cx, |player, cx| player.play(keys, cx));
+                    .update(cx, |player, cx| play(player, keys, cx));
                 if !self.hosted {
                     cx.emit(DismissEvent);
                 }
@@ -569,7 +600,10 @@ impl QuickPlay {
 
     fn play(&mut self, ix: usize, cx: &mut Context<Self>) {
         let ids = self.play_ids(ix, cx);
-        self.queue_ids(ids, cx);
+        match self.head_name(ix, cx) {
+            Some(name) => self.play_whole(ids, Some(name), cx),
+            None => self.play_with(ids, cx, |player, keys, cx| player.play(keys, cx)),
+        }
     }
 
     fn hit_rows(&mut self, range: std::ops::Range<usize>, cx: &mut Context<Self>) -> Vec<Div> {
@@ -1045,7 +1079,7 @@ impl Render for QuickPlay {
                         this.update(cx, |this, cx| {
                             if this.selected.len() > 1 {
                                 let ids = this.selection_ids(cx);
-                                this.queue_ids(ids, cx);
+                                this.play_whole(ids, None, cx);
                             } else {
                                 this.play(ix, cx);
                             }

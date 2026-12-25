@@ -1371,12 +1371,27 @@ impl PlaylistsPanel {
             .and_then(|t| ids.iter().position(|&x| x == t))
             .unwrap_or(0);
         let source = unknown_play::session_source();
+        // A playlist's own name comes with its context.
+        let folder = match item {
+            Item::Playlist(_) => None,
+
+            Item::Folder(id) => library
+                .playlist_folders()
+                .get(id)
+                .map(|folder| folder.name.clone()),
+        };
         self.state.player.update(cx, |player, cx| {
-            player.play_at(keys, start, cx);
+            match start_track {
+                Some(_) => player.play_at(keys, start, cx),
+                None => player.play_whole(keys, cx),
+            }
             // After the play, never before: starting a session clears the scope and the pick.
             player.set_scope(continuation::Scope::View(ids.into()));
             player.set_unknown_source(source);
             player.set_contexts(heard);
+            if let Some(folder) = folder {
+                player.set_played_from(folder);
+            }
         });
     }
 

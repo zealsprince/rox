@@ -2007,11 +2007,15 @@ impl Engine {
 
     /// A reopen can't pull back frames already in the ring, so once the runahead has fed the ring the sort
     /// starts past it: Similar reorders on every batch, and must never splice mid-note.
+    ///
+    /// What was queued by hand stays ahead of the rest in its own order, and `sort` gets only the
+    /// rest. A wrap under Repeat takes in the entries already heard, so there it gets them all.
     fn reorder_tail(&mut self, sort: impl FnOnce(&mut [OrderEntry])) -> bool {
         let len = self.order.len();
         let anchor = self.reorder_anchor();
 
-        let (mut start, mut end) = if anchor + 1 < len {
+        let ahead = anchor + 1 < len;
+        let (mut start, mut end) = if ahead {
             (anchor + 1, len)
         } else if self.loop_mode == LoopMode::All && len > 1 && anchor == len - 1 {
             (0, anchor)
@@ -2034,7 +2038,15 @@ impl Engine {
         let leads = (start..end).contains(&self.pos);
         let watched = start..=if leads { self.pos } else { start };
         let before: Vec<u64> = self.order[watched.clone()].iter().map(|e| e.id).collect();
-        sort(&mut self.order[start..end]);
+        let tail = &mut self.order[start..end];
+        let queued = if ahead {
+            tail.sort_by_key(|e| !e.explicit);
+            tail.partition_point(|e| e.explicit)
+        } else {
+            0
+        };
+        sort(&mut tail[queued..]);
+
         let changed = leads
             && self.order[watched]
                 .iter()
@@ -3664,6 +3676,55 @@ mod tests {
             "pool order picks up after 3, the skipped tracks trail"
         );
         assert_eq!(e.order[e.pos + 1].idx, 4);
+    }
+
+    #[test]
+    fn no_shuffle_moves_what_was_queued_by_hand() {
+        let queued = |e: &Engine| -> Vec<u64> { e.order[1..3].iter().map(|en| en.id).collect() };
+        let mut e = test_engine(8);
+        set_audible(&e, 0);
+        e.pos = 0;
+
+        // Queued last, so pool order alone would send them to the end.
+        for id in [7, 6] {
+            let at = e.order.iter().position(|en| en.id == id).unwrap();
+            let mut entry = e.order.remove(at);
+            entry.explicit = true;
+            e.order.insert(if id == 7 { 1 } else { 2 }, entry);
+        }
+        assert_eq!(queued(&e), [7, 6]);
+
+        e.set_shuffle(true);
+        assert_eq!(queued(&e), [7, 6], "random");
+
+        e.order_tail(&[5, 6, 4]);
+        assert_eq!(queued(&e), [7, 6], "similar");
+        assert_eq!(e.order[3].id, 5);
+
+        e.shuffle_groups();
+        assert_eq!(queued(&e), [7, 6], "albums");
+
+        e.set_shuffle(false);
+        assert_eq!(
+            e.order.iter().map(|en| en.id).collect::<Vec<_>>(),
+            vec![0, 7, 6, 1, 2, 3, 4, 5],
+            "off, the rest is back in its own order"
+        );
+    }
+
+    #[test]
+    fn a_wrapped_shuffle_leaves_heard_picks_where_the_order_puts_them() {
+        let mut e = test_engine(4);
+        e.loop_mode = LoopMode::All;
+        e.order[2].explicit = true;
+        set_audible(&e, 3);
+        e.pos = 3;
+
+        e.set_shuffle(false);
+        assert_eq!(
+            e.order.iter().map(|en| en.id).collect::<Vec<_>>(),
+            vec![0, 1, 2, 3]
+        );
     }
 
     #[test]

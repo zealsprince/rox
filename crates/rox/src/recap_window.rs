@@ -5080,7 +5080,7 @@ impl RecapWindow {
             return;
         };
 
-        listen_play::play_ids(&self.state, &queue, start, cx);
+        listen_play::play_ids(&self.state, &queue, start, true, cx);
     }
 }
 

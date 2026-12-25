@@ -1,4 +1,4 @@
-mod playback;
+pub(crate) mod playback;
 pub(crate) mod seek;
 mod track_info;
 mod volume;

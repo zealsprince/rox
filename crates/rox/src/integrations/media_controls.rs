@@ -285,7 +285,7 @@ impl MediaSession {
                     if player.loop_mode() == mode {
                         break;
                     }
-                    player.cycle_loop();
+                    player.cycle_loop(cx);
                 }
                 cx.notify();
             }

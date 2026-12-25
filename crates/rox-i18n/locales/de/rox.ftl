@@ -1755,7 +1755,7 @@ settings-playback-capture-pattern-station = %station% ist der Name des Senders, 
 settings-playback-capture-pattern-source = %source% ist die Art der Quelle, aus der der Stream stammt, sodass eine neue Quellenart in einem eigenen Ordner landet.
 settings-playback-section-capture = Aufnahme
 settings-playback-play-order = Wiedergabereihenfolge
-    .description = Wie die bereits eingereihten Titel angeordnet werden, solange Zufall an ist. Die Zufallstaste im Transport schaltet ihn ein und aus; das hier ist, was er dann tut
+    .description = Wie die bereits eingereihten Titel angeordnet werden, solange Zufall an ist. Die Zufallstaste im Transport schaltet ihn ein und aus; das hier ist, was er dann tut. Titel, die du selbst einreihst, bleiben vorn, in deiner Reihenfolge
 settings-playback-rating-scale = Bewertungsskala
     .description = Sterne für schnelle Klicks, halbe Sterne für einen Schritt dazwischen, 0-10 in halben Schritten für feinere Rezensionsnoten
 settings-playback-rating-scale-half-stars = Halbe Sterne
@@ -5205,7 +5205,22 @@ playlists-preset-minimal = Minimal
 ## Queue panel
 queue-clear = Warteschlange leeren
 queue-empty = Die Warteschlange ist leer
+queue-end-stops = Hier endet die Wiedergabe, denn Weiterspielen ist aus.
+queue-end-repeats = Die Warteschlange beginnt wieder von vorn, denn Wiederholen ist an.
+queue-end-repeats-track = Der laufende Titel wiederholt sich, bis du Wiederholen ausschaltest.
+queue-end-drawing = Weiterspielen sucht weitere Titel...
+queue-end-list = Kurz vor dem Ende fügt Weiterspielen die nächsten Titel aus der Liste hinzu.
+queue-end-random = Kurz vor dem Ende fügt Weiterspielen zufällige Titel hinzu.
+queue-end-albums = Kurz vor dem Ende fügt Weiterspielen weitere Alben hinzu.
+queue-end-similar = Kurz vor dem Ende fügt Weiterspielen Titel hinzu, die ähnlich klingen wie der laufende.
+queue-end-unplayed = Kurz vor dem Ende fügt Weiterspielen weitere Titel hinzu, nie gespielte zuerst.
+queue-end-source = Kurz vor dem Ende fügt Weiterspielen weitere Titel aus derselben Quelle hinzu.
 queue-headings = Die Warteschlange in Albenblöcke unterteilen; Ausgeklappt nimmt Cover und Zahlen dazu
+queue-next = Danach
+queue-next-from = Danach aus „{ $name }“
+queue-next-about = Diese Titel laufen, sobald deine eingereihten Titel durch sind. Spielst du etwas anderes ab, werden sie ersetzt.
+queue-next-refill = Danach aus Weiterspielen
+queue-next-refill-about = Weiterspielen hat diese Titel hinzugefügt. Spielst du etwas anderes ab, werden sie ersetzt.
 queue-playing-row = Laufender Titel oben
     .description = Der laufende Titel steht über der Warteschlange, mit einem Wiedergabesymbol markiert
 queue-play-now = Jetzt abspielen
@@ -5213,6 +5228,8 @@ queue-remove = { $count ->
     [one] Aus Warteschlange entfernen
    *[other] { $count } aus Warteschlange entfernen
 }
+queue-upcoming-rows = Kommende Titel darunter
+    .description = Was nach der Warteschlange läuft, steht abgeblendet darunter
 queue-title = Warteschlange
 queue-preset-albums = Alben
 queue-preset-detailed = Ausführlich

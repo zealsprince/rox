@@ -26,7 +26,6 @@ use rox_panel_api::order::{
 use rox_panel_api::spin::Spinner;
 use rox_panel_api::toast::Toast;
 
-use rox_core::fmt::{fmt_ago, fmt_ms, fmt_num, fmt_track_no};
 use rox_core::{QUEUE_CAP, SHUFFLE_SEED};
 use rox_library::cue::{Origin, TrackKey};
 use rox_library::order::{Cut, Kind, Order, Units};
@@ -52,8 +51,8 @@ use crate::query::shared_query::{
     QueryFields, QueryFieldsMut, QueryFilter, QuerySource, SharedQueryEvent,
 };
 use crate::selection::SelectionEvent;
+use crate::settings::ShuffleMode;
 use crate::settings::ui as settings_ui;
-use crate::settings::{GainModeSetting, ShuffleMode};
 use crate::thumbs::Thumb;
 use crate::track_ui::track_cells;
 use crate::track_ui::track_columns::{self, Choice, SourceMark};
@@ -70,7 +69,8 @@ const TILE_CHEVRON_BADGE: f32 = 20.;
 
 const VIEW_DEBOUNCE: Duration = Duration::from_millis(100);
 
-mod columns;
+pub mod cells;
+pub mod columns;
 mod settings_pages;
 
 use columns::*;
@@ -1648,7 +1648,7 @@ impl TrackTable {
                         "genre" => v.genre,
                         "comment" => v.comment,
                         "composer" => v.composer,
-                        key if let Some(at) = text_slot(key) => v.texts[at],
+                        key if let Some(at) = cells::text_slot(key) => v.texts[at],
                         "source" => {
                             source = rox_library::cue::source_label(v.source);
                             source.as_str()
@@ -2106,10 +2106,6 @@ impl TableDelegate for TrackTable {
                 .into_any_element();
         }
         let cell = match key.as_ref() {
-            "track" => cell
-                .text_color(palette::text_muted())
-                .child(fmt_track_no(v.track_no)),
-
             "title" => cell
                 .when(playing, |d| d.text_color(palette::accent()))
                 .when(opening, |d| {
@@ -2119,60 +2115,7 @@ impl TableDelegate for TrackTable {
                         .child(Spinner::new().xsmall().color(palette::accent().into()))
                 })
                 .child(panel::named(v.title, v.title_sort, readings)),
-            "artist" => cell
-                .text_color(palette::text_secondary())
-                .child(panel::named(v.artist, v.artist_sort, readings)),
-            "album_artist" => cell
-                .text_color(palette::text_secondary())
-                .child(panel::named(v.album_artist, v.album_artist_sort, readings)),
-            "album" => cell
-                .text_color(palette::text_secondary())
-                .child(panel::named(v.album, v.album_sort, readings)),
 
-            "title_sort" => cell
-                .text_color(palette::text_muted())
-                .child(SharedString::from(v.title_sort.to_string())),
-            "artist_sort" => cell
-                .text_color(palette::text_muted())
-                .child(SharedString::from(v.artist_sort.to_string())),
-            "album_artist_sort" => cell
-                .text_color(palette::text_muted())
-                .child(SharedString::from(v.album_artist_sort.to_string())),
-            "album_sort" => cell
-                .text_color(palette::text_muted())
-                .child(SharedString::from(v.album_sort.to_string())),
-            "genre" => cell
-                .text_color(palette::text_secondary())
-                .child(SharedString::from(v.genre.to_string())),
-
-            "comment" => cell
-                .text_color(palette::text_secondary())
-                .child(SharedString::from(v.comment.replace(['\r', '\n'], " "))),
-            "composer" => cell
-                .text_color(palette::text_secondary())
-                .child(SharedString::from(v.composer.to_string())),
-            key if let Some(at) = text_slot(key) => cell
-                .text_color(palette::text_secondary())
-                .child(SharedString::from(v.texts[at].to_string())),
-            "year" => cell
-                .text_color(palette::text_muted())
-                .child(fmt_num(v.year)),
-            "date" => cell
-                .text_color(palette::text_muted())
-                .child(SharedString::from(
-                    crate::track_ui::track_columns::date_text(v.year, v.month, v.day),
-                )),
-            "original_date" => {
-                let date = v.original_date;
-
-                cell.text_color(palette::text_muted())
-                    .child(SharedString::from(
-                        crate::track_ui::track_columns::date_text(date.year, date.month, date.day),
-                    ))
-            }
-            "codec" => cell
-                .text_color(palette::text_muted())
-                .child(SharedString::from(v.codec.to_string())),
             "source" => {
                 if !self.source_marks.contains_key(v.source) {
                     let mark = SourceMark::resolve(v.source);
@@ -2181,40 +2124,7 @@ impl TableDelegate for TrackTable {
 
                 crate::track_ui::track_columns::source_cell(self.source_marks.get(v.source))
             }
-            "bitrate" => cell
-                .text_color(palette::text_muted())
-                .child(fmt_num(v.bitrate_kbps)),
-            "sample_rate" => cell
-                .text_color(palette::text_muted())
-                .child(SharedString::from(group_head::khz(v.sample_rate_hz))),
-            "bit_depth" => cell
-                .text_color(palette::text_muted())
-                .child(fmt_num(v.bit_depth as u16)),
-            "duration" => cell
-                .text_color(palette::text_muted())
-                .child(SharedString::from(fmt_ms(v.duration_ms))),
-            // The tag as written. Don't fold in the preamp or the peak clamp, or the file's own
-            // number moves with a slider.
-            "gain" => match projection
-                .gain_db(row, crate::settings::gain_mode() == GainModeSetting::Album)
-            {
-                Some(db) => {
-                    let sign = if db.is_sign_negative() { "-" } else { "+" };
-                    let magnitude = rox_i18n::format::format_float(f64::from(db.abs()), 2);
-                    cell.text_color(palette::text_muted())
-                        .child(SharedString::from(format!("{sign}{magnitude}")))
-                }
-                None => cell,
-            },
 
-            "bpm" => match v.bpm {
-                Some(bpm) => cell
-                    .text_color(palette::text_muted())
-                    .child(SharedString::from(rox_i18n::format::format_int(
-                        bpm.round() as i64,
-                    ))),
-                None => cell,
-            },
             "rating" => {
                 track_cells::rating(self.state.clone(), projection.db_id[row as usize], v.rating)
             }
@@ -2245,30 +2155,9 @@ impl TableDelegate for TrackTable {
                     ))
                     .child(div().text_xs().text_color(palette::text_faint()).child("|"))
                 }),
-            "plays" => cell
-                .text_color(palette::text_muted())
-                .child(if v.plays == 0 {
-                    SharedString::default()
-                } else {
-                    SharedString::from(rox_i18n::format::format_int(v.plays as i64))
-                }),
-            "last_played" => {
-                let at =
-                    projection.last_played[row as usize].load(std::sync::atomic::Ordering::Relaxed);
-                cell.text_color(palette::text_muted()).child(if at == 0 {
-                    SharedString::default()
-                } else {
-                    SharedString::from(fmt_ago(self.added_now() - i64::from(at)))
-                })
-            }
-            "added" => cell
-                .text_color(palette::text_muted())
-                .child(if v.added <= 0 {
-                    SharedString::default()
-                } else {
-                    SharedString::from(fmt_ago(self.added_now() - v.added))
-                }),
-            _ => cell,
+
+            key => cells::text_cell(key, row, &projection, self.added_now(), readings)
+                .unwrap_or_else(|| div().truncate()),
         };
         // gpui lays the line box from the cell top, so short rows chop descenders.
         div()
@@ -5117,7 +5006,6 @@ impl Render for ColumnRenameWindow {
     }
 }
 
-/// The place in `TextTag::SHOWN` of the tag a column key names.
 /// The library's columns as grouped menu checks, read off the panel's own copy of what's shown.
 fn column_choices() -> Vec<Choice<LibraryPanel>> {
     columns::offered()
@@ -5135,10 +5023,6 @@ fn column_choices() -> Vec<Choice<LibraryPanel>> {
             }
         })
         .collect()
-}
-
-fn text_slot(key: &str) -> Option<usize> {
-    TextTag::SHOWN.iter().position(|tag| tag.column() == key)
 }
 
 #[cfg(test)]

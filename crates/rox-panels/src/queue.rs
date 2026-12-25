@@ -1828,67 +1828,76 @@ impl QueuePanel {
             ));
 
         let playing = self.playing.as_ref().filter(|_| self.config.playing_row);
-        let root = if let Some(p) = playing {
-            let has_track = p.track_id.is_some();
-            let favourite = p
-                .track_id
-                .map(|id| self.favourites.contains(&id))
-                .unwrap_or(false);
-            let cover = track_columns::cover_thumb(
-                &self.state,
-                Some(p.path.as_path()),
-                self.column_shown("cover"),
-                cx,
-            );
-            let cell = track_columns::Cell {
-                pos: 0,
-                title: &p.title,
-                artist: &p.artist,
-                album: &p.album,
-                title_reading: &p.title_reading,
-                artist_reading: &p.artist_reading,
-                album_reading: &p.album_reading,
-                year: p.year,
-                genre: &p.genre,
-                duration_ms: p.duration_ms,
-                rating: p.rating,
-                track_id: p.track_id.unwrap_or(0),
-                favourite,
-                playing: true,
-                plays: p.plays,
-                cover,
-            };
-            let mut strip = div()
-                .flex_none()
-                .w_full()
-                .h(palette::scaled_px(ROW_H))
-                .px(tokens::SPACE_SM)
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(tokens::SPACE_SM)
-                .bg(palette::alpha(palette::highlight(), 0x12));
-            for col in columns() {
-                if !self.column_shown(col.key) {
-                    continue;
-                }
-                if !has_track && (col.key == "rating" || col.key == "favourite") {
-                    continue;
-                }
-                let c = if col.key == "number" {
-                    mark_slot(icons::PLAY, palette::accent())
-                } else {
-                    match track_columns::cell(col.key, &cell, &self.state, ROW_H, false) {
-                        Some(c) => c,
-                        None => continue,
-                    }
+        let root =
+            if let Some(p) = playing {
+                let has_track = p.track_id.is_some();
+                let favourite = p
+                    .track_id
+                    .map(|id| self.favourites.contains(&id))
+                    .unwrap_or(false);
+                let cover = track_columns::cover_thumb(
+                    &self.state,
+                    Some(p.path.as_path()),
+                    self.column_shown("cover"),
+                    cx,
+                );
+                let cell = track_columns::Cell {
+                    pos: 0,
+                    title: &p.title,
+                    artist: &p.artist,
+                    album: &p.album,
+                    title_reading: &p.title_reading,
+                    artist_reading: &p.artist_reading,
+                    album_reading: &p.album_reading,
+                    year: p.year,
+                    genre: &p.genre,
+                    duration_ms: p.duration_ms,
+                    rating: p.rating,
+                    track_id: p.track_id.unwrap_or(0),
+                    favourite,
+                    playing: true,
+                    plays: p.plays,
+                    cover,
                 };
-                strip = strip.child(c);
-            }
-            root.child(strip)
-        } else {
-            root
-        };
+                let mut strip = div()
+                    .flex_none()
+                    .w_full()
+                    .h(palette::scaled_px(ROW_H))
+                    .px(tokens::SPACE_SM)
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(tokens::SPACE_SM)
+                    .bg(palette::alpha(palette::highlight(), 0x12));
+                for col in columns() {
+                    if !self.column_shown(col.key) {
+                        continue;
+                    }
+                    if !has_track && (col.key == "rating" || col.key == "favourite") {
+                        continue;
+                    }
+                    let c = if col.key == "number" {
+                        mark_slot(icons::PLAY, palette::accent())
+                    } else {
+                        match track_columns::cell(col.key, &cell, &self.state, ROW_H, false) {
+                            Some(c) => c,
+                            None => continue,
+                        }
+                    };
+                    strip = strip.child(c);
+                }
+                let track_id = p.track_id;
+                let weak = cx.entity().downgrade();
+
+                root.child(div().id("queue-playing").flex_none().w_full().child(
+                    strip.context_menu(move |menu, window, cx| match weak.upgrade() {
+                        Some(this) => playing_menu(menu, &this, track_id, window, cx),
+                        None => menu,
+                    }),
+                ))
+            } else {
+                root
+            };
         let content = if self.rows.is_empty() {
             let message = if !self.tracks.is_empty() {
                 rox_i18n::t!("picker-no-matches")
@@ -2032,6 +2041,41 @@ impl QueuePanel {
             })
         }))
     }
+}
+
+/// The playing track's menu. Playing it again starts it over.
+fn playing_menu(
+    menu: PopupMenu,
+    panel: &Entity<QueuePanel>,
+    track_id: Option<i64>,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let menu = match track_id {
+        Some(id) => {
+            let state = panel.read(cx).state.clone();
+            let player = state.player.clone();
+            panel::track_actions(
+                menu,
+                state,
+                vec![id],
+                rox_i18n::t!("library-play"),
+                window,
+                cx,
+                move |_, cx| {
+                    let player = player.read(cx);
+                    if let Some(entry) = player.playing_entry() {
+                        player.jump_to(entry);
+                    }
+                },
+            )
+            .separator()
+        }
+
+        None => menu,
+    };
+
+    panel.update(cx, |panel, cx| panel.dropdown_menu(menu, window, cx))
 }
 
 /// The words for what follows the last track, as a sentence.

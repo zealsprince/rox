@@ -332,6 +332,8 @@ struct Wound {
 pub struct StartQueue {
     pub locators: Vec<Locator>,
     pub start: usize,
+    /// Everything else plays after `start`, the entries before it included.
+    pub leads: bool,
     pub explicit: Vec<bool>,
     pub groups: Vec<Option<u64>>,
     pub gains: Vec<gain::ReplayGain>,
@@ -356,6 +358,7 @@ impl Engine {
         let StartQueue {
             locators: queue,
             start,
+            leads,
             explicit,
             groups,
             gains,
@@ -366,13 +369,19 @@ impl Engine {
             roots,
         } = queue;
 
-        let order = (0..queue.len())
+        let mut start = start.min(queue.len().saturating_sub(1));
+        let mut order: Vec<OrderEntry> = (0..queue.len())
             .map(|idx| OrderEntry {
                 id: idx as u64,
                 idx,
                 explicit: explicit.get(idx).copied().unwrap_or(false),
             })
             .collect();
+        if leads && !order.is_empty() {
+            order[..=start].rotate_right(1);
+            start = 0;
+        }
+
         let mut groups = groups;
         groups.resize(queue.len(), None);
         let mut gains = gains;
@@ -385,7 +394,7 @@ impl Engine {
             gains,
             spans,
             pos: 0,
-            start: start.min(queue.len().saturating_sub(1)),
+            start,
             next_id: queue.len() as u64,
             queue,
             idx: 0,
@@ -3676,6 +3685,32 @@ mod tests {
             "pool order picks up after 3, the skipped tracks trail"
         );
         assert_eq!(e.order[e.pos + 1].idx, 4);
+    }
+
+    #[test]
+    fn a_start_that_leads_leaves_nothing_behind_it() {
+        let (producer, _consumer) = rtrb::RingBuffer::<f32>::new(8);
+        let (_tx, rx) = mpsc::channel();
+        let e = Engine::new(
+            StartQueue {
+                locators: (0..4)
+                    .map(|i| Locator::Local(PathBuf::from(format!("t{i}"))))
+                    .collect(),
+                start: 2,
+                leads: true,
+                ..StartQueue::default()
+            },
+            Arc::new(Shared::new(4)),
+            producer,
+            48_000,
+            rx,
+        );
+
+        assert_eq!(e.start, 0);
+        assert_eq!(
+            e.order.iter().map(|en| en.id).collect::<Vec<_>>(),
+            vec![2, 0, 1, 3]
+        );
     }
 
     #[test]

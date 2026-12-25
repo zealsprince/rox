@@ -24,6 +24,7 @@ use rox_dock::PanelView;
 use rox_library::order::Cut;
 use rox_library::playlists::PlaylistKind;
 use rox_panel_api::panel::AppState;
+use rox_panels::playlists::PlaylistsPanel;
 use rox_services::catalog::{Library, LibraryEvent};
 use rox_services::thumbs::Thumb;
 use serde::de::DeserializeOwned;
@@ -155,7 +156,7 @@ fn open_in(panel: &Arc<dyn PanelView>, pin: &Pin, library: &Entity<Library>, cx:
     let view = panel.view();
     match pin {
         Pin::Playlist(id) => view
-            .downcast::<rox_panels::playlists::PlaylistsPanel>()
+            .downcast::<PlaylistsPanel>()
             .is_ok_and(|panel| panel.update(cx, |panel, cx| panel.open_playlist(*id, cx))),
 
         Pin::Album { artist, title } => {
@@ -450,6 +451,17 @@ impl NavigationPanel {
         true
     }
 
+    /// Plays a playlist in the order the panel it opens in lists it.
+    fn play_playlist(&self, id: i64, cx: &mut Context<Self>) {
+        let panel = holder(&self.deck.views, &[], kinds(&Pin::Playlist(id)), cx)
+            .and_then(|(_, path)| path.last()?.view().downcast::<PlaylistsPanel>().ok());
+
+        match panel {
+            Some(panel) => panel.update(cx, |panel, cx| panel.play_playlist(id, cx)),
+            None => rox_panels::playlists::play_playlist(&self.state, id, cx),
+        }
+    }
+
     /// Whether any heading carries a block, so a library change has something to redraw.
     pub(super) fn blocks_shown(&self) -> bool {
         let config = &self.deck.config;
@@ -602,10 +614,19 @@ impl NavigationPanel {
             .when(!missing, |d| {
                 d.cursor_pointer()
                     .hover(|d| d.bg(palette::bg_control_hover()))
-                    .on_click(move |_, window, cx| {
-                        if let Some(this) = weak.upgrade() {
-                            this.update(cx, |this, cx| this.open_pin(&open, window, cx));
-                        }
+                    .on_click(move |event, window, cx| {
+                        let Some(this) = weak.upgrade() else {
+                            return;
+                        };
+
+                        // The first of the two clicks has opened it.
+                        this.update(cx, |this, cx| match (&open, event.click_count()) {
+                            (Pin::Playlist(id), 2) => this.play_playlist(*id, cx),
+                            (Pin::Playlist(_), 3..) => {}
+                            _ => {
+                                this.open_pin(&open, window, cx);
+                            }
+                        });
                     })
             })
             .child(

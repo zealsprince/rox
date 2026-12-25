@@ -13,6 +13,11 @@ fn samples(kind: Kind) -> Vec<Val> {
     }
 }
 
+/// A dotted name is a path into the group it names.
+fn at<'a>(saved: &'a Value, name: &str) -> &'a Value {
+    name.split('.').fold(saved, |value, key| &value[key])
+}
+
 #[test]
 fn a_look_declaration_names_its_field_default_and_schema_entry() {
     let stock = AppearanceBundle::default();
@@ -24,13 +29,14 @@ fn a_look_declaration_names_its_field_default_and_schema_entry() {
     for declared in LOOK {
         let name = declared.name();
         let default = declared.saved(&stock);
-        assert_eq!(saved[name], default, "{name}: the file's key");
+        assert_eq!(*at(&saved, name), default, "{name}: the file's key");
         assert_eq!(
             declared.saved(&fresh.look.bundle.appearance),
             default,
             "{name}: fresh"
         );
-        assert!(fields.get(name).is_some(), "{name}: the workspace schema");
+        let group = name.split('.').next().unwrap();
+        assert!(fields.get(group).is_some(), "{name}: the workspace schema");
         if let Some(running) = declared.running() {
             assert_eq!(running, default, "{name}: the running copy");
         }
@@ -45,7 +51,7 @@ fn a_core_declaration_names_its_field_and_default() {
     for declared in EARLY.iter().chain(CORE) {
         let name = declared.name();
         let default = declared.saved(&stock);
-        assert_eq!(saved[name], default, "{name}: the file's key");
+        assert_eq!(*at(&saved, name), default, "{name}: the file's key");
         if let Some(running) = declared.running() {
             assert_eq!(running, default, "{name}: the running copy");
         }
@@ -80,6 +86,9 @@ fn a_choice_answers_the_socket_by_the_name_its_file_saves() {
     socket_names_are_saved_names::<Theme>();
     socket_names_are_saved_names::<ReduceMotion>();
     socket_names_are_saved_names::<rox_design::palette::HighContrast>();
+    socket_names_are_saved_names::<SearchWhole>();
+    socket_names_are_saved_names::<ShowIn>();
+    socket_names_are_saved_names::<SearchTrack>();
     socket_names_are_saved_names::<ChromeStyle>();
     socket_names_are_saved_names::<ChromeSide>();
     socket_names_are_saved_names::<rox_design::palette::ArtTint>();

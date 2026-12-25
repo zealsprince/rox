@@ -3,9 +3,8 @@
 //! on a rail, each entry with its cover, and as covers alone when the rail is folded. A tab row
 //! shows the heading without its list.
 //!
-//! A pin opens what it names in a view of the same Navigation that holds a fitting panel. There
-//! are no album, playlist or artist pages here, so a pin opens a playlist in a Playlists panel and
-//! selects an album or an artist in a grid or the library.
+//! A pin opens what it names in a view of the same Navigation that holds a fitting
+//! panel: a playlist in a Playlists panel, an album or an artist selected in a grid or the library.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -21,7 +20,6 @@ use rox_core::settings;
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_dock::PanelView;
-use rox_library::order::Cut;
 use rox_library::playlists::PlaylistKind;
 use rox_panel_api::panel::AppState;
 use rox_panels::playlists::PlaylistsPanel;
@@ -261,37 +259,15 @@ fn cover_at(library: &Library, row: u32) -> Option<PathBuf> {
     cover_of(library, projection.db_id[row as usize])
 }
 
-/// The library's rows of the album by `artist` called `title`.
-fn album_rows(library: &Library, artist: &str, title: &str) -> Option<Vec<u32>> {
-    let projection = library.projection()?;
-    let units = library.units(Cut::Album)?;
-    (0..units.len() as u32).find_map(|unit| {
-        let rows = units.rows(unit);
-        let first = projection.resolve(*rows.first()?);
-        (first.album_artist == artist && first.album == title).then(|| rows.to_vec())
-    })
-}
-
 fn album_ids(library: &Library, artist: &str, title: &str) -> Vec<i64> {
     let Some(projection) = library.projection() else {
         return Vec::new();
     };
-    album_rows(library, artist, title)
-        .unwrap_or_default()
+    library
+        .album_rows(artist, title)
         .into_iter()
         .map(|row| projection.db_id[row as usize])
         .collect()
-}
-
-/// An album artist first, then a track's own artist, as the artist grid groups them.
-fn artist_rows(library: &Library, name: &str) -> Option<Vec<u32>> {
-    let projection = library.projection()?;
-    [Cut::Artist, Cut::TrackArtist].into_iter().find_map(|cut| {
-        let units = library.units(cut)?;
-        (0..units.len() as u32)
-            .find(|&unit| units.name(projection, unit) == name)
-            .map(|unit| units.rows(unit).to_vec())
-    })
 }
 
 fn find_in(
@@ -306,20 +282,20 @@ fn find_in(
             .map(|row| (row.name.clone(), row.art.clone())),
 
         Pin::Album { artist, title } => {
-            let rows = album_rows(library, artist, title)?;
-            let art = rows.first().and_then(|&row| cover_at(library, row));
+            let &row = library.album_rows(artist, title).first()?;
+            let art = cover_at(library, row);
             Some((title.clone(), art))
         }
 
         Pin::Artist(name) => {
-            let rows = artist_rows(library, name)?;
+            let rows = library.artist_rows(name);
             let projection = library.projection()?;
             let row = rows
                 .iter()
                 .copied()
                 .find(|&row| !projection.resolve(row).album.is_empty())
-                .or_else(|| rows.first().copied());
-            Some((name.clone(), row.and_then(|row| cover_at(library, row))))
+                .or_else(|| rows.first().copied())?;
+            Some((name.clone(), cover_at(library, row)))
         }
     }
 }

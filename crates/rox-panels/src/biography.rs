@@ -1652,12 +1652,7 @@ impl BiographyPanel {
             );
         }
         if self.config.tags && !info.tags.is_empty() {
-            let query = self
-                .state
-                .query
-                .read(cx)
-                .has_box()
-                .then(|| self.state.query.clone());
+            let query = self.state.query.clone();
             content = content.child(
                 div()
                     .flex()
@@ -1706,12 +1701,7 @@ impl BiographyPanel {
         }
         if self.config.similar && !info.similar.is_empty() {
             let held = self.held(cx);
-            let query = self
-                .state
-                .query
-                .read(cx)
-                .has_box()
-                .then(|| self.state.query.clone());
+            let query = self.state.query.clone();
             let chips: Vec<Stateful<Div>> = info
                 .similar
                 .iter()
@@ -2015,7 +2005,7 @@ impl BiographyPanel {
         i: usize,
         name: String,
         library: Option<(FilterField, String)>,
-        query: Option<Entity<SharedQuery>>,
+        query: Entity<SharedQuery>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let held = library.is_some();
@@ -2036,16 +2026,16 @@ impl BiographyPanel {
                 }),
             );
 
-        if let (Some((field, value)), Some(query)) = (library, query) {
+        if let Some((field, value)) = library {
             chip = chip.child(
                 svg()
                     .path(icons::SEARCH)
                     .size(px(11.))
                     .flex_none()
                     .text_color(palette::accent())
-                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                         cx.stop_propagation();
-                        shared_query::toggle_pick(&query, field, &value, cx);
+                        shared_query::find_pick(&query, field, &value, window, cx);
                     }),
             );
         }
@@ -2293,16 +2283,15 @@ fn loading(text: impl Into<SharedString>) -> Div {
         .child(div().child(text.into()))
 }
 
-fn tag_chip(i: usize, tag: String, query: Option<gpui::Entity<SharedQuery>>) -> gpui::AnyElement {
-    let Some(query) = query else {
-        return chip(tag).into_any_element();
-    };
+fn tag_chip(i: usize, tag: String, query: Entity<SharedQuery>) -> gpui::AnyElement {
     let value = tag.clone();
     chip(tag)
         .id(("biography-tag", i))
         .cursor_pointer()
         .hover(|d| d.text_color(palette::accent()))
-        .on_click(move |_, _, cx| shared_query::toggle_pick(&query, FilterField::Genre, &value, cx))
+        .on_click(move |_, window, cx| {
+            shared_query::find_pick(&query, FilterField::Genre, &value, window, cx)
+        })
         .into_any_element()
 }
 

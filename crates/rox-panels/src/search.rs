@@ -14,6 +14,7 @@ use crate::panel::{self, AppState, PanelChrome, PanelSettings};
 use crate::panel_settings;
 use crate::query::search::{SearchBox, SearchEvent};
 use crate::query::shared_query::SharedQueryEvent;
+use rox_core::settings::{ShowIn, declared};
 use rox_panel_api::actions::FocusSearch;
 use rox_panel_api::suggest;
 
@@ -25,19 +26,24 @@ pub enum ChipsPlacement {
     Below,
 }
 
-fn is_false(flag: &bool) -> bool {
-    !*flag
-}
-
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct SearchConfig {
     #[serde(flatten)]
     pub chrome: PanelChrome,
     #[serde(default)]
     pub chips: ChipsPlacement,
-    /// The box raises Quick Play with what was typed, and leaves the shared query alone.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub quick_play: bool,
+}
+
+/// Whether a press on the box opens Search, where it otherwise filters the workspace.
+fn opens_search() -> bool {
+    declared::SHOW_IN.now() == ShowIn::Search
+}
+
+fn hint() -> &'static str {
+    match opens_search() {
+        true => "search-placeholder-opens",
+        false => "search-placeholder",
+    }
 }
 
 pub struct SearchPanel {
@@ -46,6 +52,8 @@ pub struct SearchPanel {
     search: Entity<SearchBox>,
     focus: FocusHandle,
     resync_box: bool,
+    /// Whether the box filtered the workspace when it was last drawn.
+    filtered: bool,
     /// The next menu is for a press on the box, so it leads with the box's own rows.
     box_menu: bool,
     tab_panel: Option<WeakEntity<TabPanel>>,
@@ -62,10 +70,13 @@ impl SearchPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let initial = state.query.read(cx).text().to_string();
+        let initial = match opens_search() {
+            true => String::new(),
+            false => state.query.read(cx).text().to_string(),
+        };
 
         let search = cx.new(|cx| {
-            SearchBox::new("search-placeholder", &initial, window, cx)
+            SearchBox::new(hint(), &initial, window, cx)
                 .bare()
                 .xsmall()
                 .icon()
@@ -100,6 +111,7 @@ impl SearchPanel {
             search,
             focus: cx.focus_handle(),
             resync_box: false,
+            filtered: !opens_search(),
             box_menu: false,
             tab_panel: None,
             _search_events,
@@ -109,6 +121,29 @@ impl SearchPanel {
         };
         this.attach_suggestions(cx);
         this
+    }
+
+    /// A box that stops filtering takes its text out of the shared query, which would go on
+    /// narrowing the workspace with nothing showing it.
+    fn follow_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let filters = !opens_search();
+        if self.filtered == filters {
+            return;
+        }
+        self.filtered = filters;
+
+        self.search
+            .update(cx, |search, cx| search.set_hint(hint(), window, cx));
+
+        if filters {
+            self.resync_box = true;
+            return;
+        }
+
+        self.search
+            .update(cx, |search, cx| search.set_value("", window, cx));
+        let query = self.state.query.clone();
+        cx.defer(move |cx| query.update(cx, |q, cx| q.set(String::new(), cx)));
     }
 
     fn attach_suggestions(&self, cx: &mut Context<Self>) {
@@ -134,8 +169,11 @@ impl SearchPanel {
         cx: &mut Context<Self>,
     ) {
         match event {
-            SearchEvent::Changed if self.config.quick_play => {
-                self.hand_to_quick_play(window, cx);
+            // Emptying the box is a change too, and leaves nothing to search for.
+            SearchEvent::Changed if opens_search() => {
+                if !search.read(cx).query().is_empty() {
+                    self.hand_to_quick_play(window, cx);
+                }
             }
 
             SearchEvent::Changed => {
@@ -146,7 +184,7 @@ impl SearchPanel {
             }
 
             SearchEvent::FocusChanged
-                if self.config.quick_play && search.read(cx).is_focused(window, cx) =>
+                if opens_search() && search.read(cx).is_focused(window, cx) =>
             {
                 self.hand_to_quick_play(window, cx);
             }
@@ -164,7 +202,7 @@ impl SearchPanel {
         }
     }
 
-    /// Empties the box into Quick Play, which takes the focus with it.
+    /// Empties the box into Search, which takes the focus with it.
     fn hand_to_quick_play(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.search.read(cx).query().to_string();
         if !text.is_empty() {
@@ -203,17 +241,9 @@ impl SearchPanel {
             }
             submenu
         });
-        let menu = menu.item(PopupMenuItem::submenu(
+        menu.item(PopupMenuItem::submenu(
             rox_i18n::t!("search-filter-chips"),
             submenu,
-        ));
-
-        menu.item(panel::check_row(
-            rox_i18n::t!("search-opens-quick-play"),
-            Some(rox_design::assets::icons::KEYBOARD),
-            |this: &Self| this.config.quick_play,
-            |this, _| this.config.quick_play = !this.config.quick_play,
-            &cx.entity(),
         ))
     }
 }
@@ -256,7 +286,7 @@ impl Panel for SearchPanel {
     fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         panel::title_text(
             self.config.chrome.title.as_deref(),
-            rox_i18n::t!("query-search"),
+            rox_i18n::t!("panel-title-search"),
         )
     }
 
@@ -359,9 +389,10 @@ impl SearchPanel {
     }
 
     fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        self.follow_mode(window, cx);
         if self.resync_box {
             self.resync_box = false;
-            if !self.config.quick_play {
+            if !opens_search() {
                 self.sync_box(window, cx);
             }
         }

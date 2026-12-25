@@ -42,6 +42,7 @@ use crate::panels::slide::SlidePanel;
 use crate::panels::window_controls::{ControlItem, WindowControlsConfig, WindowControlsPanel};
 use crate::pass_prompt;
 use crate::quick_play::QuickPlay;
+use rox_core::settings::declared;
 use rox_core::settings::panel_presets::SaveScope;
 use rox_core::settings::{
     self, GainModeSetting, LastTrack, LayoutEdit, LayoutPlacement, LayoutSize, NamedLayout,
@@ -123,6 +124,7 @@ pub(crate) use init::*;
 mod layout;
 mod modals;
 use modals::*;
+pub(crate) use modals::{frame_size, modal_top};
 mod launcher;
 mod mini;
 pub(crate) use mini::*;
@@ -1625,10 +1627,12 @@ impl Render for Workspace {
                 // Not deferred: gpui panics on a defer_draw inside a deferred draw.
                 // `overlay_phase` keeps a panel's end-of-frame shader pass from swallowing it.
                 .when_some(self.quick_play.clone(), |d, modal| {
-                    d.child(overlay_phase(float_modal(modal)))
+                    let float = float_modal(modal, window)
+                        .when(declared::SEARCH_DIM.now(), |d| dimmed(d, window));
+                    d.child(overlay_phase(float))
                 })
                 .when_some(self.goto.clone(), |d, modal| {
-                    d.child(overlay_phase(float_modal(modal)))
+                    d.child(overlay_phase(float_modal(modal, window)))
                 })
                 .children(self.layout_dialog_overlay(window, cx).map(overlay_phase))
                 .children(pass_prompt::overlay(self, window, cx).map(overlay_phase))

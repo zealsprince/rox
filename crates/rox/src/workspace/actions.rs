@@ -238,6 +238,30 @@ fn front_workspace_entity(cx: &mut App) -> Option<(AnyWindowHandle, Entity<Works
         .find_map(|w| Some((w.handle, typed_workspace(&w.workspace)?)))
 }
 
+/// The workspace of the window `asked`, or for a window without one the workspace that has
+/// `state`'s player, or the front one when that's closed.
+pub(crate) fn workspace_playing(
+    asked: AnyWindowHandle,
+    state: &AppState,
+    cx: &mut App,
+) -> Option<(AnyWindowHandle, Entity<Workspace>)> {
+    let open: Vec<_> = cx
+        .default_global::<WorkspaceWindows>()
+        .open
+        .iter()
+        .filter_map(|w| Some((w.handle, typed_workspace(&w.workspace)?)))
+        .collect();
+
+    open.iter()
+        .find(|(handle, _)| *handle == asked)
+        .or_else(|| {
+            open.iter()
+                .find(|(_, workspace)| workspace.read(cx).state.player == state.player)
+        })
+        .or(open.first())
+        .cloned()
+}
+
 /// Deferred: updating a window already on the update stack is refused.
 pub(crate) fn with_front_workspace(
     cx: &mut App,

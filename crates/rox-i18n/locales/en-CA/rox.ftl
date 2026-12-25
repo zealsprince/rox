@@ -501,6 +501,10 @@ panel-move-to-trash = Move to Trash...
 panel-play-next = Play Next
 panel-add-to-queue = Add to Queue
 panel-add-to-playlist = Add to Playlist
+panel-filter-album = Filter Album
+panel-filter-artist = Filter Artist
+panel-show-album = Show Album
+panel-show-artist = Show Artist
 panel-remove-bookmarks = { $count ->
     [one] Remove Bookmark
    *[other] Remove { $count } Bookmarks
@@ -953,6 +957,9 @@ library-menu-display = Display
 library-collapse-all = Collapse All
 library-expand-all = Expand All
 library-disc = Disc { $number }
+album-page-missing = Not in the library
+album-page-no-album = No Album
+album-page-shuffle = Shuffle
 library-empty-title = Open a music folder
 library-empty-note = It gets scanned into the library (flac, mp3, ogg, opus, m4a, aac, wav, aiff, wv, ape)
 library-empty-found-nothing = No music was found in the library's folders. Click to add another
@@ -1419,6 +1426,7 @@ settings-application-section-control-socket = Control Socket
 settings-application-section-data = Data
 settings-application-section-desktop = Desktop
 settings-application-section-startup = Startup
+settings-application-section-search = Search
 settings-application-section-window = Window
 settings-application-socket-path = Socket Path
     .description = rox's machine interface while it runs: JSON-RPC over a local socket, keyed to this data folder. The rox-mcp proxy serves MCP clients over it
@@ -2502,7 +2510,7 @@ menu-go-to-time = Go to Time...
 menu-tag-genres = Tag Genres...
 menu-health = Library Health
 menu-power-search = Power Search
-menu-quick-play = Quick Play
+menu-quick-play = Search
 menu-hide-menubar = Hide Menubar
 menu-show-menubar = Show Menubar
 menu-import-workspace = Import Workspace...
@@ -3262,7 +3270,7 @@ welcome-panels-note = Every surface is a panel.
 welcome-playback-after = seek.
 welcome-playback-before = toggles playback;
 welcome-quickplay-after = and it plays.
-welcome-quickplay-before = opens quick play: type a track, hit
+welcome-quickplay-before = opens search: type a track, hit
 welcome-rearrange-after = anywhere in a panel to move it.
 welcome-rearrange-before = Drag a tab, or hold
 welcome-settings-hint-after = opens settings: the palette, transparency, and behavior.
@@ -3413,7 +3421,7 @@ keymap-close-window = Close Window
     .description = Close whichever window is in front. Bound everywhere, popped-out panels included
 keymap-decrease-font-size = Decrease Text Size
     .description = Step the app-wide text size down
-keymap-focus-search = Focus Search
+keymap-focus-search = Focus Query
     .description = Put the cursor in the library search box
 keymap-go-to-time = Go to Time
     .description = Type a timestamp and jump to it
@@ -3469,7 +3477,7 @@ keymap-open-equalizer = Equalizer
     .description = Open the equalizer window
 keymap-open-preset-picker = Backdrop Presets
     .description = Open the Milkdrop preset picker over the backdrop
-keymap-open-quick-play = Quick Play
+keymap-open-quick-play = Search
     .description = Raise the search-and-play prompt over the window
 keymap-open-settings = Open Settings
     .description = Open this window
@@ -4517,10 +4525,26 @@ pass-sortnames-title = { $count ->
 }
 pass-workers = Workers
 
-## Quick play
+## Search
 
 quick-play-comfortable-rows = Comfortable Rows
     .description = Give each result more height
+settings-application-show-in = Album and Artist Clicks
+    .description = Adaptive adds a tag to the Query box where the workspace has one and opens Search elsewhere. Search always opens Search, from the Query box too
+settings-application-show-in-search = Search
+settings-application-show-in-adaptive = Adaptive
+quick-play-whole = Albums and Artists
+    .description = What clicking an album or artist in the results does
+quick-play-whole-show = Show
+quick-play-track = Tracks
+    .description = What clicking a track in the results does
+quick-play-dim = Dim Background
+    .description = Darken the main window behind the search
+quick-play-keep-open = Keep Open
+    .description = Leave the search over the main window open after a pick
+quick-play-terms = Search Terms
+    .description = Show terms like title: and year: under the results
+quick-play-display = Display Options
 quick-play-cover = Cover
     .description = Show a cover thumbnail at the left of each result
 quick-play-duration = Duration
@@ -5500,13 +5524,13 @@ filter-empty = Pick a field to start filtering
 filter-over-cap = { $count } more, search to narrow
 filter-remove-column = Remove Column
 
-## Search panel
+## Query panel
 
 search-chips-below = Below
 search-chips-inline = Inline
 search-filter-chips = Filter Chips
-search-opens-quick-play = Opens Quick Play
-search-placeholder = Search the library
+search-placeholder = Query the library
+search-placeholder-opens = Click to Search
 
 ## Playback panel
 
@@ -5935,7 +5959,7 @@ panel-title-playlists = Playlists
 panel-title-queue = Queue
 panel-title-queue-widget = Queue Widget
 panel-title-canvas = Canvas
-panel-title-search = Search
+panel-title-search = Query
 panel-title-slide = Slide
 panel-title-spacer = Spacer
 panel-title-stats-widget = Stats Widget
@@ -6017,7 +6041,7 @@ workspace-shipped-evergreen-blurb = A rail of views on the left, the playing tra
 workspace-shipped-foobar-blurb = The layout this whole project is an argument with. Opaque panels, artist and album filter columns, a dense track table, and the menubar right where it always was.
 workspace-shipped-llama-winamp-blurb = Winamp the way you remember it rather than the way it was. Tahoma, dark, no chrome, a dotted spectrum across the top, and a shade mode on the mini layout.
 workspace-shipped-metro-blurb = Flat panels and comfortable rows in Segoe UI, with art theming on so the whole palette follows whatever cover is playing.
-workspace-shipped-phosphor-blurb = Monospace everything. Consolas, green on black, no cover in quick play: a terminal that happens to play music.
+workspace-shipped-phosphor-blurb = Monospace everything. Consolas, green on black, no cover in search: a terminal that happens to play music.
 
 ## Milkdrop panel
 

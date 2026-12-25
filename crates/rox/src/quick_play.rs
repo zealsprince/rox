@@ -17,7 +17,8 @@ use rox_library::cue::{Origin, TrackKey};
 use rox_library::projection::{FilterSet, Projection, QUERY_FIELDS};
 use rox_playback::engine::shuffle_slice;
 
-use rox_core::settings::{QuickPlayConfig, Settings, lay_changes};
+use rox_core::settings::declared::{self, Shard};
+use rox_core::settings::{SearchTrack, SearchWhole};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_panel_api::library_wait::{self, Face, LibraryWait};
@@ -30,12 +31,26 @@ use rox_services::catalog::LibraryEvent;
 use rox_services::player::Player;
 use rox_services::thumbs::Thumb;
 
+use crate::album_page::{AlbumPage, PageEvent, Subject};
+use crate::workspace::{frame_size, modal_top};
+
 const ROW_H: f32 = 30.;
 const ROW_H_COMFORTABLE: f32 = 40.;
 
 const SUBTITLE_H: f32 = 14.;
 
 const VISIBLE_ROWS: usize = 14;
+
+/// The modal's width: a share of the window's, between these two.
+const MODAL_W: (f32, f32) = (560., 880.);
+const MODAL_SHARE: f32 = 0.5;
+/// How tall an album or artist page is in the modal, and the most of the window it takes.
+const PAGE_H: f32 = 800.;
+const PAGE_SHARE: f32 = 0.7;
+/// The modal's distance from the edges of a window it has to shrink for.
+const MODAL_GAP: f32 = 8.;
+/// The smallest window a page in the modal has room in.
+const PAGE_MIN: (f32, f32) = (360., 300.);
 
 const MAX_ARTIST_HITS: usize = 6;
 const MAX_ALBUM_HITS: usize = 8;
@@ -96,6 +111,25 @@ impl Head {
             } => projection.album_artist[i] == album_artist && projection.album[i] == album,
         }
     }
+}
+
+/// Whether a window has room for the modal with a page in it.
+pub(crate) fn page_fits(window: &Window) -> bool {
+    let frame = frame_size(window);
+    frame.width >= px(PAGE_MIN.0) && frame.height >= px(PAGE_MIN.1)
+}
+
+fn modal_width(window: &Window) -> gpui::Pixels {
+    let room = frame_size(window).width;
+
+    (room * MODAL_SHARE)
+        .clamp(px(MODAL_W.0), px(MODAL_W.1))
+        .min(room - px(2. * MODAL_GAP))
+}
+
+/// The room inside the modal's border.
+pub(crate) fn modal_inner_width(window: &Window) -> gpui::Pixels {
+    modal_width(window) - px(2.)
 }
 
 #[derive(Clone)]
@@ -200,6 +234,11 @@ fn station_cell() -> Div {
         )
 }
 
+struct Page {
+    view: Entity<AlbumPage>,
+    _events: Subscription,
+}
+
 pub struct QuickPlay {
     state: AppState,
     search: Entity<SearchBox>,
@@ -213,11 +252,12 @@ pub struct QuickPlay {
     cover_paths: HashMap<i64, Option<PathBuf>>,
     scroll: UniformListScrollHandle,
     error: Option<SharedString>,
-    config: QuickPlayConfig,
     show_config: bool,
     seed: Option<Seed>,
     seed_rows: Option<SeedRows>,
     show_syntax: bool,
+    /// The album or artist drawn in place of the results.
+    page: Option<Page>,
     hosted: bool,
     wait: Entity<LibraryWait>,
     _input_events: Subscription,
@@ -229,6 +269,11 @@ impl EventEmitter<DismissEvent> for QuickPlay {}
 
 impl Focusable for QuickPlay {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
+        // The search box isn't drawn while a page is up.
+        if let Some(page) = &self.page {
+            return page.view.read(cx).focus_handle(cx);
+        }
+
         self.search.read(cx).focus_handle(cx)
     }
 }
@@ -263,11 +308,11 @@ impl QuickPlay {
             cover_paths: HashMap::new(),
             scroll: UniformListScrollHandle::new(),
             error: None,
-            config: Settings::load().look.bundle.appearance.quick_play,
             show_config: false,
             seed: None,
             seed_rows: None,
             show_syntax: false,
+            page: None,
             hosted: false,
             wait,
             _input_events,
@@ -291,6 +336,7 @@ impl QuickPlay {
 
     pub fn set_seed(&mut self, seed: Option<Seed>, cx: &mut Context<Self>) {
         self.seed = seed;
+        self.page = None;
         self.refresh(cx);
     }
 
@@ -298,16 +344,17 @@ impl QuickPlay {
         self.search
             .update(cx, |search, cx| search.set_value(text, window, cx));
         self.query = text.to_string();
+        self.page = None;
         self.refresh(cx);
     }
 
     fn row_h(&self) -> f32 {
-        let base = if self.config.comfortable {
+        let base = if declared::SEARCH_COMFORTABLE.now() {
             ROW_H_COMFORTABLE
         } else {
             ROW_H
         };
-        let base = if self.config.show_subtitle {
+        let base = if declared::SEARCH_SUBTITLE.now() {
             base + SUBTITLE_H
         } else {
             base
@@ -327,13 +374,6 @@ impl QuickPlay {
 
     fn toggle_config(&mut self, cx: &mut Context<Self>) {
         self.show_config = !self.show_config;
-        cx.notify();
-    }
-
-    fn edit_config(&mut self, edit: impl FnOnce(&mut QuickPlayConfig), cx: &mut Context<Self>) {
-        let was = self.config.clone();
-        edit(&mut self.config);
-        Settings::update(|s| save_config(s, &was, &self.config));
         cx.notify();
     }
 
@@ -414,18 +454,19 @@ impl QuickPlay {
         &mut self,
         search: &Entity<SearchBox>,
         event: &SearchEvent,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match event {
             SearchEvent::Changed => {
                 self.query = search.read(cx).query().to_string();
+                self.page = None;
                 self.refresh(cx);
             }
 
             SearchEvent::Submitted => {
-                if !self.selected.is_empty() {
-                    self.play(self.cursor, cx);
+                if self.page.is_none() && !self.selected.is_empty() {
+                    self.activate(self.cursor, window, cx);
                 }
             }
             SearchEvent::Dismissed => cx.emit(DismissEvent),
@@ -434,6 +475,10 @@ impl QuickPlay {
     }
 
     fn move_selected(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if self.page.is_some() {
+            return;
+        }
+
         let len = self.len();
         if len == 0 {
             return;
@@ -590,15 +635,95 @@ impl QuickPlay {
                 self.state
                     .player
                     .update(cx, |player, cx| play(player, keys, cx));
-                if !self.hosted {
-                    cx.emit(DismissEvent);
-                }
+                self.picked(cx);
             }
             Err(e) => {
                 self.error = Some(rox_services::catalog::read_failed(e));
                 cx.notify();
             }
         }
+    }
+
+    fn show(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(subject) = self.subject(ix, cx) {
+            self.show_page(subject, window, cx);
+        }
+    }
+
+    /// Opens the page of `subject`, behind the one that's open already.
+    pub(crate) fn show_page(
+        &mut self,
+        subject: Subject,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(page) = &self.page {
+            page.view
+                .update(cx, |view, cx| view.go(subject, window, cx));
+            return;
+        }
+
+        let state = self.state.clone();
+        let modal = !self.hosted;
+        let view = cx.new(|cx| AlbumPage::new(state, subject, modal, window, cx));
+        let _events = cx.subscribe_in(&view, window, |this, _, event, window, cx| match event {
+            PageEvent::Left => this.leave_page(window, cx),
+            PageEvent::Picked => this.picked(cx),
+        });
+
+        self.page = Some(Page { view, _events });
+        cx.notify();
+    }
+
+    fn leave_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.page = None;
+        window.focus(&self.search.read(cx).focus_handle(cx));
+        cx.notify();
+    }
+
+    fn subject(&self, ix: usize, cx: &App) -> Option<Subject> {
+        let library = self.state.library.read(cx);
+        let projection = library.projection()?;
+        let artist = |id: u32| projection.album_artists.strings[id as usize].clone();
+
+        Some(match *self.heads.get(ix)? {
+            Head::Artist { album_artist, .. } => Subject::Artist(artist(album_artist)),
+
+            Head::Album {
+                album_artist,
+                album,
+                ..
+            } => Subject::Album {
+                artist: artist(album_artist),
+                title: projection.albums.strings[album as usize].clone(),
+            },
+        })
+    }
+
+    /// The search over the main window closes behind a pick.
+    fn picked(&self, cx: &mut Context<Self>) {
+        if !self.hosted && !declared::SEARCH_KEEP_OPEN.now() {
+            cx.emit(DismissEvent);
+        }
+    }
+
+    /// What a click or Enter on a row does, which the settings choose.
+    fn activate(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if ix < self.heads.len() {
+            match declared::SEARCH_WHOLE.now() {
+                SearchWhole::Play => self.play(ix, cx),
+                SearchWhole::Show => self.show(ix, window, cx),
+            }
+            return;
+        }
+
+        let next = match declared::SEARCH_TRACK.now() {
+            SearchTrack::Play => return self.play(ix, cx),
+            SearchTrack::Next => true,
+            SearchTrack::Queue => false,
+        };
+        self.enqueue(ix, next, cx);
+        self.picked(cx);
     }
 
     fn play(&mut self, ix: usize, cx: &mut Context<Self>) {
@@ -610,13 +735,13 @@ impl QuickPlay {
     }
 
     /// Queues the row alone: an artist's or album's tracks, or the one track.
-    fn enqueue(&self, ix: usize, cx: &mut Context<Self>) {
+    fn enqueue(&self, ix: usize, next: bool, cx: &mut Context<Self>) {
         let mut ids = self.play_ids(ix, cx);
         if ix >= self.heads.len() {
             ids.truncate(1);
         }
 
-        panel::queue_tracks(&self.state, &ids, false, cx);
+        panel::queue_tracks(&self.state, &ids, next, cx);
     }
 
     fn row_button(
@@ -651,7 +776,7 @@ impl QuickPlay {
     }
 
     fn hit_rows(&mut self, range: std::ops::Range<usize>, cx: &mut Context<Self>) -> Vec<Div> {
-        let show_cover = self.config.show_cover;
+        let show_cover = declared::SEARCH_COVER.now();
         let hosted = self.hosted;
         let head_count = self.heads.len();
         let rows: Vec<RowInfo> = {
@@ -793,7 +918,7 @@ impl QuickPlay {
                         MouseButton::Left,
                         cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                             if !this.hosted || event.click_count > 1 {
-                                this.play(ix, cx);
+                                this.activate(ix, window, cx);
                             } else {
                                 this.select(ix, event.modifiers, window, cx);
                             }
@@ -829,7 +954,7 @@ impl QuickPlay {
                                 &title_reading,
                                 readings,
                             )))
-                            .when(self.config.show_subtitle && !sub.is_empty(), |d| {
+                            .when(declared::SEARCH_SUBTITLE.now() && !sub.is_empty(), |d| {
                                 d.child(
                                     div()
                                         .w_full()
@@ -859,12 +984,12 @@ impl QuickPlay {
                                 "quick-play-queue",
                                 icons::LIST_MUSIC,
                                 rox_i18n::t!("panel-add-to-queue"),
-                                |this, ix, cx| this.enqueue(ix, cx),
+                                |this, ix, cx| this.enqueue(ix, false, cx),
                                 cx,
                             )),
                     )
                     .when(
-                        is_head || (self.config.show_duration && !trailing.is_empty()),
+                        is_head || (declared::SEARCH_DURATION.now() && !trailing.is_empty()),
                         |d| {
                             d.child(
                                 div()
@@ -992,65 +1117,165 @@ impl QuickPlay {
         div()
             .flex()
             .flex_col()
+            .flex_none()
             .gap(tokens::SPACE_SM)
-            .pt(tokens::SPACE_SM)
-            .mt(tokens::SPACE_SM)
-            .border_t_1()
+            .p(tokens::SPACE_SM)
+            // The controls read against this ground and vanish on the search's own.
+            .bg(palette::bg_elevated_opaque())
+            .border_b_1()
             .border_color(palette::border())
-            .child(panel::setting_row(
-                rox_i18n::t!("quick-play-cover"),
-                Some(rox_i18n::t!("quick-play-cover.description")),
-                panel::toggle(
-                    self.config.show_cover,
-                    |this: &mut Self, on, cx| {
-                        this.edit_config(|c| c.show_cover = on, cx);
-                    },
-                    cx,
-                ),
+            .child(panel::setting_row_wrap(
+                rox_i18n::t!("quick-play-whole"),
+                None,
+                whole_choices(cx),
             ))
-            .child(panel::setting_row(
-                rox_i18n::t!("quick-play-subtitle"),
-                Some(rox_i18n::t!("quick-play-subtitle.description")),
-                panel::toggle(
-                    self.config.show_subtitle,
-                    |this: &mut Self, on, cx| {
-                        this.edit_config(|c| c.show_subtitle = on, cx);
-                    },
-                    cx,
-                ),
+            .child(panel::setting_row_wrap(
+                rox_i18n::t!("quick-play-track"),
+                None,
+                track_choices(cx),
             ))
-            .child(panel::setting_row(
-                rox_i18n::t!("quick-play-duration"),
-                Some(rox_i18n::t!("quick-play-duration.description")),
-                panel::toggle(
-                    self.config.show_duration,
-                    |this: &mut Self, on, cx| {
-                        this.edit_config(|c| c.show_duration = on, cx);
-                    },
-                    cx,
-                ),
+            .when(!self.hosted, |d| {
+                d.child(panel::setting_row(
+                    rox_i18n::t!(declared::SEARCH_KEEP_OPEN.label),
+                    None,
+                    panel::toggle(
+                        declared::SEARCH_KEEP_OPEN.now(),
+                        |_: &mut Self, on, cx| declared::SEARCH_KEEP_OPEN.set(on, cx),
+                        cx,
+                    ),
+                ))
+            })
+            .child(panel::setting_row_wrap(
+                rox_i18n::t!("quick-play-display"),
+                None,
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(tokens::SPACE_XS)
+                    .child(display_toggle(icons::IMAGE, &declared::SEARCH_COVER, cx))
+                    .child(display_toggle(
+                        icons::ALIGN_LEFT,
+                        &declared::SEARCH_SUBTITLE,
+                        cx,
+                    ))
+                    .child(display_toggle(icons::CLOCK, &declared::SEARCH_DURATION, cx))
+                    .child(display_toggle(
+                        icons::ROWS_2,
+                        &declared::SEARCH_COMFORTABLE,
+                        cx,
+                    ))
+                    .child(display_toggle(icons::TAG, &declared::SEARCH_TERMS, cx))
+                    .when(!self.hosted, |d| {
+                        d.child(display_toggle(icons::CONTRAST, &declared::SEARCH_DIM, cx))
+                    }),
             ))
-            .child(panel::setting_row(
-                rox_i18n::t!("quick-play-comfortable-rows"),
-                Some(rox_i18n::t!("quick-play-comfortable-rows.description")),
-                panel::toggle(
-                    self.config.comfortable,
-                    |this: &mut Self, on, cx| {
-                        this.edit_config(|c| c.comfortable = on, cx);
-                    },
-                    cx,
-                ),
-            ))
+    }
+
+    /// The search box, or the way back while a page is up.
+    fn top_row(&mut self, cx: &mut Context<Self>) -> Div {
+        let row = div()
+            .flex_none()
+            .border_b_1()
+            .border_color(palette::border());
+
+        if let Some(page) = &self.page {
+            let view = page.view.clone();
+            let back = rox_panel_kit::ui::small_button(
+                view.read(cx).back_label(),
+                icons::ARROW_LEFT,
+                false,
+                move |_, window, cx| view.update(cx, |view, cx| view.back(window, cx)),
+            )
+            .keyed("album-page-back");
+
+            // The page's own side padding, so the button starts at the cover's edge.
+            return row.flex().px(px(16.)).py(tokens::SPACE_SM).child(back);
+        }
+
+        row.p(tokens::SPACE_SM)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(tokens::SPACE_SM)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(self.search.update(cx, |search, cx| search.element(cx))),
+                    )
+                    .child(self.config_button(cx)),
+            )
+            .when_some(
+                self.seed.as_ref().map(|seed| seed.label.clone()),
+                |d, label| d.child(self.seed_chip(label, cx)),
+            )
     }
 }
 
-/// The copy here is as old as the window, so only the option just flipped goes in.
-fn save_config(file: &mut Settings, was: &QuickPlayConfig, now: &QuickPlayConfig) {
-    lay_changes(&mut file.look.bundle.appearance.quick_play, was, now);
+/// An icon that's lit while its setting is on and says what the setting does on hover.
+fn display_toggle<S: Shard>(
+    icon: &'static str,
+    setting: &'static declared::Toggle<S>,
+    cx: &mut Context<QuickPlay>,
+) -> impl IntoElement + use<S> {
+    let on = setting.now();
+    let tip = rox_i18n::t!(&format!("{}.description", setting.label));
+
+    div()
+        .id(setting.label)
+        .relative()
+        .flex_none()
+        .p(tokens::SPACE_XS)
+        .rounded(tokens::RADIUS)
+        .children(rox_panel_kit::ui::control_edge(tokens::RADIUS))
+        .cursor_pointer()
+        .when(on, |d| d.bg(palette::bg_control_active()))
+        .when(!on, |d| d.hover(|d| d.bg(palette::bg_control())))
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |_, _, _, cx| {
+                setting.set(!on, cx);
+                cx.notify();
+            }),
+        )
+        .child(svg().path(icon).size(px(16.)).text_color(if on {
+            palette::accent()
+        } else {
+            palette::text_muted()
+        }))
+}
+
+/// The pane here and the Settings window both draw these two.
+pub(crate) fn whole_choices<P: 'static>(cx: &mut Context<P>) -> Div {
+    panel::choices_shared(
+        &[
+            (rox_i18n::t!("library-play"), SearchWhole::Play),
+            (rox_i18n::t!("quick-play-whole-show"), SearchWhole::Show),
+        ],
+        declared::SEARCH_WHOLE.now(),
+        |_, pick, cx| declared::SEARCH_WHOLE.set(pick, cx),
+        cx,
+    )
+}
+
+pub(crate) fn track_choices<P: 'static>(cx: &mut Context<P>) -> Div {
+    panel::choices_shared(
+        &[
+            (rox_i18n::t!("library-play"), SearchTrack::Play),
+            (rox_i18n::t!("panel-play-next"), SearchTrack::Next),
+            (rox_i18n::t!("panel-add-to-queue"), SearchTrack::Queue),
+        ],
+        declared::SEARCH_TRACK.now(),
+        |_, pick, cx| declared::SEARCH_TRACK.set(pick, cx),
+        cx,
+    )
 }
 
 impl Render for QuickPlay {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let len = self.len();
 
         let face = library_wait::face(
@@ -1140,7 +1365,11 @@ impl Render for QuickPlay {
                     };
                     let state = view.state.clone();
                     let play = this.downgrade();
-                    panel::track_actions(menu, state, ids, label, window, cx, move |_, cx| {
+                    let extras = panel::Extras {
+                        pages: true,
+                        ..panel::Extras::default()
+                    };
+                    let on_play = move |_: &mut Window, cx: &mut App| {
                         let Some(this) = play.upgrade() else {
                             return;
                         };
@@ -1152,15 +1381,41 @@ impl Render for QuickPlay {
                                 this.play(ix, cx);
                             }
                         });
-                    })
+                    };
+                    panel::track_actions_with(menu, state, ids, label, extras, window, cx, on_play)
                 })
                 .into_any_element()
         } else {
             list
         };
+
+        let terms = declared::SEARCH_TERMS.now();
+        let body = match &self.page {
+            Some(page) => div()
+                .min_h_0()
+                .bg(palette::bg_elevated_opaque())
+                .map(|d| match self.hosted {
+                    true => d.flex_1(),
+                    false => {
+                        let room = frame_size(window).height * PAGE_SHARE;
+                        let room = room.max(px(PAGE_MIN.1));
+                        d.flex()
+                            .flex_col()
+                            .max_h(palette::scaled_px(PAGE_H).min(room))
+                    }
+                })
+                .child(page.view.clone())
+                .into_any_element(),
+
+            None => list,
+        };
+
         div()
             .when(self.hosted, |d| d.size_full())
-            .when(!self.hosted, |d| d.w(px(560.)))
+            .when(!self.hosted, |d| {
+                let room = frame_size(window).height - modal_top(window);
+                d.w(modal_width(window)).max_h(room - px(MODAL_GAP))
+            })
             .flex()
             .flex_col()
             .bg(palette::bg_menu_opaque())
@@ -1191,44 +1446,29 @@ impl Render for QuickPlay {
                 cx.listener(|this, _: &MovePageDown, _, cx| this.move_selected(PAGE_ROWS, cx)),
             )
             .capture_action(cx.listener(|this, _: &SelectAll, _, cx| {
-                if this.hosted {
+                if this.hosted && this.page.is_none() {
                     this.select_all(cx);
                 } else {
                     cx.propagate();
                 }
             }))
-            .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key != "escape" {
+                    return;
+                }
+
+                if this.page.is_some() {
+                    this.leave_page(window, cx);
+                } else {
                     cx.emit(DismissEvent);
                 }
             }))
-            .child(
-                div()
-                    .p(tokens::SPACE_SM)
-                    .border_b_1()
-                    .border_color(palette::border())
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(tokens::SPACE_SM)
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(self.search.update(cx, |search, cx| search.element(cx))),
-                            )
-                            .child(self.config_button(cx)),
-                    )
-                    .when_some(
-                        self.seed.as_ref().map(|seed| seed.label.clone()),
-                        |d, label| d.child(self.seed_chip(label, cx)),
-                    )
-                    .when(self.show_config, |d| d.child(self.config_panel(cx))),
-            )
-            .child(list)
-            .when(self.show_syntax, |d| {
+            .child(self.top_row(cx))
+            .when(self.show_config && self.page.is_none(), |d| {
+                d.child(self.config_panel(cx))
+            })
+            .child(body)
+            .when(self.show_syntax && self.page.is_none() && terms, |d| {
                 d.child(
                     syntax_sheet(&self.search)
                         .px(tokens::SPACE_SM)
@@ -1237,7 +1477,7 @@ impl Render for QuickPlay {
                         .border_color(palette::border()),
                 )
             })
-            .child(self.hint_row(cx))
+            .when(self.page.is_none() && terms, |d| d.child(self.hint_row(cx)))
             .when_some(self.error.clone(), |d, error| {
                 d.child(
                     div()
@@ -1257,25 +1497,6 @@ mod tests {
     use super::*;
     use rox_library::rusqlite::Connection;
     use rox_library::{TrackRow, store};
-
-    #[test]
-    fn an_option_flipped_here_leaves_the_others_in_the_file_alone() {
-        let was = QuickPlayConfig::default();
-        let mut now = was.clone();
-        now.show_cover = !was.show_cover;
-
-        let mut file = Settings::default();
-        file.look.bundle.appearance.quick_play.show_duration = !was.show_duration;
-        file.look.bundle.appearance.quick_play.comfortable = !was.comfortable;
-
-        for (was, now) in [(&was, &now), (&now, &was)] {
-            save_config(&mut file, was, now);
-            let saved = &file.look.bundle.appearance.quick_play;
-            assert_eq!(saved.show_cover, now.show_cover);
-            assert_eq!(saved.show_duration, !now.show_duration);
-            assert_eq!(saved.comfortable, !now.comfortable);
-        }
-    }
 
     fn track(path: &str, album_artist: &str, album: &str) -> TrackRow {
         TrackRow {

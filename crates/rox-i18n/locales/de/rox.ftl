@@ -480,6 +480,10 @@ panel-move-to-trash = In den Papierkorb...
 panel-play-next = Als Nächstes spielen
 panel-add-to-queue = Zur Warteschlange hinzufügen
 panel-add-to-playlist = Zur Playlist hinzufügen
+panel-filter-album = Nach Album filtern
+panel-filter-artist = Nach Interpret filtern
+panel-show-album = Album anzeigen
+panel-show-artist = Interpret anzeigen
 panel-remove-bookmarks = { $count ->
     [one] Lesezeichen entfernen
    *[other] { $count } Lesezeichen entfernen
@@ -922,6 +926,9 @@ library-menu-display = Anzeige
 library-collapse-all = Alle einklappen
 library-expand-all = Alle ausklappen
 library-disc = CD { $number }
+album-page-missing = Nicht in der Bibliothek
+album-page-no-album = Ohne Album
+album-page-shuffle = Zufall
 library-empty-title = Musikordner öffnen
 library-empty-note = Er wird in die Bibliothek eingelesen (flac, mp3, ogg, opus, m4a, aac, wav, aiff, wv, ape)
 library-empty-found-nothing = In den Ordnern der Bibliothek ist keine Musik. Klicken, um einen weiteren hinzuzufügen
@@ -1384,6 +1391,7 @@ settings-application-section-control-socket = Steuersocket
 settings-application-section-data = Daten
 settings-application-section-desktop = Desktop
 settings-application-section-startup = Start
+settings-application-section-search = Suche
 settings-application-section-window = Fenster
 settings-application-socket-path = Socket-Pfad
     .description = Die Maschinenschnittstelle von rox im laufenden Betrieb: JSON-RPC über einen lokalen Socket, gebunden an diesen Datenordner. Der Proxy rox-mcp bedient darüber MCP-Clients
@@ -2432,7 +2440,7 @@ menu-go-to-time = Zeit anspringen...
 menu-tag-genres = Genres taggen...
 menu-health = Bibliothekszustand
 menu-power-search = Erweiterte Suche
-menu-quick-play = Schnellwiedergabe
+menu-quick-play = Suche
 menu-hide-menubar = Menüleiste ausblenden
 menu-show-menubar = Menüleiste einblenden
 menu-import-workspace = Arbeitsfläche importieren...
@@ -3180,7 +3188,7 @@ welcome-panels-note = Jede Fläche ist ein Panel.
 welcome-playback-after = spulen.
 welcome-playback-before = schaltet die Wiedergabe um;
 welcome-quickplay-after = und er läuft.
-welcome-quickplay-before = öffnet die Schnellwiedergabe: tippe einen Titel, drücke
+welcome-quickplay-before = öffnet die Suche: tippe einen Titel, drücke
 welcome-rearrange-after = irgendwo im Panel, um es zu bewegen.
 welcome-rearrange-before = Zieh einen Reiter, oder halte
 welcome-settings-hint-after = öffnet die Einstellungen: Palette, Transparenz und Verhalten.
@@ -3327,7 +3335,7 @@ keymap-close-window = Fenster schließen
     .description = Das vorderste Fenster schließen. Überall belegt, herausgelöste Panels eingeschlossen
 keymap-decrease-font-size = Textgröße verkleinern
     .description = Die appweite Textgröße eine Stufe runter
-keymap-focus-search = Suche fokussieren
+keymap-focus-search = Abfrage fokussieren
     .description = Den Cursor ins Suchfeld der Bibliothek setzen
 keymap-go-to-time = Zeit anspringen
     .description = Einen Zeitstempel eintippen und dorthin springen
@@ -3383,7 +3391,7 @@ keymap-open-equalizer = Equalizer
     .description = Das Equalizer-Fenster öffnen
 keymap-open-preset-picker = Hintergrund-Presets
     .description = Die Milkdrop-Preset-Auswahl für den Hintergrund öffnen
-keymap-open-quick-play = Schnellwiedergabe
+keymap-open-quick-play = Suche
     .description = Die Such- und Abspielleiste über dem Fenster einblenden
 keymap-open-settings = Einstellungen öffnen
     .description = Dieses Fenster öffnen
@@ -4456,9 +4464,25 @@ pass-sortnames-title = { $count ->
 }
 pass-workers = Arbeitsprozesse
 
-## Quick play
+## Search
 quick-play-comfortable-rows = Luftige Zeilen
     .description = Jedem Treffer mehr Höhe geben
+settings-application-show-in = Klicks auf Album und Interpret
+    .description = Adaptiv fügt dem Abfragefeld ein Tag hinzu, wenn die Arbeitsfläche eins hat, und öffnet sonst die Suche. Suche öffnet immer die Suche, auch aus dem Abfragefeld
+settings-application-show-in-search = Suche
+settings-application-show-in-adaptive = Adaptiv
+quick-play-whole = Alben und Interpreten
+    .description = Was ein Klick auf ein Album oder einen Interpreten in den Ergebnissen macht
+quick-play-whole-show = Anzeigen
+quick-play-track = Titel
+    .description = Was ein Klick auf einen Titel in den Ergebnissen macht
+quick-play-dim = Hintergrund abdunkeln
+    .description = Das Hauptfenster hinter der Suche abdunkeln
+quick-play-keep-open = Offen lassen
+    .description = Die Suche über dem Hauptfenster nach einer Auswahl offen lassen
+quick-play-terms = Suchbegriffe
+    .description = Begriffe wie title: und year: unter den Treffern zeigen
+quick-play-display = Anzeigeoptionen
 quick-play-cover = Cover
     .description = Ein Cover-Miniaturbild links von jedem Treffer zeigen
 quick-play-duration = Dauer
@@ -5405,12 +5429,12 @@ filter-empty = Wähle ein Feld, um zu filtern
 filter-over-cap = { $count } weitere, zum Eingrenzen suchen
 filter-remove-column = Spalte entfernen
 
-## Search panel
+## Query panel
 search-chips-below = Darunter
 search-chips-inline = In der Zeile
 search-filter-chips = Filter-Chips
-search-opens-quick-play = Öffnet Schnellwiedergabe
-search-placeholder = Bibliothek durchsuchen
+search-placeholder = Bibliothek abfragen
+search-placeholder-opens = Zum Suchen klicken
 
 ## Playback panel
 playback-buttons = Tasten
@@ -5820,7 +5844,7 @@ panel-title-playlists = Playlists
 panel-title-queue = Warteschlange
 panel-title-queue-widget = Warteschlangen-Widget
 panel-title-canvas = Leinwand
-panel-title-search = Suche
+panel-title-search = Abfrage
 panel-title-slide = Folie
 panel-title-spacer = Abstandhalter
 panel-title-stats-widget = Statistik-Widget
@@ -5892,7 +5916,7 @@ workspace-shipped-evergreen-blurb = Links eine Leiste mit Ansichten, unten der l
 workspace-shipped-foobar-blurb = Das Layout, mit dem dieses ganze Projekt streitet. Deckende Panels, Filterspalten für Interpret und Album, eine dichte Titeltabelle und die Menüleiste genau da, wo sie immer war.
 workspace-shipped-llama-winamp-blurb = Winamp so, wie du es in Erinnerung hast, nicht so, wie es war. Tahoma, dunkel, kein Rahmen, ein gepunktetes Spektrum über der Breite und ein Shade-Modus im Mini-Layout.
 workspace-shipped-metro-blurb = Flache Panels und bequeme Zeilen in Segoe UI, mit eingeschalteten Songfarben, sodass die ganze Palette dem laufenden Cover folgt.
-workspace-shipped-phosphor-blurb = Alles dicktengleich. Consolas, grün auf schwarz, kein Cover in der Schnellwiedergabe: ein Terminal, das zufällig Musik spielt.
+workspace-shipped-phosphor-blurb = Alles dicktengleich. Consolas, grün auf schwarz, kein Cover in der Suche: ein Terminal, das zufällig Musik spielt.
 
 ## Milkdrop panel
 

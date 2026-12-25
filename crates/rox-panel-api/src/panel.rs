@@ -19,6 +19,7 @@ use rox_dock::{OpenPanelSettings, Panel, PanelInfo, PanelState, PanelView, TabPa
 use serde::{Deserialize, Serialize};
 
 use crate::actions::{FocusSearch, JumpToPlaying, SeekBackward, SeekForward, TogglePlayback};
+use crate::pin::Pin;
 use crate::query::shared_query::SharedQuery;
 use crate::toast::{self, Toast};
 use rox_core::settings;
@@ -1062,6 +1063,14 @@ pub struct Extras {
     /// Copies this text in place of the tracks' tags. A station's listens share its id, so only
     /// the row knows which song played.
     pub copy: Option<Vec<CopyText>>,
+    /// The artist Show Artist opens, for a menu on an artist's own tile. Without one it's the
+    /// artist the tracks share.
+    pub artist: Option<String>,
+    /// What the view with this menu shows already, so the menu doesn't offer it.
+    pub showing: Option<Pin>,
+    /// For a view that opens an album or artist as a page of its own, whatever the workspace
+    /// filters.
+    pub pages: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1150,6 +1159,15 @@ fn track_actions_erased(
             }),
     );
     let menu = playlist_item(menu, playlist_state, playlist_ids, window, cx);
+    let menu = show_items(
+        menu,
+        &state,
+        &ids,
+        extras.artist,
+        extras.showing,
+        extras.pages,
+        cx,
+    );
     let marks = mark_state.library.read(cx).bookmark_count_for(&mark_ids);
     let menu = menu.when(marks > 0, |menu| {
         menu.item(
@@ -1272,13 +1290,9 @@ fn track_actions_erased(
         false => menu,
     };
 
-    let go_to = extras.go_to.or_else(|| {
-        let (source, item) = plugin?;
-        let db = state.library.read(cx).db_path();
-        let stored = rox_services::plugins::stored_go_to(&db, &source, &item)?;
-
-        go_to_submenu(state.clone(), source, stored, window, cx)
-    });
+    let go_to = extras
+        .go_to
+        .or_else(|| stored_go_to(&state, plugin?, window, cx));
 
     let menu = match extras.copy {
         Some(texts) => copy_texts_submenu(menu, window, cx, texts),
@@ -1287,6 +1301,95 @@ fn track_actions_erased(
     let menu = menu.when_some(go_to, |menu, item| menu.item(item));
     let menu = reveal_item(menu, state.clone(), reveal);
     trash_item(menu, state, ids, cx)
+}
+
+/// The submenu to a plugin item's own album and artists, when the library keeps them.
+fn stored_go_to(
+    state: &AppState,
+    (source, item): (String, String),
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<PopupMenuItem> {
+    let db = state.library.read(cx).db_path();
+    let stored = rox_services::plugins::stored_go_to(&db, &source, &item)?;
+
+    go_to_submenu(state.clone(), source, stored, window, cx)
+}
+
+/// The ways from the track on the cover to its album and artist, and to its cover's editor, as a
+/// track's own menu has them, with a separator below. Nothing for a track the library doesn't
+/// hold.
+pub fn cover_items(
+    menu: PopupMenu,
+    state: &AppState,
+    key: &rox_library::cue::TrackKey,
+    window: &mut Window,
+    cx: &mut App,
+) -> PopupMenu {
+    let Some(id) = state.library.read(cx).id_for_key(key) else {
+        return menu;
+    };
+    let go_to = plugin_item(key).and_then(|item| stored_go_to(state, item, window, cx));
+    let has_file = !state.library.read(cx).local_ids(&[id]).is_empty();
+    let editor_state = state.clone();
+
+    show_items(menu, state, &[id], None, None, false, cx)
+        .when_some(go_to, |menu, item| menu.item(item))
+        .when(has_file, |menu| {
+            menu.item(
+                PopupMenuItem::new(rox_i18n::t!("panel-edit-cover"))
+                    .icon(Icon::default().path(icons::IMAGE))
+                    .on_click(move |_, _, cx| {
+                        crate::openers::cover_editor(editor_state.clone(), vec![id], cx);
+                    }),
+            )
+        })
+        .separator()
+}
+
+/// "Show Album" and "Show Artist", or "Filter Album" and "Filter Artist" where the click filters
+/// the workspace. Each is left out when the tracks share none and where the view is `showing` it
+/// already. `pages` is for a view that opens the page itself.
+fn show_items(
+    menu: PopupMenu,
+    state: &AppState,
+    ids: &[i64],
+    artist: Option<String>,
+    showing: Option<Pin>,
+    pages: bool,
+    cx: &App,
+) -> PopupMenu {
+    let filters = !pages && crate::query::shared_query::filters(&state.query, cx);
+    let library = state.library.read(cx);
+    let album = library
+        .shared_album(ids)
+        .map(|(artist, title)| Pin::Album { artist, title });
+    let artist = artist
+        .filter(|name| !name.is_empty())
+        .or_else(|| library.shared_artist(ids))
+        .map(Pin::Artist);
+
+    [album, artist]
+        .into_iter()
+        .flatten()
+        .filter(|pin| showing.as_ref() != Some(pin))
+        .fold(menu, |menu, pin| {
+            let (label, icon) = match (&pin, filters) {
+                (Pin::Artist(_), true) => (rox_i18n::t!("panel-filter-artist"), icons::USER),
+                (Pin::Artist(_), false) => (rox_i18n::t!("panel-show-artist"), icons::USER),
+                (_, true) => (rox_i18n::t!("panel-filter-album"), icons::DISC),
+                (_, false) => (rox_i18n::t!("panel-show-album"), icons::DISC),
+            };
+            let state = state.clone();
+
+            menu.item(
+                PopupMenuItem::new(label)
+                    .icon(Icon::default().path(icon))
+                    .on_click(move |_, window, cx| {
+                        crate::openers::show_page(state.clone(), pin.clone(), window, cx)
+                    }),
+            )
+        })
 }
 
 fn go_to_submenu(

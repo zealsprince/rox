@@ -12,6 +12,7 @@ pub mod genre_grid;
 pub mod greeting;
 pub mod grid;
 mod grid_core;
+pub use grid_core::hits;
 pub mod health_widget;
 pub mod history;
 pub mod library;

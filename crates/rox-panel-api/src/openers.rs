@@ -98,6 +98,7 @@ pub struct Openers {
     pub panel_window_closed: fn(PanelState, &mut App),
     pub pin_item: fn(PopupMenu, Pin, &mut Window, &mut App) -> PopupMenu,
     pub quick_play: fn(String, &mut Window, &mut App),
+    pub show_page: fn(AppState, Pin, &mut Window, &mut App),
 }
 
 static OPENERS: OnceLock<Openers> = OnceLock::new();
@@ -245,10 +246,18 @@ pub fn smart_playlist(state: AppState, id: Option<i64>, folder: Option<i64>, cx:
     }
 }
 
-/// Raises the Quick Play prompt over the window, holding `query` when it isn't empty.
+/// Opens Search over the window, holding `query` when it isn't empty.
 pub fn quick_play(query: String, window: &mut Window, cx: &mut App) {
     if let Some(openers) = openers("quick play") {
         (openers.quick_play)(query, window, cx);
+    }
+}
+
+/// Shows one album or artist: as a tag in the workspace's filter where a Query box filters it, on
+/// its page in Search elsewhere.
+pub fn show_page(state: AppState, pin: Pin, window: &mut Window, cx: &mut App) {
+    if let Some(openers) = openers("an album or artist") {
+        (openers.show_page)(state, pin, window, cx);
     }
 }
 

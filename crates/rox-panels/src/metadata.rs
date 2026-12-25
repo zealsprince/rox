@@ -7,7 +7,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use gpui::{
     App, Context, Div, DragMoveEvent, Entity, EntityId, EventEmitter, FocusHandle, Focusable,
     Image, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit, Pixels, SharedString,
-    Stateful, Subscription, WeakEntity, Window, div, img, prelude::*, px, svg,
+    Stateful, Subscription, Svg, WeakEntity, Window, div, img, prelude::*, px, svg,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
@@ -24,6 +24,7 @@ use rox_net::providers::TrackQuery;
 use rox_net::providers::lastfm::TrackStats;
 use rox_net::providers::musicbrainz::ReleaseFacts;
 use rox_panel_api::library_read::Latest;
+use rox_panel_api::pin::Pin;
 use rox_panel_api::spin::{HOLD_BACK, Spinner};
 use rox_romanize::{Japanese, Reading};
 use serde::{Deserialize, Serialize};
@@ -604,6 +605,89 @@ fn fmt_gain(db: f32) -> String {
 enum Search {
     Pick(FilterField),
     Term(&'static str),
+}
+
+/// Where a click on a value goes: into the workspace's filter, or to Search where nothing filters.
+#[derive(Clone)]
+struct Finds {
+    query: Entity<SharedQuery>,
+    /// Whether a click filters the workspace.
+    filters: bool,
+    /// The pages Search opens for the track's artist and album.
+    page: Option<PageFinds>,
+}
+
+#[derive(Clone)]
+struct PageFinds {
+    state: AppState,
+    /// The album artist and title of the album the tracks share.
+    album: Option<(String, String)>,
+}
+
+impl PageFinds {
+    fn pin(&self, search: Search, value: &str) -> Option<Pin> {
+        match search {
+            Search::Pick(FilterField::Artist | FilterField::AlbumArtist) => {
+                Some(Pin::Artist(value.to_string()))
+            }
+            Search::Pick(FilterField::Album) => self
+                .album
+                .clone()
+                .map(|(artist, title)| Pin::Album { artist, title }),
+            _ => None,
+        }
+    }
+}
+
+impl Finds {
+    fn of(state: &AppState, ids: &[i64], cx: &App) -> Finds {
+        let filters = shared_query::filters(&state.query, cx);
+        let library = state.library.read(cx);
+        let held = !ids.is_empty() && ids.iter().all(|&id| library.in_library(id));
+        let page = (!filters && held).then(|| PageFinds {
+            state: state.clone(),
+            album: library.shared_album(ids),
+        });
+
+        Finds {
+            query: state.query.clone(),
+            filters,
+            page,
+        }
+    }
+
+    /// Marks a value as clickable, by what the click does. It lights up with the value, in the
+    /// hover group `group`.
+    fn mark(&self, group: SharedString) -> Svg {
+        let icon = match self.filters {
+            true => icons::FUNNEL,
+            false => icons::SEARCH,
+        };
+
+        svg()
+            .path(icon)
+            .size(px(11.))
+            .flex_none()
+            .text_color(palette::text_faint())
+            .group_hover(group, |d| d.text_color(palette::accent()))
+    }
+
+    fn page(&self, search: Search, value: &str) -> Option<(&AppState, Pin)> {
+        let page = self.page.as_ref()?;
+        Some((&page.state, page.pin(search, value)?))
+    }
+
+    fn find(&self, search: Search, value: &str, window: &mut Window, cx: &mut App) {
+        if let Some((state, pin)) = self.page(search, value) {
+            rox_panel_api::openers::show_page(state.clone(), pin, window, cx);
+            return;
+        }
+
+        match search {
+            Search::Pick(field) => shared_query::find_pick(&self.query, field, value, window, cx),
+            Search::Term(field) => shared_query::find_term(&self.query, field, value, window, cx),
+        }
+    }
 }
 
 /// What one track reads as for a field the library holds, where it has a value.
@@ -1933,12 +2017,8 @@ impl MetadataPanel {
             None => root,
         };
 
-        let query = self
-            .state
-            .query
-            .read(cx)
-            .has_box()
-            .then(|| self.state.query.clone());
+        let ids: Vec<i64> = tracks.iter().map(|track| track.track_id).collect();
+        let query = Finds::of(&self.state, &ids, cx);
         let weak = cx.entity().downgrade();
         let mut hit_id = 0usize;
 
@@ -1975,7 +2055,7 @@ impl MetadataPanel {
             .into_iter()
             .enumerate()
             .map(|(ix, row)| {
-                let cell = row.cell(query.as_ref(), &mut hit_id, true);
+                let cell = row.cell(Some(&query), &mut hit_id, true);
                 let element = match table {
                     true => table_row(ix, (row.label.clone(), &col), cell, stripes, borders),
                     false => field(ix, row.label.clone(), &col, cell),
@@ -3501,7 +3581,7 @@ impl Value {
 
 impl FieldRow {
     /// `marks` is whether a value still being read draws its spinner, or nothing yet.
-    fn cell(&self, query: Option<&Entity<SharedQuery>>, next_id: &mut usize, marks: bool) -> Div {
+    fn cell(&self, query: Option<&Finds>, next_id: &mut usize, marks: bool) -> Div {
         match &self.value {
             Value::Text(value) => value_cell(value, &self.reading, self.search, query, next_id),
             Value::Tags(tags, note) => {
@@ -3527,17 +3607,20 @@ impl FieldRow {
                         Some(query) => {
                             let query = query.clone();
                             let value = tag.clone();
+                            let group = SharedString::from(format!("metadata-tag-{id}"));
                             row.child(
                                 chip.id(("metadata-tag", id))
+                                    .group(group.clone())
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(tokens::SPACE_XS)
+                                    .child(query.mark(group))
                                     .cursor_pointer()
                                     .hover(|d| d.text_color(palette::accent()))
-                                    .on_click(move |_, _, cx| {
-                                        shared_query::toggle_pick(
-                                            &query,
-                                            FilterField::Genre,
-                                            &value,
-                                            cx,
-                                        )
+                                    .on_click(move |_, window, cx| {
+                                        let genre = Search::Pick(FilterField::Genre);
+                                        query.find(genre, &value, window, cx)
                                     }),
                             )
                         }
@@ -3598,7 +3681,7 @@ fn value_cell(
     value: &str,
     reading: &str,
     search: Option<Search>,
-    query: Option<&Entity<SharedQuery>>,
+    query: Option<&Finds>,
     next_id: &mut usize,
 ) -> Div {
     let readings = crate::settings::show_readings();
@@ -3626,20 +3709,29 @@ fn value_cell(
         }
         let id = *next_id;
         *next_id += 1;
+        let group = SharedString::from(format!("metadata-value-{id}"));
+        let mark = query.mark(group.clone());
         let query = query.clone();
         let value = term.clone();
         row = row.child(
             div()
                 .id(("metadata-value", id))
+                .group(group)
                 .min_w_0()
-                .truncate()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(tokens::SPACE_XS)
                 .cursor_pointer()
                 .hover(|d| d.text_color(palette::accent()))
-                .on_click(move |_, _, cx| match search {
-                    Search::Pick(field) => shared_query::toggle_pick(&query, field, &value, cx),
-                    Search::Term(field) => shared_query::toggle_term(&query, field, &value, cx),
-                })
-                .child(panel::named(&term, reading, readings)),
+                .on_click(move |_, window, cx| query.find(search, &value, window, cx))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .child(panel::named(&term, reading, readings)),
+                )
+                .child(mark),
         );
     }
     row
@@ -4006,12 +4098,8 @@ impl MetadataPanel {
                     .unwrap_or_else(|| path.display().to_string())
             });
 
-        let query = self
-            .state
-            .query
-            .read(cx)
-            .has_box()
-            .then(|| self.state.query.clone());
+        let ids: Vec<i64> = details.iter().map(|d| d.track_id).collect();
+        let query = Finds::of(&self.state, &ids, cx);
         let mut hit_id = 0usize;
         let weak = cx.entity().downgrade();
 
@@ -4399,7 +4487,7 @@ impl MetadataPanel {
                 }
 
                 None => {
-                    let cell = row.cell(query.as_ref(), &mut hit_id, !settling);
+                    let cell = row.cell(Some(&query), &mut hit_id, !settling);
                     (row.label.clone(), cell, Some(row.value.text()))
                 }
             })
@@ -4478,7 +4566,7 @@ impl MetadataPanel {
                 &title,
                 &title_reading,
                 title_field,
-                query.as_ref(),
+                Some(&query),
                 &mut hit_id,
             )
             .text_lg()
@@ -4492,7 +4580,7 @@ impl MetadataPanel {
                 &artist,
                 &artist_reading,
                 query_field("artist"),
-                query.as_ref(),
+                Some(&query),
                 &mut hit_id,
             )
             .text_color(palette::text_muted())

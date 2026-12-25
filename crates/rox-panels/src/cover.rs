@@ -1356,6 +1356,11 @@ impl Panel for CoverArtPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PopupMenu {
+        let shown = self.resolved.get(self.config.source, &self.state, cx);
+        let menu = match shown {
+            Some(key) => panel::cover_items(menu, &self.state, &key, window, cx),
+            None => menu,
+        };
         let menu = self.config_menu(menu, window, cx);
         let menu = panel_settings::rename_item(
             menu,

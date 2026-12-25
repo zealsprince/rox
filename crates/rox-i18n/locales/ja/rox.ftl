@@ -474,6 +474,10 @@ panel-move-to-trash = ゴミ箱へ移動...
 panel-play-next = 次に再生
 panel-add-to-queue = キューに追加
 panel-add-to-playlist = プレイリストに追加
+panel-filter-album = アルバムで絞り込む
+panel-filter-artist = アーティストで絞り込む
+panel-show-album = アルバムを表示
+panel-show-artist = アーティストを表示
 panel-remove-bookmarks = { $count ->
    *[other] ブックマークを削除 ({ $count })
 }
@@ -904,6 +908,9 @@ library-menu-display = 表示
 library-collapse-all = すべて折りたたむ
 library-expand-all = すべて展開
 library-disc = ディスク { $number }
+album-page-missing = ライブラリにありません
+album-page-no-album = アルバムなし
+album-page-shuffle = シャッフル
 library-empty-title = 音楽フォルダーを開く
 library-empty-note = ライブラリに読み込まれます (flac, mp3, ogg, opus, m4a, aac, wav, aiff, wv, ape)
 library-empty-found-nothing = ライブラリのフォルダーに音楽が見つかりませんでした。クリックして別のフォルダーを追加します
@@ -1363,6 +1370,7 @@ settings-application-section-control-socket = 制御ソケット
 settings-application-section-data = データ
 settings-application-section-desktop = デスクトップ
 settings-application-section-startup = 起動
+settings-application-section-search = 検索
 settings-application-section-window = ウィンドウ
 settings-application-socket-path = ソケットのパス
     .description = 実行中の rox のマシン向けインターフェース。ローカルソケット上の JSON-RPC で、このデータフォルダーに紐づく。rox-mcp プロキシがこれを通して MCP クライアントに応える
@@ -2388,7 +2396,7 @@ menu-go-to-time = 時間へ移動...
 menu-tag-genres = ジャンルを付ける...
 menu-health = ライブラリの健全性
 menu-power-search = パワーサーチ
-menu-quick-play = クイック再生
+menu-quick-play = 検索
 menu-hide-menubar = メニューバーを隠す
 menu-show-menubar = メニューバーを表示
 menu-import-workspace = ワークスペースをインポート...
@@ -3105,7 +3113,7 @@ welcome-panels-note = どの面もパネルです。
 welcome-playback-after = でシーク。
 welcome-playback-before = で再生と一時停止、
 welcome-quickplay-after = で再生。
-welcome-quickplay-before = でクイック再生。曲名を入力して
+welcome-quickplay-before = で検索を開く。曲名を入力して
 welcome-rearrange-after = を押しながらパネルのどこかをドラッグすると動かせます。
 welcome-rearrange-before = タブをドラッグするか、
 welcome-settings-hint-after = で設定が開きます。パレット、透過、動作。
@@ -3249,7 +3257,7 @@ keymap-close-window = ウィンドウを閉じる
     .description = 手前のウィンドウを閉じる。切り離したパネルも含め、どこでも効く
 keymap-decrease-font-size = 文字を小さく
     .description = アプリ全体の文字サイズを一段下げる
-keymap-focus-search = 検索にフォーカス
+keymap-focus-search = クエリにフォーカス
     .description = ライブラリの検索ボックスにカーソルを置く
 keymap-go-to-time = 時間へ移動
     .description = 時間を入力してそこへ飛ぶ
@@ -3305,7 +3313,7 @@ keymap-open-equalizer = イコライザー
     .description = イコライザーのウィンドウを開く
 keymap-open-preset-picker = 背景のプリセット
     .description = 背景の Milkdrop プリセット選択を開く
-keymap-open-quick-play = クイック再生
+keymap-open-quick-play = 検索
     .description = 検索してすぐ再生するプロンプトをウィンドウの上に出す
 keymap-open-settings = 設定を開く
     .description = このウィンドウを開く
@@ -4310,9 +4318,25 @@ pass-sortnames-title = { $count ->
 }
 pass-workers = 並列数
 
-## Quick play
+## Search
 quick-play-comfortable-rows = ゆったりした行
     .description = 各結果の高さを広げる
+settings-application-show-in = アルバムとアーティストのクリック
+    .description = 「自動」はワークスペースにクエリ欄があればタグを追加し、なければ検索を開く。「検索」はクエリ欄からも常に検索を開く
+settings-application-show-in-search = 検索
+settings-application-show-in-adaptive = 自動
+quick-play-whole = アルバムとアーティスト
+    .description = 検索結果のアルバムやアーティストをクリックしたときの動作
+quick-play-whole-show = 表示
+quick-play-track = トラック
+    .description = 検索結果のトラックをクリックしたときの動作
+quick-play-dim = 背景を暗くする
+    .description = 検索の後ろのメインウィンドウを暗くします
+quick-play-keep-open = 開いたままにする
+    .description = 選んだ後もメインウィンドウ上の検索を開いたままにします
+quick-play-terms = 検索用の語
+    .description = title: や year: などの語を結果の下に表示する
+quick-play-display = 表示オプション
 quick-play-cover = カバー
     .description = 各結果の左にカバーのサムネイルを出す
 quick-play-duration = 長さ
@@ -5222,12 +5246,12 @@ filter-empty = 絞り込む項目を選んでください
 filter-over-cap = 他 { $count } 件、検索で絞り込んでください
 filter-remove-column = 列を削除
 
-## Search panel
+## Query panel
 search-chips-below = 下
 search-chips-inline = 同じ行
 search-filter-chips = フィルターチップ
-search-opens-quick-play = クイック再生を開く
-search-placeholder = ライブラリを検索
+search-placeholder = ライブラリを絞り込む
+search-placeholder-opens = クリックして検索
 
 ## Playback panel
 playback-buttons = ボタン
@@ -5626,7 +5650,7 @@ panel-title-playlists = プレイリスト
 panel-title-queue = キュー
 panel-title-queue-widget = キューウィジェット
 panel-title-canvas = キャンバス
-panel-title-search = 検索
+panel-title-search = クエリ
 panel-title-slide = スライド
 panel-title-spacer = スペーサー
 panel-title-stats-widget = 統計ウィジェット
@@ -5688,7 +5712,7 @@ workspace-shipped-evergreen-blurb = 左にビューのレール、下に再生�
 workspace-shipped-foobar-blurb = このプロジェクト全体が相手取っているレイアウト。不透明なパネル、アーティストとアルバムのフィルター列、詰まった曲のテーブル、そしてメニューバーは昔からの場所に。
 workspace-shipped-llama-winamp-blurb = 実際にそうだった Winamp ではなく、記憶の中の Winamp。Tahoma、ダーク、枠なし、上に点で描いたスペクトラム、ミニレイアウトにはシェードモード。
 workspace-shipped-metro-blurb = Segoe UI のフラットなパネルとゆったりした行。曲テーマがオンで、パレット全体が再生中のカバーに従う。
-workspace-shipped-phosphor-blurb = すべて等幅。Consolas、黒地に緑、クイック再生にカバーなし。たまたま音楽を鳴らす端末。
+workspace-shipped-phosphor-blurb = すべて等幅。Consolas、黒地に緑、検索にカバーなし。たまたま音楽を鳴らす端末。
 
 ## Milkdrop panel
 

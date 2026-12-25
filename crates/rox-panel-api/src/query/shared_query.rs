@@ -5,10 +5,13 @@ use gpui::{
 use gpui_component::Side;
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use rox_library::projection::{FilterField, FilterSet};
+use rox_library::value_eq;
 use serde::{Deserialize, Serialize};
 
-use crate::panel;
+use crate::panel::{self, AppState};
+use crate::pin::Pin;
 use crate::query::search::SearchBox;
+use rox_core::settings::{ShowIn, declared};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_panel_kit::ui::Rows;
@@ -96,6 +99,84 @@ fn value_label(field: FilterField, value: &str) -> String {
         _ if value.is_empty() => rox_i18n::t!("filter-unknown").to_string(),
         _ => value.to_string(),
     }
+}
+
+/// Whether the workspace has a Query box that filters it. Without one, whatever would filter
+/// opens Search.
+pub fn filters(query: &Entity<SharedQuery>, cx: &App) -> bool {
+    declared::SHOW_IN.now() == ShowIn::Adaptive && query.read(cx).has_box()
+}
+
+/// Adds the album's or artist's tag to the filter, or takes it off when it's there.
+pub fn toggle_pin(state: &AppState, pin: &Pin, cx: &mut App) {
+    let (field, name) = match pin {
+        Pin::Album { title, .. } => (FilterField::Album, title),
+
+        // A name no album is filed under is one of the tracks' own artists.
+        Pin::Artist(name) => {
+            let files_albums = state
+                .library
+                .read(cx)
+                .projection()
+                .is_some_and(|projection| {
+                    projection
+                        .album_artists
+                        .strings
+                        .iter()
+                        .any(|held| value_eq(held, name, projection.fold))
+                });
+
+            match files_albums {
+                true => (FilterField::AlbumArtist, name),
+                false => (FilterField::Artist, name),
+            }
+        }
+
+        Pin::Playlist(_) => return,
+    };
+
+    toggle_pick(&state.query, field, name, cx);
+}
+
+/// A click on a tag's value: toggles it in the filter, or opens Search on it where nothing
+/// filters.
+pub fn find_pick(
+    query: &Entity<SharedQuery>,
+    field: FilterField,
+    value: &str,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if filters(query, cx) {
+        toggle_pick(query, field, value, cx);
+        return;
+    }
+
+    let name = match field {
+        FilterField::Artist => "artist",
+        FilterField::AlbumArtist => "albumartist",
+        FilterField::Album => "album",
+        FilterField::Genre => "genre",
+        FilterField::Year => "year",
+        _ => return,
+    };
+    crate::openers::quick_play(field_term(name, value), window, cx);
+}
+
+/// `find_pick` for a field that's searched as text.
+pub fn find_term(
+    query: &Entity<SharedQuery>,
+    field: &str,
+    value: &str,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if filters(query, cx) {
+        toggle_term(query, field, value, cx);
+        return;
+    }
+
+    crate::openers::quick_play(field_term(field, value), window, cx);
 }
 
 pub fn field_term(field: &str, value: &str) -> String {
@@ -451,7 +532,7 @@ pub trait QueryFilter: Sized + 'static {
         let query = field_term(field, value);
         match self.query_fields().source {
             QuerySource::Global => {
-                if !self.query_fields().shared.read(cx).has_box() {
+                if !filters(self.query_fields().shared, cx) {
                     *self.query_fields_mut().box_shown = true;
                 }
                 self.query_fields()

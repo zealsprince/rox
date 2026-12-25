@@ -7,6 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use gpui::{App, Context, Entity, EventEmitter, PathPromptOptions, SharedString, Task};
 
 use rox_library::bookmarks::{self, Bookmark, BookmarkRow};
+use rox_library::compilation::VARIOUS_ARTISTS;
 use rox_library::cue::{Origin, TrackKey};
 use rox_library::embeddings;
 use rox_library::exclude::Exclusions;
@@ -62,6 +63,15 @@ fn now_secs() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
+}
+
+/// The symbol every one of `rows` has in `column`.
+fn shared(rows: &[u32], column: &[u32]) -> Option<u32> {
+    let first = column[*rows.first()? as usize];
+
+    rows.iter()
+        .all(|&row| column[row as usize] == first)
+        .then_some(first)
 }
 
 fn meta_from_row(row: &RowView<'_>) -> store::TrackMeta {
@@ -934,6 +944,11 @@ impl Library {
         let projection = self.projection.as_ref()?;
 
         Some(self.index()?.units(projection, cut).clone())
+    }
+
+    /// The projection's row for a track, while it's in the library.
+    pub fn row_of(&self, id: i64) -> Option<u32> {
+        self.row_by_id.get(&id).copied()
     }
 
     pub fn projection_gen(&self) -> u64 {
@@ -1829,6 +1844,79 @@ impl Library {
             .iter()
             .map(|&row| projection.db_id[row as usize])
             .collect()
+    }
+
+    /// The rows of the album by the album artist `artist` called `title`, in disc and track
+    /// order: what the album grid's tile holds. Empty when the library has no such album.
+    pub fn album_rows(&self, artist: &str, title: &str) -> Vec<u32> {
+        let (Some(projection), Some(units)) = (&self.projection, self.units(Cut::Album)) else {
+            return Vec::new();
+        };
+
+        units
+            .album(projection, artist, title)
+            .map(|unit| units.rows(unit).to_vec())
+            .unwrap_or_default()
+    }
+
+    /// The rows filed under the album artist `name`. A name no album is filed under is looked
+    /// up among the tracks' own artists.
+    pub fn artist_rows(&self, name: &str) -> Vec<u32> {
+        let Some(projection) = &self.projection else {
+            return Vec::new();
+        };
+
+        [Cut::Artist, Cut::TrackArtist]
+            .into_iter()
+            .find_map(|cut| {
+                let units = self.units(cut)?;
+                let unit = units.artist(projection, name)?;
+                Some(units.rows(unit).to_vec())
+            })
+            .unwrap_or_default()
+    }
+
+    /// The album all of `ids` are on, as its album artist and its title. `None` when they're on
+    /// several or on none, or when one of them isn't a track the library lists.
+    pub fn shared_album(&self, ids: &[i64]) -> Option<(String, String)> {
+        let (projection, rows) = self.listed_rows(ids)?;
+        let artist = shared(&rows, &projection.album_artist)?;
+        let title = shared(&rows, &projection.album)?;
+
+        let title = &projection.albums.strings[title as usize];
+        let artist = &projection.album_artists.strings[artist as usize];
+        (!title.is_empty()).then(|| (artist.clone(), title.clone()))
+    }
+
+    /// The artist all of `ids` are by: their album artist, or their own where the album artist
+    /// is missing, differs, or only says it's a compilation.
+    pub fn shared_artist(&self, ids: &[i64]) -> Option<String> {
+        let (projection, rows) = self.listed_rows(ids)?;
+        let album_artist = shared(&rows, &projection.album_artist)
+            .map(|sym| &projection.album_artists.strings[sym as usize])
+            .filter(|name| !name.is_empty());
+        let artist = shared(&rows, &projection.artist)
+            .map(|sym| &projection.artists.strings[sym as usize])
+            .filter(|name| !name.is_empty());
+
+        album_artist
+            .filter(|name| !name.eq_ignore_ascii_case(VARIOUS_ARTISTS))
+            .or(artist)
+            .or(album_artist)
+            .cloned()
+    }
+
+    fn listed_rows(&self, ids: &[i64]) -> Option<(&Projection, Vec<u32>)> {
+        let projection = self.projection.as_deref()?;
+        let rows = ids
+            .iter()
+            .map(|id| {
+                let &row = self.row_by_id.get(id)?;
+                projection.is_browsable(row).then_some(row)
+            })
+            .collect::<Option<Vec<u32>>>()?;
+
+        Some((projection, rows))
     }
 
     pub fn local_ids(&self, ids: &[i64]) -> Vec<i64> {
@@ -5269,9 +5357,11 @@ mod tests {
         use std::cell::RefCell;
         use std::path::Path;
         use std::rc::Rc;
+        use std::sync::{Arc, OnceLock};
 
         use gpui::{AppContext as _, Entity, TestAppContext};
         use rox_core::settings::Settings;
+        use rox_library::projection::Projection;
         use rox_library::rusqlite::Connection;
         use rox_library::store;
 
@@ -5308,6 +5398,70 @@ mod tests {
                 .collect();
             names.sort();
             names
+        }
+
+        #[gpui::test]
+        fn an_album_and_an_artist_are_named_by_the_tracks_that_share_them(cx: &mut TestAppContext) {
+            let tmp = tempfile::tempdir().unwrap();
+            let (library, _) = library(&tmp.path().join("library.db"), cx);
+            cx.run_until_parked();
+
+            library.update(cx, |library, _| {
+                let conn = Connection::open_in_memory().unwrap();
+                store::init_schema(&conn).unwrap();
+                conn.execute_batch(
+                    "INSERT INTO tracks (id, source, path, title, artist, album_artist, album,
+                                         genre, year, disc_no, track_no, duration_ms, size, mtime)
+                     VALUES (1, 'local', '/m/1', 'T', 'Ann', 'Ann', 'Hits', '', 0, 2, 1, 0, 0, 0),
+                            (2, 'local', '/m/2', 'T', 'Ann, Bob', 'Ann', 'Hits', '', 0, 1, 2, 0, 0, 0),
+                            (3, 'local', '/m/3', 'T', 'Bob', 'Various Artists', 'Mix', '', 0, 1, 1, 0, 0, 0),
+                            (4, 'local', '/m/4', 'T', 'Cy', 'Various Artists', 'Mix', '', 0, 1, 2, 0, 0, 0),
+                            (5, 'local', '/m/5', 'T', '', '', '', '', 0, 0, 0, 0, 0, 0),
+                            (6, 'plugin:demo', 'x/1', 'T', 'Dee', 'Dee', 'Far', '', 0, 1, 1, 0, 0, 0),
+                            (7, 'plugin:demo', 'x/2', 'T', 'Dee', 'Dee', 'Far', '', 0, 1, 2, 0, 0, 0)",
+                )
+                .unwrap();
+                let projection = Arc::new(Projection::load_serial(&conn, true).unwrap());
+                library.row_by_id = projection
+                    .db_id
+                    .iter()
+                    .enumerate()
+                    .map(|(row, &id)| (id, row as u32))
+                    .collect();
+                library.order = Arc::new(projection.sort_canonical());
+                library.index = OnceLock::new();
+                library.projection = Some(projection);
+
+                let ids = |rows: Vec<u32>| -> Vec<i64> {
+                    let projection = library.projection().unwrap();
+                    rows.iter()
+                        .map(|&row| projection.db_id[row as usize])
+                        .collect()
+                };
+                let album = |ids: &[i64]| library.shared_album(ids);
+                let named = |artist: &str, title: &str| Some((artist.into(), title.into()));
+
+                assert_eq!(ids(library.album_rows("Ann", "Hits")), [2, 1]);
+                assert_eq!(album(&[1, 2]), named("Ann", "Hits"));
+                assert_eq!(album(&[1, 3]), None);
+                assert_eq!(album(&[5]), None, "a track on no album names none");
+                assert_eq!(album(&[99]), None, "nor does one the library hasn't got");
+                assert_eq!(album(&[]), None);
+
+                // An album only a plugin has is an album like another.
+                assert_eq!(album(&[6]), named("Dee", "Far"));
+                assert_eq!(ids(library.album_rows("Dee", "Far")), [6, 7]);
+
+                let artist = |ids: &[i64]| library.shared_artist(ids);
+                assert_eq!(artist(&[1, 2]).as_deref(), Some("Ann"));
+                assert_eq!(artist(&[3]).as_deref(), Some("Bob"));
+                assert_eq!(artist(&[3, 4]).as_deref(), Some("Various Artists"));
+                assert_eq!(artist(&[1, 3]), None);
+                assert_eq!(artist(&[5]), None);
+
+                assert_eq!(ids(library.artist_rows("Ann")), [2, 1]);
+                assert_eq!(ids(library.artist_rows("Cy")), [4], "a guest on a compilation");
+            });
         }
 
         #[gpui::test]

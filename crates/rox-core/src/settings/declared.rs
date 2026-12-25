@@ -12,8 +12,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::{
-    AppearanceBundle, ChromeSide, ChromeStyle, RatingStyle, ReduceMotion, Settings, Theme,
-    ToastPlace,
+    AppearanceBundle, ChromeSide, ChromeStyle, RatingStyle, ReduceMotion, SearchTrack, SearchWhole,
+    Settings, ShowIn, Theme, ToastPlace,
 };
 
 /// The part of the settings a declared field lives in: the settings file, or the look a workspace
@@ -260,6 +260,24 @@ impl Pick for HighContrast {
     ];
 }
 
+impl Pick for ShowIn {
+    const NAMES: &'static [(Self, &'static str)] =
+        &[(ShowIn::Adaptive, "adaptive"), (ShowIn::Search, "search")];
+}
+
+impl Pick for SearchWhole {
+    const NAMES: &'static [(Self, &'static str)] =
+        &[(SearchWhole::Play, "play"), (SearchWhole::Show, "show")];
+}
+
+impl Pick for SearchTrack {
+    const NAMES: &'static [(Self, &'static str)] = &[
+        (SearchTrack::Play, "play"),
+        (SearchTrack::Next, "next"),
+        (SearchTrack::Queue, "queue"),
+    ];
+}
+
 impl Pick for ChromeStyle {
     const NAMES: &'static [(Self, &'static str)] = &[
         (ChromeStyle::Icons, "icons"),
@@ -315,7 +333,7 @@ pub enum Live<V: Held> {
 type Lend<V> = (fn() -> V, fn(V));
 
 pub struct Declared<S: Shard, V: Held> {
-    /// The field's name in its file, and the socket's name for it.
+    /// The field's name in its file, and the socket's name for it. A dot steps into a group.
     pub name: &'static str,
     /// The row's translation key; its description and search words hang off it.
     pub label: &'static str,

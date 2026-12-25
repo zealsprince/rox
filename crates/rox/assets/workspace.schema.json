@@ -149,7 +149,8 @@
           "show_cover": false,
           "show_subtitle": true,
           "show_duration": true,
-          "comfortable": false
+          "comfortable": false,
+          "show_terms": true
         },
         "milkdrop": {
           "enabled": false,
@@ -997,7 +998,8 @@
             "show_cover": false,
             "show_subtitle": true,
             "show_duration": true,
-            "comfortable": false
+            "comfortable": false,
+            "show_terms": true
           }
         },
         "milkdrop": {
@@ -1201,6 +1203,11 @@
           "description": "Give each result row more height.",
           "type": "boolean",
           "default": false
+        },
+        "show_terms": {
+          "description": "Show the search terms to click under the results.",
+          "type": "boolean",
+          "default": true
         }
       }
     },

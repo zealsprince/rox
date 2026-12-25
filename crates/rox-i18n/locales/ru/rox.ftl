@@ -494,6 +494,10 @@ panel-move-to-trash = Отправить в корзину...
 panel-play-next = Воспроизвести следующим
 panel-add-to-queue = Добавить в очередь
 panel-add-to-playlist = Добавить в плейлист
+panel-filter-album = Фильтр по альбому
+panel-filter-artist = Фильтр по исполнителю
+panel-show-album = Показать альбом
+panel-show-artist = Показать исполнителя
 panel-remove-bookmarks = { $count ->
     [one] Удалить закладку
     [few] Удалить { $count } закладки
@@ -951,6 +955,9 @@ library-menu-display = Отображение
 library-collapse-all = Свернуть всё
 library-expand-all = Развернуть всё
 library-disc = Диск { $number }
+album-page-missing = Нет в библиотеке
+album-page-no-album = Без альбома
+album-page-shuffle = Перемешивание
 library-empty-title = Откройте папку с музыкой
 library-empty-note = Она попадёт в медиатеку при сканировании (flac, mp3, ogg, opus, m4a, aac, wav, aiff, wv, ape)
 library-empty-found-nothing = В папках медиатеки музыки не нашлось. Нажмите, чтобы добавить другую папку
@@ -1419,6 +1426,7 @@ settings-application-section-control-socket = Управляющий сокет
 settings-application-section-data = Данные
 settings-application-section-desktop = Рабочий стол
 settings-application-section-startup = Запуск
+settings-application-section-search = Поиск
 settings-application-section-window = Окно
 settings-application-socket-path = Путь к сокету
     .description = Машинный интерфейс rox во время работы: JSON-RPC через локальный сокет, привязанный к этой папке данных. Прокси rox-mcp обслуживает через него MCP-клиентов
@@ -2477,7 +2485,7 @@ menu-go-to-time = Перейти к времени...
 menu-tag-genres = Проставить жанры...
 menu-health = Состояние библиотеки
 menu-power-search = Расширенный поиск
-menu-quick-play = Быстрый запуск
+menu-quick-play = Поиск
 menu-hide-menubar = Скрыть строку меню
 menu-show-menubar = Показать строку меню
 menu-import-workspace = Импортировать рабочее пространство...
@@ -3257,7 +3265,7 @@ welcome-panels-note = Каждая поверхность — это панел�
 welcome-playback-after = перематывают.
 welcome-playback-before = переключает воспроизведение;
 welcome-quickplay-after = и он играет.
-welcome-quickplay-before = открывает быстрый запуск: наберите трек, нажмите
+welcome-quickplay-before = открывает поиск: наберите трек, нажмите
 welcome-rearrange-after = в любом месте панели, чтобы её передвинуть.
 welcome-rearrange-before = Перетащите вкладку или зажмите
 welcome-settings-hint-after = открывает настройки: палитру, прозрачность и поведение.
@@ -3410,7 +3418,7 @@ keymap-close-window = Закрыть окно
     .description = Закрыть то окно, что впереди. Назначено везде, включая отделённые панели
 keymap-decrease-font-size = Уменьшить размер текста
     .description = Шаг вниз по размеру текста для всего приложения
-keymap-focus-search = Фокус на поиск
+keymap-focus-search = Фокус на запрос
     .description = Поставить курсор в поле поиска медиатеки
 keymap-go-to-time = Перейти к времени
     .description = Ввести время и перейти к нему
@@ -3466,7 +3474,7 @@ keymap-open-equalizer = Эквалайзер
     .description = Открыть окно эквалайзера
 keymap-open-preset-picker = Пресеты фона
     .description = Открыть выбор пресетов Milkdrop для фона
-keymap-open-quick-play = Быстрый запуск
+keymap-open-quick-play = Поиск
     .description = Поднять окно поиска и запуска поверх окна
 keymap-open-settings = Открыть настройки
     .description = Открыть это окно
@@ -4535,9 +4543,25 @@ pass-romanize-skips-kanji = { $kanji } из { $total } значений — ка
 pass-sortnames-title = Найти исполнителей: { $count }?
 pass-workers = Потоки
 
-## Quick play
+## Search
 quick-play-comfortable-rows = Просторные строки
     .description = Дать каждому результату больше высоты
+settings-application-show-in = Щелчки по альбому и исполнителю
+    .description = «Авто» добавляет тег в поле запроса, если оно есть в рабочем пространстве, иначе открывает поиск. «Поиск» всегда открывает поиск, в том числе из поля запроса
+settings-application-show-in-search = Поиск
+settings-application-show-in-adaptive = Авто
+quick-play-whole = Альбомы и исполнители
+    .description = Что делает щелчок по альбому или исполнителю в результатах
+quick-play-whole-show = Показать
+quick-play-track = Треки
+    .description = Что делает щелчок по треку в результатах
+quick-play-dim = Затемнять фон
+    .description = Затемнять главное окно позади поиска
+quick-play-keep-open = Не закрывать
+    .description = Оставлять поиск поверх главного окна открытым после выбора
+quick-play-terms = Условия поиска
+    .description = Показывать условия вроде title: и year: под результатами
+quick-play-display = Параметры отображения
 quick-play-cover = Обложка
     .description = Показывать миниатюру обложки слева от каждого результата
 quick-play-duration = Длительность
@@ -5527,12 +5551,12 @@ filter-empty = Выберите поле, чтобы начать фильтро
 filter-over-cap = Ещё { $count }, уточните поиском
 filter-remove-column = Удалить столбец
 
-## Search panel
+## Query panel
 search-chips-below = Снизу
 search-chips-inline = В строке
 search-filter-chips = Плашки фильтров
-search-opens-quick-play = Открывает быстрый запуск
-search-placeholder = Поиск по медиатеке
+search-placeholder = Запрос к медиатеке
+search-placeholder-opens = Нажмите для поиска
 
 ## Playback panel
 playback-buttons = Кнопки
@@ -5946,7 +5970,7 @@ panel-title-playlists = Плейлисты
 panel-title-queue = Очередь
 panel-title-queue-widget = Виджет очереди
 panel-title-canvas = Холст
-panel-title-search = Поиск
+panel-title-search = Запрос
 panel-title-slide = Слайд
 panel-title-spacer = Распорка
 panel-title-stats-widget = Виджет статистики
@@ -6036,7 +6060,7 @@ workspace-shipped-evergreen-blurb = Слева панель видов, вниз
 workspace-shipped-foobar-blurb = Тот самый макет, с которым спорит весь этот проект. Непрозрачные панели, столбцы фильтров по исполнителю и альбому, плотная таблица треков и строка меню ровно там, где она всегда была.
 workspace-shipped-llama-winamp-blurb = Winamp таким, каким вы его помните, а не каким он был. Tahoma, тёмный, без рамки, точечный спектр по верху и режим свёртки в мини-макете.
 workspace-shipped-metro-blurb = Плоские панели и просторные строки в Segoe UI, с включённой окраской по обложке, так что вся палитра следует за играющей обложкой.
-workspace-shipped-phosphor-blurb = Всё моноширинным. Consolas, зелёное на чёрном, без обложки в быстром запуске: терминал, который по случайности играет музыку.
+workspace-shipped-phosphor-blurb = Всё моноширинным. Consolas, зелёное на чёрном, без обложки в поиске: терминал, который по случайности играет музыку.
 
 ## Milkdrop panel
 

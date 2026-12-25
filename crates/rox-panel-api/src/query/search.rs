@@ -112,6 +112,10 @@ impl SearchBox {
             .update(cx, |input, _| input.lsp.completion_provider = provider);
     }
 
+    pub fn set_hint(&mut self, key: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        rox_panel_kit::set_placeholder_key(&self.input, key, window, cx);
+    }
+
     pub fn set_value(&mut self, value: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.input.update(cx, |input, cx| {
             input.set_value(value.to_string(), window, cx)

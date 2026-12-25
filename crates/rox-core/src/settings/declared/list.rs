@@ -8,8 +8,9 @@ use rox_design::tokens;
 use super::{Bounds, Choice, Count, Live, Range, Seed, Toggle};
 use crate::settings::{
     AppearanceBundle, ChromeSide, ChromeStyle, DEFAULT_LEADING_ZERO, RESUME_MINUTES,
-    RESUME_MINUTES_MAX, RESUME_MINUTES_MIN, RatingStyle, ReduceMotion, Settings, Theme, ToastPlace,
-    menu_states_moved, reduce_motion_choice, set_reduce_motion, set_theme, theme, visuals,
+    RESUME_MINUTES_MAX, RESUME_MINUTES_MIN, RatingStyle, ReduceMotion, SearchTrack, SearchWhole,
+    Settings, ShowIn, Theme, ToastPlace, menu_states_moved, reduce_motion_choice,
+    set_reduce_motion, set_theme, theme, visuals,
 };
 
 fn nothing(_: &mut App) {}
@@ -228,6 +229,71 @@ pub static RESIZE_BORDER: Toggle<AppearanceBundle> = Toggle {
     app: OnceLock::new(),
 };
 
+pub static SEARCH_COVER: Toggle<AppearanceBundle> = Toggle {
+    name: "quick_play.show_cover",
+    label: "quick-play-cover",
+    search: &["quick play", "search", "art", "thumbnail"],
+    shape: (),
+    get: |a| a.quick_play.show_cover,
+    put: |a, on| a.quick_play.show_cover = on,
+    live: Live::Own(AtomicBool::new(false)),
+    after: refresh,
+    socket: false,
+    app: OnceLock::new(),
+};
+
+pub static SEARCH_SUBTITLE: Toggle<AppearanceBundle> = Toggle {
+    name: "quick_play.show_subtitle",
+    label: "quick-play-subtitle",
+    search: &["quick play", "search", "artist", "album"],
+    shape: (),
+    get: |a| a.quick_play.show_subtitle,
+    put: |a, on| a.quick_play.show_subtitle = on,
+    live: Live::Own(AtomicBool::new(true)),
+    after: refresh,
+    socket: false,
+    app: OnceLock::new(),
+};
+
+pub static SEARCH_DURATION: Toggle<AppearanceBundle> = Toggle {
+    name: "quick_play.show_duration",
+    label: "quick-play-duration",
+    search: &["quick play", "search", "length", "time"],
+    shape: (),
+    get: |a| a.quick_play.show_duration,
+    put: |a, on| a.quick_play.show_duration = on,
+    live: Live::Own(AtomicBool::new(true)),
+    after: refresh,
+    socket: false,
+    app: OnceLock::new(),
+};
+
+pub static SEARCH_COMFORTABLE: Toggle<AppearanceBundle> = Toggle {
+    name: "quick_play.comfortable",
+    label: "quick-play-comfortable-rows",
+    search: &["quick play", "search", "height", "density"],
+    shape: (),
+    get: |a| a.quick_play.comfortable,
+    put: |a, on| a.quick_play.comfortable = on,
+    live: Live::Own(AtomicBool::new(false)),
+    after: refresh,
+    socket: false,
+    app: OnceLock::new(),
+};
+
+pub static SEARCH_TERMS: Toggle<AppearanceBundle> = Toggle {
+    name: "quick_play.show_terms",
+    label: "quick-play-terms",
+    search: &["quick play", "search", "hints", "fields", "syntax"],
+    shape: (),
+    get: |a| a.quick_play.show_terms,
+    put: |a, on| a.quick_play.show_terms = on,
+    live: Live::Own(AtomicBool::new(true)),
+    after: refresh,
+    socket: false,
+    app: OnceLock::new(),
+};
+
 /// In seed order.
 pub static LOOK: &[&dyn Seed<AppearanceBundle>] = &[
     &SEAMS,
@@ -243,6 +309,11 @@ pub static LOOK: &[&dyn Seed<AppearanceBundle>] = &[
     &CHROME_STYLE,
     &CHROME_SIDE,
     &RESIZE_BORDER,
+    &SEARCH_COVER,
+    &SEARCH_SUBTITLE,
+    &SEARCH_DURATION,
+    &SEARCH_COMFORTABLE,
+    &SEARCH_TERMS,
 ];
 
 // ── Early: core settings seeded ahead of the palette setters ──
@@ -700,6 +771,81 @@ pub static HIGH_DPI: Toggle<Settings> = Toggle {
     app: OnceLock::new(),
 };
 
+pub static SHOW_IN: Choice<Settings, ShowIn> = Choice {
+    name: "show_in",
+    label: "settings-application-show-in",
+    search: &[
+        "show album",
+        "show artist",
+        "filter album",
+        "filter artist",
+        "metadata",
+        "query",
+        "filter",
+        "search",
+        "click",
+    ],
+    shape: (),
+    get: |s| s.show_in,
+    put: |s, pick| s.show_in = pick,
+    live: Live::Own(AtomicU8::new(0)),
+    after: refresh,
+    socket: true,
+    app: OnceLock::new(),
+};
+
+pub static SEARCH_WHOLE: Choice<Settings, SearchWhole> = Choice {
+    name: "search_whole",
+    label: "quick-play-whole",
+    search: &["quick play", "search", "click", "enter", "open", "view"],
+    shape: (),
+    get: |s| s.search_whole,
+    put: |s, pick| s.search_whole = pick,
+    live: Live::Own(AtomicU8::new(0)),
+    after: refresh,
+    socket: false,
+    app: OnceLock::new(),
+};
+
+pub static SEARCH_TRACK: Choice<Settings, SearchTrack> = Choice {
+    name: "search_track",
+    label: "quick-play-track",
+    search: &["quick play", "search", "click", "enter", "queue"],
+    shape: (),
+    get: |s| s.search_track,
+    put: |s, pick| s.search_track = pick,
+    live: Live::Own(AtomicU8::new(0)),
+    after: refresh,
+    socket: false,
+    app: OnceLock::new(),
+};
+
+pub static SEARCH_KEEP_OPEN: Toggle<Settings> = Toggle {
+    name: "search_keep_open",
+    label: "quick-play-keep-open",
+    search: &["quick play", "search", "close", "dismiss"],
+    shape: (),
+    get: |s| s.search_keep_open,
+    put: |s, on| s.search_keep_open = on,
+    live: Live::Own(AtomicBool::new(false)),
+    after: refresh,
+    socket: false,
+    app: OnceLock::new(),
+};
+
+pub static SEARCH_DIM: Toggle<Settings> = Toggle {
+    name: "search_dim",
+    label: "quick-play-dim",
+    search: &["quick play", "search", "dark", "background", "backdrop"],
+    shape: (),
+    get: |s| s.search_dim,
+    put: |s, on| s.search_dim = on,
+    live: Live::Own(AtomicBool::new(true)),
+    after: refresh,
+    socket: false,
+    app: OnceLock::new(),
+};
+
 /// In seed order.
 pub static CORE: &[&dyn Seed<Settings>] = &[
     &APP_FONT_SIZE,
@@ -725,6 +871,11 @@ pub static CORE: &[&dyn Seed<Settings>] = &[
     &LOWER_IN_BACKGROUND,
     &BACKGROUND_FPS,
     &HIGH_DPI,
+    &SHOW_IN,
+    &SEARCH_WHOLE,
+    &SEARCH_TRACK,
+    &SEARCH_KEEP_OPEN,
+    &SEARCH_DIM,
 ];
 
 pub fn seed_look(appearance: &AppearanceBundle, cx: &mut App) {

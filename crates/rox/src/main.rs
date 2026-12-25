@@ -3,6 +3,7 @@
 
 mod addons;
 mod addons_window;
+mod album_page;
 mod asset_import;
 mod autoeq_window;
 mod backdrop_renderer;
@@ -295,6 +296,7 @@ fn install_openers() {
         panel_window_closed: workspace::closed::window_closed,
         pin_item: panels::navigation::pins::pin_item,
         quick_play: workspace::open_quick_play,
+        show_page: album_page::show,
     });
 }
 

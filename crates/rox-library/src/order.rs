@@ -926,6 +926,35 @@ impl Units {
         }
     }
 
+    /// The album by the album artist `artist` called `title`, in a cut by album. Both are
+    /// empty for an album with none.
+    pub fn album(&self, p: &Projection, artist: &str, title: &str) -> Option<u32> {
+        if self.cut != Cut::Album {
+            return None;
+        }
+
+        let artist = p.album_artists.find(artist, p.fold)?;
+        let title = p.albums.find(title, p.fold)?;
+        self.keyed((artist as u64) << 32 | title as u64)
+    }
+
+    /// The artist called `name`, in a cut by album artist or by track artist.
+    pub fn artist(&self, p: &Projection, name: &str) -> Option<u32> {
+        let names = match self.cut {
+            Cut::Artist => &p.album_artists,
+            Cut::TrackArtist => &p.artists,
+            _ => return None,
+        };
+
+        self.keyed(names.find(name, p.fold)? as u64)
+    }
+
+    fn keyed(&self, key: u64) -> Option<u32> {
+        let at = self.key.iter().position(|&held| held == key)?;
+
+        Some(at as u32)
+    }
+
     /// The rows `hit` marks, unit after unit in base order, and the run of them each unit
     /// has. Every row is taken when there's no `hit`, and the row list is then the cut's
     /// own, which for albums and artists is the canonical order itself.
@@ -1624,6 +1653,42 @@ mod tests {
         store::insert_batch(&mut conn, &rows).unwrap();
 
         conn
+    }
+
+    #[test]
+    fn a_unit_is_found_by_its_names() {
+        let conn = library(&[
+            song("Beta", "Hits", 1),
+            song("Alpha", "Hits", 1),
+            song("ALPHA", "hits", 2),
+            song("Alpha", "", 1),
+        ]);
+
+        for fold in [true, false] {
+            let p = Projection::load_serial(&conn, fold).unwrap();
+            let index = Index::new(Arc::new(p.sort_canonical()));
+            let albums = index.units(&p, Cut::Album);
+            let artists = index.units(&p, Cut::Artist);
+
+            let size = |units: &Units, unit: Option<u32>| unit.map(|unit| units.rows(unit).len());
+            let tracks = if fold { 2 } else { 1 };
+
+            assert_eq!(
+                size(albums, albums.album(&p, "Alpha", "Hits")),
+                Some(tracks)
+            );
+            assert_eq!(size(albums, albums.album(&p, "Beta", "Hits")), Some(1));
+            assert_eq!(size(albums, albums.album(&p, "Alpha", "")), Some(1));
+            assert_eq!(size(albums, albums.album(&p, "Beta", "")), None);
+
+            // Any casing finds the artist where the casings are one artist, and only there.
+            assert_eq!(
+                size(artists, artists.artist(&p, "aLPHA")),
+                fold.then_some(3)
+            );
+            assert_eq!(size(artists, artists.artist(&p, "Nobody")), None);
+            assert_eq!(artists.album(&p, "Alpha", "Hits"), None);
+        }
     }
 
     fn listen(conn: &rusqlite::Connection, path: &str, at: i64) {

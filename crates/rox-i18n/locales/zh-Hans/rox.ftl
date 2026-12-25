@@ -474,6 +474,10 @@ panel-move-to-trash = 移入回收站...
 panel-play-next = 下一首播放
 panel-add-to-queue = 加入队列
 panel-add-to-playlist = 添加到播放列表
+panel-filter-album = 按专辑筛选
+panel-filter-artist = 按艺术家筛选
+panel-show-album = 查看专辑
+panel-show-artist = 查看艺术家
 panel-remove-bookmarks = { $count ->
    *[other] 删除书签 ({ $count })
 }
@@ -904,6 +908,9 @@ library-menu-display = 显示
 library-collapse-all = 全部折叠
 library-expand-all = 全部展开
 library-disc = 碟 { $number }
+album-page-missing = 不在媒体库中
+album-page-no-album = 无专辑
+album-page-shuffle = 随机
 library-empty-title = 打开音乐文件夹
 library-empty-note = 它会被扫描进媒体库（flac、mp3、ogg、opus、m4a、aac、wav、aiff、wv、ape）
 library-empty-found-nothing = 媒体库的文件夹里没有找到音乐。点击添加另一个文件夹
@@ -1363,6 +1370,7 @@ settings-application-section-control-socket = 控制套接字
 settings-application-section-data = 数据
 settings-application-section-desktop = 桌面
 settings-application-section-startup = 启动
+settings-application-section-search = 搜索
 settings-application-section-window = 窗口
 settings-application-socket-path = 套接字路径
     .description = rox 运行时的机器接口：本地套接字上的 JSON-RPC，绑定到这个数据文件夹。rox-mcp 代理在它之上服务 MCP 客户端
@@ -2388,7 +2396,7 @@ menu-go-to-time = 跳到时间...
 menu-tag-genres = 标记流派...
 menu-health = 媒体库健康
 menu-power-search = 高级搜索
-menu-quick-play = 快速播放
+menu-quick-play = 搜索
 menu-hide-menubar = 隐藏菜单栏
 menu-show-menubar = 显示菜单栏
 menu-import-workspace = 导入工作区...
@@ -3104,7 +3112,7 @@ welcome-panels-note = 每一块表面都是一个面板。
 welcome-playback-after = 快进快退。
 welcome-playback-before = 切换播放；
 welcome-quickplay-after = 就播了。
-welcome-quickplay-before = 打开快速播放：输入一首曲目，按
+welcome-quickplay-before = 打开搜索：输入一首曲目，按
 welcome-rearrange-after = 面板里任意处，就能移动它。
 welcome-rearrange-before = 拖动标签页，或者按住
 welcome-settings-hint-after = 打开设置：调色板、透明度和行为。
@@ -3248,7 +3256,7 @@ keymap-close-window = 关闭窗口
     .description = 关掉最前面的那个窗口。到处都绑着，弹出的面板也算
 keymap-decrease-font-size = 减小文字
     .description = 把全应用的文字调小一档
-keymap-focus-search = 聚焦搜索
+keymap-focus-search = 聚焦查询
     .description = 把光标放进媒体库搜索框
 keymap-go-to-time = 跳到时间
     .description = 输入时间戳并跳到那里
@@ -3304,7 +3312,7 @@ keymap-open-equalizer = 均衡器
     .description = 打开均衡器窗口
 keymap-open-preset-picker = 背景预设
     .description = 打开背景的 Milkdrop 预设选择器
-keymap-open-quick-play = 快速播放
+keymap-open-quick-play = 搜索
     .description = 在窗口上方唤出搜索即播的输入框
 keymap-open-settings = 打开设置
     .description = 打开这个窗口
@@ -4309,9 +4317,25 @@ pass-sortnames-title = { $count ->
 }
 pass-workers = 并发数
 
-## Quick play
+## Search
 quick-play-comfortable-rows = 宽松行距
     .description = 给每条结果多一点高度
+settings-application-show-in = 点击专辑和艺术家
+    .description = “自动”会在工作区有查询框时添加标签，没有时打开搜索。“搜索”始终打开搜索，从查询框点击也一样
+settings-application-show-in-search = 搜索
+settings-application-show-in-adaptive = 自动
+quick-play-whole = 专辑和艺术家
+    .description = 在结果中点击专辑或艺术家时的操作
+quick-play-whole-show = 显示
+quick-play-track = 曲目
+    .description = 在结果中点击曲目时的操作
+quick-play-dim = 调暗背景
+    .description = 在搜索后面调暗主窗口
+quick-play-keep-open = 保持打开
+    .description = 选择后让主窗口上的搜索保持打开
+quick-play-terms = 搜索条件
+    .description = 在结果下方显示 title:、year: 等条件
+quick-play-display = 显示选项
 quick-play-cover = 封面
     .description = 在每条结果左边显示封面缩略图
 quick-play-duration = 时长
@@ -5221,12 +5245,12 @@ filter-empty = 选一个字段开始筛选
 filter-over-cap = 还有 { $count } 项，搜索以缩小范围
 filter-remove-column = 移除列
 
-## Search panel
+## Query panel
 search-chips-below = 下方
 search-chips-inline = 同行
 search-filter-chips = 筛选标签
-search-opens-quick-play = 打开快速播放
-search-placeholder = 搜索媒体库
+search-placeholder = 查询媒体库
+search-placeholder-opens = 点击搜索
 
 ## Playback panel
 playback-buttons = 按钮
@@ -5625,7 +5649,7 @@ panel-title-playlists = 播放列表
 panel-title-queue = 队列
 panel-title-queue-widget = 队列部件
 panel-title-canvas = 画布
-panel-title-search = 搜索
+panel-title-search = 查询
 panel-title-slide = 幻灯片
 panel-title-spacer = 间隔
 panel-title-stats-widget = 统计部件
@@ -5687,7 +5711,7 @@ workspace-shipped-evergreen-blurb = 左边是视图栏，底部是正在播放�
 workspace-shipped-foobar-blurb = 整个项目都在跟它较劲的那套布局。不透明的面板、艺术家和专辑筛选列、密集的曲目表格，还有菜单栏一直待着的那个位置。
 workspace-shipped-llama-winamp-blurb = 你记忆里的 Winamp，而不是它当年真实的样子。Tahoma、深色、无窗口装饰、顶部一条点阵频谱，迷你布局上还有一个卷帘模式。
 workspace-shipped-metro-blurb = Segoe UI 下的扁平面板和宽松行距，封面染色开着，整套调色板跟着正在播放的封面走。
-workspace-shipped-phosphor-blurb = 全等宽。Consolas、黑底绿字、快速播放里不放封面：一个碰巧能放音乐的终端。
+workspace-shipped-phosphor-blurb = 全等宽。Consolas、黑底绿字、搜索里不放封面：一个碰巧能放音乐的终端。
 
 ## Milkdrop panel
 

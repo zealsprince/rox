@@ -1,6 +1,8 @@
+use rox_core::settings::ShowIn;
 use rox_net::sources::addons::Origin;
 
 use super::*;
+use crate::quick_play;
 
 const ADDONS_KEYWORDS: &[&str] = &[
     "addons", "add-ons", "address", "origin", "host", "server", "listing",
@@ -388,6 +390,36 @@ impl SettingsWindow {
             ))
             .section(Section::new(
                 q,
+                icons::SEARCH,
+                rox_i18n::t!("settings-application-section-search"),
+                None,
+                |rows| {
+                    rows.keyed(
+                        declared::SHOW_IN.label,
+                        declared::SHOW_IN.search,
+                        show_in_choices(cx),
+                    )
+                    .keyed(
+                        declared::SEARCH_WHOLE.label,
+                        declared::SEARCH_WHOLE.search,
+                        quick_play::whole_choices(cx),
+                    )
+                    .keyed(
+                        declared::SEARCH_TRACK.label,
+                        declared::SEARCH_TRACK.search,
+                        quick_play::track_choices(cx),
+                    )
+                    .toggle(&declared::SEARCH_KEEP_OPEN, cx)
+                    .toggle(&declared::SEARCH_COVER, cx)
+                    .toggle(&declared::SEARCH_SUBTITLE, cx)
+                    .toggle(&declared::SEARCH_DURATION, cx)
+                    .toggle(&declared::SEARCH_COMFORTABLE, cx)
+                    .toggle(&declared::SEARCH_TERMS, cx)
+                    .toggle(&declared::SEARCH_DIM, cx)
+                },
+            ))
+            .section(Section::new(
+                q,
                 icons::DATABASE,
                 rox_i18n::t!("settings-application-section-data"),
                 None,
@@ -688,4 +720,22 @@ fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+fn show_in_choices(cx: &mut Context<SettingsWindow>) -> Div {
+    panel::choices_shared(
+        &[
+            (
+                rox_i18n::t!("settings-application-show-in-adaptive"),
+                ShowIn::Adaptive,
+            ),
+            (
+                rox_i18n::t!("settings-application-show-in-search"),
+                ShowIn::Search,
+            ),
+        ],
+        declared::SHOW_IN.now(),
+        |_, pick, cx| declared::SHOW_IN.set(pick, cx),
+        cx,
+    )
 }

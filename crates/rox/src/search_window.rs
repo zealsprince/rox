@@ -11,6 +11,7 @@ use rox_core::settings::{SearchWindowState, Settings};
 use rox_design::palette;
 use rox_panel_api::panel::{self, AppState};
 
+use crate::album_page::Subject;
 use crate::quick_play::{self, QuickPlay};
 
 const MIN: gpui::Size<gpui::Pixels> = gpui::Size {
@@ -29,6 +30,7 @@ enum Reopen {
     Keep,
     Seed(quick_play::Seed),
     Query(String),
+    Page(Subject),
 }
 
 pub fn open(state: AppState, cx: &mut App) {
@@ -41,6 +43,34 @@ pub fn open_seeded(state: AppState, seed: quick_play::Seed, cx: &mut App) {
 
 pub fn open_with_query(state: AppState, query: &str, cx: &mut App) {
     open_with(state, Reopen::Query(query.to_string()), cx);
+}
+
+pub(crate) fn open_page(state: AppState, subject: Subject, cx: &mut App) {
+    open_with(state, Reopen::Page(subject), cx);
+}
+
+/// Shows the page of `subject` in the search window when `asked` is that window.
+pub(crate) fn show_page(asked: gpui::AnyWindowHandle, subject: &Subject, cx: &mut App) -> bool {
+    let Some(open) = cx.try_global::<OpenSearch>() else {
+        return false;
+    };
+    if gpui::AnyWindowHandle::from(open.window) != asked {
+        return false;
+    }
+
+    let view = open.view.clone();
+    asked
+        .update(cx, |_, window, cx| {
+            let Some(view) = view.upgrade() else {
+                return false;
+            };
+            let quick_play = view.read(cx).quick_play.clone();
+            quick_play.update(cx, |quick_play, cx| {
+                quick_play.show_page(subject.clone(), window, cx)
+            });
+            true
+        })
+        .unwrap_or(false)
 }
 
 fn open_with(state: AppState, reopen: Reopen, cx: &mut App) {
@@ -148,7 +178,13 @@ impl SearchWindow {
             Reopen::Query(query) => self.quick_play.update(cx, |quick_play, cx| {
                 quick_play.set_query(&query, window, cx)
             }),
+            Reopen::Page(subject) => self.quick_play.update(cx, |quick_play, cx| {
+                quick_play.show_page(subject, window, cx)
+            }),
         }
+
+        // The box and a page take turns on screen, and only the one that shows can hold it.
+        window.focus(&self.quick_play.read(cx).focus_handle(cx));
     }
 }
 

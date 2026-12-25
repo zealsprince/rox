@@ -465,7 +465,7 @@ fn rail_label(mark: Mark) -> RailLabel {
 }
 
 /// Which rows a search and a filter leave, by row number. `None` when they leave them all.
-pub(crate) fn hits(projection: &Projection, query: &str, filter: &FilterSet) -> Option<Vec<bool>> {
+pub fn hits(projection: &Projection, query: &str, filter: &FilterSet) -> Option<Vec<bool>> {
     let mask = projection.filter_mask(filter);
     if query.is_empty() {
         return mask;

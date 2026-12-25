@@ -259,6 +259,16 @@ pub struct Settings {
     /// An empty list means unbound, so never remove the key to unbind.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub keymap: BTreeMap<String, Vec<String>>,
+    #[serde(deserialize_with = "lenient::or_default")]
+    pub search_whole: SearchWhole,
+    #[serde(deserialize_with = "lenient::or_default")]
+    pub show_in: ShowIn,
+    #[serde(deserialize_with = "lenient::or_default")]
+    pub search_track: SearchTrack,
+    /// Whether the search over the main window stays up after a pick.
+    pub search_keep_open: bool,
+    /// Whether the main window darkens behind the search.
+    pub search_dim: bool,
     /// The key that runs a command while another program has the focus, by command.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub global_keys: BTreeMap<String, String>,
@@ -590,6 +600,36 @@ pub fn set_app_frame(frame: Frame, cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// What a click on an album, an artist or a box that searches the workspace does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ShowIn {
+    /// Filters the workspace where it has a Query box that filters, opens Search elsewhere.
+    #[default]
+    Adaptive,
+    /// Always opens Search.
+    Search,
+}
+
+/// What picking an album or artist does in a search.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SearchWhole {
+    #[default]
+    Play,
+    Show,
+}
+
+/// What picking a track does in a search.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SearchTrack {
+    #[default]
+    Play,
+    Next,
+    Queue,
+}
+
 /// How the quick-play modal draws its result list.
 #[derive(Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
@@ -602,6 +642,8 @@ pub struct QuickPlayConfig {
     pub show_duration: bool,
     /// Give each result row more height.
     pub comfortable: bool,
+    /// Show the search terms to click under the results.
+    pub show_terms: bool,
 }
 
 impl Default for QuickPlayConfig {
@@ -611,6 +653,7 @@ impl Default for QuickPlayConfig {
             show_subtitle: true,
             show_duration: true,
             comfortable: false,
+            show_terms: true,
         }
     }
 }
@@ -1859,6 +1902,11 @@ impl Default for Settings {
             milkdrop: MilkdropSettings::default(),
             convert: ConvertSettings::default(),
             keymap: BTreeMap::new(),
+            search_whole: SearchWhole::default(),
+            show_in: ShowIn::default(),
+            search_track: SearchTrack::default(),
+            search_keep_open: false,
+            search_dim: true,
             global_keys: BTreeMap::new(),
         }
     }

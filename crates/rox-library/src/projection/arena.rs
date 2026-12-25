@@ -326,6 +326,20 @@ impl SymTable {
             .sum()
     }
 
+    /// The symbol shown as `name`. With `fold` any casing of it finds the symbol, since the
+    /// tracks of every casing share one.
+    pub fn find(&self, name: &str, fold: bool) -> Option<u32> {
+        let exact = self.strings.iter().position(|shown| shown == name);
+        let at = exact.or_else(|| {
+            let name = fold.then(|| name.to_lowercase())?;
+            self.strings
+                .iter()
+                .position(|shown| shown.to_lowercase() == name)
+        })?;
+
+        Some(at as u32)
+    }
+
     pub fn sort_name(&self, sym: usize) -> &str {
         self.sort.get(sym).map(String::as_str).unwrap_or("")
     }

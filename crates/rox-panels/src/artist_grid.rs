@@ -2167,11 +2167,16 @@ impl ArtistGridPanel {
                         let panel = weak.clone();
                         let state = this.read(cx).state.clone();
                         let played = ixs.clone();
-                        let menu = panel::track_actions(
+                        let extras = panel::Extras {
+                            artist: single.then(|| this.read(cx).cell_name(ix, cx)),
+                            ..panel::Extras::default()
+                        };
+                        let menu = panel::track_actions_with(
                             menu,
                             state,
                             ids,
                             label,
+                            extras,
                             window,
                             cx,
                             move |_, cx| {

@@ -60,7 +60,7 @@ mod one_line;
 pub use one_line::one_line;
 
 mod placeholder;
-pub use placeholder::{PlaceholderKey, reword_placeholders};
+pub use placeholder::{PlaceholderKey, reword_placeholders, set_placeholder_key};
 
 mod tracked_load;
 pub use tracked_load::TrackedImage;

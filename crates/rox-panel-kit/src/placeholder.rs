@@ -1,4 +1,4 @@
-use gpui::{AnyWindowHandle, App, Context, Global, WeakEntity, Window};
+use gpui::{AnyWindowHandle, App, Context, Entity, Global, WeakEntity, Window};
 use gpui_component::input::InputState;
 
 #[derive(Default)]
@@ -30,6 +30,24 @@ impl PlaceholderKey for InputState {
 
         self.placeholder(rox_i18n::t!(key))
     }
+}
+
+/// Swaps an input's hint for the one under `key`.
+pub fn set_placeholder_key(
+    input: &Entity<InputState>,
+    key: &'static str,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    for (held, _, at) in &mut cx.default_global::<Keyed>().0 {
+        if held == input {
+            *at = key;
+        }
+    }
+
+    input.update(cx, |input, cx| {
+        input.set_placeholder(rox_i18n::t!(key), window, cx)
+    });
 }
 
 pub fn reword_placeholders(cx: &mut App) {

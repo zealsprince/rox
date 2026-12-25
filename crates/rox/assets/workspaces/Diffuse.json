@@ -642,7 +642,8 @@
       "comfortable": true
     },
     "hide_menubar": false,
-    "os_decorations": true,
+    "os_decorations": false,
+    "window_rounding": 16.0,
     "resize_border": true,
     "backdrop_all_windows": false
   }

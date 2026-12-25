@@ -4,7 +4,7 @@ use gpui::{App, Entity};
 
 use rox_core::settings::{LyricsSave, Settings, lyrics_dir};
 use rox_library::cue::{Origin, TrackKey};
-use rox_library::lyrics::{self, Source, Subject};
+use rox_library::lyrics::{self, Lyrics, SaveError, Source, Subject};
 use rox_net::providers::{LyricsCandidate, TrackQuery};
 use rox_playback::IcyTitle;
 
@@ -167,6 +167,57 @@ pub fn playing_subject(player: &crate::player::Player) -> Option<Subject> {
     subject_for(&now.key, live.as_ref())
 }
 
+/// The files linked to this one, whose sheets stand in for its own.
+pub fn linked_subjects(library: &Entity<Library>, subject: &Subject, cx: &App) -> Vec<Subject> {
+    subject
+        .file()
+        .map(|path| library.read(cx).linked_files(path))
+        .unwrap_or_default()
+        .into_iter()
+        .map(Subject::File)
+        .collect()
+}
+
+/// The sheet a subject shows, and whether it's marked as having none.
+pub fn find_sheet(subject: &Subject, linked: &[Subject], dir: &Path) -> (Option<Lyrics>, bool) {
+    let marked = lyrics::marked_none(subject, Some(dir));
+    let own = lyrics::load(subject, Some(dir));
+
+    let found = match (own, marked) {
+        (None, false) => linked
+            .iter()
+            .find_map(|other| lyrics::load(other, Some(dir))),
+        (own, _) => own,
+    };
+
+    (found, marked)
+}
+
+/// Saves only while the subject still has no sheet and no mark: the user can write one while a
+/// lookup is out. False when it was left alone.
+pub fn save_if_bare(
+    subject: &Subject,
+    linked: &[Subject],
+    target: &Source,
+    text: &str,
+    dir: &Path,
+) -> Result<bool, SaveError> {
+    let (sheet, marked) = find_sheet(subject, linked, dir);
+    if sheet.is_some() || marked {
+        return Ok(false);
+    }
+
+    lyrics::save(subject, target, text, Some(dir))?;
+    Ok(true)
+}
+
+pub fn ask_own(plugin: &PluginLyrics, query: &TrackQuery) -> Option<LyricsCandidate> {
+    plugin.ask(query).unwrap_or_else(|e| {
+        log::warn!("lyrics from {}: {e}", plugin.source);
+        None
+    })
+}
+
 pub fn save_target(subject: &Subject) -> Source {
     let Some(path) = subject.file() else {
         return Source::Store(lyrics::store_file(&lyrics_dir(), subject));
@@ -185,4 +236,46 @@ fn duration_ms_for(library: &Entity<Library>, id: i64, cx: &App) -> Option<u32> 
     let row = (0..projection.len() as u32)
         .find(|&row| projection.db_id[row as usize] == id && !projection.is_dead(row))?;
     Some(projection.resolve(row).duration_ms)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn songs() -> (Subject, Subject) {
+        (
+            Subject::song("Artist", "Song").unwrap(),
+            Subject::song("Artist", "Linked").unwrap(),
+        )
+    }
+
+    #[test]
+    fn a_found_sheet_saves_once_and_never_over_another() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
+        let (song, _) = songs();
+        let target = Source::Store(lyrics::store_file(dir, &song));
+
+        assert!(save_if_bare(&song, &[], &target, "found", dir).unwrap());
+        assert!(!save_if_bare(&song, &[], &target, "later", dir).unwrap());
+        assert_eq!(find_sheet(&song, &[], dir).0.unwrap().text, "found");
+    }
+
+    #[test]
+    fn a_mark_or_a_linked_sheet_keeps_a_found_one_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
+        let (song, linked) = songs();
+        let target = Source::Store(lyrics::store_file(dir, &song));
+
+        lyrics::set_marked_none(&song, dir, true).unwrap();
+        assert!(!save_if_bare(&song, &[], &target, "found", dir).unwrap());
+        lyrics::set_marked_none(&song, dir, false).unwrap();
+
+        let other = Source::Store(lyrics::store_file(dir, &linked));
+        lyrics::save(&linked, &other, "theirs", Some(dir)).unwrap();
+        let linked = [linked];
+        assert!(!save_if_bare(&song, &linked, &target, "found", dir).unwrap());
+        assert_eq!(find_sheet(&song, &linked, dir).0.unwrap().text, "theirs");
+    }
 }

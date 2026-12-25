@@ -748,27 +748,36 @@ pub fn grouped_checklist(entries: impl IntoIterator<Item = (ColumnGroup, (Div, b
     let mut list = div().flex().flex_col().gap(tokens::SPACE_SM);
     for (group, lines) in grouped(entries, |(group, _)| *group) {
         let on = lines.iter().filter(|(_, (_, on))| *on).count();
-        let heading = rox_i18n::t!(
-            "column-group-count",
-            group = group.label().to_string(),
-            on = on as i64,
-            total = lines.len() as i64
-        );
+        let total = lines.len();
         let lines: Vec<Div> = lines.into_iter().map(|(_, (line, _))| line).collect();
-        let section = div()
-            .flex()
-            .flex_col()
-            .gap(tokens::SPACE_XS)
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(palette::text_muted())
-                    .child(heading),
-            )
-            .child(two_columns(lines));
-        list = list.child(section);
+
+        list = list.child(check_section(group, on, total, lines));
     }
     list
+}
+
+/// One group of a checklist: its heading, counting `on` of the group's `total`, over `lines`
+/// in two columns. The lines can be fewer than the total, for a list that shows a group's
+/// remaining choices.
+pub fn check_section(group: ColumnGroup, on: usize, total: usize, lines: Vec<Div>) -> Div {
+    let heading = rox_i18n::t!(
+        "column-group-count",
+        group = group.label().to_string(),
+        on = on as i64,
+        total = total as i64
+    );
+
+    div()
+        .flex()
+        .flex_col()
+        .gap(tokens::SPACE_XS)
+        .child(
+            div()
+                .text_xs()
+                .text_color(palette::text_muted())
+                .child(heading),
+        )
+        .child(two_columns(lines))
 }
 
 /// Narrower than this, a check line's label stops fitting beside its box.

@@ -53,6 +53,9 @@ pub use gesture::*;
 mod motif;
 pub use motif::motif;
 
+mod nav_width;
+pub use nav_width::{nav_width, text_width};
+
 mod one_line;
 pub use one_line::one_line;
 
@@ -563,7 +566,8 @@ fn label_line(label: SharedString, help: Option<SharedString>) -> Div {
         .flex_row()
         .items_center()
         .gap(tokens::SPACE_SM)
-        .child(row_label(label))
+        .min_w_0()
+        .child(row_label(label).min_w_0())
         .children(help)
 }
 
@@ -709,12 +713,13 @@ fn block(
             div()
                 .flex()
                 .flex_row()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
                 .gap(tokens::SPACE_MD)
                 .child(label_line(label, help))
                 .when_some(trailing, |d, trailing| {
-                    d.child(div().flex_none().child(trailing))
+                    d.child(div().flex_none().ml_auto().child(trailing))
                 }),
         )
         .child(div().child(control))

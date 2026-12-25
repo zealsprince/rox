@@ -1513,8 +1513,9 @@ impl PanelSettings for HistoryPanel {
                     cx,
                 ),
             )
-            .labelled(
+            .described(
                 &rox_i18n::t!("library-columns"),
+                &rox_i18n::t!("panel-columns-description"),
                 &["columns", "fields"],
                 || {
                     panel::setting_block(

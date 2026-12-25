@@ -859,6 +859,22 @@ impl TrackTable {
         id.is_some() && shown == id
     }
 
+    fn head_name(&self, g: u32, cx: &App) -> Option<String> {
+        let group = self.groups.get(g as usize)?;
+        match view::group_name(self.group_by, self.projection(cx)?, group.key) {
+            GroupName::Album(_, album) => Some(album),
+
+            // The key of a group with no year.
+            GroupName::Name(_)
+                if group.key == 0 && matches!(self.group_by, Kind::Year | Kind::OriginalYear) =>
+            {
+                None
+            }
+
+            GroupName::Name(name) => Some(name),
+        }
+    }
+
     fn ids_of(&self, rows: &[u32], cx: &App) -> Vec<i64> {
         let Some(projection) = self.projection(cx) else {
             return Vec::new();
@@ -1974,6 +1990,7 @@ impl TableDelegate for TrackTable {
         let from_row = single_row.then_some(row_ix);
         let play_panel = panel.clone();
         let play_ids = ids.clone();
+        let head_name = self.head_group(row_ix).and_then(|g| self.head_name(g, cx));
         let extras = panel::Extras {
             after_next: single_row.then(|| self.similar_item(row_ix, cx)).flatten(),
             ..panel::Extras::default()
@@ -1992,7 +2009,7 @@ impl TableDelegate for TrackTable {
                 };
                 panel.update(cx, |panel, cx| match from_row {
                     Some(ix) => panel.play_from(ix, cx),
-                    None => panel.play_ids(play_ids.clone(), cx),
+                    None => panel.play_ids(play_ids.clone(), head_name.clone(), cx),
                 });
             },
         );
@@ -3098,7 +3115,7 @@ impl LibraryPanel {
 
     fn play_selection(&mut self, cx: &mut Context<Self>) {
         enum Play {
-            Ids(Vec<i64>),
+            Ids(Vec<i64>, Option<String>),
             From(usize),
         }
 
@@ -3111,15 +3128,24 @@ impl LibraryPanel {
                 .any(|&ix| delegate.is_collapsed_head(ix));
             let cursor = delegate.cursor.or(first);
             if delegate.selected.len() > 1 || folded {
-                Some(Play::Ids(delegate.ids_of(&delegate.selected_rows(), cx)))
+                let ids = delegate.ids_of(&delegate.selected_rows(), cx);
+                // One folded header selected is still that group.
+                let one = (delegate.selected.len() == 1).then_some(first).flatten();
+                let name = one
+                    .and_then(|ix| delegate.head_group(ix))
+                    .and_then(|g| delegate.head_name(g, cx));
+                Some(Play::Ids(ids, name))
             } else if let Some(g) = cursor.and_then(|ix| delegate.head_group(ix)) {
-                Some(Play::Ids(delegate.ids_of(delegate.group_members(g), cx)))
+                Some(Play::Ids(
+                    delegate.ids_of(delegate.group_members(g), cx),
+                    delegate.head_name(g, cx),
+                ))
             } else {
                 cursor.map(Play::From)
             }
         };
         match play {
-            Some(Play::Ids(ids)) => self.play_ids(ids, cx),
+            Some(Play::Ids(ids, name)) => self.play_ids(ids, name, cx),
             Some(Play::From(ix)) => self.play_from(ix, cx),
             None => {}
         }
@@ -3447,18 +3473,21 @@ impl LibraryPanel {
 
             TableEvent::DoubleClickedRow(ix) => {
                 let ix = *ix;
-                let (is_track, album) = {
+                let (is_track, album, name) = {
                     let delegate = self.table.read(cx).delegate();
                     let album = delegate
                         .head_group(ix)
                         .map(|g| delegate.ids_of(delegate.group_members(g), cx))
                         .unwrap_or_default();
-                    (delegate.track_at(ix).is_some(), album)
+                    let name = delegate
+                        .head_group(ix)
+                        .and_then(|g| delegate.head_name(g, cx));
+                    (delegate.track_at(ix).is_some(), album, name)
                 };
                 if is_track {
                     self.play_from(ix, cx);
                 } else if !album.is_empty() {
-                    self.play_ids(album, cx);
+                    self.play_ids(album, name, cx);
                 }
             }
             TableEvent::ColumnWidthsChanged(widths) => {
@@ -3813,11 +3842,24 @@ impl LibraryPanel {
         self.play_ids_at(ids, start, cx);
     }
 
-    fn play_ids(&mut self, ids: Vec<i64>, cx: &mut Context<Self>) {
-        self.play_ids_at(ids, 0, cx);
+    /// Plays exactly `ids`: a header's group by its `name`, or a selection.
+    fn play_ids(&mut self, ids: Vec<i64>, name: Option<String>, cx: &mut Context<Self>) {
+        self.play_scoped(ids, None, name, cx);
     }
 
     fn play_ids_at(&mut self, ids: Vec<i64>, start: usize, cx: &mut Context<Self>) {
+        let name = rox_i18n::t!("panel-title-library").to_string();
+        self.play_scoped(ids, Some(start), Some(name), cx);
+    }
+
+    /// Plays all of `ids`, or from the track at `start`, and follows on through the view.
+    fn play_scoped(
+        &mut self,
+        ids: Vec<i64>,
+        start: Option<usize>,
+        name: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         let (result, scope) = {
             let delegate = self.table.read(cx).delegate();
             let Some(projection) = delegate.projection(cx) else {
@@ -3841,9 +3883,15 @@ impl LibraryPanel {
         };
         match result {
             Ok(keys) => self.state.player.update(cx, |player, cx| {
-                player.play_at(keys, start, cx);
+                match start {
+                    Some(start) => player.play_at(keys, start, cx),
+                    None => player.play_whole(keys, cx),
+                }
 
                 player.set_scope(scope);
+                if let Some(name) = name {
+                    player.set_played_from(name);
+                }
             }),
             Err(e) => {
                 self.error = Some(crate::catalog::read_failed(e));

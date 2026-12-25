@@ -352,6 +352,16 @@ pub(super) fn read_unknown_inner(path: &Path) -> Result<Vec<(String, UnknownValu
     Ok(out)
 }
 
+/// The row a key the format maps is listed under: the format's own spelling of it.
+pub(super) fn mapped_label(key: ItemKey, tag_type: lofty::tag::TagType) -> Option<String> {
+    let mapped = key.map_key(tag_type)?;
+
+    Some(match tag_type {
+        lofty::tag::TagType::Mp4Ilst => ilst_label(mapped),
+        _ => mapped.to_string(),
+    })
+}
+
 fn mapped_unknowns(
     generic: &Tag,
     tag_type: lofty::tag::TagType,
@@ -373,11 +383,7 @@ fn mapped_unknowns(
             ItemValue::Binary(bytes) => UnknownValue::Binary(bytes.len()),
         };
 
-        let label = match key.map_key(tag_type) {
-            Some(mapped) if tag_type == lofty::tag::TagType::Mp4Ilst => ilst_label(mapped),
-            Some(mapped) => mapped.to_string(),
-            None => format!("{key:?}"),
-        };
+        let label = mapped_label(key, tag_type).unwrap_or_else(|| format!("{key:?}"));
 
         // TRACKTOTAL and TOTALTRACKS both land on one row. Two that agree are one total.
         let total = matches!(key, ItemKey::TrackTotal | ItemKey::DiscTotal);
@@ -539,7 +545,10 @@ fn read_pictures_inner(path: &Path) -> Result<Vec<(PicKind, Vec<u8>, String)>, S
         && let Some((data, mime)) = art::unsync_apic(path, art::ArtKind::Front)
     {
         front.1 = data;
-        front.2 = mime;
+        front.2 = match art::drawable(&mime) {
+            true => mime,
+            false => String::new(),
+        };
     }
     Ok(out)
 }

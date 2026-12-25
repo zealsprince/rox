@@ -9,6 +9,7 @@ pub fn apply() {
     let config = s.enabled.then_some(broadcast::Config {
         host: s.host,
         port: s.port,
+        tls: s.tls,
         mount: s.mount,
         user: s.user,
         password: s.password,

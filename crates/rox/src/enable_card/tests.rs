@@ -334,6 +334,26 @@ fn hosts_tier(hosts: &[&str], hosts_gap: bool) -> Tier {
 }
 
 #[test]
+fn a_store_nix_didnt_narrow_is_a_gap_the_card_names() {
+    rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+    let mut tier = sandboxed(false, Vec::new(), 7);
+    let Tier::Sandboxed { gaps: open, .. } = &mut tier else {
+        unreachable!();
+    };
+    open.store = true;
+
+    let model = card(renderer_with(json!({ "label": "R" })), None, Some(tier)).model();
+    assert_eq!(gaps(&model).len(), 1);
+    assert!(gaps(&model)[0].text.contains("/nix/store"));
+    assert_eq!(
+        model.runs.gaps.as_ref().map(|s| s.heading.clone()),
+        Some(rox_i18n::t!("settings-plugins-card-gaps-system")),
+        "the kernel isn't what falls short"
+    );
+    assert_eq!(model.runs.tone, Tone::Caution);
+}
+
+#[test]
 fn a_host_list_is_one_ask_naming_each_host_as_written() {
     rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
     let hosts = [

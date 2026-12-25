@@ -2,15 +2,16 @@ use std::time::Instant;
 
 use gpui::{
     AnyElement, Context, CursorStyle, HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, NavigationDirection, ScrollDelta, ScrollWheelEvent, canvas, prelude::*,
+    MouseUpEvent, NavigationDirection, ScrollDelta, ScrollWheelEvent, Window, canvas, prelude::*,
 };
-use rox_canvas::{CanvasItem, CanvasState, Content, inside, unit_point};
+use rox_canvas::{CanvasItem, CanvasState, Content, unit_point};
 
 use super::{CanvasPanel, Shape, ShapeKind, local_point, pinned};
 use crate::canvas;
 use crate::canvas::states;
 use crate::canvas::target::Pointer;
 use crate::canvas::text;
+use crate::hold::Hold;
 use crate::keymap;
 
 // ── Commands ──
@@ -30,7 +31,7 @@ pub(crate) fn hit(shapes: &[Shape], canvas: &CanvasState, point: [f32; 2]) -> Hi
         .filter(|shape| shape.kind != ShapeKind::Group && !shape.hidden)
         .filter(|shape| canvas.find(&shape.id).is_some_and(|item| item.visible))
         .find(|shape| {
-            inside(&shape.corners, point)
+            shape.holds(point)
                 && shape
                     .pictures
                     .as_ref()
@@ -104,7 +105,14 @@ impl CanvasPanel {
 
         let clicks = canvas(
             |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-            move |bounds, hitbox, window, _| {
+            move |bounds, hitbox, window, cx| {
+                me.update(cx, |this, _| {
+                    if let Some(hold) = &this.held {
+                        hold.drawn();
+                    }
+                })
+                .ok();
+
                 if pointing.get() {
                     window.set_cursor_style(CursorStyle::PointingHand, &hitbox);
                 }
@@ -121,6 +129,9 @@ impl CanvasPanel {
                     let (over, looked) = moving
                         .update(cx, |this, _| {
                             let hit = this.hit_over(hovered, local);
+                            if !this.on_pressed(&hit) {
+                                this.held = None;
+                            }
                             this.point_at(&hit, Pointer::Move);
                             (matches!(hit, Hit::Command { .. }), this.look_at(&hit))
                         })
@@ -147,8 +158,14 @@ impl CanvasPanel {
                         }
 
                         this.pressed = match &hit {
-                            Hit::Command { id, .. } => {
+                            Hit::Command { id, action } => {
                                 cx.stop_propagation();
+
+                                // One that repeats runs from the press, not the release.
+                                if keymap::repeats(action) {
+                                    this.run_command(action, window, cx);
+                                    this.held = Hold::start(action, me_id, window, cx);
+                                }
                                 Some(id.clone())
                             }
                             _ => None,
@@ -183,6 +200,7 @@ impl CanvasPanel {
                     }
 
                     gone.update(cx, |this, cx| {
+                        this.held = None;
                         this.point_at(&Hit::Nothing, Pointer::Move);
                         if this.looks.clear(Instant::now()) {
                             cx.notify();
@@ -193,6 +211,11 @@ impl CanvasPanel {
 
                 let up = me.clone();
                 window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                    // Before anything can stop the event short of the bubble below.
+                    if phase.capture() && event.button == MouseButton::Left {
+                        up.update(cx, |this, _| this.held = None).ok();
+                    }
+
                     if !phase.bubble() {
                         return;
                     }
@@ -218,15 +241,10 @@ impl CanvasPanel {
                         // The id may be a stranger's: it only ever indexes the fixed command list.
                         if let Hit::Command { id, action } = this.hit_at(local)
                             && pressed.as_deref() == Some(id.as_str())
+                            && !keymap::repeats(&action)
                         {
                             cx.stop_propagation();
-                            keymap::dispatch(&action, window, cx);
-
-                            if states::follows(&this.config.canvas) {
-                                cx.defer_in(window, |this, window, cx| {
-                                    this.recheck_states(window, cx)
-                                });
-                            }
+                            this.run_command(&action, window, cx);
                         }
                     })
                     .ok();
@@ -234,6 +252,18 @@ impl CanvasPanel {
             },
         );
         pinned(clicks).into_any_element()
+    }
+
+    fn run_command(&mut self, action: &str, window: &mut Window, cx: &mut Context<Self>) {
+        keymap::dispatch(action, window, cx);
+
+        if states::follows(&self.config.canvas) {
+            cx.defer_in(window, |this, window, cx| this.recheck_states(window, cx));
+        }
+    }
+
+    fn on_pressed(&self, hit: &Hit) -> bool {
+        matches!(hit, Hit::Command { id, .. } if self.pressed.as_ref() == Some(id))
     }
 
     pub(super) fn hit_at(&self, local: [f32; 2]) -> Hit {

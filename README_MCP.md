@@ -61,7 +61,7 @@ Two flags cover the non-default socket, and a third opens the drive tools:
 | Tool             | Arguments                                                     | Answers                                                              |
 | ---------------- | ------------------------------------------------------------- | -------------------------------------------------------------------- |
 | `now_playing`    |                                                               | the playing track's tags, where its clock sits, whether audio moves   |
-| `transport`      | `action`: `toggle` `play` `pause` `next` `prev` `stop`        | the resulting player state                                           |
+| `transport`      | `action`: `toggle` `play` `pause` `next` `prev` `stop` `set_speed`; `set_speed` takes `speed`, 0.5 to 2 | the resulting player state |
 | `ab_repeat`      | `action`: `mark` `clear` `set`; `set` takes `a` and `b` in seconds | the player state, with the repeating section in its `ab` field  |
 | `search_library` | `query`, optional `limit` (1..500)                            | matching tracks with tags; pins like `artist:name` narrow one field   |
 | `get_queue`      |                                                               | the play order with each entry's stable id and the one playing        |

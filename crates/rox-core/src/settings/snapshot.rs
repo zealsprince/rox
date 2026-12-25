@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::SystemTime;
 
+use serde_json::Value;
+
 use super::pending::{self, Patch};
 use super::{Settings, Shards, files, guard, live_look};
 
@@ -47,7 +49,8 @@ impl Paths {
     }
 }
 
-/// The look's place in `Shards` order.
+/// The core's and the look's places in `Shards` order. The watch follows these two.
+const CORE: usize = 0;
 const LOOK: usize = 1;
 
 /// What a write to one shard came to, in `Shards` order.
@@ -180,8 +183,49 @@ impl Snapshot {
     }
 }
 
+/// What a watched file holds against what the app has taken in of it. Only that file's part of
+/// the settings is filled in.
+pub enum FileEdit {
+    /// The file is missing or can't be read.
+    Unread,
+    /// It doesn't parse, which may be a save caught halfway, or this build refuses it.
+    Refused(String),
+    Read {
+        before: Box<Settings>,
+        after: Box<Settings>,
+    },
+}
+
+/// settings.json and workspace.json as the app has taken them in: what it first read, every
+/// change it made itself, and every hand edit handed out. What a file holds beyond that came from
+/// outside, including an edit rox's next save merged and wrote back as its own text.
+struct Seen {
+    dir: Option<PathBuf>,
+    /// By `CORE` and `LOOK`.
+    files: [Value; 2],
+}
+
+impl Seen {
+    fn note_own(&mut self, dir: &Path, index: usize, before: &Shards, after: &Shards) {
+        if before.all()[index] == after.all()[index] || self.dir.as_deref() != Some(dir) {
+            return;
+        }
+
+        if let Some(change) = pending::diff(&value_of(before, index), &value_of(after, index)) {
+            pending::apply(&mut self.files[index], &change);
+        }
+    }
+}
+
+fn value_of(prints: &Shards, index: usize) -> Value {
+    prints.all()[index]
+        .as_deref()
+        .and_then(|text| serde_json::from_str(text).ok())
+        .unwrap_or_default()
+}
+
 fn restored_text(good: &str, patch: Option<&Patch>) -> Option<String> {
-    let mut value: serde_json::Value = serde_json::from_str(good).ok()?;
+    let mut value: Value = serde_json::from_str(good).ok()?;
     if let Some(patch) = patch {
         pending::apply(&mut value, patch);
     }
@@ -209,13 +253,14 @@ impl Held {
     }
 }
 
-/// Lock order: `update`, then `rebuild`, then `cell` or `held`. A load never takes `update`, so it doesn't
+/// Lock order: `update`, then `rebuild`, then `cell`, `held` or `seen`. A load never takes `update`, so it doesn't
 /// wait behind an update's writes, and a load inside an update's closure can't deadlock.
 pub(crate) struct Store {
     cell: Mutex<Option<Arc<Snapshot>>>,
     rebuild: Mutex<()>,
     update: Mutex<()>,
     held: Mutex<Held>,
+    seen: Mutex<Seen>,
     #[cfg(test)]
     rereads: std::sync::atomic::AtomicUsize,
 }
@@ -231,6 +276,10 @@ impl Store {
             held: Mutex::new(Held {
                 dir: None,
                 patches: [const { None }; 6],
+            }),
+            seen: Mutex::new(Seen {
+                dir: None,
+                files: [const { Value::Null }; 2],
             }),
             #[cfg(test)]
             rereads: std::sync::atomic::AtomicUsize::new(0),
@@ -280,11 +329,11 @@ impl Store {
         })
     }
 
-    pub fn overlay_core(&self, dir: &Path, settings: &mut Settings) {
-        let held = self.held(&Paths::in_dir(dir.to_path_buf()));
+    fn overlay_one(&self, paths: &Paths, index: usize, settings: &mut Settings) {
+        let held = self.held(paths);
 
-        if let Some(patch) = &held.patches[0] {
-            pending::overlay(settings, 0, patch);
+        if let Some(patch) = &held.patches[index] {
+            pending::overlay(settings, index, patch);
         }
     }
 
@@ -329,6 +378,7 @@ impl Store {
 
         let mut snapshot = Snapshot::read(Paths::in_dir(make()));
         self.held(&snapshot.paths).overlay(&mut snapshot.settings);
+        self.first_seen(&snapshot);
         let snapshot = Arc::new(snapshot);
 
         // A migrating load reads again every time, as it always has: its forced writes and the
@@ -337,6 +387,61 @@ impl Store {
         self.publish(keep.then(|| snapshot.clone()));
 
         snapshot
+    }
+
+    fn first_seen(&self, snapshot: &Snapshot) {
+        let mut seen = lock(&self.seen);
+        if seen.dir.as_deref() == Some(snapshot.paths.dir.as_path()) {
+            return;
+        }
+
+        seen.dir = Some(snapshot.paths.dir.clone());
+        let prints = snapshot.settings.prints();
+        seen.files = [CORE, LOOK].map(|index| value_of(&prints, index));
+    }
+
+    pub fn take_core_edit(&self, dir: &Path) -> FileEdit {
+        self.take_edit(dir, CORE, |text, _| {
+            Settings::from_edit(text).ok_or_else(|| "it doesn't parse yet".to_string())
+        })
+    }
+
+    pub fn take_look_edit(&self, dir: &Path) -> FileEdit {
+        self.take_edit(dir, LOOK, Settings::from_look_edit)
+    }
+
+    /// One file before and after whatever changed it from outside since the last call. The two
+    /// agree on everything rox changed itself, however far the app has moved past that save.
+    fn take_edit(
+        &self,
+        dir: &Path,
+        index: usize,
+        read: impl Fn(&str, &Paths) -> Result<Settings, String>,
+    ) -> FileEdit {
+        // Lands a change held while the file didn't parse, so the text below already has it.
+        self.load(dir, || dir.to_path_buf());
+
+        // A save between the read and the note would pass for an edit.
+        let _update = lock(&self.update);
+        let paths = Paths::in_dir(dir.to_path_buf());
+        let Ok(text) = std::fs::read_to_string(paths.all()[index]) else {
+            return FileEdit::Unread;
+        };
+        let mut after = match read(&text, &paths) {
+            Ok(after) => after,
+            Err(e) => return FileEdit::Refused(e),
+        };
+        // A change rox holds isn't in the user's text yet, and runs all the same.
+        self.overlay_one(&paths, index, &mut after);
+
+        let now = value_of(&after.prints(), index);
+        let was = std::mem::replace(&mut lock(&self.seen).files[index], now);
+        let before = read(&was.to_string(), &paths).unwrap_or_else(|_| after.clone());
+
+        FileEdit::Read {
+            before: Box::new(before),
+            after: Box::new(after),
+        }
     }
 
     pub fn update(
@@ -364,6 +469,13 @@ impl Store {
         f(&mut settings);
         let after = settings.prints();
         let wrote = settings.save_changed_in(&snapshot.paths, &before, &after, landing);
+
+        // A held change runs already. A failed one leaves the file as it was, and nothing to take in.
+        for index in [CORE, LOOK] {
+            if matches!(wrote[index], Wrote::Done { .. } | Wrote::Held) {
+                lock(&self.seen).note_own(&snapshot.paths.dir, index, &before, &after);
+            }
+        }
 
         self.settle(&snapshot, settings, &before, after, wrote);
     }
@@ -510,7 +622,7 @@ impl Store {
 mod tests {
     use super::*;
 
-    use crate::settings::{SessionState, WindowState, guard, live_look};
+    use crate::settings::{LookState, SessionState, WindowState, guard, live_look};
 
     // The live look's record is one per process, so tests that read a look file take turns.
     static LOOK: Mutex<()> = Mutex::new(());
@@ -1174,12 +1286,189 @@ mod tests {
     }
 
     #[test]
-    fn c20_a_look_write_is_known_as_our_own() {
+    fn c20_our_own_look_write_is_the_last_good_look() {
         let _turn = look_turn();
         let folder = Folder::seeded();
         folder.update(|s| s.look.active_layout = Some("Ours".into()));
 
-        assert!(live_look::is_own_write(&folder.read("workspace.json")));
+        folder.write("workspace.json", r#"{ "active_layout": "#);
+        assert_eq!(folder.load().look.active_layout.as_deref(), Some("Ours"));
+    }
+
+    fn edit(folder: &Folder, change: impl FnOnce(&mut serde_json::Value)) {
+        edit_file(folder, "settings.json", change);
+    }
+
+    fn edit_look(folder: &Folder, change: impl FnOnce(&mut serde_json::Value)) {
+        edit_file(folder, "workspace.json", change);
+    }
+
+    fn edit_file(folder: &Folder, name: &str, change: impl FnOnce(&mut serde_json::Value)) {
+        let mut value = json(&folder.read(name));
+        change(&mut value);
+        folder.write(name, &serde_json::to_string_pretty(&value).unwrap());
+    }
+
+    fn look_taken(folder: &Folder) -> (LookState, LookState) {
+        match folder.store.take_look_edit(&folder.dir) {
+            FileEdit::Read { before, after } => (before.look, after.look),
+            FileEdit::Refused(e) => panic!("refused: {e}"),
+            FileEdit::Unread => panic!("the file reads"),
+        }
+    }
+
+    fn look_value(look: &LookState) -> Value {
+        serde_json::to_value(look).unwrap()
+    }
+
+    fn taken(folder: &Folder) -> (Settings, Settings) {
+        match folder.store.take_core_edit(&folder.dir) {
+            FileEdit::Read { before, after } => (*before, *after),
+            _ => panic!("the file reads"),
+        }
+    }
+
+    #[test]
+    fn c23_our_own_save_is_no_edit() {
+        let _turn = look_turn();
+        let folder = Folder::seeded();
+        folder.update(|s| s.crossfade_secs = 4.0);
+        folder.update(|s| s.speed = 1.05);
+
+        let (before, after) = taken(&folder);
+        assert_eq!((before.crossfade_secs, before.speed), (4.0, 1.05));
+        assert_eq!((after.crossfade_secs, after.speed), (4.0, 1.05));
+    }
+
+    #[test]
+    fn c23_our_own_look_save_is_no_edit_down_to_the_last_digit() {
+        let _turn = look_turn();
+        let folder = Folder::seeded();
+
+        // A dock dump widens its f32 sizes, so they print at full length.
+        for step in 0..200 {
+            let sizes: Vec<f64> = (1..20)
+                .map(|n| f64::from(n as f32 * 37.31 / (step as f32 + 3.7)))
+                .collect();
+            folder.update(|s| {
+                s.look.layout = Some(serde_json::json!({ "sizes": sizes }));
+                s.look.bundle.appearance.surface_opacity = 1.0 / (step as f32 + 1.0);
+            });
+
+            let (before, after) = look_taken(&folder);
+            assert_eq!(look_value(&before), look_value(&after), "step {step}");
+        }
+    }
+
+    #[test]
+    fn c23_a_look_edit_and_the_edit_back_are_each_taken_once() {
+        let _turn = look_turn();
+        let folder = Folder::seeded();
+        folder.update(|s| s.look.bundle.appearance.surface_opacity = 0.5);
+        let ours = folder.read("workspace.json");
+        folder.update(|s| s.look.bundle.appearance.surface_opacity = 0.75);
+
+        // The exact text rox itself saved a moment ago.
+        folder.write("workspace.json", &ours);
+        let (before, after) = look_taken(&folder);
+        assert_eq!(before.bundle.appearance.surface_opacity, 0.75);
+        assert_eq!(after.bundle.appearance.surface_opacity, 0.5);
+
+        let (before, after) = look_taken(&folder);
+        assert_eq!(look_value(&before), look_value(&after));
+    }
+
+    #[test]
+    fn c23_a_look_edit_our_next_save_merged_is_still_an_edit() {
+        let _turn = look_turn();
+        let folder = Folder::seeded();
+        folder.load();
+
+        edit_look(&folder, |look| {
+            look["bundle"]["palette_light"] = serde_json::json!({ "accent": "#112233" });
+        });
+        folder.update(|s| s.look.bundle.appearance.surface_opacity = 0.5);
+
+        let (before, after) = look_taken(&folder);
+        assert!(before.bundle.palette_light.is_empty());
+        assert_eq!(after.bundle.palette_light["accent"], "#112233");
+        assert_eq!(before.bundle.appearance.surface_opacity, 0.5, "ours");
+        assert_eq!(after.bundle.appearance.surface_opacity, 0.5);
+        assert_eq!(before.layout, after.layout);
+    }
+
+    #[test]
+    fn c23_a_look_that_is_half_saved_or_newer_is_taken_once_it_reads() {
+        let _turn = look_turn();
+        let folder = Folder::seeded();
+        folder.load();
+        let refused = || {
+            matches!(
+                folder.store.take_look_edit(&folder.dir),
+                FileEdit::Refused(_)
+            )
+        };
+
+        folder.write("workspace.json", r#"{ "active_layout": "#);
+        assert!(refused());
+
+        let newer = super::super::WORKSPACE_VERSION + 1;
+        folder.write(
+            "workspace.json",
+            &format!(r#"{{"active_layout":"Mine","bundle":{{"version":{newer}}}}}"#),
+        );
+        assert!(refused());
+
+        folder.write("workspace.json", r#"{ "active_layout": "Mine" }"#);
+        let (before, after) = look_taken(&folder);
+        assert_eq!(before.active_layout.as_deref(), Some("Main"));
+        assert_eq!(after.active_layout.as_deref(), Some("Mine"));
+    }
+
+    #[test]
+    fn c23_an_edit_and_the_edit_back_are_each_taken_once() {
+        let _turn = look_turn();
+        let folder = Folder::seeded();
+        folder.update(|s| s.speed = 1.5);
+
+        for (was, now) in [(1.5, 0.75), (0.75, 1.5), (1.5, 1.5)] {
+            edit(&folder, |s| s["speed"] = now.into());
+            let (before, after) = taken(&folder);
+            assert_eq!((before.speed, after.speed), (was as f32, now as f32));
+        }
+    }
+
+    #[test]
+    fn c23_an_edit_our_next_save_merged_is_still_an_edit() {
+        let _turn = look_turn();
+        let folder = Folder::seeded();
+        folder.load();
+
+        edit(&folder, |s| s["crossfade_secs"] = 7.0.into());
+        folder.update(|s| s.speed = 1.25);
+        assert_eq!(folder.load().crossfade_secs, 7.0, "the save kept it");
+
+        let (before, after) = taken(&folder);
+        assert_eq!((before.crossfade_secs, after.crossfade_secs), (0.0, 7.0));
+        assert_eq!((before.speed, after.speed), (1.25, 1.25), "ours");
+    }
+
+    #[test]
+    fn c23_a_half_saved_edit_is_taken_once_it_is_whole() {
+        let _turn = look_turn();
+        let folder = Folder::seeded();
+        folder.load();
+        let (_, done) = truncated(&folder);
+        assert!(matches!(
+            folder.store.take_core_edit(&folder.dir),
+            FileEdit::Refused(_)
+        ));
+
+        folder.update(|s| s.speed = 1.25);
+        folder.write("settings.json", &done);
+        let (before, after) = taken(&folder);
+        assert_eq!((before.watch_library, after.watch_library), (true, false));
+        assert_eq!((before.speed, after.speed), (1.25, 1.25), "held, and ours");
     }
 
     #[test]

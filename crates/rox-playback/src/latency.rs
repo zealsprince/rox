@@ -5,8 +5,11 @@ pub const LOW_LATENCY_MS: usize = 120;
 /// Behind a track read straight from disk, a station or a plugin stream.
 pub const STEADY_MS: usize = 500;
 /// Behind a track read into memory, where a stall before the gate opens is covered this long.
-/// The cost is an effect change landing up to this late. The ring is allocated this deep.
+/// The cost is an effect change landing up to this late.
 pub const DEEP_MS: usize = 1000;
+/// The longest preview through a pause. It plays off the ring without emptying it, so the ring is
+/// allocated this deep.
+pub const AUDITION_MS: usize = 5000;
 
 static HOLDS: AtomicUsize = AtomicUsize::new(0);
 
@@ -66,7 +69,7 @@ mod tests {
         assert!(!held(), "the last drop releases");
     }
 
-    /// The allocation `rings()` makes: a second of interleaved stereo.
+    /// The deepest fill: a second of interleaved stereo.
     const CAPACITY: usize = 48_000 * 2;
     const HALF_SECOND: usize = 48_000;
 

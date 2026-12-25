@@ -21,6 +21,8 @@ actions!(canvas, [Undo, Redo]);
 pub const QUEUE_UNDO_CONTEXT: &str = "QueueUndo";
 pub const PLAYLISTS_UNDO_CONTEXT: &str = "PlaylistsUndo";
 
+actions!(playlists, [CutPlaylistItem, PastePlaylistItem]);
+
 actions!(lyrics, [StampLine, StampWord]);
 
 /// A key lookup parses its argument as a context, and the binding's own scope isn't one.

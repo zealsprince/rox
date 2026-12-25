@@ -2,7 +2,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::mat::Mat4;
-use crate::place::fitted;
+use crate::place::shaped;
 use crate::project::Frame;
 use crate::state::{CanvasItem, Content, Place};
 
@@ -176,6 +176,7 @@ pub struct Entry {
     pub space: [f32; 2],
     pub most: f32,
     pub aspect: Option<f32>,
+    pub fill: bool,
 }
 
 impl Entry {
@@ -189,6 +190,7 @@ impl Entry {
             space: size,
             most: f32::INFINITY,
             aspect: None,
+            fill: false,
         }
     }
 
@@ -206,7 +208,7 @@ impl Entry {
             return self.size;
         }
 
-        let fit = fitted(space, aspect);
+        let fit = shaped(space, aspect, self.fill);
         if fit[along] < self.size[along] {
             self.size
         } else {
@@ -333,18 +335,22 @@ fn grow(entries: &[Entry], presences: &[f32], along: usize, room: f32, sizes: &m
             })
             .collect();
 
-        let short: Vec<&(usize, f32, [f32; 2])> = offers
-            .iter()
-            .filter(|(_, offer, size)| size[along] < offer - SLACK)
-            .collect();
-        if short.is_empty() {
+        // A covering child can need more than its offer to reach across. It takes that first, so
+        // the others share only what's left.
+        let over = |(_, offer, size): &&(usize, f32, [f32; 2])| size[along] > offer + SLACK;
+        let under = |(_, offer, size): &&(usize, f32, [f32; 2])| size[along] < offer - SLACK;
+        let mut settled: Vec<&(usize, f32, [f32; 2])> = offers.iter().filter(over).collect();
+        if settled.is_empty() {
+            settled = offers.iter().filter(under).collect();
+        }
+        if settled.is_empty() {
             for &(ix, _, size) in &offers {
                 sizes[ix] = size;
             }
             break;
         }
 
-        for &&(ix, _, size) in &short {
+        for &&(ix, _, size) in &settled {
             sizes[ix] = size;
             pool -= taken(ix, size);
             open.retain(|&other| other != ix);
@@ -383,6 +389,7 @@ fn entries_with(
                 space: place.space_in(inner),
                 most: place.max_size[along].unwrap_or(f32::INFINITY),
                 aspect: place.aspect(),
+                fill: place.fill,
             }
         })
         .collect()
@@ -889,6 +896,7 @@ mod tests {
                 asset: "a".into(),
                 fit: Default::default(),
                 slice: None,
+                pixelated: false,
             },
             ..CanvasItem::default()
         }
@@ -935,6 +943,55 @@ mod tests {
         let tall = entries(&stack, &children, [400., 1000.], shown);
         assert_eq!(tall[0].size, [400., 400.]);
         assert_eq!(tall[1].size, [250., 30.]);
+    }
+
+    #[test]
+    fn a_filling_child_takes_the_room_it_draws() {
+        let cover = |grow: f32| {
+            child(Place {
+                size: [Length::Stage(1.), Length::Units(100.)],
+                aspect: Some(2.),
+                fill: true,
+                grow,
+                ..Place::default()
+            })
+        };
+        let line = child(Place {
+            size: [Length::Stage(1.), Length::Units(50.)],
+            grow: 1.,
+            ..Place::default()
+        });
+        let stack = column(0., StackAlign::Center, StackJustify::Start);
+        let laid = |children: &[CanvasItem], group: [f32; 2]| {
+            let entries = entries(&stack, children, group, shown);
+            super::cells(&stack, group, &entries)
+        };
+
+        let still = [cover(0.), line.clone()];
+        let (cells, run) = laid(&still, [400., 600.]);
+        assert_eq!(sizes(&cells), [[400., 200.], [400., 400.]]);
+        assert_eq!(cells[1].at, [0., 200.]);
+        assert_eq!(run, 600.);
+
+        // Growing past its shape's height, it hangs over sideways and stays centred.
+        let growing = [cover(1.)];
+        let (cells, run) = laid(&growing, [400., 600.]);
+        assert_eq!(cells[0].size, [1200., 600.]);
+        assert_eq!(cells[0].at, [-400., 0.]);
+        assert_eq!(run, 600.);
+    }
+
+    #[test]
+    fn a_filling_child_that_needs_more_than_its_share_leaves_the_rest() {
+        let mut cover = growing(400., 0., 1.);
+        cover.aspect = Some(1.);
+        cover.fill = true;
+        let line = growing(400., 0., 1.);
+
+        let stack = column(0., StackAlign::Start, StackJustify::Start);
+        let (cells, run) = super::cells(&stack, [400., 600.], &[cover, line]);
+        assert_eq!(sizes(&cells), [[400., 400.], [400., 200.]]);
+        assert_eq!(run, 600.);
     }
 
     #[test]

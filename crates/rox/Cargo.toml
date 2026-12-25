@@ -19,6 +19,9 @@ recommends = "mesa-vulkan-drivers | vulkan-icd"
 # ROX-Filer also installs /usr/bin/rox on Debian 12 and Ubuntu 22.04, so
 # without this dpkg stops midway on the overwrite instead of apt asking.
 conflicts = "rox-filer"
+# These two become usr/share/doc/rox/copyright.
+copyright = "2026 Andrew Lake, and the authors named in /usr/share/doc/rox/licenses"
+license-file = ["../../LICENSE", "0"]
 assets = [
     ["target/release/rox", "usr/bin/", "755"],
     ["target/release/rox-mcp", "usr/bin/", "755"],
@@ -27,6 +30,7 @@ assets = [
     ["assets/app/rox.png", "usr/share/pixmaps/rox.png", "644"],
     ["assets/app/rox.metainfo.xml", "usr/share/metainfo/", "644"],
     ["assets/app/com.zealsprince.rox.xml", "usr/share/mime/packages/", "644"],
+    ["../../licenses/*", "usr/share/doc/rox/licenses/", "644"],
 ]
 
 [dependencies]
@@ -73,6 +77,8 @@ rox-viz = { path = "../rox-viz" }
 dirs = "5"
 # The tray icon, and in tests the shipped workspaces' images.
 image = { workspace = true }
+# Reads a font file's family name. Matches cosmic-text's version.
+fontdb = "0.16.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Artwork rides the control socket as base64.
@@ -119,8 +125,7 @@ tar = "0.4"
 # Taskbar progress over Unity's LauncherEntry and the MPRIS player, on async-io
 # rather than tokio.
 zbus = { version = "5", default-features = false, features = ["async-io"] }
-# cjk_fonts.rs predicts cosmic-text's fallback, so these match cosmic-text's versions.
-fontdb = "0.16.2"
+# cjk_fonts.rs predicts cosmic-text's fallback, so this and fontdb match cosmic-text's versions.
 sys-locale = "0.3.2"
 
 # Shaders ride blade's pipelines, so on Mac blade must be the renderer, and

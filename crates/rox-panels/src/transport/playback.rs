@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use rox_playback::StreamState;
 use rox_playback::engine::LoopMode;
+pub use rox_playback::pace::is_speed;
 
 use crate::assets::icons;
 use crate::catalog::LibraryEvent;
@@ -48,6 +49,7 @@ pub enum PlaybackItem {
     Shuffle,
     Continue,
     Crossfade,
+    Speed,
     Random,
     StopAfter,
     AbRepeat,
@@ -138,6 +140,13 @@ const ITEMS: &[panel::ArrangeSpec<PlaybackItem>] = &[
         key: "playback-item-crossfade",
         icon: Some(icons::BLEND),
         value: PlaybackItem::Crossfade,
+        repeats: false,
+        variants: &[],
+    },
+    panel::ArrangeSpec {
+        key: "playback-item-speed",
+        icon: Some(icons::GAUGE),
+        value: PlaybackItem::Speed,
         repeats: false,
         variants: &[],
     },
@@ -377,6 +386,7 @@ pub struct TransportPanel {
 enum ModeButton {
     Shuffle,
     Crossfade,
+    Speed,
     Random,
 }
 
@@ -386,7 +396,7 @@ struct ModePress {
     opened: bool,
 }
 
-fn shuffle_label(mode: ShuffleMode) -> gpui::SharedString {
+pub(crate) fn shuffle_label(mode: ShuffleMode) -> gpui::SharedString {
     match mode {
         ShuffleMode::Random => rox_i18n::t!("settings-playback-shuffle-random"),
         ShuffleMode::Similar => rox_i18n::t!("settings-playback-shuffle-similar"),
@@ -394,7 +404,16 @@ fn shuffle_label(mode: ShuffleMode) -> gpui::SharedString {
     }
 }
 
-fn mode_icon(mode: ShuffleMode) -> &'static str {
+/// The shuffle that's on, as a phrase.
+pub(crate) fn shuffle_on(mode: ShuffleMode) -> gpui::SharedString {
+    match mode {
+        ShuffleMode::Random => rox_i18n::t!("playback-shuffle-random"),
+        ShuffleMode::Similar => rox_i18n::t!("playback-shuffle-similar"),
+        ShuffleMode::Albums => rox_i18n::t!("playback-shuffle-albums"),
+    }
+}
+
+pub(crate) fn mode_icon(mode: ShuffleMode) -> &'static str {
     match mode {
         ShuffleMode::Random => icons::SHUFFLE,
         ShuffleMode::Similar => icons::RADIO,
@@ -423,6 +442,22 @@ fn length_label(secs: f32) -> String {
     } else {
         format!("{} s", rox_i18n::format::format_float(f64::from(secs), 1))
     }
+}
+
+pub const SPEEDS: [f32; 7] = [0.5, 0.75, 0.85, 1.0, 1.25, 1.5, 2.0];
+
+/// As few decimals as say it: 1x, 1.5x, 0.85x.
+pub fn speed_label(speed: f32) -> String {
+    let speed = f64::from(speed);
+    let places = (0..2u8)
+        .find(|places| {
+            let unit = 10f64.powi(i32::from(*places));
+            ((speed * unit).round() / unit - speed).abs() < 0.005
+        })
+        .unwrap_or(2);
+
+    let speed = rox_i18n::format::fraction(speed, places);
+    rox_i18n::t!("playback-speed-value", speed = speed).to_string()
 }
 
 const SHUFFLE_HOLD: Duration = Duration::from_millis(350);
@@ -496,6 +531,7 @@ impl TransportPanel {
         let key = match button {
             ModeButton::Shuffle => "shuffle",
             ModeButton::Crossfade => "crossfade",
+            ModeButton::Speed => "speed",
             ModeButton::Random => "random",
         };
 
@@ -516,6 +552,7 @@ impl TransportPanel {
                 ModeButton::Crossfade => {
                     rox_i18n::t!("playback-hold-length", tip = tip).to_string()
                 }
+                ModeButton::Speed => rox_i18n::t!("playback-hold-speed", tip = tip).to_string(),
                 ModeButton::Random => rox_i18n::t!("playback-hold-draw", tip = tip).to_string(),
             },
         );
@@ -598,6 +635,10 @@ impl TransportPanel {
                 .state
                 .player
                 .update(cx, |player, cx| player.toggle_crossfade(cx)),
+            ModeButton::Speed => self
+                .state
+                .player
+                .update(cx, |player, cx| player.toggle_speed(cx)),
             ModeButton::Random => self.play_draw(cx),
         }
     }
@@ -612,6 +653,7 @@ impl TransportPanel {
         let menu = match button {
             ModeButton::Shuffle => self.shuffle_menu(window, cx),
             ModeButton::Crossfade => self.crossfade_menu(window, cx),
+            ModeButton::Speed => self.speed_menu(window, cx),
             ModeButton::Random => self.random_menu(window, cx),
         };
         menu.focus_handle(cx).focus(window);
@@ -717,6 +759,52 @@ impl TransportPanel {
                 })
                 .on_click(move |_, _, cx| {
                     player.update(cx, |player, cx| player.set_crossfade_albums(!albums, cx));
+                }),
+            )
+        })
+    }
+
+    fn speed_menu(&self, window: &mut Window, cx: &mut Context<Self>) -> Entity<PopupMenu> {
+        let player = self.state.player.read(cx);
+        let current = player.speed();
+        let keep_pitch = player.keep_pitch();
+        let entity = self.state.player.clone();
+
+        let mut speeds = SPEEDS.to_vec();
+        if !speeds.iter().any(|speed| is_speed(*speed, current)) {
+            speeds.push(current);
+            speeds.sort_by(f32::total_cmp);
+        }
+
+        PopupMenu::build(window, cx, move |menu, _, _| {
+            let mut menu = menu.check_side(Side::Right);
+            for speed in speeds.iter().copied() {
+                let player = entity.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(speed_label(speed))
+                        .icon(Icon::default().path(icons::GAUGE))
+                        .checked(is_speed(speed, current))
+                        .on_click(move |_, _, cx| {
+                            player.update(cx, |player, cx| player.set_speed(speed, cx));
+                        }),
+                );
+            }
+
+            let player = entity.clone();
+            menu.separator().item(
+                PopupMenuItem::element(move |_, _| {
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap(tokens::SPACE_MD)
+                        .w_full()
+                        .child(rox_i18n::t!("playback-speed-keep-pitch"))
+                        .child(panel::toggle_face(keep_pitch))
+                })
+                .on_click(move |_, _, cx| {
+                    player.update(cx, |player, cx| player.set_keep_pitch(!keep_pitch, cx));
                 }),
             )
         })
@@ -1075,12 +1163,7 @@ impl TransportPanel {
             palette::text_faint()
         };
         let shuffle_tip = if player.shuffle() {
-            match shuffle_mode {
-                ShuffleMode::Random => rox_i18n::t!("playback-shuffle-random"),
-                ShuffleMode::Similar => rox_i18n::t!("playback-shuffle-similar"),
-                ShuffleMode::Albums => rox_i18n::t!("playback-shuffle-albums"),
-            }
-            .to_string()
+            shuffle_on(shuffle_mode).to_string()
         } else {
             rox_i18n::t!("playback-shuffle-off").to_string()
         };
@@ -1109,6 +1192,18 @@ impl TransportPanel {
             .to_string()
         } else {
             rox_i18n::t!("playback-crossfade-off").to_string()
+        };
+
+        let speed = player.speed();
+        let (speed_color, speed_tip) = match speed == 1.0 {
+            true => (
+                palette::text_faint(),
+                rox_i18n::t!("playback-speed-normal").to_string(),
+            ),
+            false => (
+                palette::accent(),
+                rox_i18n::t!("playback-speed-tip", speed = speed_label(speed)).to_string(),
+            ),
         };
 
         let random_mode = self.random_mode();
@@ -1309,7 +1404,7 @@ impl TransportPanel {
                     loop_icon,
                     loop_color,
                     panel::Tip::keyed("loop", loop_tip.clone()),
-                    |this: &mut Self, cx| this.state.player.update(cx, |p, _| p.cycle_loop()),
+                    |this: &mut Self, cx| this.state.player.update(cx, |p, cx| p.cycle_loop(cx)),
                     cx,
                 )
                 .into_any_element(),
@@ -1340,6 +1435,15 @@ impl TransportPanel {
                         icons::BLEND,
                         crossfade_color,
                         crossfade_tip.clone(),
+                        cx,
+                    )
+                    .into_any_element(),
+                PlaybackItem::Speed => self
+                    .mode_control(
+                        ModeButton::Speed,
+                        icons::GAUGE,
+                        speed_color,
+                        speed_tip.clone(),
                         cx,
                     )
                     .into_any_element(),
@@ -1483,9 +1587,25 @@ transport_panel!(
 #[cfg(test)]
 mod tests {
     use super::{
-        CROSSFADE_LENGTHS, DividerStyle, GapLength, PlaybackItem, RandomMode, TransportConfig,
-        ab_pulses, is_length, length_label,
+        CROSSFADE_LENGTHS, DividerStyle, GapLength, PlaybackItem, RandomMode, SPEEDS,
+        TransportConfig, ab_pulses, is_length, is_speed, length_label, speed_label,
     };
+
+    #[test]
+    fn a_speed_reads_as_a_multiple_and_one_between_presets_as_itself() {
+        rox_i18n::pin_thread_locale("en-CA");
+        assert_eq!(speed_label(1.0), "1x");
+        assert_eq!(speed_label(2.0), "2x");
+        assert_eq!(speed_label(0.85), "0.85x");
+        assert_eq!(speed_label(1.5), "1.5x");
+        assert_eq!(speed_label(1.1), "1.1x");
+
+        assert!(SPEEDS.iter().any(|preset| is_speed(*preset, 1.0)));
+        assert!(!SPEEDS.iter().any(|preset| is_speed(*preset, 1.1)));
+
+        rox_i18n::pin_thread_locale("de");
+        assert_eq!(speed_label(1.25), "1,25x");
+    }
 
     #[test]
     fn the_a_b_dot_pulses_only_where_it_is_drawn_and_motion_is_on() {

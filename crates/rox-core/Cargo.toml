@@ -20,7 +20,8 @@ rox-viz = { path = "../rox-viz" }
 rox-library = { path = "../rox-library" }
 gpui = { workspace = true }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# Exact, or a dock size saved and read back can differ in its last digit and pass for an edit.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 # The workspace schema is derived from the types so it can't drift.
 schemars = "1"
 # Version 1 bundles carry shader images as base64, decoded once to drain them.

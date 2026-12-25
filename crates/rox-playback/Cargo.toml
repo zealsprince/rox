@@ -35,6 +35,10 @@ oxideav-wavpack = "0.0.6"
 # A layering exception: the decode loop pulls bytes
 # from it synchronously, like a File. See src/http.rs.
 ureq = "2"
+# TLS for the Icecast source, which needs a raw stream ureq doesn't hand out. The versions,
+# features and roots ureq takes, so the lockfile gains no crate.
+rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std", "tls12"] }
+webpki-roots = "0.26"
 # Wait-free SPSC ring for the RT boundary: the sample ring and the PCM tap.
 rtrb = "0.3"
 # The resampler, sinc path only (the ratio never changes mid-track).

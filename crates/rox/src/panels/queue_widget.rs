@@ -43,7 +43,7 @@ pub struct QueueWidgetPanel {
     state: AppState,
     config: QueueWidgetConfig,
     count: usize,
-    rev: Option<u64>,
+    rev: Option<(u64, u64)>,
     playing_key: Option<TrackKey>,
     focus: FocusHandle,
     tab_panel: Option<WeakEntity<TabPanel>>,
@@ -68,7 +68,7 @@ impl QueueWidgetPanel {
     }
 
     fn sync(&mut self, cx: &mut Context<Self>) {
-        let rev = self.state.player.read(cx).queue_rev();
+        let rev = self.state.player.read(cx).queue_version();
         let playing_key = self.state.player.read(cx).now_playing().map(|now| now.key);
         if rev == self.rev && playing_key == self.playing_key {
             return;

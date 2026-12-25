@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, RwLock};
+use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -104,6 +104,7 @@ use rox_services::history::{History, HistoryEvent};
 use rox_services::lastfm::Scrobbler;
 use rox_services::librefm::LibreFm;
 use rox_services::listenbrainz::ListenBrainz;
+use rox_services::lyrics_lookup::{LyricsLookup, LyricsSaved};
 use rox_services::player::{AbState, Player};
 use rox_services::portraits::Portraits;
 use rox_services::radio::Radio;
@@ -269,6 +270,26 @@ pub(crate) fn apply_resize_border(cx: &mut App) {
     });
 }
 
+pub(crate) fn apply_window_background(cx: &mut App) {
+    cx.defer(|cx| {
+        let workspaces = workspace_handles(cx);
+        for handle in cx.windows() {
+            if rox_panel_api::share::mirror_window(handle.window_id()) {
+                continue;
+            }
+
+            let appearance = palette::window_appearance(workspaces.contains(&handle));
+            handle
+                .update(cx, |_, window, _| {
+                    window.set_background_appearance(appearance)
+                })
+                .ok();
+        }
+
+        cx.refresh_windows();
+    });
+}
+
 struct CaptureService(#[allow(dead_code)] Entity<Capture>);
 
 impl Global for CaptureService {}
@@ -393,7 +414,11 @@ pub(crate) fn play_launch_paths(
 
     let keys: Vec<TrackKey> = paths.into_iter().map(TrackKey::from).collect();
     state.player.update(cx, |player, cx| match mode {
+        // One file opened is one track. More of them, or a folder's, are played as they are.
+        rox_library::open_files::LaunchMode::Play if keys.len() > 1 => player.play_whole(keys, cx),
+
         rox_library::open_files::LaunchMode::Play => player.play(keys, cx),
+
         rox_library::open_files::LaunchMode::Enqueue => player.enqueue(keys, cx),
     });
 }
@@ -435,7 +460,7 @@ pub(crate) fn apply_workspace_to_front(name: &str, cx: &mut App) {
 
 pub(crate) fn reload_live_look_in_front(
     look: &rox_core::settings::LookState,
-    dock_moved: bool,
+    was: &rox_core::settings::LookState,
     cx: &mut App,
 ) {
     let found = cx
@@ -446,7 +471,7 @@ pub(crate) fn reload_live_look_in_front(
     if let Some((handle, ws)) = found {
         let _ = handle.update(cx, |_, window, cx| {
             ws.update(cx, |ws, cx| {
-                ws.reload_live_look(look, dock_moved, window, cx)
+                ws.reload_live_look(look, Some(was), window, cx)
             });
         });
     }
@@ -718,6 +743,12 @@ impl Workspace {
                 native_menu::rebuild(cx);
                 crate::canvas::target::renderers_moved(cx);
             });
+            let lyrics_lookup = cx.new(|cx| LyricsLookup::new(&player, &library, cx));
+            App::subscribe(cx, &lyrics_lookup, |_, saved: &LyricsSaved, cx| {
+                crate::lyrics::saved(&saved.0, cx);
+            })
+            .detach();
+
             let scrobbler = cx.new(|cx| Scrobbler::new(&player, &library, &radio, cx));
             rox_services::sources::follow_plays(&scrobbler, cx);
             let discord = cx.new(|cx| DiscordPresence::new(&player, &library, cx));
@@ -730,6 +761,7 @@ impl Workspace {
                 portraits: cx.new(|_| Portraits::default()),
                 history: cx.new(|cx| History::new(&scrobbler, cx)),
                 radio,
+                lyrics_lookup,
                 scrobbler,
                 listenbrainz,
                 librefm,
@@ -873,8 +905,8 @@ impl Workspace {
 
         let _clock_ticked =
             rox_services::player::observe_clock(&state.player, cx, |this, _, cx| {
-                if this.post_shader.as_ref().is_some_and(|d| d.active) {
-                    cx.notify();
+                if let Some(driver) = this.post_shader.as_mut().filter(|d| d.active) {
+                    driver.pace.notify(rox_panel_api::pace::fps(None), cx);
                 }
             });
         let _history_changed = cx.subscribe(&state.history, |this, _, event: &HistoryEvent, cx| {
@@ -1161,6 +1193,36 @@ impl Workspace {
         }
         let root = self.dock.read(cx).items().view();
         node_empty(&root, cx)
+    }
+
+    /// Whether a Window Controls panel anywhere in the layout can close the window.
+    pub(crate) fn layout_closes(&self, cx: &App) -> bool {
+        fn walk(node: &Arc<dyn PanelView>, cx: &App) -> bool {
+            let view = node.view();
+            if let Ok(stack) = view.clone().downcast::<StackPanel>() {
+                return stack.read(cx).panels().iter().any(|child| walk(child, cx));
+            }
+            if let Ok(tabs) = view.clone().downcast::<TabPanel>() {
+                return tabs.read(cx).panels().iter().any(|child| walk(child, cx));
+            }
+            if let Ok(controls) = view.clone().downcast::<WindowControlsPanel>() {
+                return controls.read(cx).closes();
+            }
+            if let Ok(canvas) = view.downcast::<crate::panels::canvas::CanvasPanel>() {
+                let grids = canvas.read(cx).grids();
+                return grids
+                    .iter()
+                    .any(|grid| walk(&grid.read(cx).items().view(), cx));
+            }
+
+            crate::composite::hosted_children(node, cx)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|child| walk(&child, cx))
+        }
+
+        walk(&self.dock.read(cx).items().view(), cx)
     }
 }
 
@@ -1765,6 +1827,29 @@ mod tests {
             assert_eq!(back, pick, "{id} decodes to a different duration");
         }
         assert!(MenuAction::from_command_id("sleep:45").is_none());
+    }
+
+    #[test]
+    fn the_speed_menu_is_the_transports_presets_and_each_round_trips() {
+        use super::{MenuAction, speed_items};
+
+        let mut speeds = Vec::new();
+        for item in speed_items() {
+            let id = item.action.command_id().expect("a speed row encodes");
+            let back = MenuAction::from_command_id(&id).expect("and decodes");
+            assert_eq!(
+                back.command_id(),
+                Some(id.clone()),
+                "{id} decodes elsewhere"
+            );
+
+            if let MenuAction::Speed(percent) = item.action {
+                speeds.push(f32::from(percent) / 100.);
+            }
+        }
+
+        assert_eq!(speeds, rox_panels::transport::SPEEDS);
+        assert!(MenuAction::from_command_id("speed:110").is_none());
     }
 
     #[test]

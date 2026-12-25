@@ -178,12 +178,24 @@ impl GridCore {
         })
     }
 
-    pub(crate) fn play_ids(&mut self, ids: &[i64], state: &AppState, cx: &mut App) {
+    /// Plays the tiles' tracks. `name` is the tile's own when it's one.
+    pub(crate) fn play_ids(
+        &mut self,
+        ids: &[i64],
+        name: Option<String>,
+        state: &AppState,
+        cx: &mut App,
+    ) {
         let result = state.library.read(cx).keys_for(ids);
         match result {
             Ok(keys) => {
                 self.error = None;
-                state.player.update(cx, |player, cx| player.play(keys, cx));
+                state.player.update(cx, |player, cx| {
+                    player.play_whole(keys, cx);
+                    if let Some(name) = name {
+                        player.set_played_from(name);
+                    }
+                });
             }
             Err(e) => {
                 self.error = Some(crate::catalog::read_failed(e));

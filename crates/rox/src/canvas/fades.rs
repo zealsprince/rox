@@ -10,16 +10,15 @@ pub(crate) const EASE: Duration = Duration::from_millis(180);
 
 pub(crate) const MAX_EASE_MS: u32 = 5000;
 
-const THEME: &str = "app.theme";
-
-pub(crate) fn length(item: &CanvasItem, still: bool) -> Duration {
+/// `themed` is a change that came with the theme, which moves at the palette's own pace.
+pub(crate) fn length(item: &CanvasItem, still: bool, themed: bool) -> Duration {
     if still || matches!(item.content, Content::Shader { .. }) {
         return Duration::ZERO;
     }
 
     match item.ease {
         Some(ms) => Duration::from_millis(u64::from(ms.min(MAX_EASE_MS))),
-        None if item.state == THEME => palette::theme_ease(),
+        None if themed => palette::theme_ease(),
         None => EASE,
     }
 }
@@ -453,19 +452,23 @@ mod tests {
     #[test]
     fn an_items_own_ease_is_held_in_range() {
         let mut item = CanvasItem::default();
-        assert_eq!(length(&item, false), EASE);
-        assert_eq!(length(&item, true), Duration::ZERO, "Reduce Motion cuts");
+        assert_eq!(length(&item, false, false), EASE);
+        assert_eq!(
+            length(&item, true, false),
+            Duration::ZERO,
+            "Reduce Motion cuts"
+        );
 
         item.ease = Some(0);
-        assert_eq!(length(&item, false), Duration::ZERO);
+        assert_eq!(length(&item, false, false), Duration::ZERO);
         item.ease = Some(u32::MAX);
-        assert_eq!(length(&item, false), ms(u64::from(MAX_EASE_MS)));
+        assert_eq!(length(&item, false, false), ms(u64::from(MAX_EASE_MS)));
 
         item.ease = None;
         item.content = Content::Shader {
             shader: serde_json::Value::Null,
         };
-        assert_eq!(length(&item, false), Duration::ZERO);
+        assert_eq!(length(&item, false, false), Duration::ZERO);
     }
 
     #[test]
@@ -494,20 +497,17 @@ mod tests {
     }
 
     #[test]
-    fn a_theme_item_takes_the_theme_ease_unless_it_says() {
-        let mut item = CanvasItem {
-            state: THEME.to_string(),
-            ..CanvasItem::default()
-        };
-        assert_eq!(length(&item, false), palette::theme_ease());
-        assert_eq!(length(&item, true), Duration::ZERO, "Reduce Motion cuts");
+    fn a_change_that_came_with_the_theme_takes_its_ease_unless_the_item_says() {
+        let mut item = CanvasItem::default();
+        assert_eq!(length(&item, false, true), palette::theme_ease());
+        assert_eq!(
+            length(&item, true, true),
+            Duration::ZERO,
+            "Reduce Motion cuts"
+        );
 
         item.ease = Some(120);
-        assert_eq!(length(&item, false), ms(120));
-
-        item.ease = None;
-        item.state = "player.playback".to_string();
-        assert_eq!(length(&item, false), EASE);
+        assert_eq!(length(&item, false, true), ms(120));
     }
 
     fn cover(alpha: impl Fn(usize, usize) -> u8) -> Coverage {

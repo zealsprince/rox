@@ -1,19 +1,22 @@
 //! Fed on the decode thread after the chain. The feed never blocks: chunks cross a bounded
 //! channel and are dropped when the sink can't keep up.
 
-use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::io::{BufRead as _, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, LazyLock, Mutex, RwLock};
 use std::time::Duration;
 
 use base64::Engine as _;
+use rustls::pki_types::ServerName;
+use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 
 #[derive(Clone, PartialEq)]
 pub struct Config {
     pub host: String,
     pub port: u16,
+    pub tls: bool,
     pub mount: String,
     pub user: String,
     pub password: String,
@@ -139,7 +142,7 @@ fn serve_connection(
         Ok(encoder) => encoder,
         Err(err) => return Served::Failed(format!("encoder: {err}")),
     };
-    let mut stream = match connect(config, mount) {
+    let mut stream = match dial(config).and_then(|stream| connect(stream, config, mount)) {
         Ok(stream) => stream,
         Err(err) => return Served::Failed(err),
     };
@@ -158,7 +161,8 @@ fn serve_connection(
         }
         if SONG_DIRTY.swap(false, Ordering::AcqRel)
             && let Some(song) = SONG.lock().unwrap().clone()
-            && let Err(err) = push_metadata(config, mount, &song)
+            && let Err(err) =
+                dial(config).and_then(|stream| push_metadata(stream, config, mount, &song))
         {
             log::debug!("broadcast: metadata update failed: {err}");
         }
@@ -195,13 +199,65 @@ fn normalized_mount(mount: &str) -> String {
     }
 }
 
-fn connect(config: &Config, mount: &str) -> Result<TcpStream, String> {
-    let addr = (config.host.as_str(), config.port);
-    let stream = TcpStream::connect(addr).map_err(|e| format!("{}: {e}", config.host))?;
-    stream.set_write_timeout(Some(IO_TIMEOUT)).ok();
-    stream.set_read_timeout(Some(IO_TIMEOUT)).ok();
-    stream.set_nodelay(true).ok();
+trait Wire: Read + Write {}
 
+impl<T: Read + Write> Wire for T {}
+
+/// The public authorities, the same set the HTTP client trusts.
+static TRUSTED: LazyLock<Arc<ClientConfig>> = LazyLock::new(|| {
+    trusting(RootCertStore {
+        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+    })
+});
+
+fn trusting(roots: RootCertStore) -> Arc<ClientConfig> {
+    // Named, since rustls panics on a default provider when a build turns on two.
+    let config =
+        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions()
+            .expect("ring has suites for every default version")
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+
+    Arc::new(config)
+}
+
+fn dial(config: &Config) -> Result<Box<dyn Wire>, String> {
+    let addr = (config.host.as_str(), config.port);
+    let socket = TcpStream::connect(addr).map_err(|e| format!("{}: {e}", config.host))?;
+    socket.set_write_timeout(Some(IO_TIMEOUT)).ok();
+    socket.set_read_timeout(Some(IO_TIMEOUT)).ok();
+    socket.set_nodelay(true).ok();
+
+    secured(socket, config, &TRUSTED)
+}
+
+/// With TLS on, the certificate is checked before this returns, and a failure never falls back to
+/// the plain socket: what follows on the stream is the login.
+fn secured(
+    mut socket: impl Wire + 'static,
+    config: &Config,
+    tls: &Arc<ClientConfig>,
+) -> Result<Box<dyn Wire>, String> {
+    if !config.tls {
+        return Ok(Box::new(socket));
+    }
+
+    let fail = |e: &dyn std::fmt::Display| format!("{}: TLS: {e}", config.host);
+    let name = ServerName::try_from(config.host.clone()).map_err(|e| fail(&e))?;
+    let mut session = ClientConnection::new(tls.clone(), name).map_err(|e| fail(&e))?;
+    while session.is_handshaking() {
+        session.complete_io(&mut socket).map_err(|e| fail(&e))?;
+    }
+
+    Ok(Box::new(StreamOwned::new(session, socket)))
+}
+
+fn connect(
+    mut stream: Box<dyn Wire>,
+    config: &Config,
+    mount: &str,
+) -> Result<Box<dyn Wire>, String> {
     let auth = base64::engine::general_purpose::STANDARD
         .encode(format!("{}:{}", config.user, config.password));
     let mut request = format!(
@@ -223,12 +279,11 @@ fn connect(config: &Config, mount: &str) -> Result<TcpStream, String> {
         request.push_str(&format!("Ice-Name: {}\r\n", config.name.trim()));
     }
     request.push_str("\r\n");
-    let mut stream = stream;
     stream
         .write_all(request.as_bytes())
         .map_err(|e| format!("handshake: {e}"))?;
 
-    let mut reader = BufReader::new(stream.try_clone().map_err(|e| format!("handshake: {e}"))?);
+    let mut reader = BufReader::new(&mut stream);
     for _ in 0..2 {
         let status = read_response(&mut reader)?;
         if status.contains(" 100 ") {
@@ -242,7 +297,7 @@ fn connect(config: &Config, mount: &str) -> Result<TcpStream, String> {
     Err("server never accepted the source".into())
 }
 
-fn read_response(reader: &mut BufReader<TcpStream>) -> Result<String, String> {
+fn read_response(reader: &mut BufReader<&mut Box<dyn Wire>>) -> Result<String, String> {
     let mut status = String::new();
     reader
         .read_line(&mut status)
@@ -261,11 +316,12 @@ fn read_response(reader: &mut BufReader<TcpStream>) -> Result<String, String> {
     }
 }
 
-fn push_metadata(config: &Config, mount: &str, song: &str) -> Result<(), String> {
-    let addr = (config.host.as_str(), config.port);
-    let mut stream = TcpStream::connect(addr).map_err(|e| e.to_string())?;
-    stream.set_write_timeout(Some(IO_TIMEOUT)).ok();
-    stream.set_read_timeout(Some(IO_TIMEOUT)).ok();
+fn push_metadata(
+    mut stream: Box<dyn Wire>,
+    config: &Config,
+    mount: &str,
+    song: &str,
+) -> Result<(), String> {
     let auth = base64::engine::general_purpose::STANDARD
         .encode(format!("{}:{}", config.user, config.password));
     let request = format!(
@@ -377,6 +433,7 @@ mod tests {
         configure(Some(Config {
             host: "127.0.0.1".into(),
             port: 1,
+            tls: false,
             mount: "/test".into(),
             user: "source".into(),
             password: "hackme".into(),
@@ -391,6 +448,169 @@ mod tests {
         configure(None);
         assert!(!ACTIVE.load(Ordering::Relaxed));
         feed(&chunk, 48_000);
+    }
+
+    // Self-signed for `localhost`, so a client trusts it only when it's handed over as a root.
+    const CERT: &[u8] = include_bytes!("../tests/fixtures/broadcast-localhost.cert.der");
+    const KEY: &[u8] = include_bytes!("../tests/fixtures/broadcast-localhost.key.der");
+
+    fn config_for(host: &str, tls: bool) -> Config {
+        Config {
+            host: host.into(),
+            port: 8000,
+            tls,
+            mount: "/test".into(),
+            user: "source".into(),
+            password: "hackme".into(),
+            name: String::new(),
+            bitrate: 192,
+        }
+    }
+
+    /// A connection held in memory, so no firewall has a say in the tests.
+    struct Pipe {
+        from: std::io::PipeReader,
+        to: std::io::PipeWriter,
+    }
+
+    impl Read for Pipe {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            self.from.read(buffer)
+        }
+    }
+
+    impl Write for Pipe {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.to.write(bytes)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.to.flush()
+        }
+    }
+
+    fn pipes() -> (Pipe, Pipe) {
+        let (client_from, server_to) = std::io::pipe().unwrap();
+        let (server_from, client_to) = std::io::pipe().unwrap();
+
+        (
+            Pipe {
+                from: client_from,
+                to: client_to,
+            },
+            Pipe {
+                from: server_from,
+                to: server_to,
+            },
+        )
+    }
+
+    fn trusting_the_fixture() -> Arc<ClientConfig> {
+        let mut roots = RootCertStore::empty();
+        roots.add(CERT.into()).unwrap();
+        trusting(roots)
+    }
+
+    /// Answers a request with `200 OK` and gives back what it could read.
+    fn server(tls: bool) -> (Pipe, std::thread::JoinHandle<Vec<u8>>) {
+        let (client, socket) = pipes();
+
+        let thread = std::thread::spawn(move || {
+            let mut stream: Box<dyn Wire> = match tls {
+                true => {
+                    let provider = Arc::new(rustls::crypto::ring::default_provider());
+                    let key = rustls::pki_types::PrivatePkcs8KeyDer::from(KEY);
+                    let config = rustls::ServerConfig::builder_with_provider(provider)
+                        .with_safe_default_protocol_versions()
+                        .unwrap()
+                        .with_no_client_auth()
+                        .with_single_cert(vec![CERT.into()], key.into())
+                        .unwrap();
+                    let session = rustls::ServerConnection::new(Arc::new(config)).unwrap();
+                    Box::new(StreamOwned::new(session, socket))
+                }
+                false => Box::new(socket),
+            };
+
+            let mut heard = Vec::new();
+            let mut buffer = [0; 4096];
+            while let Ok(read @ 1..) = stream.read(&mut buffer) {
+                heard.extend_from_slice(&buffer[..read]);
+                if heard.ends_with(b"\r\n\r\n") {
+                    let _ = stream.write_all(b"HTTP/1.1 200 OK\r\n\r\n");
+                    break;
+                }
+                // A handshake a plain server can't answer.
+                if heard[0] == 0x16 {
+                    let _ = stream.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n");
+                    break;
+                }
+            }
+
+            heard
+        });
+
+        (client, thread)
+    }
+
+    fn has_login(heard: &[u8]) -> bool {
+        let login = b"Authorization: Basic c291cmNlOmhhY2ttZQ==";
+        heard.windows(login.len()).any(|at| at == login)
+    }
+
+    #[test]
+    fn the_source_and_its_titles_log_in_with_and_without_tls() {
+        let trusted = trusting_the_fixture();
+
+        for tls in [false, true] {
+            let (socket, server_thread) = server(tls);
+            let config = config_for("localhost", tls);
+            let stream = secured(socket, &config, &trusted).unwrap();
+            drop(connect(stream, &config, "/test").unwrap());
+            let heard = server_thread.join().unwrap();
+            assert!(heard.starts_with(b"PUT /test "), "tls: {tls}");
+            assert!(has_login(&heard), "tls: {tls}");
+
+            let (socket, server_thread) = server(tls);
+            let config = config_for("localhost", tls);
+            let stream = secured(socket, &config, &trusted).unwrap();
+            push_metadata(stream, &config, "/test", "A - B").unwrap();
+            let heard = server_thread.join().unwrap();
+            assert!(heard.starts_with(b"GET /admin/metadata?"), "tls: {tls}");
+            assert!(has_login(&heard), "tls: {tls}");
+        }
+    }
+
+    #[test]
+    fn a_certificate_that_fails_its_check_ends_the_connection() {
+        let (socket, server_thread) = server(true);
+        let err = secured(socket, &config_for("localhost", true), &TRUSTED)
+            .err()
+            .expect("nobody public signed it");
+        assert!(err.contains("certificate"), "{err}");
+        assert!(server_thread.join().unwrap().is_empty());
+
+        let (socket, server_thread) = server(true);
+        let err = secured(
+            socket,
+            &config_for("127.0.0.1", true),
+            &trusting_the_fixture(),
+        )
+        .err()
+        .expect("it names another host");
+        assert!(err.contains("certificate"), "{err}");
+        assert!(server_thread.join().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_plain_server_never_hears_the_login_with_tls_on() {
+        let (socket, server_thread) = server(false);
+        let config = config_for("localhost", true);
+        assert!(secured(socket, &config, &TRUSTED).is_err());
+
+        let heard = server_thread.join().unwrap();
+        assert_eq!(heard.first(), Some(&0x16), "a TLS handshake");
+        assert!(!has_login(&heard));
     }
 
     #[test]

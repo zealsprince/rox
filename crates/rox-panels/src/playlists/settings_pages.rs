@@ -31,8 +31,9 @@ impl PanelSettings for PlaylistsPanel {
         cx: &mut Context<Self>,
     ) -> PageBody {
         PageBody::new().section(Section::bare(q, |rows| {
-            rows.labelled(
+            rows.described(
                 &rox_i18n::t!("library-columns"),
+                &rox_i18n::t!("playlists-columns"),
                 &["columns", "fields"],
                 || {
                     panel::setting_block(
@@ -325,42 +326,52 @@ impl PlaylistsPanel {
             )
         })
         .when(expanded, |rows| {
-            rows.labelled(&rox_i18n::t!("playlists-name-line"), &[], || {
-                panel::setting_block(
-                    rox_i18n::t!("playlists-name-line"),
-                    Some(rox_i18n::t!("playlists-name-line-description")),
-                    None,
-                    panel::arrange_editor(
-                        "playlists-head-name",
-                        group_head::PIECES,
-                        &self.header_name_line,
-                        |this: &mut Self, items, cx| {
-                            this.header_name_line = items;
-                            this.restyle(cx);
-                        },
-                        cx,
-                    ),
-                )
-                .into_any_element()
-            })
-            .labelled(&rox_i18n::t!("playlists-meta-line"), &[], || {
-                panel::setting_block(
-                    rox_i18n::t!("playlists-meta-line"),
-                    Some(rox_i18n::t!("playlists-meta-line-description")),
-                    None,
-                    panel::arrange_editor(
-                        "playlists-head-meta",
-                        group_head::PIECES,
-                        &self.header_meta_line,
-                        |this: &mut Self, items, cx| {
-                            this.header_meta_line = items;
-                            this.restyle(cx);
-                        },
-                        cx,
-                    ),
-                )
-                .into_any_element()
-            })
+            rows.described(
+                &rox_i18n::t!("playlists-name-line"),
+                &rox_i18n::t!("playlists-name-line-description"),
+                &[],
+                || {
+                    panel::setting_block(
+                        rox_i18n::t!("playlists-name-line"),
+                        Some(rox_i18n::t!("playlists-name-line-description")),
+                        None,
+                        panel::arrange_editor(
+                            "playlists-head-name",
+                            group_head::PIECES,
+                            &self.header_name_line,
+                            |this: &mut Self, items, cx| {
+                                this.header_name_line = items;
+                                this.restyle(cx);
+                            },
+                            cx,
+                        ),
+                    )
+                    .into_any_element()
+                },
+            )
+            .described(
+                &rox_i18n::t!("playlists-meta-line"),
+                &rox_i18n::t!("playlists-meta-line-description"),
+                &[],
+                || {
+                    panel::setting_block(
+                        rox_i18n::t!("playlists-meta-line"),
+                        Some(rox_i18n::t!("playlists-meta-line-description")),
+                        None,
+                        panel::arrange_editor(
+                            "playlists-head-meta",
+                            group_head::PIECES,
+                            &self.header_meta_line,
+                            |this: &mut Self, items, cx| {
+                                this.header_meta_line = items;
+                                this.restyle(cx);
+                            },
+                            cx,
+                        ),
+                    )
+                    .into_any_element()
+                },
+            )
         })
     }
 

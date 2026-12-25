@@ -319,6 +319,12 @@ fn resolve_assets_with(
     Ok(images)
 }
 
+/// Whether [`register_program`] turned a shader down for an image it declares. A malformed
+/// `@asset` line names its line first, and stays an error in the code.
+pub fn image_fault(error: &str) -> bool {
+    error.starts_with("asset '")
+}
+
 fn carried(
     entry: Option<&rox_core::settings::NamedShader>,
     file: &str,
@@ -690,6 +696,10 @@ fn fs_user(uv: vec2<f32>) -> vec4<f32> { return vec4<f32>(drift); }";
 
         let detached = resolve_assets(&spec, &ProgramCtx::detached(), None).expect_err("detached");
         assert!(detached.contains("asset 'plate'"), "{detached}");
+        assert!(image_fault(&detached), "{detached}");
+
+        let malformed = parse_chain("// @asset plate: ../../secrets.png\n").expect_err("a path");
+        assert!(!image_fault(&malformed), "{malformed}");
         assert!(detached.contains("from a file"), "{detached}");
 
         let _pool = crate::panel::shader::POOL_GUARD

@@ -137,8 +137,9 @@ impl panel::PanelSettings for LibraryPanel {
             return PageBody::new().section(self.layout_section(q, cx));
         }
         PageBody::new().section(Section::bare(q, |rows| {
-            let rows = rows.labelled(
+            let rows = rows.described(
                 &rox_i18n::t!("library-columns"),
+                &rox_i18n::t!("library-columns.description"),
                 &["fields", "table"],
                 || {
                     panel::setting_block(

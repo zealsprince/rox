@@ -210,7 +210,10 @@ impl SettingsWindow {
                                     .into_any_element()
                             },
                         )
-                        .custom(
+                        .described(
+                            rox_i18n::t!("settings-integrations-discord-first-line").as_ref(),
+                            rox_i18n::t!("settings-integrations-discord-first-line.description")
+                                .as_ref(),
                             &["discord", "line", "pattern", "title", "artist", "template"],
                             move || {
                                 presence_line_block(
@@ -224,7 +227,10 @@ impl SettingsWindow {
                                 )
                             },
                         )
-                        .custom(
+                        .described(
+                            rox_i18n::t!("settings-integrations-discord-second-line").as_ref(),
+                            rox_i18n::t!("settings-integrations-discord-second-line.description")
+                                .as_ref(),
                             &["discord", "line", "pattern", "album", "template"],
                             move || {
                                 presence_line_block(
@@ -238,7 +244,10 @@ impl SettingsWindow {
                                 )
                             },
                         )
-                        .custom(
+                        .described(
+                            rox_i18n::t!("settings-integrations-discord-hover-line").as_ref(),
+                            rox_i18n::t!("settings-integrations-discord-hover-line.description")
+                                .as_ref(),
                             &[
                                 "discord", "hover", "tooltip", "artwork", "cover", "quality",
                                 "template",
@@ -338,7 +347,6 @@ impl SettingsWindow {
                 div()
                     .flex()
                     .flex_row()
-                    .flex_none()
                     .items_center()
                     .gap(tokens::SPACE_SM)
                     .children(actions),
@@ -687,7 +695,7 @@ impl SettingsWindow {
         )
         .into_any_element();
 
-        let token_field = panel::setting_row(
+        let token_field = panel::setting_row_wrap(
             rox_i18n::t!("settings-integrations-listenbrainz-token-row"),
             None,
             div()
@@ -803,6 +811,11 @@ impl SettingsWindow {
                             .child(Input::new(&self.broadcast_port).w(px(64.))),
                     )
                     .keyed(
+                        "settings-audio-broadcast-tls",
+                        &["icecast", "tls", "ssl", "https", "encrypt", "certificate"],
+                        panel::toggle(self.broadcast_tls, Self::set_broadcast_tls, cx),
+                    )
+                    .keyed(
                         "settings-audio-broadcast-mount",
                         &["icecast", "mount", "name", "advertise"],
                         div()
@@ -824,9 +837,12 @@ impl SettingsWindow {
                             .child(Input::new(&self.broadcast_user).w(px(104.)))
                             .child(Input::new(&self.broadcast_password).w(px(140.))),
                     )
-                    .custom(&["bitrate", "kbps", "quality", "encoder", "mp3"], || {
-                        self.broadcast_bitrate_row(cx).into_any_element()
-                    })
+                    .described(
+                        rox_i18n::t!("settings-audio-broadcast-bitrate").as_ref(),
+                        rox_i18n::t!("settings-audio-broadcast-bitrate.description").as_ref(),
+                        &["bitrate", "kbps", "quality", "encoder", "mp3"],
+                        || self.broadcast_bitrate_row(cx).into_any_element(),
+                    )
                 })
             },
         )
@@ -849,6 +865,17 @@ impl SettingsWindow {
         self.commit_typed(cx);
         Settings::update(move |s| s.broadcast.enabled = on);
         crate::integrations::broadcast::apply();
+        cx.notify();
+    }
+
+    fn set_broadcast_tls(&mut self, on: bool, cx: &mut Context<Self>) {
+        // The host and port typed for it go with it, or rox would dial the old server first.
+        self.commit_typed(cx);
+        self.broadcast_tls = on;
+        Settings::update(move |s| s.broadcast.tls = on);
+        if rox_playback::broadcast::enabled() {
+            crate::integrations::broadcast::apply();
+        }
         cx.notify();
     }
 

@@ -12,6 +12,7 @@ use crate::integrations::session_bus::{self, Waiter};
 use rox_core::APP_ID;
 use rox_library::cue::TrackKey;
 use rox_playback::engine::LoopMode;
+use rox_playback::pace;
 
 const PATH: &str = "/org/mpris/MediaPlayer2";
 const NO_TRACK: &str = "/org/mpris/MediaPlayer2/TrackList/NoTrack";
@@ -63,6 +64,7 @@ enum Notice {
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 struct Changed {
     volume: bool,
+    rate: bool,
     shuffle: bool,
     loop_status: bool,
     loaded: bool,
@@ -74,6 +76,7 @@ impl Changed {
     fn between(before: &PlayerOptions, after: &PlayerOptions) -> Changed {
         Changed {
             volume: before.volume != after.volume,
+            rate: before.rate != after.rate,
             shuffle: before.shuffle != after.shuffle,
             loop_status: before.loop_mode != after.loop_mode,
             loaded: before.loaded != after.loaded,
@@ -321,6 +324,9 @@ async fn emit(conn: &zbus::Connection, notice: Notice) -> zbus::Result<()> {
             if changed.volume {
                 player.volume_changed(emitter).await?;
             }
+            if changed.rate {
+                player.rate_changed(emitter).await?;
+            }
             if changed.shuffle {
                 player.shuffle_changed(emitter).await?;
             }
@@ -388,14 +394,14 @@ fn status(playing: Option<bool>) -> &'static str {
     }
 }
 
-/// Where playback is at `at`, run on from the last push while playing.
-fn position(now: &Now, at: Instant) -> Duration {
+/// Where playback is at `at`, run on from the last push at `rate` while playing.
+fn position(now: &Now, rate: f64, at: Instant) -> Duration {
     if now.playing.is_none() {
         return Duration::ZERO;
     }
 
     let ran = match (now.playing, now.at) {
-        (Some(true), Some(pushed)) => at.saturating_duration_since(pushed),
+        (Some(true), Some(pushed)) => at.saturating_duration_since(pushed).mul_f64(rate),
         _ => Duration::ZERO,
     };
     let position = now.position + ran;
@@ -552,7 +558,25 @@ impl Player {
 
     #[zbus(property)]
     fn rate(&self) -> f64 {
-        1.0
+        lock(&self.shared.options).rate
+    }
+
+    /// Zero is a pause, as the spec asks, and a rate outside the range lands on its nearest end.
+    #[zbus(property)]
+    fn set_rate(&self, rate: f64) -> zbus::fdo::Result<()> {
+        if !rate.is_finite() {
+            return Err(zbus::fdo::Error::InvalidArgs(format!("rate {rate}")));
+        }
+        if rate == 0.0 {
+            self.shared.command(MediaCommand::Pause);
+            return Ok(());
+        }
+        let rate = pace::clamp_speed(rate);
+
+        // As with the volume, the copy moves first so the signal carries the new value.
+        lock(&self.shared.options).rate = rate;
+        self.shared.command(MediaCommand::SetRate(rate));
+        Ok(())
     }
 
     #[zbus(property)]
@@ -609,17 +633,18 @@ impl Player {
 
     #[zbus(property(emits_changed_signal = "false"))]
     fn position(&self) -> i64 {
-        micros(position(&lock(&self.shared.now), Instant::now()))
+        let rate = lock(&self.shared.options).rate;
+        micros(position(&lock(&self.shared.now), rate, Instant::now()))
     }
 
     #[zbus(property)]
     fn minimum_rate(&self) -> f64 {
-        1.0
+        pace::SPEED_MIN
     }
 
     #[zbus(property)]
     fn maximum_rate(&self) -> f64 {
-        1.0
+        pace::SPEED_MAX
     }
 
     #[zbus(property)]
@@ -722,14 +747,16 @@ mod tests {
         let later = pushed + Duration::from_millis(1500);
 
         let playing = now(Some(true), 30, None, pushed);
-        assert_eq!(micros(position(&playing, pushed)), 30_000_000);
-        assert_eq!(micros(position(&playing, later)), 31_500_000);
+        assert_eq!(micros(position(&playing, 1.0, pushed)), 30_000_000);
+        assert_eq!(micros(position(&playing, 1.0, later)), 31_500_000);
+        assert_eq!(micros(position(&playing, 2.0, later)), 33_000_000);
+        assert_eq!(micros(position(&playing, 0.5, later)), 30_750_000);
 
         let paused = now(Some(false), 30, None, pushed);
-        assert_eq!(micros(position(&paused, later)), 30_000_000);
+        assert_eq!(micros(position(&paused, 2.0, later)), 30_000_000);
 
         let stopped = now(None, 30, None, pushed);
-        assert_eq!(micros(position(&stopped, later)), 0);
+        assert_eq!(micros(position(&stopped, 1.0, later)), 0);
     }
 
     #[test]
@@ -737,7 +764,7 @@ mod tests {
         let pushed = Instant::now();
         let playing = now(Some(true), 179, Some(180), pushed);
         assert_eq!(
-            micros(position(&playing, pushed + Duration::from_secs(5))),
+            micros(position(&playing, 1.0, pushed + Duration::from_secs(5))),
             180_000_000
         );
     }
@@ -1013,6 +1040,7 @@ mod tests {
             MediaCommand::SeekBy(secs) => format!("seek-by {secs}"),
             MediaCommand::SeekTo(secs) => format!("seek-to {secs}"),
             MediaCommand::SetVolume(volume) => format!("volume {volume}"),
+            MediaCommand::SetRate(rate) => format!("rate {rate}"),
             MediaCommand::SetShuffle(on) => format!("shuffle {on}"),
             MediaCommand::SetLoop(mode) => format!("loop {}", loop_status(mode)),
             MediaCommand::Raise => "raise".into(),
@@ -1204,9 +1232,11 @@ mod tests {
             ] {
                 assert!(flag(key), "{key}");
             }
-            for key in ["Rate", "MinimumRate", "MaximumRate", "Volume"] {
+            for key in ["Rate", "Volume"] {
                 assert_eq!(number(key), 1.0, "{key}");
             }
+            assert_eq!(number("MinimumRate"), 0.5);
+            assert_eq!(number("MaximumRate"), 2.0);
             let position = i64::try_from(&player["Position"]).unwrap();
             assert!((30_000_000..32_000_000).contains(&position), "{position}");
 
@@ -1280,17 +1310,16 @@ mod tests {
                 )
                 .await
                 .expect("Volume");
-            assert!(
+            for rate in [1.5, 9.0, 0.0] {
                 props
                     .set(
                         zbus::names::InterfaceName::from_static_str_unchecked(PLAYER),
                         "Rate",
-                        Value::from(2.0),
+                        Value::from(rate),
                     )
                     .await
-                    .is_err(),
-                "Rate is read-only"
-            );
+                    .expect("Rate");
+            }
         });
 
         let seen: Vec<String> = std::iter::from_fn(|| commands.try_recv().ok())
@@ -1310,7 +1339,10 @@ mod tests {
                 "seek-to 10",
                 "raise",
                 "quit",
-                "volume 0.5"
+                "volume 0.5",
+                "rate 1.5",
+                "rate 2",
+                "pause"
             ]
         );
     }
@@ -1392,6 +1424,40 @@ mod tests {
             }
         }
         panic!("serve kept running on a dead bus");
+    }
+
+    #[test]
+    #[ignore = "starts a dbus-daemon"]
+    fn rate_reads_writes_and_signals_both_ways() {
+        let bus = Bus::start();
+        let mut served = serve_on(&bus);
+        let client = bus.connect();
+        let props = properties(&client, &bus_name());
+        let at_rate = |rate: f64| PlayerOptions {
+            rate,
+            ..PlayerOptions::default()
+        };
+
+        async_io::block_on(async {
+            wait_for_owner(&client, &bus_name()).await;
+            let mut stream = signals(&client).await;
+            assert_eq!(f64::try_from(&get(&props, "Rate").await).unwrap(), 1.0);
+
+            // A change inside rox.
+            served.controls.set_options(at_rate(1.25));
+            let props_changed = changed(&mut stream).await;
+            assert_eq!(f64::try_from(&props_changed["Rate"]).unwrap(), 1.25);
+            assert_eq!(f64::try_from(&get(&props, "Rate").await).unwrap(), 1.25);
+
+            // A write reaches rox, held to the range rox plays at.
+            set(&props, "Rate", Value::from(0.75)).await.expect("Rate");
+            let props_changed = changed(&mut stream).await;
+            assert_eq!(f64::try_from(&props_changed["Rate"]).unwrap(), 0.75);
+
+            set(&props, "Rate", Value::from(0.1)).await.expect("slow");
+            assert!(set(&props, "Rate", Value::from(f64::NAN)).await.is_err());
+            assert_eq!(drain(&served.commands), ["rate 0.75", "rate 0.5"]);
+        });
     }
 
     #[test]

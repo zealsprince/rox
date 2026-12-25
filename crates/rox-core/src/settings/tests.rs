@@ -239,6 +239,25 @@ fn the_icons_window_opens_as_a_list_until_it_was_left_as_a_grid() {
         windows.icons.is_none(),
         "an unknown view reads as no saved state"
     );
+
+    let windows: WindowsState = serde_json::from_str(r#"{"assets": "grid"}"#).unwrap();
+    assert_eq!(windows.assets, IconsView::Grid);
+    let windows: WindowsState = serde_json::from_str(r#"{"assets": "tiles"}"#).unwrap();
+    assert_eq!(windows.assets, IconsView::List);
+}
+
+#[test]
+fn the_tag_editors_column_order_round_trips() {
+    let older: WindowsState =
+        serde_json::from_str(r#"{"tag_editor": {"width": 900.0, "columns": [220.0]}}"#).unwrap();
+    let mut state = older.tag_editor.expect("the older state reads");
+    assert_eq!(state.columns, [220.0]);
+    assert!(state.column_order.is_empty());
+
+    state.column_order = vec!["title".to_owned(), "tag:MOOD".to_owned(), "file".to_owned()];
+    let json = serde_json::to_string(&state).unwrap();
+    let back: TagEditorState = serde_json::from_str(&json).unwrap();
+    assert_eq!(back.column_order, state.column_order);
 }
 
 fn dressed() -> Settings {
@@ -1599,6 +1618,27 @@ fn an_export_drops_the_places_a_source_browser_remembers_orders_for() {
 }
 
 #[test]
+fn an_export_leaves_out_the_folded_playlist_folders_and_nothing_else_of_the_panel() {
+    let mut bundle = WorkspaceBundle {
+        panel_presets: vec![PanelPreset {
+            name: "Lists".to_string(),
+            panel: serde_json::json!({
+                "panel_name": "playlists",
+                "info": { "panel": { "expanded": [4], "folded_folders": [2, 3] } },
+            }),
+        }],
+        ..WorkspaceBundle::default()
+    };
+
+    assert!(bundle.scrub_places());
+    assert!(!bundle.scrub_places(), "nothing is left the second time");
+    assert_eq!(
+        bundle.panel_presets[0].panel["info"]["panel"],
+        serde_json::json!({ "expanded": [4] })
+    );
+}
+
+#[test]
 fn a_panel_send_key_never_leaves_this_computer() {
     let key = "0123456789abcdef0123456789abcdef";
     let sent = |name: &str| {
@@ -1874,6 +1914,63 @@ fn shader_approved_trusts_what_the_build_ships() {
     trust_shipped([print.to_string()]);
     assert!(shader_approved(print));
     assert!(!APPROVED_SHADERS.read().unwrap().contains(print));
+}
+
+#[test]
+fn window_rounding_rides_the_look_whether_or_not_anything_draws_it() {
+    let old: WorkspaceBundle =
+        serde_json::from_value(serde_json::json!({ "appearance": { "os_decorations": false } }))
+            .unwrap();
+    assert_eq!(old.appearance.window_rounding, 0.0);
+
+    // The system draws the frame here, as it does wherever the rounding has no effect.
+    let carried: WorkspaceBundle = serde_json::from_value(serde_json::json!({
+        "appearance": { "os_decorations": true, "window_rounding": 14.0 }
+    }))
+    .unwrap();
+    let mut settings = Settings::default();
+    carried.apply_to(&mut settings);
+    assert!(!declared::bound_all(&mut settings, &Settings::default()));
+
+    let saved = WorkspaceBundle::from_settings("kept".to_string(), &settings);
+    let written = serde_json::to_value(&saved).unwrap();
+    assert_eq!(written["appearance"]["window_rounding"], 14.0);
+    assert_eq!(written["appearance"]["os_decorations"], true);
+}
+
+#[test]
+fn the_window_background_rides_the_look_and_an_unknown_one_is_solid() {
+    let read = |appearance: serde_json::Value| -> WorkspaceBundle {
+        serde_json::from_value(serde_json::json!({ "appearance": appearance })).unwrap()
+    };
+
+    let old = read(serde_json::json!({}));
+    assert_eq!(
+        old.appearance.window_background,
+        rox_design::palette::WindowBackground::Solid
+    );
+    let newer = read(serde_json::json!({ "window_background": "prism", "seams": false }));
+    assert_eq!(
+        newer.appearance.window_background,
+        rox_design::palette::WindowBackground::Solid
+    );
+    assert!(!newer.appearance.seams, "the rest of the look still loads");
+
+    let mut settings = Settings::default();
+    read(serde_json::json!({ "window_background": "frosted" })).apply_to(&mut settings);
+    let saved = WorkspaceBundle::from_settings("kept".to_string(), &settings);
+    let written = serde_json::to_value(&saved).unwrap();
+    assert_eq!(written["appearance"]["window_background"], "frosted");
+}
+
+#[test]
+fn window_rounding_is_held_to_its_ceiling() {
+    for (written, held) in [(80.0, 24.0), (-3.0, 0.0), (f32::NAN, 0.0)] {
+        let mut settings = Settings::default();
+        declared::WINDOW_ROUNDING.write(&mut settings, written);
+        assert!(declared::bound_all(&mut settings, &Settings::default()));
+        assert_eq!(declared::WINDOW_ROUNDING.read(&settings), held);
+    }
 }
 
 #[test]
@@ -2497,12 +2594,16 @@ fn a_saved_entry_keeps_what_it_was_queued_from_and_an_old_file_reads_without_it(
                 sub: 0,
                 explicit: false,
                 from: Some(from.clone()),
+                origin: Some("Alpha".into()),
+                refill: false,
             },
             QueuedTrack {
                 id: 2,
                 sub: 0,
                 explicit: true,
                 from: None,
+                origin: None,
+                refill: false,
             },
         ],
         ..QueueState::default()
@@ -2513,13 +2614,16 @@ fn a_saved_entry_keeps_what_it_was_queued_from_and_an_old_file_reads_without_it(
         text["entries"][1].get("from").is_none(),
         "an untagged entry writes what an older rox wrote"
     );
+    assert!(text["entries"][1].get("origin").is_none());
     let back: QueueState = serde_json::from_value(text).unwrap();
     assert_eq!(back.entries[0].from, Some(from));
+    assert_eq!(back.entries[0].origin.as_deref(), Some("Alpha"));
     assert_eq!(back.entries[1].from, None);
 
     let old = serde_json::json!({ "entries": [{ "id": 3, "explicit": false }] });
     let old: QueueState = serde_json::from_value(old).unwrap();
     assert_eq!(old.entries[0].from, None);
+    assert_eq!(old.entries[0].origin, None);
 
     let damaged = serde_json::json!({ "entries": [{ "id": 4, "explicit": false, "from": 5 }] });
     let damaged: QueueState = serde_json::from_value(damaged).unwrap();
@@ -2546,18 +2650,24 @@ fn a_saved_queue_round_trips_its_subs() {
                     sub: 3,
                     explicit: false,
                     from: None,
+                    origin: None,
+                    refill: false,
                 },
                 QueuedTrack {
                     id: 8,
                     sub: 4,
                     explicit: true,
                     from: None,
+                    origin: None,
+                    refill: false,
                 },
                 QueuedTrack {
                     id: 9,
                     sub: 0,
                     explicit: false,
                     from: None,
+                    origin: None,
+                    refill: false,
                 },
             ],
             cursor: 1,
@@ -2694,6 +2804,40 @@ fn the_acoustid_provider_fields_round_trip_and_default() {
     assert!(old.acoustid);
     assert!(old.acoustid_key.is_empty());
     assert!(!old.musicbrainz);
+}
+
+#[test]
+fn a_lookup_at_a_tracks_start_is_off_until_turned_on() {
+    assert!(!Providers::default().lyrics_on_start);
+    assert!(!AccountsState::lookups_off().providers.lyrics_on_start);
+
+    let old: Providers = serde_json::from_value(serde_json::json!({ "lrclib": true })).unwrap();
+    assert!(!old.lyrics_on_start);
+
+    let on = Providers {
+        lyrics_on_start: true,
+        ..Providers::default()
+    };
+    let text = serde_json::to_string(&on).unwrap();
+    let read: Providers = serde_json::from_str(&text).unwrap();
+    assert!(read.lyrics_on_start);
+}
+
+#[test]
+fn suggesting_covers_is_off_until_turned_on() {
+    assert!(!Providers::default().suggest_covers);
+    assert!(!AccountsState::lookups_off().providers.suggest_covers);
+
+    let old: Providers = serde_json::from_value(serde_json::json!({ "itunes": true })).unwrap();
+    assert!(!old.suggest_covers);
+
+    let on = Providers {
+        suggest_covers: true,
+        ..Providers::default()
+    };
+    let text = serde_json::to_string(&on).unwrap();
+    let read: Providers = serde_json::from_str(&text).unwrap();
+    assert!(read.suggest_covers);
 }
 
 #[test]

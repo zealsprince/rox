@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::OnceLock;
 use std::sync::Weak;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64};
 
@@ -12,6 +13,7 @@ use crate::download::Buffered;
 use crate::failure::Failure;
 use crate::http::StationInfo;
 use crate::icy::IcyTitle;
+use crate::scratch::Scratch;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StreamState {
@@ -80,6 +82,8 @@ pub struct Segment {
     pub at_frame: u64,
     pub track: usize,
     pub track_frame: u64,
+    /// Track frames to a device frame from here on: the speed it plays at.
+    pub speed: f64,
 }
 
 #[derive(Clone)]
@@ -108,7 +112,11 @@ pub struct TrackInfo {
 
 pub struct Shared {
     pub playing: AtomicBool,
-    pub audition_left: AtomicU64,
+    /// How many frames from the front of the ring to play through a pause. None of them count as
+    /// consumed, so the position stays at the front and a play starts there. The decode thread
+    /// writes this one and the callback the next, so neither loses the other's word.
+    pub audition_len: AtomicU64,
+    pub audition_at: AtomicU64,
     /// An epoch, not a flag: a flag's clear races the callback and eats the new track's first samples.
     pub flush_seq: AtomicU64,
     pub flush_ack: AtomicU64,
@@ -120,6 +128,8 @@ pub struct Shared {
     pub ab_b: AtomicU64,
     pub volume_bits: AtomicU32,
     pub frames_consumed: AtomicU64,
+    /// The hand on the record. There from when the output's rate is known.
+    pub scratch: OnceLock<Scratch>,
     pub ended: AtomicBool,
     pub device_lost: AtomicBool,
     pub interrupt: Arc<AtomicBool>,
@@ -158,7 +168,8 @@ impl Shared {
     pub fn new(queue_len: usize) -> Self {
         Shared {
             playing: AtomicBool::new(true),
-            audition_left: AtomicU64::new(0),
+            audition_len: AtomicU64::new(0),
+            audition_at: AtomicU64::new(0),
             flush_seq: AtomicU64::new(0),
             flush_ack: AtomicU64::new(0),
             fade_at: AtomicU64::new(0),
@@ -168,6 +179,7 @@ impl Shared {
             ab_b: AtomicU64::new(0),
             volume_bits: AtomicU32::new(1.0f32.to_bits()),
             frames_consumed: AtomicU64::new(0),
+            scratch: OnceLock::new(),
             ended: AtomicBool::new(false),
             device_lost: AtomicBool::new(false),
             interrupt: Arc::new(AtomicBool::new(false)),
@@ -484,18 +496,39 @@ impl Shared {
         Some((f64::from_bits(a), f64::from_bits(b)))
     }
 
-    pub fn position(&self, device_rate: u32) -> Option<(usize, f64)> {
+    /// The frame coming out of the speakers. A disc turned back by hand is behind the frames
+    /// taken off the ring until it has played its way up to them again.
+    pub fn heard_frame(&self) -> u64 {
         let consumed = self
             .frames_consumed
             .load(std::sync::atomic::Ordering::Relaxed);
-        self.position_at(consumed, device_rate)
+        let behind = self.scratch.get().map_or(0, Scratch::behind);
+
+        consumed.saturating_add_signed(-behind)
+    }
+
+    pub fn position(&self, device_rate: u32) -> Option<(usize, f64)> {
+        self.position_at(self.heard_frame(), device_rate)
+    }
+
+    /// Track seconds to a played second in what's coming out now. A station's is 1 whatever
+    /// speed was asked for.
+    pub fn speed(&self) -> f64 {
+        let consumed = self.heard_frame();
+        let segments = self.segments.lock().unwrap();
+
+        segments
+            .iter()
+            .rev()
+            .find(|s| s.at_frame <= consumed)
+            .map_or(1.0, |s| s.speed)
     }
 
     pub fn position_at(&self, consumed: u64, device_rate: u32) -> Option<(usize, f64)> {
         let segments = self.segments.lock().unwrap();
         let seg = segments.iter().rev().find(|s| s.at_frame <= consumed)?;
-        let frame = seg.track_frame + (consumed - seg.at_frame);
-        Some((seg.track, frame as f64 / device_rate as f64))
+        let frame = seg.track_frame as f64 + (consumed - seg.at_frame) as f64 * seg.speed;
+        Some((seg.track, frame / device_rate as f64))
     }
 }
 
@@ -551,6 +584,7 @@ mod tests {
             at_frame,
             track,
             track_frame,
+            speed: 1.0,
         });
     }
 

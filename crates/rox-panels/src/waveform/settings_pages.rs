@@ -294,25 +294,30 @@ impl PanelSettings for WaveformPanel {
                                 d.child(div().text_xs().text_color(palette::tone_bad()).child(line))
                             });
 
-                        rows.labelled(&rox_i18n::t!("waveform-live-expression"), &[], || {
-                            panel::setting_block(
-                                rox_i18n::t!("waveform-live-expression"),
-                                Some(rox_i18n::t!("waveform-live-expression.description")),
-                                Some(
-                                    settings_ui::small_button(
-                                        rox_i18n::t!("panel-reset"),
-                                        icons::REFRESH_CW,
-                                        self.config.live_motion() == LIVE_MOTION_DEFAULT,
-                                        cx.listener(|this, _, window, cx| {
-                                            this.reset_live_motion(window, cx)
-                                        }),
-                                    )
-                                    .into_any_element(),
-                                ),
-                                field,
-                            )
-                            .into_any_element()
-                        })
+                        rows.described(
+                            &rox_i18n::t!("waveform-live-expression"),
+                            &rox_i18n::t!("waveform-live-expression.description"),
+                            &[],
+                            || {
+                                panel::setting_block(
+                                    rox_i18n::t!("waveform-live-expression"),
+                                    Some(rox_i18n::t!("waveform-live-expression.description")),
+                                    Some(
+                                        settings_ui::small_button(
+                                            rox_i18n::t!("panel-reset"),
+                                            icons::REFRESH_CW,
+                                            self.config.live_motion() == LIVE_MOTION_DEFAULT,
+                                            cx.listener(|this, _, window, cx| {
+                                                this.reset_live_motion(window, cx)
+                                            }),
+                                        )
+                                        .into_any_element(),
+                                    ),
+                                    field,
+                                )
+                                .into_any_element()
+                            },
+                        )
                     })
                 },
             ))

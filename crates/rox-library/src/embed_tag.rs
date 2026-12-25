@@ -82,7 +82,7 @@ fn read_value(path: &Path, key: &str) -> Option<String> {
         .ok()?
         .file_type()?;
     let opts = crate::parse_opts().read_properties(false);
-    match kind {
+    match crate::tag_source::settled(path, kind) {
         FileType::Mpeg => {
             let mut source = crate::tag_source::open(path).ok()?;
             let file = MpegFile::read_from(&mut source, opts).ok()?;

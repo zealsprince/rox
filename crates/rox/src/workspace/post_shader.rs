@@ -1,18 +1,20 @@
 use super::*;
 
-static POST_SHADER_ERROR: RwLock<Option<String>> = RwLock::new(None);
+use panel::shader::ShaderError;
 
-pub(crate) fn post_shader_error() -> Option<String> {
-    let error = POST_SHADER_ERROR.read().unwrap().clone()?;
-    if error == UNAPPROVED_POST_SHADER {
-        return Some(rox_i18n::t!("shader-unapproved-post").to_string());
-    }
+static POST_SHADER_ERROR: RwLock<Option<ShaderError>> = RwLock::new(None);
 
-    Some(error)
+/// A failed file action on the overlay. It stands until the next one, or until the overlay changes.
+static POST_SHADER_NOTE: RwLock<Option<ShaderError>> = RwLock::new(None);
+
+pub(crate) fn post_shader_error() -> Option<ShaderError> {
+    let note = POST_SHADER_NOTE.read().unwrap().clone();
+
+    note.or_else(|| POST_SHADER_ERROR.read().unwrap().clone())
 }
 
-pub(crate) fn note_post_shader_error(message: String) {
-    *POST_SHADER_ERROR.write().unwrap() = Some(message);
+pub(crate) fn note_post_shader_action(failed: Option<ShaderError>) {
+    *POST_SHADER_NOTE.write().unwrap() = failed;
 }
 
 static POST_SHADER_GEN: AtomicU64 = AtomicU64::new(0);
@@ -77,18 +79,15 @@ pub(crate) fn note_confirm_window(handle: Option<AnyWindowHandle>, cx: &mut App)
     cx.default_global::<PostShaderConfirmWindow>().0 = handle;
 }
 
-const UNAPPROVED_POST_SHADER: &str =
-    "this shader arrived with a workspace and hasn't been approved on this machine";
-
 /// The pool and inline sources go through the approval gate; a picked file is its own agreement.
 pub(crate) fn post_shader_program(
     config: &PostShaderConfig,
-) -> Result<Option<(String, panel::shader::ProgramCtx)>, String> {
+) -> Result<Option<(String, panel::shader::ProgramCtx)>, ShaderError> {
     use panel::shader::ProgramCtx;
 
     let gated = |source: String| match panel::shader::approved(&source) {
         true => Ok((!source.trim().is_empty()).then_some(source)),
-        false => Err(UNAPPROVED_POST_SHADER.to_string()),
+        false => Err(ShaderError::Unapproved),
     };
     if let Some(name) = config.name.as_deref() {
         return match settings::shader_pool_get(name) {
@@ -104,22 +103,41 @@ pub(crate) fn post_shader_program(
     };
     std::fs::read_to_string(path)
         .map(|source| Some((source, ProgramCtx::file(path))))
-        .map_err(|e| format!("reading {}: {e}", path.display()))
+        .map_err(|e| ShaderError::Unread {
+            path: path.clone(),
+            error: e.to_string(),
+        })
 }
 
-pub(crate) fn post_shader_source(config: &PostShaderConfig) -> Result<Option<String>, String> {
+pub(crate) fn post_shader_source(config: &PostShaderConfig) -> Result<Option<String>, ShaderError> {
     Ok(post_shader_program(config)?.map(|(source, _)| source))
 }
 
-static BACKDROP_SHADER_ERROR: LazyLock<RwLock<Option<String>>> =
-    LazyLock::new(|| RwLock::new(None));
+/// Every backdrop paint writes this one, so a failed file action has its own beside it.
+static BACKDROP_SHADER_ERROR: RwLock<Option<ShaderError>> = RwLock::new(None);
 
-pub(crate) fn backdrop_shader_error() -> Option<String> {
+static BACKDROP_SHADER_NOTE: RwLock<Option<ShaderError>> = RwLock::new(None);
+
+pub(crate) fn backdrop_shader_error() -> Option<ShaderError> {
+    let note = BACKDROP_SHADER_NOTE.read().unwrap().clone();
+    if note.is_some() {
+        return note;
+    }
+
+    // A backdrop the gate holds back never paints, so the paint can't note it.
+    let held = settings::backdrop_shader()
+        .filter(|config| config.enabled)
+        .and_then(|config| panel::shader::resolve_source(config.name.as_deref(), &config.source))
+        .is_some_and(|source| !panel::shader::approved(&source));
+    if held {
+        return Some(ShaderError::Unapproved);
+    }
+
     BACKDROP_SHADER_ERROR.read().unwrap().clone()
 }
 
-pub(crate) fn note_backdrop_shader_error(message: String) {
-    *BACKDROP_SHADER_ERROR.write().unwrap() = Some(message);
+pub(crate) fn note_backdrop_shader_action(failed: Option<ShaderError>) {
+    *BACKDROP_SHADER_NOTE.write().unwrap() = failed;
 }
 
 pub(crate) fn refresh_backdrop(cx: &mut App) {
@@ -136,8 +154,13 @@ pub(crate) fn backdrop_shader_config() -> PostShaderConfig {
 pub(crate) fn write_backdrop_shader(config: PostShaderConfig, cx: &mut App) {
     let config = (config.configured() || !config.routes.is_empty() || !config.manual.is_empty())
         .then_some(config);
+    note_backdrop_shader_action(None);
+
+    let was = settings::backdrop_shader();
     settings::note_backdrop_shader(config.clone());
-    Settings::update(move |s| s.look.bundle.backdrop_shader = config);
+    Settings::update(move |s| {
+        settings::lay_changes(&mut s.look.bundle.backdrop_shader, &was, &config)
+    });
     refresh_backdrop(cx);
 }
 
@@ -173,8 +196,8 @@ fn backdrop_allowed(window: &Window, cx: &App) -> bool {
 pub(crate) fn set_backdrop_all_windows(on: bool, cx: &mut App) {
     rox_design::palette::set_backdrop_all_windows(on, cx);
     Settings::update(move |s| s.look.bundle.appearance.backdrop_all_windows = on);
-    // The palette repaints by handle, which misses a window mid-update.
-    cx.refresh_windows();
+    // Repaints them all, a window mid-update included, which the palette misses.
+    super::apply_window_background(cx);
 }
 
 fn workspace_window(window: &Window, cx: &App) -> bool {
@@ -233,6 +256,8 @@ fn post_shader_watch(config: &PostShaderConfig) -> Option<PathBuf> {
 }
 
 pub(crate) fn apply_post_shader(cx: &mut App) {
+    note_post_shader_action(None);
+
     cx.defer(|cx| {
         let config = Settings::load().post_shader;
         settings::note_post_shader_on(config.enabled);
@@ -400,7 +425,7 @@ pub(super) struct PostShaderDriver {
     uses_cover: bool,
     pub(super) reads_cursor: bool,
     cover: u64,
-    pace: rox_panel_api::pace::Pace,
+    pub(super) pace: rox_panel_api::pace::Pace,
 }
 
 impl Workspace {
@@ -476,7 +501,7 @@ impl Workspace {
             }
             Err(error) => {
                 log::warn!("post shader: {error}");
-                *POST_SHADER_ERROR.write().unwrap() = Some(error);
+                *POST_SHADER_ERROR.write().unwrap() = Some(ShaderError::Program(error));
             }
         }
         self.post_shader = Some(driver);
@@ -536,13 +561,12 @@ impl Workspace {
                 }
             }
         }
-        if !self
-            .post_shader
-            .as_ref()
-            .is_some_and(|driver| driver.active)
-        {
+        let Some(driver) = self.post_shader.as_mut().filter(|driver| driver.active) else {
             return;
-        }
+        };
+        // Noted here, since a new cover above swaps in a new driver.
+        driver.pace.drawn();
+
         let run_when_idle = self
             .post_shader
             .as_ref()
@@ -748,6 +772,14 @@ mod post_shader_program_tests {
             Some((SOURCE.to_string(), ProgramCtx::file(&path)))
         );
         std::fs::remove_dir_all(&dir).ok();
+
+        assert!(
+            matches!(
+                post_shader_program(&file),
+                Err(ShaderError::Unread { path: gone, .. }) if gone == path
+            ),
+            "a file that's gone says so"
+        );
 
         settings::forget_approved(&panel::shader::fingerprint(SOURCE));
     }

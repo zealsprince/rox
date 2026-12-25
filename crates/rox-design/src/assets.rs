@@ -169,6 +169,7 @@ pub mod icons {
 
     pub const MONITOR_PLAY: &str = "icons/monitor-play.svg";
     pub const MENU: &str = "icons/menu.svg";
+    pub const GRIP_VERTICAL: &str = "icons/grip-vertical.svg";
     pub const USER: &str = "icons/user-round.svg";
     pub const MOVE: &str = "icons/move.svg";
     pub const COLUMNS_2: &str = "icons/columns-2.svg";
@@ -359,6 +360,7 @@ pub mod icons {
         PANEL_RIGHT,
         COLUMNS_2,
         MENU,
+        GRIP_VERTICAL,
         EXTERNAL_LINK,
     ];
 }

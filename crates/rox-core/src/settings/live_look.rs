@@ -1,49 +1,19 @@
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
 
 use crate::settings::{LookState, guard};
 
-const OWN_WRITE_WINDOW: Duration = Duration::from_secs(5);
-
 struct Record {
-    written: Vec<(u64, Instant)>,
     good: Option<String>,
     parsed: bool,
 }
 
 static RECORD: Mutex<Record> = Mutex::new(Record {
-    written: Vec::new(),
     good: None,
     parsed: false,
 });
 
-fn hash(text: &str) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    text.hash(&mut hasher);
-    hasher.finish()
-}
-
 impl Record {
-    fn note_written(&mut self, text: &str, now: Instant) {
-        self.written
-            .retain(|(_, at)| now.duration_since(*at) < OWN_WRITE_WINDOW);
-        self.written.push((hash(text), now));
-        self.note_good(text);
-    }
-
-    fn is_own(&self, text: &str, now: Instant) -> bool {
-        let hash = hash(text);
-        let newest = self.written.last().is_some_and(|(h, _)| *h == hash);
-
-        newest
-            || self
-                .written
-                .iter()
-                .any(|(h, at)| *h == hash && now.duration_since(*at) < OWN_WRITE_WINDOW)
-    }
-
     fn note_good(&mut self, text: &str) {
         if self.good.as_deref() != Some(text) {
             self.good = Some(text.to_string());
@@ -96,9 +66,9 @@ impl Record {
     }
 }
 
-/// Called before the write lands, so the watch can never read the new text ahead of the record.
+/// Our own look write is the last good text from here on.
 pub(crate) fn note_written(text: &str) {
-    RECORD.lock().unwrap().note_written(text, Instant::now());
+    RECORD.lock().unwrap().note_good(text);
 }
 
 /// After our own look write lands: the file now holds text that parses, which is what the next
@@ -109,14 +79,6 @@ pub(crate) fn note_own_look() {
 
 pub fn loaded_from_file() -> bool {
     RECORD.lock().unwrap().parsed
-}
-
-pub fn is_own_write(text: &str) -> bool {
-    RECORD.lock().unwrap().is_own(text, Instant::now())
-}
-
-pub fn forget_own_writes() {
-    RECORD.lock().unwrap().written.clear();
 }
 
 /// Falls back to the last text that parsed: a write built on a defaulted look would save the
@@ -138,34 +100,9 @@ mod tests {
 
     fn record() -> Record {
         Record {
-            written: Vec::new(),
             good: None,
             parsed: false,
         }
-    }
-
-    #[test]
-    fn its_own_writes_are_recognized_and_an_edit_is_not() {
-        let mut record = record();
-        let now = Instant::now();
-        record.note_written(r#"{"active_layout":"A"}"#, now);
-        record.note_written(r#"{"active_layout":"B"}"#, now);
-
-        assert!(record.is_own(r#"{"active_layout":"A"}"#, now));
-        assert!(record.is_own(r#"{"active_layout":"B"}"#, now));
-        assert!(!record.is_own(r#"{"active_layout":"C"}"#, now));
-    }
-
-    #[test]
-    fn an_older_write_expires_and_the_newest_never_does() {
-        let mut record = record();
-        let then = Instant::now();
-        record.note_written("old", then);
-        record.note_written("new", then);
-
-        let later = then + OWN_WRITE_WINDOW * 2;
-        assert!(!record.is_own("old", later));
-        assert!(record.is_own("new", later));
     }
 
     #[test]

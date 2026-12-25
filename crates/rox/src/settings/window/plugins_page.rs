@@ -1929,6 +1929,7 @@ pub(super) fn package_controls(kind: Kind, guide: SharedString, url: &'static st
     div()
         .flex()
         .flex_row()
+        .flex_wrap()
         .items_center()
         .gap(tokens::SPACE_XS)
         .child(

@@ -15,6 +15,8 @@ use rox_library::listens::{self, NamePlays, Rollup, TrackPlays};
 use rox_library::rusqlite::{self, Connection};
 use rox_library::{store, unknown};
 
+use crate::listen_page;
+
 /// Hours in a week, Monday midnight first.
 pub const WEEK_HOURS: usize = 7 * 24;
 
@@ -210,7 +212,7 @@ fn local_instant<Tz: TimeZone>(at: NaiveDateTime, tz: &Tz) -> Option<i64> {
         .map(|t| t.timestamp())
 }
 
-fn local<Tz: TimeZone>(unix: i64, tz: &Tz) -> Option<DateTime<Tz>> {
+pub(crate) fn local<Tz: TimeZone>(unix: i64, tz: &Tz) -> Option<DateTime<Tz>> {
     tz.timestamp_opt(unix, 0).single()
 }
 
@@ -297,11 +299,13 @@ pub fn recap<Tz: TimeZone>(
     recap.plays = listens::count_between(conn, since, until)?;
     recap.first = listen_time::first_heard(conn, since, until, ask.names)?;
 
-    let rollup = |by| listen_time::rollup(conn, by, since, until, ask.names, ask.fold);
-    recap.artists = rollup(Rollup::Artist)?;
-    recap.albums = rollup(Rollup::Album)?;
-    recap.genres = rollup(Rollup::Genre)?;
-    recap.tracks = listen_time::top_tracks(conn, since, until, ask.names)?;
+    // Every list of names and songs here ranks only what has a play in its span, as Stats does.
+    let names = |by, span, limit| listen_page::played_names(conn, by, span, limit, ask.fold);
+    let year = (since, until);
+    recap.artists = names(Rollup::Artist, year, ask.names)?;
+    recap.albums = names(Rollup::Album, year, ask.names)?;
+    recap.genres = names(Rollup::Genre, year, ask.names)?;
+    recap.tracks = listen_page::played_tracks(conn, year, ask.names)?;
     recap.playlists = listen_time::playlists(conn, since, until, ask.names)?;
     recap.stations = listen_time::stations(conn, since, until, ask.names, ask.songs)?;
     recap.playable = playable(conn, &recap, ask.fold)?;
@@ -320,8 +324,8 @@ pub fn recap<Tz: TimeZone>(
         };
 
         recap.week_tops[week] = WeekTop {
-            artists: listen_time::rollup(conn, Rollup::Artist, start, end, WEEK_ARTISTS, ask.fold)?,
-            song: listen_time::top_tracks(conn, start, end, 1)?
+            artists: names(Rollup::Artist, (start, end), WEEK_ARTISTS)?,
+            song: listen_page::played_tracks(conn, (start, end), 1)?
                 .into_iter()
                 .next(),
         };
@@ -337,10 +341,7 @@ pub fn recap<Tz: TimeZone>(
             continue;
         };
 
-        recap.day_artists[day] =
-            listen_time::rollup(conn, Rollup::Artist, start, end, 1, ask.fold)?
-                .into_iter()
-                .next();
+        recap.day_artists[day] = names(Rollup::Artist, (start, end), 1)?.into_iter().next();
     }
 
     Ok(Some(recap))
@@ -379,8 +380,24 @@ mod tests {
         conn.last_insert_rowid()
     }
 
-    /// Files `ms` for the UTC hour holding `unix`.
+    /// `timed`, and the play that went with it. A list ranks only what has one.
     fn heard(conn: &Connection, id: i64, title: &str, artist: &str, unix: i64, ms: u64) {
+        let play = listens::Listen {
+            track_id: id,
+            played_at: listen_time::hour_of(unix),
+            title: title.into(),
+            artist: artist.into(),
+            album: "B".into(),
+            genre: "G".into(),
+            path: title.into(),
+        };
+        listens::append(conn, &play).unwrap();
+
+        timed(conn, id, title, artist, unix, ms);
+    }
+
+    /// Files `ms` for the UTC hour holding `unix`.
+    fn timed(conn: &Connection, id: i64, title: &str, artist: &str, unix: i64, ms: u64) {
         listen_time::add(
             conn,
             &Spent {
@@ -498,7 +515,7 @@ mod tests {
         let old = track(&conn, "/m/old.flac", "Old Band", 200_000);
         let new = track(&conn, "/m/new.flac", "New Band", 100_000);
 
-        heard(
+        timed(
             &conn,
             old,
             "/m/old.flac",
@@ -506,7 +523,7 @@ mod tests {
             utc(2024, 6, 1, 12),
             5_000,
         );
-        heard(
+        timed(
             &conn,
             old,
             "/m/old.flac",
@@ -514,7 +531,7 @@ mod tests {
             utc(2025, 3, 3, 8),
             40_000,
         );
-        heard(
+        timed(
             &conn,
             new,
             "/m/new.flac",
@@ -657,6 +674,32 @@ mod tests {
         let week = &year.week_tops[0];
         assert_eq!(named(&week.artists), [("New", 20_000)]);
         assert_eq!(week.song.as_ref().map(|s| s.track_id), Some(new));
+    }
+
+    #[test]
+    fn time_without_a_play_counts_and_ranks_nowhere() {
+        let conn = library();
+        let tz = FixedOffset::east_opt(0).unwrap();
+        let a = track(&conn, "/m/a.flac", "A", 180_000);
+        let b = track(&conn, "/m/b.flac", "B", 180_000);
+
+        // The same Monday: more time on A, which was never played through.
+        timed(&conn, a, "/m/a.flac", "A", utc(2025, 3, 10, 9), 90_000);
+        heard(&conn, b, "/m/b.flac", "B", utc(2025, 3, 10, 20), 20_000);
+
+        let year = recap(&conn, 2025, &tz, &ASK).unwrap().unwrap();
+        assert_eq!(year.total, 110_000);
+        assert_eq!(named(&year.artists), [("B", 20_000)]);
+        assert_eq!(year.tracks.len(), 1);
+        assert_eq!(year.tracks[0].track_id, b);
+
+        let week = &year.week_tops[10];
+        assert_eq!(named(&week.artists), [("B", 20_000)]);
+        assert_eq!(week.song.as_ref().map(|song| song.track_id), Some(b));
+
+        let day = NaiveDate::from_ymd_opt(2025, 3, 10).unwrap().ordinal0() as usize;
+        let top = year.day_artists[day].as_ref().map(|row| row.name.as_str());
+        assert_eq!(top, Some("B"));
     }
 
     #[test]

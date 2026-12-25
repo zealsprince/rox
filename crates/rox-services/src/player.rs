@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock, mpsc};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -28,23 +28,27 @@ use rox_playback::Shift;
 use rox_playback::StationInfo;
 use rox_playback::StreamState;
 use rox_playback::continuation::{self, Pick};
-use rox_playback::convolver::{self, Convolver, ConvolverParams};
+use rox_playback::convolver::{self, Convolver, ConvolverParams, WavIr};
 pub use rox_playback::convolver::{
     BuiltinHesuviProfile, ConvolverMode, IrLayout, POINT_BL, POINT_BR, POINT_FC, POINT_FL,
     POINT_FR, POINT_SL, POINT_SR, SURROUND_POINTS,
 };
-use rox_playback::engine::{self, Cmd, StartQueue, shuffle_head, shuffle_slice};
+use rox_playback::engine::{self, Cmd, StartQueue, seek_in_loop, shuffle_head, shuffle_slice};
 use rox_playback::eq::{Eq, EqParams};
 use rox_playback::failure::{Failure, Why};
 use rox_playback::gain;
 use rox_playback::output::{self, Mode, Negotiated, Request};
+use rox_playback::pace;
 use rox_playback::rtrb::Consumer;
+use rox_playback::scratch::Scratch;
 use rox_playback::shared::{QueueEntry, QueueSnapshot, Shared};
 use rox_viz::AudioFeed;
 
 use crate::catalog::Library;
 use crate::pending_play::{LateOpen, PendingPlay, Then, late_open};
-use crate::queue_context::QueueContext;
+use crate::player_file::{self, Kept, OnFile};
+pub use crate::queue_context::Shown;
+use crate::queue_context::{EntryFrom, QueueContext};
 use crate::queue_undo::{self, EntryRef, Item, Op, Order, QueueStep};
 use crate::resume::{self, Resume};
 use crate::session_restore::{self, Answer, Landing, PendingRestore, Press, Restored};
@@ -373,6 +377,7 @@ impl Session {
         stop_after: bool,
         paused_at: Option<f64>,
         crossfade: (f32, bool),
+        speed: (f32, bool),
         rule: gain::GainRule,
         feed: Arc<AudioFeed>,
     ) -> Result<Session, String> {
@@ -407,6 +412,8 @@ impl Session {
             secs: crossfade.0,
             albums: crossfade.1,
         });
+        let _ = tx.send(Cmd::SetKeepPitch(speed.1));
+        let _ = tx.send(Cmd::SetSpeed(f64::from(speed.0)));
         let _ = tx.send(Cmd::SetGainRule(rule));
 
         let _ = tx.send(Cmd::ChainPush(Box::new(Eq::new(eq_params().clone()))));
@@ -656,6 +663,10 @@ fn answers_now(cmd: &Cmd) -> bool {
     )
 }
 
+// The ring holds the whole of the longest preview.
+const _: () =
+    assert!(rox_core::settings::STEP_PREVIEW_MS_MAX as usize <= rox_playback::latency::AUDITION_MS);
+
 const FADE_STEPS: u8 = 64;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -702,19 +713,6 @@ fn ab_section(a: f64, b: f64) -> Option<(f64, f64)> {
     (b - a >= engine::AB_MIN_SECS).then_some((a, b))
 }
 
-/// Past B it carries on from A, as playback would. Before A it stops at A.
-fn seek_in_loop(target: f64, a: f64, b: f64) -> f64 {
-    let len = b - a;
-    if len <= 0.0 || target < a {
-        return a;
-    }
-    if target < b {
-        return target;
-    }
-
-    a + (target - b) % len
-}
-
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum SleepStep {
     Nothing,
@@ -736,6 +734,34 @@ fn sleep_step(now: Instant, sleep: Option<Instant>, stop_after: bool) -> SleepSt
 }
 
 /// Stop After is one-shot: once its stop lands, nothing is armed for the next track or session.
+/// Numbers the tracks as they're heard. A queue entry's own id won't do: every session counts
+/// them from 0, and a rebuild gives the track that's playing another one.
+#[derive(Default)]
+struct TracksHeard {
+    last: Option<EntryRef>,
+    count: u64,
+}
+
+impl TracksHeard {
+    /// The number of the track at `entry`, which stays the same for as long as that entry plays.
+    fn note(&mut self, entry: Option<EntryRef>) -> Option<u64> {
+        let entry = entry?;
+        if self.last.replace(entry) != Some(entry) {
+            self.count += 1;
+        }
+
+        Some(self.count)
+    }
+
+    fn remap(&mut self, remap: &HashMap<EntryRef, EntryRef>) {
+        if let Some(last) = self.last.as_mut()
+            && let Some(now) = remap.get(last)
+        {
+            *last = *now;
+        }
+    }
+}
+
 fn armed_after(armed: bool, fired: bool) -> bool {
     armed && !fired
 }
@@ -781,6 +807,7 @@ pub struct PlayerView {
     pub shuffle_mode: ShuffleMode,
     pub continuation: continuation::Mode,
     pub crossfade_secs: f32,
+    pub speed: f32,
     pub stop_after: bool,
     pub ab: AbState,
     pub sleep_remaining_secs: Option<u64>,
@@ -864,12 +891,43 @@ impl OutputStatus {
 }
 
 /// Each entry's key, whether it was queued by hand, and what it was queued from.
-pub type QueueStatePersist = (Vec<(TrackKey, bool, ListenContext)>, usize, f64);
+pub type QueueStatePersist = (Vec<(TrackKey, bool, EntryFrom)>, usize, f64);
+
+/// What follows the last track of the queue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AtTheEnd {
+    Stops,
+    Repeats,
+    RepeatsTrack,
+    Refills(Refill),
+    /// Keep Playing is looking for tracks right now.
+    Drawing,
+}
+
+/// Where Keep Playing gets its tracks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refill {
+    List,
+    Random,
+    Albums,
+    Similar,
+    Unplayed,
+    /// The plugin the play came from.
+    Source,
+}
 
 /// A local track that wouldn't play, for the UI to toast.
 pub struct PlayFailed(pub Failure);
 
 impl EventEmitter<PlayFailed> for Player {}
+
+const GLIDE_EVERY: Duration = Duration::from_millis(40);
+
+/// A speed on its way to the one set. Dropping it leaves the speed where it got to.
+struct Glide {
+    at: f32,
+    _steps: Task<()>,
+}
 
 pub type PlayOrder = (Vec<(u64, TrackKey, bool)>, usize);
 
@@ -888,8 +946,11 @@ pub struct Player {
     open_ids: u64,
     error: Option<SharedString>,
     feed: Arc<AudioFeed>,
+    tracks_heard: TracksHeard,
     settings: Settings,
     pump: Option<Task<()>>,
+    glide: Option<Glide>,
+    on_file: OnFile,
     persist_gen: u64,
     meta_conn: Option<rox_library::rusqlite::Connection>,
     restoring: Option<PendingRestore>,
@@ -922,6 +983,11 @@ pub struct Player {
     resume: Resume,
 }
 
+#[cfg(not(test))]
+use output::open_owned as open_output;
+#[cfg(test)]
+use tests::open_silent as open_output;
+
 impl Player {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let mut settings = Settings::load();
@@ -933,6 +999,10 @@ impl Player {
             Settings::update(move |s| s.session.volume = ceiling);
         }
 
+        Self::with_settings(settings, cx)
+    }
+
+    fn with_settings(settings: Settings, cx: &mut Context<Self>) -> Self {
         let last_continuation = match settings.session.continuation {
             continuation::Mode::Off => continuation::Mode::default(),
             mode => mode,
@@ -954,8 +1024,11 @@ impl Player {
             open_ids: 0,
             error: None,
             feed: Arc::new(AudioFeed::new()),
+            tracks_heard: TracksHeard::default(),
+            on_file: OnFile::new(player_file::PLAYBACK, &settings),
             settings,
             pump: None,
+            glide: None,
             persist_gen: 0,
             meta_conn: None,
             restoring: None,
@@ -1107,15 +1180,43 @@ impl Player {
         self.play_at(queue, 0, cx);
     }
 
+    /// Plays `queue` from `start` and keeps what's queued by hand, right after the first track.
+    /// For one track picked out of its list.
     pub fn play_at(&mut self, queue: Vec<TrackKey>, start: usize, cx: &mut Context<Self>) {
+        let queued = self.queued_unheard();
+        self.play_carrying(queue, start, queued, cx);
+    }
+
+    /// Plays `queue` in place of what's queued by hand, for a whole folder, album or playlist.
+    /// A queue undo brings the old order back.
+    pub fn play_whole(&mut self, queue: Vec<TrackKey>, cx: &mut Context<Self>) {
+        self.play_whole_from(queue, 0, cx);
+    }
+
+    /// As [`Self::play_whole`], with the tracks before `start` already behind it.
+    pub fn play_whole_from(&mut self, queue: Vec<TrackKey>, start: usize, cx: &mut Context<Self>) {
+        self.play_carrying(queue, start, Vec::new(), cx);
+    }
+
+    fn play_carrying(
+        &mut self,
+        queue: Vec<TrackKey>,
+        start: usize,
+        queued: Vec<TrackKey>,
+        cx: &mut Context<Self>,
+    ) {
         if queue.is_empty() {
             return;
         }
 
         let start = start.min(queue.len() - 1);
-        let queued: Vec<TrackKey> = self.queued().iter().map(|e| self.key_for(e)).collect();
+        let heard = self.unheard_pick().is_none();
 
-        let replaced = self.order_model().and_then(|order| order.rebuild_back());
+        // A play that never got its output passes on the step for the queue it had replaced.
+        let replaced = match self.order_model() {
+            Some(order) => order.rebuild_back(heard),
+            None => self.pending.as_mut().and_then(PendingPlay::take_replaced),
+        };
         self.start_session(queue, start, None, Vec::new(), false, cx);
 
         if self.session.is_some() {
@@ -1127,6 +1228,45 @@ impl Player {
                 replaced,
             };
         }
+    }
+
+    /// What's queued by hand and still ahead, whether the session is up or waiting on its output.
+    fn queued_unheard(&self) -> Vec<TrackKey> {
+        if self.session.is_none() {
+            return self
+                .pending
+                .as_ref()
+                .map(PendingPlay::queued)
+                .unwrap_or_default();
+        }
+
+        self.unheard_pick()
+            .iter()
+            .chain(&self.queued())
+            .map(|entry| self.key_for(entry))
+            .collect()
+    }
+
+    /// The first of the tracks queued while nothing played, while it still waits for its first
+    /// play. The engine already has it as the current entry, so `queued` leaves it out.
+    fn unheard_pick(&self) -> Option<QueueEntry> {
+        let session = self.session.as_ref()?;
+        let begun = self
+            .now_playing()
+            .is_some_and(|now| now.position_secs > 0.0);
+        if begun || session.shared.playing.load(Ordering::Relaxed) {
+            return None;
+        }
+
+        let snap = session.shared.queue_snapshot();
+        if self.audible_index(&snap).unwrap_or(snap.cursor) != 0 {
+            return None;
+        }
+
+        snap.entries
+            .into_iter()
+            .next()
+            .filter(|entry| entry.explicit)
     }
 
     fn finish_play_at(
@@ -1264,6 +1404,12 @@ impl Player {
         Some(self.session.as_ref()?.shared.queue_rev())
     }
 
+    /// Which queue this is and how often it changed. `queue_rev` counts from 0 in every session,
+    /// so on its own it can read the same across two plays.
+    pub fn queue_version(&self) -> Option<(u64, u64)> {
+        Some((self.queue_session, self.queue_rev()?))
+    }
+
     pub fn title_rev(&self) -> Option<u64> {
         Some(self.session.as_ref()?.shared.title_rev())
     }
@@ -1310,19 +1456,24 @@ impl Player {
         Some(crate::radio::live_tags(row, &title))
     }
 
-    pub fn queued(&self) -> Vec<QueueEntry> {
+    /// Everything after the playing entry, in the order it will play.
+    pub fn upcoming(&self) -> Vec<QueueEntry> {
         let Some(session) = self.session.as_ref() else {
             return Vec::new();
         };
-        let snap = session.shared.queue_snapshot();
-        let start = self.audible_index(&snap).map(|i| i + 1).unwrap_or(0);
+        let mut snap = session.shared.queue_snapshot();
+
+        // Until the first track opens nothing is audible, and the cursor names it.
+        let current = self.audible_index(&snap).unwrap_or(snap.cursor);
+
         snap.entries
-            .get(start..)
-            .unwrap_or(&[])
-            .iter()
-            .filter(|e| e.explicit)
-            .cloned()
-            .collect()
+            .split_off((current + 1).min(snap.entries.len()))
+    }
+
+    pub fn queued(&self) -> Vec<QueueEntry> {
+        let mut entries = self.upcoming();
+        entries.retain(|entry| entry.explicit);
+        entries
     }
 
     pub fn opening(&self) -> Option<TrackKey> {
@@ -1422,7 +1573,7 @@ impl Player {
         let entries = snap
             .entries
             .iter()
-            .map(|e| (self.key_for(e), e.explicit, self.entry_context(e.idx)))
+            .map(|e| (self.key_for(e), e.explicit, self.entry_from(e.idx)))
             .collect();
         Some((entries, cursor, position_secs))
     }
@@ -1727,6 +1878,8 @@ impl Player {
         self.send(Cmd::Remove { id: entry.id });
 
         if let Some(&id) = ids.first() {
+            let from = self.entry_from(entry.idx);
+            self.pool_context.tag(id as usize, from);
             self.follow_queue_ref(entry.id, id);
         }
     }
@@ -1779,6 +1932,26 @@ impl Player {
                 after: Some(after),
             });
         }
+        self.jump_to(id);
+    }
+
+    /// Jumps ahead to an entry of what plays after the hand-queued tracks. Those before it move
+    /// along behind it, so the jump doesn't pass them over.
+    pub fn jump_ahead(&self, id: u64) {
+        let mut after = id;
+        for entry in self
+            .upcoming()
+            .iter()
+            .take_while(|entry| entry.id != id)
+            .filter(|entry| entry.explicit)
+        {
+            self.send(Cmd::Move {
+                id: entry.id,
+                after: Some(after),
+            });
+            after = entry.id;
+        }
+
         self.jump_to(id);
     }
 
@@ -1880,6 +2053,7 @@ impl Player {
                     key: self.key_for(entry),
                     explicit: entry.explicit,
                     group: entry.group,
+                    from: self.entry_from(entry.idx),
                 };
                 (entry.id, item)
             })
@@ -1917,9 +2091,20 @@ impl Player {
             match edit {
                 queue_undo::Edit::Insert { after, items } => {
                     let explicit = items.first().is_some_and(|item| item.explicit);
-                    let (keys, groups) =
-                        items.into_iter().map(|item| (item.key, item.group)).unzip();
-                    self.splice(after, keys, Some(groups), explicit, false, None, true, cx);
+                    let mut keys = Vec::with_capacity(items.len());
+                    let mut groups = Vec::with_capacity(items.len());
+                    let mut tags = Vec::with_capacity(items.len());
+                    for item in items {
+                        keys.push(item.key);
+                        groups.push(item.group);
+                        tags.push(item.from);
+                    }
+
+                    let ids =
+                        self.splice(after, keys, Some(groups), explicit, false, None, true, cx);
+                    for (id, from) in ids.into_iter().zip(tags) {
+                        self.pool_context.tag(id as usize, from);
+                    }
                 }
 
                 queue_undo::Edit::Remove(ids) => self.send(Cmd::RemoveMany { ids }),
@@ -2063,7 +2248,7 @@ impl Player {
             .store(self.effective_volume().to_bits(), Ordering::Relaxed);
 
         let (tx, woke) = async_channel::bounded(1);
-        let opening = output::open_owned(
+        let opening = open_output(
             self.output_request(),
             shared.clone(),
             self.released.take(),
@@ -2312,6 +2497,7 @@ impl Player {
             self.stop_after,
             paused_at,
             (self.settings.crossfade_secs, self.settings.crossfade_albums),
+            (self.speed(), self.settings.speed_keep_pitch),
             self.settings.replay_gain.rule(),
             self.feed.clone(),
         ) {
@@ -2323,6 +2509,8 @@ impl Player {
                 self.follow_rate = (session.negotiated.mode == Mode::Exclusive)
                     .then_some(session.negotiated.sample_rate);
                 self.session = Some(session);
+                // It opened at the speed a glide was heading for.
+                self.glide = None;
                 self.error = None;
                 self.start_pump(cx);
                 if let Some((locator, secs)) = prime {
@@ -2423,7 +2611,8 @@ impl Player {
                         return false;
                     }
                     let entry = this.playing_entry();
-                    this.feed.set_track(entry);
+                    let heard = entry.map(|id| this.entry_ref(id));
+                    this.feed.set_track(this.tracks_heard.note(heard));
                     this.tick_sleep(cx);
 
                     this.continue_if_dry(cx);
@@ -2571,6 +2760,7 @@ impl Player {
         let order = self.queue_order();
         self.continuing = true;
         self.continued_rev = Some(rev);
+        cx.notify();
         let db_path = rox_core::settings::data_dir().join("library.db");
         cx.spawn(async move |this, cx| {
             let provided = matches!(seed.scope, continuation::Scope::Provided(_));
@@ -2592,6 +2782,7 @@ impl Player {
                 if force {
                     this.continued_rev = None;
                 }
+                cx.notify();
 
                 if order != continuation::Order::Similar && this.similar_order() {
                     this.request_continuation(true, cx);
@@ -2639,9 +2830,21 @@ impl Player {
         }
         let (keys, groups): (Vec<TrackKey>, Vec<Option<u64>>) = resolved.into_iter().unzip();
 
-        self.splice(None, keys, Some(groups), false, false, None, false, cx);
+        let ids = self.splice(None, keys, Some(groups), false, false, None, false, cx);
+        self.tag_refill(&ids);
+
         if self.similar_order() {
             self.order_tail_by_similarity(1, None, false, cx);
+        }
+    }
+
+    fn tag_refill(&mut self, ids: &[u64]) {
+        for &id in ids {
+            let from = EntryFrom {
+                refill: true,
+                ..EntryFrom::default()
+            };
+            self.pool_context.tag(id as usize, from);
         }
     }
 
@@ -2677,6 +2880,33 @@ impl Player {
 
     fn similar_order(&self) -> bool {
         self.settings.session.shuffle && self.shuffle_mode() == ShuffleMode::Similar
+    }
+
+    /// What happens once everything in the queue has played.
+    pub fn at_the_end(&self) -> AtTheEnd {
+        match self.settings.session.loop_mode() {
+            LoopMode::One => return AtTheEnd::RepeatsTrack,
+            LoopMode::All => return AtTheEnd::Repeats,
+            LoopMode::Off => {}
+        }
+
+        let mode = self.settings.session.continuation;
+        if mode == continuation::Mode::Off {
+            return AtTheEnd::Stops;
+        }
+        if self.continuing {
+            return AtTheEnd::Drawing;
+        }
+
+        let order = self.queue_order();
+        AtTheEnd::Refills(match (&self.scope, mode, order) {
+            (continuation::Scope::Provided(_), ..) => Refill::Source,
+            (_, _, continuation::Order::Similar) => Refill::Similar,
+            (_, continuation::Mode::Weighted, _) => Refill::Unplayed,
+            (_, _, continuation::Order::Random) => Refill::Random,
+            (_, _, continuation::Order::Albums) => Refill::Albums,
+            (_, _, continuation::Order::Browse) => Refill::List,
+        })
     }
 
     fn queue_order(&self) -> continuation::Order {
@@ -2740,30 +2970,56 @@ impl Player {
     /// Files the entries the latest play opened with under `context`. Called after the play,
     /// never before, the way `set_scope` is: starting a session clears every entry's context.
     pub fn set_context(&mut self, context: ListenContext) {
-        let opened = match (&self.session, &self.pending) {
-            (None, Some(pending)) => pending.queue.len(),
-
-            _ => self.pool_context.head(),
-        };
-
-        self.tag_head(vec![context; opened]);
+        for from in self.head_mut() {
+            from.heard = context.clone();
+        }
     }
 
-    /// Tags the entries the session opened with, one context each by pool index, whether the
-    /// open has landed or is still on its way.
-    fn tag_head(&mut self, contexts: Vec<ListenContext>) {
-        if self.session.is_none() {
-            if let Some(pending) = self.pending.as_mut() {
-                pending.contexts = contexts;
-            }
+    /// As [`Self::set_context`], for a play drawn from several playlists: one context per
+    /// entry, in the order they were played.
+    pub fn set_contexts(&mut self, contexts: Vec<ListenContext>) {
+        for (from, context) in self.head_mut().iter_mut().zip(contexts) {
+            from.heard = context;
+        }
+    }
+
+    /// Names what the latest play was of, for the Queue panel's heading over what plays next.
+    /// Called after the play, as `set_context` is.
+    pub fn set_played_from(&mut self, name: impl Into<SharedString>) {
+        let name: SharedString = name.into();
+        if name.is_empty() {
             return;
         }
 
-        self.pool_context.tag_head(contexts);
+        for from in self.head_mut() {
+            from.name = Some(name.clone());
+        }
+    }
+
+    /// The tags of the entries the session opened with, whether the open has landed or is still
+    /// on its way.
+    fn head_mut(&mut self) -> &mut [EntryFrom] {
+        match (&self.session, self.pending.as_mut()) {
+            (None, Some(pending)) => {
+                pending
+                    .contexts
+                    .resize(pending.queue.len(), EntryFrom::default());
+                &mut pending.contexts
+            }
+
+            _ => self.pool_context.head_mut(),
+        }
+    }
+
+    /// One tag each by pool index.
+    fn tag_head(&mut self, tags: Vec<EntryFrom>) {
+        for (slot, from) in self.head_mut().iter_mut().zip(tags) {
+            *slot = from;
+        }
     }
 
     /// What the entry at pool index `idx` was queued from.
-    pub fn entry_context(&self, idx: usize) -> ListenContext {
+    pub fn entry_from(&self, idx: usize) -> EntryFrom {
         self.pool_context.of(idx)
     }
 
@@ -2910,6 +3166,7 @@ impl Player {
             .map(|(id, was)| (was, self.entry_ref(id as u64)))
             .collect();
         self.remap_queue_steps(&remap);
+        self.tracks_heard.remap(&remap);
 
         if was_playing {
             if self.session.is_some() {
@@ -3214,6 +3471,161 @@ impl Player {
         } else {
             rox_core::settings::DEFAULT_CROSSFADE_SECS
         }
+    }
+
+    /// How fast the queue plays, pitch following it. A station plays at 1 whatever this says.
+    pub fn speed(&self) -> f32 {
+        pace::clamp_speed(f64::from(self.settings.speed)) as f32
+    }
+
+    /// The speed of what's coming out of the speakers. It trails a change of [`Self::speed`] by
+    /// what was already buffered, and on a station it stays 1.
+    pub fn heard_speed(&self) -> f64 {
+        self.session
+            .as_ref()
+            .map_or(1.0, |session| session.shared.speed())
+    }
+
+    /// Takes the playing record in hand. From here it plays where [`Self::scratch_turn`] puts
+    /// it, backwards included, until [`Self::scratch_let_go`]. False with nothing loaded.
+    pub fn scratch_take(&self) -> bool {
+        let Some(scratch) = self.scratch() else {
+            return false;
+        };
+
+        scratch.take();
+        self.send(Cmd::Scratch);
+        true
+    }
+
+    /// How far the record has turned since it was taken, in seconds of playing, and how fast
+    /// it's turning, as a multiple of playing speed. Said every frame it's held.
+    pub fn scratch_turn(&self, secs: f64, speed: f64) {
+        let Some((session, scratch)) = self.session.as_ref().zip(self.scratch()) else {
+            return;
+        };
+        scratch.turn(secs * f64::from(session.device_rate), speed);
+    }
+
+    /// Lets the record go. It finds the player's speed and carries on from where it was left.
+    pub fn scratch_let_go(&self) {
+        if let Some(scratch) = self.scratch() {
+            scratch.let_go();
+        }
+    }
+
+    fn scratch(&self) -> Option<&Scratch> {
+        self.session.as_ref()?.shared.scratch.get()
+    }
+
+    pub fn set_speed(&mut self, speed: f32, cx: &mut Context<Self>) {
+        let speed = pace::clamp_speed(f64::from(speed)) as f32;
+        let gliding = self.glide.take().is_some();
+        if self.settings.speed == speed && !gliding {
+            return;
+        }
+
+        self.send(Cmd::SetSpeed(f64::from(speed)));
+        self.keep_speed(speed, cx);
+    }
+
+    /// As [`Self::set_speed`], reached in small steps. [`Self::speed`] and the saved setting are
+    /// the new speed from the start, so nothing ever reads or keeps one from the middle.
+    pub fn glide_speed(&mut self, speed: f32, cx: &mut Context<Self>) {
+        let speed = pace::clamp_speed(f64::from(speed)) as f32;
+        if self.settings.speed == speed {
+            return;
+        }
+
+        if !self.is_playing() {
+            self.set_speed(speed, cx);
+            return;
+        }
+
+        let from = self.glide.as_ref().map_or(self.speed(), |glide| glide.at);
+        let steps = cx.spawn(async move |this, cx| {
+            for step in pace::glide(f64::from(from), f64::from(speed)) {
+                cx.background_executor().timer(GLIDE_EVERY).await;
+
+                let stepped = this.update(cx, |this, _| {
+                    this.send(Cmd::SetSpeed(step));
+                    if let Some(glide) = this.glide.as_mut() {
+                        glide.at = step as f32;
+                    }
+                });
+                if stepped.is_err() {
+                    return;
+                }
+            }
+
+            this.update(cx, |this, cx| {
+                this.glide = None;
+                cx.notify();
+            })
+            .ok();
+        });
+
+        self.glide = Some(Glide {
+            at: from,
+            _steps: steps,
+        });
+        self.keep_speed(speed, cx);
+    }
+
+    /// Whether the speed is still on its way to [`Self::speed`].
+    pub fn gliding(&self) -> bool {
+        self.glide.is_some()
+    }
+
+    /// The settings file as just read, after any hand edit in it was applied here.
+    pub fn took_file(&mut self, file: &Settings) {
+        self.on_file.took(file);
+    }
+
+    fn keep_speed(&mut self, speed: f32, cx: &mut Context<Self>) {
+        self.settings.speed = speed;
+        if speed != 1.0 {
+            self.settings.speed_restore = speed;
+        }
+
+        self.persist_playback_soon(cx);
+        cx.notify();
+    }
+
+    /// Moves the speed by a number of steps, stopping at either end of the range.
+    pub fn step_speed(&mut self, steps: f64, cx: &mut Context<Self>) {
+        self.set_speed(pace::step_speed(f64::from(self.speed()), steps) as f32, cx);
+    }
+
+    pub fn toggle_speed(&mut self, cx: &mut Context<Self>) {
+        let speed = match self.speed() == 1.0 {
+            true => self.speed_restore(),
+            false => 1.0,
+        };
+        self.set_speed(speed, cx);
+    }
+
+    /// The speed a toggle away from 1 goes back to.
+    pub fn speed_restore(&self) -> f32 {
+        let speed = pace::clamp_speed(f64::from(self.settings.speed_restore)) as f32;
+        match speed == 1.0 {
+            true => rox_core::settings::DEFAULT_SPEED_RESTORE,
+            false => speed,
+        }
+    }
+
+    pub fn keep_pitch(&self) -> bool {
+        self.settings.speed_keep_pitch
+    }
+
+    pub fn set_keep_pitch(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.settings.speed_keep_pitch == on {
+            return;
+        }
+        self.settings.speed_keep_pitch = on;
+        self.send(Cmd::SetKeepPitch(on));
+        Settings::update(move |s| s.speed_keep_pitch = on);
+        cx.notify();
     }
 
     pub fn set_crossfade_albums(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -3991,12 +4403,32 @@ impl Player {
         session.post(Cmd::Seek(target));
     }
 
+    /// Paused, the step is counted from the last one's landing and a preview plays from where
+    /// this one lands. Playing, or on a station, it's a seek like any other.
     pub fn step_by(&self, back: bool) {
         let step = self.step_ms() as f64 / 1000.0;
-        self.seek_by(if back { -step } else { step });
-        if !self.is_playing() {
-            self.send(Cmd::Audition(self.step_preview_ms() as f64 / 1000.0));
+        let by = if back { -step } else { step };
+
+        if self.is_playing() {
+            self.seek_by(by);
+            return;
         }
+
+        match self.on_station() {
+            true => self.seek_by(by),
+            false => self.send(Cmd::Step(by)),
+        }
+        self.send(Cmd::Audition(self.step_preview_ms() as f64 / 1000.0));
+    }
+
+    fn on_station(&self) -> bool {
+        self.session.as_ref().is_some_and(|session| {
+            session
+                .shared
+                .position(session.device_rate)
+                .and_then(|(track, _)| session.live.get(track).copied())
+                .unwrap_or(false)
+        })
     }
 
     pub fn step_ms(&self) -> f32 {
@@ -4088,33 +4520,20 @@ impl Player {
                 .timer(Duration::from_millis(200))
                 .await;
 
-            let Ok((latest, volume, muted, crossfade, restore, step, replay_gain, live_buffer)) =
-                this.update(cx, |this, _| {
-                    (
-                        this.persist_gen,
-                        this.settings.session.volume,
-                        this.settings.session.muted,
-                        this.settings.crossfade_secs,
-                        this.settings.crossfade_restore_secs,
-                        (this.settings.step_ms, this.settings.step_preview_ms),
-                        this.settings.replay_gain,
-                        (this.settings.live_buffer_secs, this.settings.read_ahead),
-                    )
-                })
-            else {
-                return;
-            };
-            if latest == generation {
-                Settings::update(move |s| {
-                    s.session.volume = volume;
-                    s.session.muted = muted;
-                    s.crossfade_secs = crossfade;
-                    s.crossfade_restore_secs = restore;
-                    (s.step_ms, s.step_preview_ms) = step;
-                    s.replay_gain = replay_gain;
-                    (s.live_buffer_secs, s.read_ahead) = live_buffer;
+            this.update(cx, |this, _| {
+                if this.persist_gen != generation {
+                    return;
+                }
+
+                let (player, on_file) = (&this.settings, &this.on_file);
+                Settings::update(|s| {
+                    s.session.volume = player.session.volume;
+                    s.session.muted = player.session.muted;
+                    on_file.put(s, player);
                 });
-            }
+                this.on_file.saved(&Settings::load(), &this.settings);
+            })
+            .ok();
         })
         .detach();
     }
@@ -4410,7 +4829,7 @@ impl Player {
         cx.notify();
     }
 
-    pub fn cycle_loop(&mut self) {
+    pub fn cycle_loop(&mut self, cx: &mut Context<Self>) {
         let mode = match self.settings.session.loop_mode() {
             LoopMode::Off => LoopMode::All,
             LoopMode::All => LoopMode::One,
@@ -4419,6 +4838,7 @@ impl Player {
         self.settings.session.set_loop_mode(mode);
         self.send(Cmd::SetLoop(mode));
         Settings::update(|s| s.session.set_loop_mode(mode));
+        cx.notify();
     }
 
     fn take_stop_fired(&mut self, cx: &mut Context<Self>) {
@@ -4479,6 +4899,7 @@ impl Player {
             shuffle_mode: self.shuffle_mode(),
             continuation: self.continuation_mode(),
             crossfade_secs: self.crossfade_secs(),
+            speed: self.speed(),
             stop_after: self.stop_after(),
             ab: self.ab_state(),
             sleep_remaining_secs: self.sleep_remaining().map(|left| left.as_secs()),
@@ -4527,17 +4948,69 @@ fn why_line(why: &Why) -> SharedString {
     }
 }
 
-fn eq_params() -> &'static Arc<EqParams> {
-    static EQ: OnceLock<Arc<EqParams>> = OnceLock::new();
+/// Process-wide values, with what the file held of them when they were last read or written.
+struct ProcessWide<P> {
+    params: Arc<P>,
+    on_file: Mutex<OnFile>,
+}
+
+impl<P> ProcessWide<P> {
+    fn new(params: P, kept: &'static [Kept], settings: &Settings) -> ProcessWide<P> {
+        ProcessWide {
+            params: Arc::new(params),
+            on_file: Mutex::new(OnFile::new(kept, settings)),
+        }
+    }
+
+    fn on_file(&self) -> MutexGuard<'_, OnFile> {
+        self.on_file.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+fn shared_eq() -> &'static ProcessWide<EqParams> {
+    static EQ: OnceLock<ProcessWide<EqParams>> = OnceLock::new();
     EQ.get_or_init(|| {
-        let saved = Settings::load().eq;
-        Arc::new(EqParams::new(
-            saved.enabled,
-            &saved.gains,
-            &saved.freqs,
-            &saved.qs,
-        ))
+        let settings = Settings::load();
+        let saved = &settings.eq;
+        let params = EqParams::new(saved.enabled, &saved.gains, &saved.freqs, &saved.qs);
+        ProcessWide::new(params, player_file::EQ, &settings)
     })
+}
+
+fn eq_params() -> &'static Arc<EqParams> {
+    &shared_eq().params
+}
+
+fn save_eq() {
+    let eq = shared_eq();
+    eq.on_file().save(&player_file::running_eq(&eq.params));
+}
+
+/// Applies what a hand edit to the settings file changed of the equalizer and the convolver, and
+/// names it.
+pub fn reseed_eq(before: &Settings, edited: &Settings, cx: &mut App) -> Vec<&'static str> {
+    if before.eq == edited.eq {
+        return Vec::new();
+    }
+
+    let eq = shared_eq();
+    let mut applied = player_file::apply_eq(&before.eq, &edited.eq, &eq.params);
+    eq.on_file().took(edited);
+
+    let (was, now) = (&before.eq.convolver, &edited.eq.convolver);
+    if was != now {
+        applied.extend(player_file::apply_convolver(was, now, &CONVOLVER.params));
+        if (&was.profile, &was.ir_path) != (&now.profile, &now.ir_path) {
+            CONVOLVER.params.set_ir(saved_ir(now));
+            applied.push("eq.convolver.profile");
+        }
+        CONVOLVER.on_file().took(edited);
+    }
+
+    if !applied.is_empty() {
+        eq_changed(cx);
+    }
+    applied
 }
 
 #[derive(Default)]
@@ -4577,8 +5050,7 @@ pub fn set_eq_gain(band: usize, db: f32, cx: &mut App) {
 
 pub fn flatten_eq(cx: &mut App) {
     eq_params().flatten();
-    let gains = eq_params().gains();
-    Settings::update(move |s| s.eq.gains = gains);
+    save_eq();
     eq_changed(cx);
 }
 
@@ -4607,34 +5079,20 @@ pub fn reset_eq_band(band: usize, cx: &mut App) {
     params.set_freq(band, rox_playback::eq::BAND_HZ[band]);
     params.set_gain(band, 0.0);
     params.set_q(band, rox_playback::eq::Q_DEFAULT);
-    let (gains, freqs, qs) = (params.gains(), params.freqs(), params.qs());
-    Settings::update(move |s| {
-        s.eq.gains = gains;
-        s.eq.freqs = freqs;
-        s.eq.qs = qs;
-    });
+    save_eq();
     eq_changed(cx);
 }
 
 pub fn reset_eq_shape(cx: &mut App) {
     eq_params().reset_shape();
-    let (freqs, qs) = (eq_params().freqs(), eq_params().qs());
-    Settings::update(move |s| {
-        s.eq.freqs = freqs;
-        s.eq.qs = qs;
-    });
+    save_eq();
     eq_changed(cx);
 }
 
 pub fn apply_graphic_eq(gains: &[f32; rox_playback::eq::BANDS], cx: &mut App) {
     let params = eq_params();
     params.apply_graphic_curve(gains);
-    let (gains_vec, freqs, qs) = (params.gains(), params.freqs(), params.qs());
-    Settings::update(move |s| {
-        s.eq.gains = gains_vec;
-        s.eq.freqs = freqs;
-        s.eq.qs = qs;
-    });
+    save_eq();
     eq_changed(cx);
 }
 
@@ -4646,12 +5104,7 @@ pub fn apply_eq_bands(bands: &[(f32, f32, f32)], cx: &mut App) {
         params.set_q(band, q);
     }
 
-    let (gains, freqs, qs) = (params.gains(), params.freqs(), params.qs());
-    Settings::update(move |s| {
-        s.eq.gains = gains;
-        s.eq.freqs = freqs;
-        s.eq.qs = qs;
-    });
+    save_eq();
     eq_changed(cx);
 }
 
@@ -4665,20 +5118,13 @@ fn persist_eq_soon(cx: &mut App) {
         if GEN.load(Ordering::Relaxed) != mine {
             return;
         }
-        let params = eq_params();
-        let (gains, freqs, qs) = (params.gains(), params.freqs(), params.qs());
-        Settings::update(move |s| {
-            s.eq.gains = gains;
-            s.eq.freqs = freqs;
-            s.eq.qs = qs;
-        });
+        save_eq();
     })
     .detach();
 }
 
-static CONVOLVER: std::sync::LazyLock<Arc<ConvolverParams>> = std::sync::LazyLock::new(|| {
-    let saved = Settings::load().eq.convolver;
-    let ir = saved.profile.load_ir().or_else(|| {
+fn saved_ir(saved: &ConvolverSettings) -> Option<WavIr> {
+    saved.profile.load_ir().or_else(|| {
         let path = std::path::Path::new(saved.ir_path.as_ref()?);
         let name = path
             .file_name()
@@ -4686,21 +5132,28 @@ static CONVOLVER: std::sync::LazyLock<Arc<ConvolverParams>> = std::sync::LazyLoc
             .unwrap_or("ir.wav");
         let file = std::fs::File::open(path).ok()?;
         convolver::parse_wav_reader(name, std::io::BufReader::new(file)).ok()
+    })
+}
+
+static CONVOLVER: std::sync::LazyLock<ProcessWide<ConvolverParams>> =
+    std::sync::LazyLock::new(|| {
+        let settings = Settings::load();
+        let saved = &settings.eq.convolver;
+        let params = ConvolverParams::new(
+            saved.enabled,
+            saved.wet,
+            saved.gain_db,
+            saved.mode,
+            saved.stereo_width,
+            saved.crossfeed,
+            Some(&saved.channel_gains_db),
+            saved_ir(saved),
+        );
+        ProcessWide::new(params, player_file::CONVOLVER, &settings)
     });
-    Arc::new(ConvolverParams::new(
-        saved.enabled,
-        saved.wet,
-        saved.gain_db,
-        saved.mode,
-        saved.stereo_width,
-        saved.crossfeed,
-        Some(&saved.channel_gains_db),
-        ir,
-    ))
-});
 
 pub fn convolver_params() -> &'static Arc<ConvolverParams> {
-    &CONVOLVER
+    &CONVOLVER.params
 }
 
 pub fn convolver_enabled() -> bool {
@@ -4853,21 +5306,8 @@ fn persist_convolver_soon(cx: &mut App) {
         if GEN.load(Ordering::Relaxed) != mine {
             return;
         }
-        let params = convolver_params();
-        let wet = params.wet();
-        let gain_db = params.gain_db();
-        let width = params.stereo_width();
-        let crossfeed = params.crossfeed();
-        let channel_gains: Vec<f32> = (0..SURROUND_POINTS)
-            .map(|ch| params.channel_gain_db(ch))
-            .collect();
-        Settings::update(move |s| {
-            s.eq.convolver.wet = wet;
-            s.eq.convolver.gain_db = gain_db;
-            s.eq.convolver.stereo_width = width;
-            s.eq.convolver.crossfeed = crossfeed;
-            s.eq.convolver.channel_gains_db = channel_gains;
-        });
+        let running = player_file::running_convolver(&CONVOLVER.params);
+        CONVOLVER.on_file().save(&running);
     })
     .detach();
 }
@@ -4946,6 +5386,380 @@ pub fn observe_output<V: 'static>(player: &Entity<Player>, cx: &mut Context<V>) 
 mod tests {
     use super::*;
 
+    // ── A player with no device ──
+
+    thread_local! {
+        /// Holds the next open back until its sender goes.
+        static HELD: RefCell<Option<mpsc::Receiver<()>>> = const { RefCell::new(None) };
+    }
+
+    /// An output nothing reads from, so the first track opens and stays at its start.
+    struct Silent {
+        _ring: Consumer<f32>,
+    }
+
+    impl output::OutputStream for Silent {}
+
+    pub(super) fn open_silent(
+        _: Request,
+        _: Arc<Shared>,
+        after: Option<output::Released>,
+        woke: impl FnOnce() + Send + 'static,
+    ) -> output::Opening {
+        let held = HELD.take();
+
+        output::owned(after, woke, move || {
+            if let Some(held) = held {
+                let _ = held.recv();
+            }
+
+            let (producer, ring) = rox_playback::rtrb::RingBuffer::new(2048);
+            let (_, tap) = rox_playback::rtrb::RingBuffer::new(16);
+            Ok(output::OpenOutput {
+                stream: Box::new(Silent { _ring: ring }),
+                negotiated: Negotiated {
+                    mode: Mode::Shared,
+                    device: "silent".into(),
+                    sample_rate: 8000,
+                    channels: 2,
+                    format: "f32".into(),
+                    fallback: None,
+                },
+                sample_rate: 8000,
+                ring_frames: 1024,
+                producer,
+                tap,
+            })
+        })
+    }
+
+    /// The real engine over files of silence, with nothing read from or written to the data
+    /// folder.
+    struct Deck<'a> {
+        player: Entity<Player>,
+        music: tempfile::TempDir,
+        cx: &'a mut gpui::TestAppContext,
+    }
+
+    impl<'a> Deck<'a> {
+        fn new(cx: &'a mut gpui::TestAppContext) -> Self {
+            // The decode thread and the opens run on threads of their own.
+            cx.executor().allow_parking();
+
+            let mut settings = Settings::default();
+            settings.session.continuation = continuation::Mode::Off;
+            let player = cx.new(|cx| {
+                let mut player = Player::with_settings(settings, cx);
+                player.meta_conn = Some(tagged(&[]).0);
+                player
+            });
+
+            Deck {
+                player,
+                music: tempfile::tempdir().unwrap(),
+                cx,
+            }
+        }
+
+        fn keys(&self, names: &[&str]) -> Vec<TrackKey> {
+            names
+                .iter()
+                .map(|name| {
+                    let path = self.music.path().join(format!("{name}.wav"));
+                    if !path.exists() {
+                        std::fs::write(&path, silence(1.0)).unwrap();
+                    }
+                    TrackKey::from(path)
+                })
+                .collect()
+        }
+
+        fn update<R>(&mut self, act: impl FnOnce(&mut Player, &mut Context<Player>) -> R) -> R {
+            self.player.update(self.cx, act)
+        }
+
+        fn whole(&mut self, names: &[&str]) {
+            let keys = self.keys(names);
+            self.update(|player, cx| player.play_whole(keys, cx));
+        }
+
+        fn single(&mut self, names: &[&str], start: usize) {
+            let keys = self.keys(names);
+            self.update(|player, cx| player.play_at(keys, start, cx));
+        }
+
+        fn enqueue(&mut self, names: &[&str]) {
+            let keys = self.keys(names);
+            self.update(|player, cx| player.enqueue(keys, cx));
+        }
+
+        /// The order as `history > playing next next`, with a star on what was queued by hand.
+        fn order(&mut self) -> String {
+            self.update(|player, _| {
+                let playing = player.playing_entry();
+                let entries = player.play_order().map(|(entries, _)| entries);
+                let shown: Vec<String> = entries
+                    .into_iter()
+                    .flatten()
+                    .map(|(id, key, explicit)| {
+                        let name = key.path.file_stem().unwrap().to_string_lossy();
+                        let mark = if playing == Some(id) { ">" } else { "" };
+                        let star = if explicit { "*" } else { "" };
+                        format!("{mark}{name}{star}")
+                    })
+                    .collect();
+                shown.join(" ")
+            })
+        }
+
+        /// Waits for the engine to have done everything asked of it.
+        fn settles_on(&mut self, order: &str) {
+            let until = Instant::now() + Duration::from_secs(10);
+            loop {
+                self.cx.run_until_parked();
+                let now = self.order();
+                if now == order {
+                    return;
+                }
+
+                assert!(Instant::now() < until, "wanted {order:?}, got {now:?}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+
+        fn shown_from(&mut self) -> Vec<Option<String>> {
+            self.update(|player, _| {
+                player
+                    .upcoming()
+                    .iter()
+                    .map(|entry| player.entry_from(entry.idx).shown())
+                    .map(|shown| match shown? {
+                        Shown::Named(name) => Some(name.to_string()),
+                        Shown::Refill => Some("refill".to_string()),
+                    })
+                    .collect()
+            })
+        }
+    }
+
+    fn silence(secs: f64) -> Vec<u8> {
+        let rate = 8000u32;
+        let data = vec![0u8; (secs * f64::from(rate)) as usize * 4];
+        let len = data.len() as u32;
+
+        let mut out = Vec::with_capacity(44 + data.len());
+        out.extend_from_slice(b"RIFF");
+        out.extend_from_slice(&(36 + len).to_le_bytes());
+        out.extend_from_slice(b"WAVEfmt ");
+        out.extend_from_slice(&16u32.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&2u16.to_le_bytes());
+        out.extend_from_slice(&rate.to_le_bytes());
+        out.extend_from_slice(&(rate * 4).to_le_bytes());
+        out.extend_from_slice(&4u16.to_le_bytes());
+        out.extend_from_slice(&16u16.to_le_bytes());
+        out.extend_from_slice(b"data");
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend(data);
+        out
+    }
+
+    #[gpui::test]
+    fn a_whole_play_takes_the_place_of_the_queue_and_undo_brings_it_back(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let mut deck = Deck::new(cx);
+        deck.whole(&["d1", "d2", "d3"]);
+        deck.settles_on(">d1 d2 d3");
+        deck.enqueue(&["b1", "b2"]);
+        deck.settles_on(">d1 b1* b2* d2 d3");
+
+        deck.whole(&["a1", "a2", "a3"]);
+        deck.settles_on(">a1 a2 a3");
+
+        assert!(deck.update(|player, cx| player.undo_queue(cx)));
+        deck.settles_on("d1 >a1 b1* b2* d2 d3");
+
+        assert!(deck.update(|player, cx| player.redo_queue(cx)));
+        deck.settles_on(">a1 a2 a3");
+    }
+
+    #[gpui::test]
+    fn one_track_out_of_its_list_keeps_the_queue_behind_it(cx: &mut gpui::TestAppContext) {
+        let mut deck = Deck::new(cx);
+        deck.whole(&["d1", "d2"]);
+        deck.settles_on(">d1 d2");
+        deck.enqueue(&["b1", "b2"]);
+        deck.settles_on(">d1 b1* b2* d2");
+
+        deck.single(&["a1", "a2", "a3"], 1);
+        deck.settles_on("a1 >a2 b1* b2* a3");
+    }
+
+    #[gpui::test]
+    fn a_queue_made_with_nothing_playing_keeps_its_first_track(cx: &mut gpui::TestAppContext) {
+        let mut deck = Deck::new(cx);
+        deck.enqueue(&["b1", "b2"]);
+        deck.settles_on(">b1* b2*");
+        deck.single(&["a1", "a2"], 0);
+        deck.settles_on(">a1 b1* b2* a2");
+
+        // The undo of a whole play has the same first track to bring back.
+        deck.update(|player, cx| player.stop(cx));
+        deck.enqueue(&["b1", "b2"]);
+        deck.settles_on(">b1* b2*");
+        deck.whole(&["a1", "a2"]);
+        deck.settles_on(">a1 a2");
+
+        assert!(deck.update(|player, cx| player.undo_queue(cx)));
+        deck.settles_on(">a1 b1* b2*");
+    }
+
+    #[gpui::test]
+    fn a_second_play_while_the_output_opens_keeps_the_queue_and_its_undo(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let mut deck = Deck::new(cx);
+        deck.whole(&["d1", "d2"]);
+        deck.settles_on(">d1 d2");
+        deck.enqueue(&["b1", "b2"]);
+        deck.settles_on(">d1 b1* b2* d2");
+
+        let (open, held) = mpsc::channel();
+        HELD.set(Some(held));
+        deck.single(&["a1", "a2"], 0);
+        assert!(deck.update(|player, _| player.session.is_none()), "waiting");
+        deck.enqueue(&["b3"]);
+        deck.single(&["c1", "c2"], 0);
+        drop(open);
+        deck.settles_on(">c1 b1* b2* b3* c2");
+
+        assert!(deck.update(|player, cx| player.undo_queue(cx)));
+        deck.settles_on("d1 >c1 b1* b2* d2");
+    }
+
+    #[gpui::test]
+    fn a_jump_past_the_queue_takes_it_along(cx: &mut gpui::TestAppContext) {
+        let mut deck = Deck::new(cx);
+        deck.whole(&["a1", "a2", "a3", "a4"]);
+        deck.settles_on(">a1 a2 a3 a4");
+        deck.enqueue(&["b1", "b2"]);
+        deck.settles_on(">a1 b1* b2* a2 a3 a4");
+
+        deck.update(|player, _| {
+            let a3 = player.upcoming()[3].id;
+            player.jump_ahead(a3);
+        });
+        deck.settles_on("a1 a2 >a3 b1* b2* a4");
+    }
+
+    #[gpui::test]
+    fn what_a_play_was_of_stays_with_its_entries(cx: &mut gpui::TestAppContext) {
+        let alpha = || Some("Alpha".to_string());
+        let mut deck = Deck::new(cx);
+        deck.whole(&["a1", "a2", "a3"]);
+        deck.update(|player, _| player.set_played_from("Alpha"));
+        deck.settles_on(">a1 a2 a3");
+        deck.enqueue(&["b1"]);
+        deck.settles_on(">a1 b1* a2 a3");
+        assert_eq!(deck.shown_from(), [None, alpha(), alpha()]);
+
+        let saved = deck.update(|player, _| player.queue_state()).unwrap().0;
+        assert_eq!(saved[0].2.name, Some("Alpha".into()));
+
+        deck.whole(&["c1", "c2"]);
+        deck.settles_on(">c1 c2");
+        assert_eq!(deck.shown_from(), [None]);
+
+        assert!(deck.update(|player, cx| player.undo_queue(cx)));
+        deck.settles_on("a1 >c1 b1* a2 a3");
+        assert_eq!(deck.shown_from(), [None, alpha(), alpha()]);
+    }
+
+    #[gpui::test]
+    fn the_end_of_the_queue_says_what_the_settings_make_of_it(cx: &mut gpui::TestAppContext) {
+        let mut deck = Deck::new(cx);
+        let mut end = |mode, loops, shuffle: Option<ShuffleMode>| {
+            deck.update(|player, _| {
+                let session = &mut player.settings.session;
+                session.continuation = mode;
+                session.set_loop_mode(loops);
+                session.shuffle = shuffle.is_some();
+                session.shuffle_mode = shuffle.unwrap_or_default();
+                player.at_the_end()
+            })
+        };
+
+        use continuation::Mode::{Continue, Off, Weighted};
+        assert_eq!(end(Off, LoopMode::Off, None), AtTheEnd::Stops);
+        assert_eq!(end(Continue, LoopMode::All, None), AtTheEnd::Repeats);
+        assert_eq!(end(Continue, LoopMode::One, None), AtTheEnd::RepeatsTrack);
+
+        let refills = |refill| AtTheEnd::Refills(refill);
+        assert_eq!(end(Continue, LoopMode::Off, None), refills(Refill::List));
+        assert_eq!(
+            end(Weighted, LoopMode::Off, None),
+            refills(Refill::Unplayed)
+        );
+        assert_eq!(
+            end(Continue, LoopMode::Off, Some(ShuffleMode::Random)),
+            refills(Refill::Random)
+        );
+        assert_eq!(
+            end(Continue, LoopMode::Off, Some(ShuffleMode::Albums)),
+            refills(Refill::Albums)
+        );
+    }
+
+    #[gpui::test]
+    fn what_keep_playing_adds_is_marked_as_its_own(cx: &mut gpui::TestAppContext) {
+        let mut deck = Deck::new(cx);
+        deck.whole(&["a1"]);
+        deck.settles_on(">a1");
+
+        let picked = deck.keys(&["r1"]);
+        deck.update(|player, cx| {
+            let ids = player.splice(None, picked, None, false, false, None, false, cx);
+            player.tag_refill(&ids);
+        });
+        deck.settles_on(">a1 r1");
+        assert_eq!(deck.shown_from(), [Some("refill".to_string())]);
+
+        let saved = deck.update(|player, _| player.queue_state()).unwrap().0;
+        assert!(!saved[0].2.refill);
+        assert!(saved[1].2.refill);
+    }
+
+    // ── The rest ──
+
+    #[test]
+    fn a_track_keeps_its_number_until_another_is_heard() {
+        let at = |session, id| Some(EntryRef::new(session, id));
+        let mut heard = TracksHeard::default();
+
+        let first = heard.note(at(1, 0));
+        assert!(first.is_some());
+        assert_eq!(heard.note(None), None);
+        assert_eq!(heard.note(at(1, 0)), first, "a gap isn't a new track");
+        assert_ne!(heard.note(at(1, 1)), first);
+
+        let last = heard.note(at(1, 0));
+        assert_ne!(
+            heard.note(at(2, 0)),
+            last,
+            "a new queue counts from 0 again"
+        );
+    }
+
+    #[test]
+    fn a_rebuilt_session_keeps_the_number_of_the_track_it_was_playing() {
+        let mut heard = TracksHeard::default();
+        let playing = heard.note(Some(EntryRef::new(1, 7)));
+
+        heard.remap(&HashMap::from([(EntryRef::new(1, 7), EntryRef::new(2, 3))]));
+        assert_eq!(heard.note(Some(EntryRef::new(2, 3))), playing);
+    }
+
     use rox_library::rusqlite::{Connection, params};
 
     fn tagged(rows: &[(&str, &str)]) -> (Connection, Vec<i64>) {
@@ -5002,26 +5816,6 @@ mod tests {
             AbStep::Send(None)
         );
         assert_eq!(ab_step(AbState::Off, 3.0), AbStep::Pending(3.0));
-    }
-
-    #[test]
-    fn a_relative_seek_stays_inside_a_looping_section() {
-        assert_eq!(seek_in_loop(14.0, 12.0, 18.0), 14.0);
-
-        assert_eq!(seek_in_loop(9.0, 12.0, 18.0), 12.0, "before A stops at A");
-        assert_eq!(seek_in_loop(12.0, 12.0, 18.0), 12.0);
-
-        assert_eq!(seek_in_loop(18.0, 12.0, 18.0), 12.0, "B is the wrap point");
-        assert_eq!(
-            seek_in_loop(20.0, 12.0, 18.0),
-            14.0,
-            "past B carries on from A"
-        );
-        assert_eq!(
-            seek_in_loop(27.0, 12.0, 18.0),
-            15.0,
-            "more than a lap past B"
-        );
     }
 
     #[test]

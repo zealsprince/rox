@@ -1,0 +1,365 @@
+Window rounding: `set_window_rounding` rounds every window that draws
+its own frame, corners, border and shadow alike, through gpui's
+`Window::set_window_corners`. The crate has no settings to read it from,
+so the app writes it, the way `set_still` works.
+
+A corner on a tiled edge stays square, which covers a maximised and a
+fullscreen window too. `window_corner_radii` says what a window's
+corners come to. Zero, the default, draws the window as before.
+
+What a corner cuts off is still the window's to the system. Hitboxes
+over it keep the pointer from the panels below, and a press there
+resizes the window from that corner.
+
+Diffed against the tree with every earlier patch applied.
+
+--- a/src/lib.rs	2026-12-24 13:16:59.791149542 -0600
++++ b/src/lib.rs	2026-12-24 13:16:59.801666974 -0600
+@@ -87,7 +87,9 @@
+ pub use theme::*;
+ pub use title_bar::*;
+ pub use virtual_list::{VirtualList, VirtualListScrollHandle, h_virtual_list, v_virtual_list};
+-pub use window_border::{WindowBorder, window_border, window_paddings};
++pub use window_border::{
++    WindowBorder, set_window_rounding, window_border, window_corner_radii, window_paddings,
++};
+ 
+ rust_i18n::i18n!("locales", fallback = "en");
+ 
+--- a/src/window_border.rs	2026-12-24 13:16:59.791263164 -0600
++++ b/src/window_border.rs	2026-12-24 13:16:59.801823666 -0600
+@@ -1,9 +1,12 @@
+ // From:
+ // https://github.com/zed-industries/zed/blob/a8afc63a91f6b75528540dcffe73dc8ce0c92ad8/crates/gpui/examples/window_shadow.rs
++use std::sync::atomic::{AtomicU32, Ordering};
++
+ use gpui::{
+-    canvas, div, point, prelude::FluentBuilder as _, px, AnyElement, App, Bounds, CursorStyle,
+-    Decorations, Edges, HitboxBehavior, Hsla, InteractiveElement as _, IntoElement, MouseButton,
++    AnyElement, App, Bounds, BoxShadow, Corners, CursorStyle, Decorations, DispatchPhase, Edges,
++    HitboxBehavior, Hsla, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
+     ParentElement, Pixels, Point, RenderOnce, ResizeEdge, Size, Styled as _, Tiling, Window,
++    WindowCorners, canvas, div, point, prelude::FluentBuilder as _, px, size,
+ };
+ 
+ use crate::ActiveTheme;
+@@ -13,7 +16,56 @@
+ #[cfg(target_os = "linux")]
+ const SHADOW_SIZE: Pixels = px(12.0);
+ const BORDER_SIZE: Pixels = px(1.0);
+-pub(crate) const BORDER_RADIUS: Pixels = px(0.0);
++
++// rox patch: the app's window rounding in pixels as bits, mirrored in from outside, since this
++// crate has no setting for it.
++static ROUNDING: AtomicU32 = AtomicU32::new(0);
++
++/// rox patch: how far to round the corners of every window that draws its own frame.
++pub fn set_window_rounding(rounding: Pixels) {
++    ROUNDING.store(f32::from(rounding).max(0.0).to_bits(), Ordering::Relaxed);
++}
++
++/// rox patch: the radius of each corner of the window's frame, along the outside of its border.
++/// Zero where the corner touches a tiled edge, and everywhere under the system's own frame.
++pub fn window_corner_radii(window: &Window) -> Corners<Pixels> {
++    let rounding = f32::from_bits(ROUNDING.load(Ordering::Relaxed));
++    let Decorations::Client { tiling } = window.window_decorations() else {
++        return Corners::default();
++    };
++    if rounding == 0.0 || !cfg!(target_os = "linux") {
++        return Corners::default();
++    }
++
++    let frame = frame_bounds(window).size;
++    let radius = px(rounding).min(frame.width / 2.0).min(frame.height / 2.0);
++    corner_radii(radius.max(px(0.0)), tiling)
++}
++
++fn corner_radii(radius: Pixels, tiling: Tiling) -> Corners<Pixels> {
++    let corner = |square: bool| if square { px(0.0) } else { radius };
++
++    Corners {
++        top_left: corner(tiling.top || tiling.left),
++        top_right: corner(tiling.top || tiling.right),
++        bottom_right: corner(tiling.bottom || tiling.right),
++        bottom_left: corner(tiling.bottom || tiling.left),
++    }
++}
++
++/// rox patch: the window inside its shadow, border included.
++fn frame_bounds(window: &Window) -> Bounds<Pixels> {
++    let paddings = window_paddings(window);
++    let viewport = window.viewport_size();
++
++    Bounds::new(
++        point(paddings.left, paddings.top),
++        size(
++            viewport.width - paddings.left - paddings.right,
++            viewport.height - paddings.top - paddings.bottom,
++        ),
++    )
++}
+ 
+ /// Create a new window border.
+ pub fn window_border() -> WindowBorder {
+@@ -68,6 +120,34 @@
+         let decorations = window.window_decorations();
+         window.set_client_inset(SHADOW_SIZE);
+ 
++        // rox patch: rounded corners. Only the shadow follows them as an element. The border
++        // stays square, since gpui paints one over the content, and `set_window_corners` draws
++        // the curved part.
++        let radii = window_corner_radii(window);
++        let rounded = radii != Corners::default();
++        let shadow = BoxShadow {
++            color: Hsla {
++                h: 0.,
++                s: 0.,
++                l: 0.,
++                a: 0.3,
++            },
++            blur_radius: SHADOW_SIZE / 2.,
++            spread_radius: px(0.),
++            offset: point(px(0.0), px(0.0)),
++        };
++        let casts = matches!(decorations, Decorations::Client { tiling } if !tiling.is_tiled());
++        let frame = frame_bounds(window);
++        if rounded {
++            window.set_window_corners(WindowCorners {
++                bounds: frame,
++                radii,
++                border_width: BORDER_SIZE,
++                border_color: cx.theme().window_border,
++                shadow: casts.then(|| shadow.clone()),
++            });
++        }
++
+         div()
+             .id("window-backdrop")
+             .bg(gpui::transparent_black())
+@@ -90,34 +170,12 @@
+                                 else {
+                                     return;
+                                 };
+-                                window.set_cursor_style(
+-                                    match edge {
+-                                        ResizeEdge::Top | ResizeEdge::Bottom => {
+-                                            CursorStyle::ResizeUpDown
+-                                        }
+-                                        ResizeEdge::Left | ResizeEdge::Right => {
+-                                            CursorStyle::ResizeLeftRight
+-                                        }
+-                                        ResizeEdge::TopLeft | ResizeEdge::BottomRight => {
+-                                            CursorStyle::ResizeUpLeftDownRight
+-                                        }
+-                                        ResizeEdge::TopRight | ResizeEdge::BottomLeft => {
+-                                            CursorStyle::ResizeUpRightDownLeft
+-                                        }
+-                                    },
+-                                    &hitbox,
+-                                );
++                                window.set_cursor_style(resize_cursor(edge), &hitbox);
+                             },
+                         )
+                         .size_full()
+                         .absolute(),
+                     )
+-                    .when(!(tiling.top || tiling.right), |div| {
+-                        div.rounded_tr(BORDER_RADIUS)
+-                    })
+-                    .when(!(tiling.top || tiling.left), |div| {
+-                        div.rounded_tl(BORDER_RADIUS)
+-                    })
+                     .when(!tiling.top, |div| div.pt(SHADOW_SIZE))
+                     .when(!tiling.bottom, |div| div.pb(SHADOW_SIZE))
+                     .when(!tiling.left, |div| div.pl(SHADOW_SIZE))
+@@ -133,35 +191,29 @@
+                     }),
+             })
+             .size_full()
++            .when(casts && rounded, |this| {
++                this.child(
++                    div()
++                        .absolute()
++                        .inset(SHADOW_SIZE)
++                        .rounded_tl(radii.top_left)
++                        .rounded_tr(radii.top_right)
++                        .rounded_br(radii.bottom_right)
++                        .rounded_bl(radii.bottom_left)
++                        .shadow(vec![shadow.clone()]),
++                )
++            })
+             .child(
+                 div()
+                     .map(|div| match decorations {
+                         Decorations::Server => div,
+                         Decorations::Client { tiling } => div
+-                            .when(!(tiling.top || tiling.right), |div| {
+-                                div.rounded_tr(BORDER_RADIUS)
+-                            })
+-                            .when(!(tiling.top || tiling.left), |div| {
+-                                div.rounded_tl(BORDER_RADIUS)
+-                            })
+                             .border_color(cx.theme().window_border)
+                             .when(!tiling.top, |div| div.border_t(BORDER_SIZE))
+                             .when(!tiling.bottom, |div| div.border_b(BORDER_SIZE))
+                             .when(!tiling.left, |div| div.border_l(BORDER_SIZE))
+                             .when(!tiling.right, |div| div.border_r(BORDER_SIZE))
+-                            .when(!tiling.is_tiled(), |div| {
+-                                div.shadow(vec![gpui::BoxShadow {
+-                                    color: Hsla {
+-                                        h: 0.,
+-                                        s: 0.,
+-                                        l: 0.,
+-                                        a: 0.3,
+-                                    },
+-                                    blur_radius: SHADOW_SIZE / 2.,
+-                                    spread_radius: px(0.),
+-                                    offset: point(px(0.0), px(0.0)),
+-                                }])
+-                            }),
++                            .when(casts && !rounded, |div| div.shadow(vec![shadow.clone()])),
+                     })
+                     .on_mouse_move(|_e, _, cx| {
+                         cx.stop_propagation();
+@@ -170,6 +222,89 @@
+                     .size_full()
+                     .children(self.children),
+             )
++            .when(rounded, |div| div.child(cut_off_corners(frame, radii)))
++    }
++}
++
++/// rox patch: puts what a rounded corner cuts off over the content, so a press there resizes the
++/// window from that corner and no panel under it hears of the pointer.
++fn cut_off_corners(frame: Bounds<Pixels>, radii: Corners<Pixels>) -> impl IntoElement {
++    canvas(
++        move |_bounds, window, _| {
++            corner_strips(frame, radii)
++                .into_iter()
++                .map(|(edge, strip)| {
++                    let hitbox = window.insert_hitbox(strip, HitboxBehavior::BlockMouse);
++                    (edge, hitbox)
++                })
++                .collect::<Vec<_>>()
++        },
++        |_bounds, strips, window, _| {
++            for (edge, hitbox) in &strips {
++                window.set_cursor_style(resize_cursor(*edge), hitbox);
++            }
++
++            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, _| {
++                if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
++                    return;
++                }
++
++                let pressed = strips.iter().find(|(_, hitbox)| hitbox.is_hovered(window));
++                if let Some((edge, _)) = pressed {
++                    window.start_window_resize(*edge);
++                }
++            });
++        },
++    )
++    .absolute()
++    .size_full()
++}
++
++/// Hitboxes are rectangles, so the curve is followed in rows a pixel high.
++fn corner_strips(
++    frame: Bounds<Pixels>,
++    radii: Corners<Pixels>,
++) -> Vec<(ResizeEdge, Bounds<Pixels>)> {
++    let corners = [
++        (ResizeEdge::TopLeft, radii.top_left),
++        (ResizeEdge::TopRight, radii.top_right),
++        (ResizeEdge::BottomRight, radii.bottom_right),
++        (ResizeEdge::BottomLeft, radii.bottom_left),
++    ];
++
++    let mut strips = Vec::new();
++    for (edge, radius) in corners {
++        let radius = f32::from(radius);
++        let left = matches!(edge, ResizeEdge::TopLeft | ResizeEdge::BottomLeft);
++        let top = matches!(edge, ResizeEdge::TopLeft | ResizeEdge::TopRight);
++
++        for row in 0..radius.ceil() as usize {
++            let row = row as f32;
++            let up = (radius - row - 0.5).max(0.0);
++            let width = radius - (radius * radius - up * up).max(0.0).sqrt();
++
++            let x = if left {
++                frame.left()
++            } else {
++                frame.right() - px(width)
++            };
++            let y = if top {
++                frame.top() + px(row)
++            } else {
++                frame.bottom() - px(row + 1.0)
++            };
++            strips.push((edge, Bounds::new(point(x, y), size(px(width), px(1.0)))));
++        }
++    }
++    strips
++}
++
++fn resize_cursor(edge: ResizeEdge) -> CursorStyle {
++    match edge {
++        ResizeEdge::Top | ResizeEdge::Bottom => CursorStyle::ResizeUpDown,
++        ResizeEdge::Left | ResizeEdge::Right => CursorStyle::ResizeLeftRight,
++        ResizeEdge::TopLeft | ResizeEdge::BottomRight => CursorStyle::ResizeUpLeftDownRight,
++        ResizeEdge::TopRight | ResizeEdge::BottomLeft => CursorStyle::ResizeUpRightDownLeft,
+     }
+ }
+ 
+@@ -198,3 +333,51 @@
+     };
+     Some(edge)
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_corner_on_a_tiled_edge_stays_square() {
++        let left_half = Tiling {
++            top: true,
++            left: true,
++            bottom: false,
++            right: false,
++        };
++        let radii = corner_radii(px(16.0), left_half);
++        assert_eq!(radii.bottom_right, px(16.0));
++        assert_eq!(
++            (radii.top_left, radii.top_right, radii.bottom_left),
++            (px(0.0), px(0.0), px(0.0))
++        );
++
++        assert_eq!(corner_radii(px(16.0), Tiling::tiled()), Corners::default());
++        assert_eq!(
++            corner_radii(px(16.0), Tiling::default()),
++            Corners::all(px(16.0))
++        );
++    }
++
++    #[test]
++    fn a_press_past_the_curve_is_the_corners() {
++        let frame = Bounds::new(point(px(12.0), px(12.0)), size(px(400.0), px(300.0)));
++        let strips = corner_strips(frame, Corners::all(px(16.0)));
++        let at = |x: f32, y: f32| {
++            strips
++                .iter()
++                .find(|(_, strip)| strip.contains(&point(px(x), px(y))))
++                .map(|(edge, _)| *edge)
++        };
++
++        assert_eq!(at(13.0, 13.0), Some(ResizeEdge::TopLeft));
++        assert_eq!(at(410.5, 13.0), Some(ResizeEdge::TopRight));
++        assert_eq!(at(410.5, 310.5), Some(ResizeEdge::BottomRight));
++        assert_eq!(at(13.0, 310.5), Some(ResizeEdge::BottomLeft));
++
++        assert_eq!(at(18.0, 18.0), None, "inside the curve is the content's");
++        assert_eq!(at(28.0, 12.5), None);
++        assert!(corner_strips(frame, Corners::default()).is_empty());
++    }
++}

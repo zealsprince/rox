@@ -1,0 +1,23 @@
+An SVG gpui draws can't open files.
+
+usvg reads any path an `<image>` element names, and icon packs, addons and
+covers bring SVGs rox didn't write. The renderer resolves images inlined as
+data and nothing else.
+
+Not droppable on a gpui bump unless upstream sets its own resolver.
+
+--- a/src/svg_renderer.rs
++++ b/src/svg_renderer.rs
+@@ -64,6 +64,12 @@
+                 select_font: font_resolver,
+                 select_fallback: usvg::FontResolver::default_fallback_selector(),
+             },
++            // rox patch: usvg's default opens any path an image element names, and an icon or a
++            // cover can come from a stranger. Images inlined as data still draw.
++            image_href_resolver: usvg::ImageHrefResolver {
++                resolve_data: usvg::ImageHrefResolver::default_data_resolver(),
++                resolve_string: Box::new(|_, _| None),
++            },
+             ..Default::default()
+         };
+         Self {

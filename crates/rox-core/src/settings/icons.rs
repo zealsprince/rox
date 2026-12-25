@@ -65,9 +65,16 @@ fn checked(name: &str, asset: &Asset, bytes: &[u8]) -> Result<(), Refusal> {
         return Err(Refusal::ReadsFiles);
     }
 
+    // Without this, parsing opens the files an image element names.
+    let options = usvg::Options {
+        image_href_resolver: usvg::ImageHrefResolver {
+            resolve_data: Box::new(|_, _, _| None),
+            resolve_string: Box::new(|_, _| None),
+        },
+        ..usvg::Options::default()
+    };
     // The renderer's own parser, so what passes here is what gpui will draw.
-    usvg::Tree::from_data(bytes, &usvg::Options::default())
-        .map_err(|e| Refusal::DoesntParse(e.to_string()))?;
+    usvg::Tree::from_data(bytes, &options).map_err(|e| Refusal::DoesntParse(e.to_string()))?;
 
     Ok(())
 }
@@ -406,6 +413,7 @@ mod tests {
             r#"<image href="/etc/passwd"/>"#,
             r#"<filter id="f"><feImage href="a.png"/></filter>"#,
             r#"<foreignObject/>"#,
+            r#"<s:image xmlns:s="http://www.w3.org/2000/svg" href="/etc/passwd"/>"#,
         ] {
             let reads = format!(
                 r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">{tag}</svg>"#

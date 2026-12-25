@@ -19,8 +19,19 @@ impl TagEditor {
                     )),
             );
         }
+        let keys: Vec<Option<String>> = additional.rows.iter().map(|row| row.key(cx)).collect();
         for (i, row) in additional.rows.iter().enumerate() {
             let removed = row.removed;
+
+            // A row added by name can become a column once the table is up and the name is one
+            // a column can carry.
+            let to_column = self.table
+                && self.grid.is_some()
+                && row.key_input.is_some()
+                && !removed
+                && keys[i]
+                    .as_deref()
+                    .is_some_and(|key| can_be_column(key, i, &keys));
             let value: gpui::AnyElement = match (&row.input, &row.binary) {
                 (Some(input), _) => Input::new(input)
                     .small()
@@ -90,6 +101,24 @@ impl TagEditor {
                                     count = row.files as u64,
                                     total = additional.files as u64
                                 )),
+                        )
+                    })
+                    .when(to_column, |d| {
+                        d.child(
+                            div()
+                                .id(("column-tag", i))
+                                .flex_none()
+                                .px(tokens::SPACE_XS)
+                                .py(px(1.))
+                                .rounded(tokens::RADIUS)
+                                .text_xs()
+                                .cursor_pointer()
+                                .text_color(palette::text_muted())
+                                .hover(|d| d.text_color(palette::text()))
+                                .child(rox_i18n::t!("tags-editor-as-column"))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.tag_row_to_column(i, window, cx)
+                                })),
                         )
                     })
                     .child(

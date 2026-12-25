@@ -44,6 +44,11 @@ pub(super) const MIGRATIONS: &[crate::migrate::Migration] = &[
         up: |conn| conn.execute_batch(MORE_TAGS),
         rescan: true,
     },
+    crate::migrate::Migration {
+        name: "playlist-folders",
+        up: |conn| conn.execute_batch(crate::playlist_folders::SCHEMA),
+        rescan: false,
+    },
 ];
 
 /// Spelled out, never built from `text_tags::TextTag`: a step runs once, so a tag added to the

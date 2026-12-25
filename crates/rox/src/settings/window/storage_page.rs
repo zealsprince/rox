@@ -2,6 +2,9 @@ use rox_panel_api::spin::Spinner;
 
 use super::*;
 
+/// Where launch keeps what an earlier release left, under the data folder.
+const BACKUPS: &str = "backup";
+
 #[derive(Clone, Default)]
 pub(crate) struct StorageInfo {
     music: Stats,
@@ -14,6 +17,7 @@ pub(crate) struct StorageInfo {
     artists: u64,
     weights: u64,
     app_data: u64,
+    backups: u64,
     logs: u64,
 }
 
@@ -47,6 +51,7 @@ impl StorageInfo {
             app_data: file_size(&settings::look_path())
                 + dir_size(&settings::workspaces_dir())
                 + dir_size(&settings::shaders_dir()),
+            backups: dir_size(&data.join(BACKUPS)),
             logs: rox_core::logging::log_path()
                 .parent()
                 .map(dir_size)
@@ -439,6 +444,30 @@ impl SettingsWindow {
                         "settings-storage-looks-layouts",
                         &["workspace", "layout", "shader", "icons", "look", "size"],
                         measured_readout(measured, human_size(info.app_data)),
+                    )
+                    .keyed(
+                        "settings-storage-backups",
+                        &["backup", "copy", "update", "restore", "reveal", "size"],
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(tokens::SPACE_SM)
+                            .child(measured_readout(measured, human_size(info.backups)))
+                            .when(info.backups > 0, |d| {
+                                d.child(small_button(
+                                    rox_i18n::t!("settings-common-reveal"),
+                                    icons::FOLDER,
+                                    false,
+                                    cx.listener(|_, _, _, cx| {
+                                        rox_core::desktop::reveal_path(
+                                            cx,
+                                            "settings storage: reveal backups",
+                                            &data_dir().join(BACKUPS),
+                                        );
+                                    }),
+                                ))
+                            }),
                     )
                 },
             ))

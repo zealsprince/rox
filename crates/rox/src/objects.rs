@@ -1299,6 +1299,41 @@ mod tests {
     }
 
     #[test]
+    fn an_item_following_two_states_keeps_every_picture_out_and_in() {
+        let button = json!({
+            "id": "play",
+            "state": "player.playback",
+            "also": ["app.theme"],
+            "cases": [
+                { "when": "playing", "asset": "b" },
+                { "also": { "app.theme": "light" }, "asset": "c", "hover": { "asset": "d" } },
+                { "when": "playing", "also": { "app.theme": "light" }, "asset": "e" },
+            ],
+            "content": { "kind": "image", "asset": "a" },
+        });
+        let canvas = canvas(json!([button]));
+        let store = ["a", "b", "c", "d", "e"].map(|id| asset(id, id.as_bytes()));
+        let out = lift(&canvas, &[], "play", &[], &[], &store, Path::new("/store")).unwrap();
+
+        let carried: Vec<&str> = out.bundle.assets.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(carried, ["a", "b", "c", "d", "e"]);
+
+        let object: CanvasItem = serde_json::from_value(out.bundle.item).unwrap();
+        let ids = carried
+            .iter()
+            .map(|id| (id.to_string(), format!("{id}-2")))
+            .collect();
+        let (item, _) = rebase(object, &[], &stage(), &ids, &HashMap::new());
+
+        assert_eq!(
+            item.assets().collect::<Vec<_>>(),
+            ["a-2", "b-2", "c-2", "e-2", "d-2"]
+        );
+        assert_eq!(item.also, ["app.theme"]);
+        assert_eq!(item.cases[2].also["app.theme"], "light");
+    }
+
+    #[test]
     fn a_clashing_shader_name_gets_a_suffix() {
         let mut pool = vec![shader("Glow", "mine"), shader("Plasma", "shared")];
 

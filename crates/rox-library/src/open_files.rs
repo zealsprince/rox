@@ -1,6 +1,7 @@
 //! A playlist file expands to its tracks as an open, never an import: nothing lands in the library.
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 fn audio_files_in_dir(dir: &Path) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = match std::fs::read_dir(dir) {
@@ -15,13 +16,105 @@ fn audio_files_in_dir(dir: &Path) -> Vec<PathBuf> {
     files
 }
 
+/// Where Windows would look for a path, read from its text alone.
+#[derive(Debug, PartialEq, Eq)]
+enum Place {
+    Local,
+    /// `server\share`, in lower case.
+    Share(String),
+    /// A device path, which can name a server in ways the text doesn't show.
+    Device,
+}
+
+fn place(path: &str) -> Place {
+    let path = path.replace('/', r"\").to_lowercase();
+
+    if let Some(rest) = path.strip_prefix(r"\\?\") {
+        return match rest.strip_prefix(r"unc\") {
+            Some(rest) => share(rest),
+            None if rest.as_bytes().get(1..3) == Some(br":\") => Place::Local,
+            None => Place::Device,
+        };
+    }
+    if path.starts_with(r"\\.\") || path.starts_with(r"\??\") {
+        return Place::Device;
+    }
+
+    match path.strip_prefix(r"\\") {
+        Some(rest) => share(rest),
+        None => Place::Local,
+    }
+}
+
+fn share(rest: &str) -> Place {
+    let mut parts = rest.split('\\');
+
+    match (parts.next(), parts.next()) {
+        (Some(server), Some(share)) if !server.is_empty() && !share.is_empty() => {
+            Place::Share(format!(r"{server}\{share}"))
+        }
+        _ => Place::Device,
+    }
+}
+
+/// Says which folders hold the library. A function, since most launches never need the answer.
+static LIBRARY: OnceLock<fn() -> Vec<PathBuf>> = OnceLock::new();
+
+pub fn set_library(folders: fn() -> Vec<PathBuf>) {
+    let _ = LIBRARY.set(folders);
+}
+
+/// Windows signs in to any server a path names, even to ask whether the file is there. So a
+/// playlist only reaches the share it was opened from and those that hold the library.
+fn within_reach(entry: &str, playlist: &str, library: impl Fn() -> Vec<PathBuf>) -> bool {
+    match place(entry) {
+        Place::Local => true,
+        Place::Device => false,
+        on_share => {
+            on_share == place(playlist)
+                || library()
+                    .iter()
+                    .any(|folder| on_share == place(&folder.to_string_lossy()))
+        }
+    }
+}
+
 fn audio_files_in_playlist(path: &Path) -> Vec<PathBuf> {
     let Ok(text) = std::fs::read_to_string(path) else {
         return Vec::new();
     };
+
+    // Only Windows reads a path as a server's name.
+    let library = || LIBRARY.get().map(|folders| folders()).unwrap_or_default();
+    playlist_tracks(
+        path,
+        &text,
+        cfg!(windows).then_some(&library),
+        Path::is_file,
+    )
+}
+
+/// `library` holds entries to [`within_reach`]. None lets them all through.
+fn playlist_tracks(
+    path: &Path,
+    text: &str,
+    library: Option<&dyn Fn() -> Vec<PathBuf>>,
+    on_disk: impl Fn(&Path) -> bool,
+) -> Vec<PathBuf> {
+    let playlist = path.to_string_lossy();
+    let is_file = |file: &Path| {
+        if library.is_some_and(|library| !within_reach(&file.to_string_lossy(), &playlist, library))
+        {
+            log::warn!("{playlist}: skipping an entry on another network share");
+            return false;
+        }
+
+        on_disk(file)
+    };
+
     let base = path.parent().unwrap_or_else(|| Path::new(""));
     let mut out: Vec<PathBuf> = Vec::new();
-    for entry in crate::playlist_file::parse(&text) {
+    for entry in crate::playlist_file::parse(text) {
         let resolve = |name: &str| {
             let name = Path::new(name);
             if name.is_absolute() {
@@ -31,7 +124,7 @@ fn audio_files_in_playlist(path: &Path) -> Vec<PathBuf> {
             }
         };
         let mut full = resolve(&entry);
-        if !full.is_file() {
+        if !is_file(&full) {
             let Some(image) = entry
                 .rsplit_once('#')
                 .filter(|(_, sub)| sub.parse::<u16>().is_ok_and(|sub| sub > 0))
@@ -45,7 +138,7 @@ fn audio_files_in_playlist(path: &Path) -> Vec<PathBuf> {
             }
             full = image;
         }
-        if full.is_file() && crate::scanner::is_audio(&full) {
+        if is_file(&full) && crate::scanner::is_audio(&full) {
             out.push(full);
         }
     }
@@ -372,6 +465,117 @@ mod tests {
             "only the real tracks, in sorted order"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_path_names_its_server_in_every_spelling() {
+        let nas = || Place::Share(r"nas\music".into());
+        for path in [
+            r"\\nas\music\a.mp3",
+            r"\\NAS\Music\a.mp3",
+            "//nas/music/a.mp3",
+            r"\/nas\music/a.mp3",
+            r"\\?\UNC\nas\music\a.mp3",
+            r"\\?\unc\nas\music\a.mp3",
+            "//?/UNC/nas/music/a.mp3",
+            r"\\nas\music\lists\..\a.mp3",
+        ] {
+            assert_eq!(place(path), nas(), "{path}");
+        }
+
+        for path in [
+            r"\\.\UNC\nas\music\a.mp3",
+            r"\\.\pipe\x",
+            r"\??\UNC\nas\music\a.mp3",
+            r"\\?\GLOBALROOT\Device\Mup\nas\music\a.mp3",
+            r"\\\nas\music\a.mp3",
+            r"\\nas",
+        ] {
+            assert_eq!(place(path), Place::Device, "{path}");
+        }
+
+        for path in [
+            r"C:\Music\a.mp3",
+            r"\\?\C:\Music\a.mp3",
+            r"\Music\a.mp3",
+            r"..\a.mp3",
+            "a.mp3",
+            "/m/a.mp3",
+        ] {
+            assert_eq!(place(path), Place::Local, "{path}");
+        }
+    }
+
+    #[test]
+    fn a_playlist_reaches_only_its_own_share() {
+        let within_reach = |entry: &str, list: &str| within_reach(entry, list, Vec::new);
+        let list = r"\\nas\music\lists\set.m3u";
+        assert!(within_reach(r"\\NAS\Music\a.mp3", list));
+        assert!(within_reach(r"\\?\UNC\nas\music\a.mp3", list));
+        assert!(within_reach(r"C:\Music\a.mp3", list));
+        assert!(!within_reach(r"\\nas\private\a.mp3", list));
+        assert!(!within_reach(r"\\nas.example\music\a.mp3", list));
+        assert!(!within_reach(r"\\nas@80\music\a.mp3", list));
+        assert!(!within_reach(r"\\.\UNC\nas\music\a.mp3", list));
+
+        let local = r"C:\Users\me\set.m3u";
+        assert!(within_reach(r"D:\Music\a.mp3", local));
+        assert!(!within_reach(r"\\nas\music\a.mp3", local));
+        assert!(!within_reach(r"\\.\C:\a.mp3", r"\\.\C:\set.m3u"));
+    }
+
+    #[test]
+    fn an_entry_on_another_share_is_never_looked_for() {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let expand = |list: &str, text: &str| {
+            asked.borrow_mut().clear();
+            let library = || vec![PathBuf::from("//Media/Albums/Live")];
+            playlist_tracks(Path::new(list), text, Some(&library), |file| {
+                asked.borrow_mut().push(file.to_string_lossy().into_owned());
+                true
+            })
+        };
+
+        // Forward slashes, so the entries are absolute on every system.
+        let text = "//attacker.example/share/t.mp3\n\
+                    //attacker.example/share/disc.flac#2\n\
+                    //nas/music/a.mp3\n\
+                    //media/albums/c.mp3\n\
+                    //media/private/d.mp3\n\
+                    b.mp3\n";
+        let on_nas = expand("//nas/music/set.m3u", text);
+        assert_eq!(
+            on_nas,
+            [
+                PathBuf::from("//nas/music/a.mp3"),
+                PathBuf::from("//media/albums/c.mp3"),
+                Path::new("//nas/music").join("b.mp3"),
+            ]
+        );
+        assert!(
+            !asked
+                .borrow()
+                .iter()
+                .any(|path| path.contains("attacker") || path.contains("private")),
+            "{:?}",
+            asked.borrow()
+        );
+
+        let pls = "[playlist]\nFile1=//attacker.example/share/t.mp3\n";
+        assert!(expand("/m/set.pls", pls).is_empty());
+        assert!(asked.borrow().is_empty());
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_file_url_with_a_host_is_a_share() {
+        let xspf = "<playlist><trackList><track><location>\
+                    file://attacker.example/share/t.mp3\
+                    </location></track></trackList></playlist>";
+        let tracks = playlist_tracks(Path::new(r"C:\m\set.xspf"), xspf, Some(&Vec::new), |file| {
+            panic!("looked for {}", file.display())
+        });
+        assert!(tracks.is_empty());
     }
 
     #[test]

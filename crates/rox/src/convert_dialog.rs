@@ -11,7 +11,7 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::scroll::Scrollbar;
 
-use rox_core::settings::{LayoutSize, Settings};
+use rox_core::settings::{ConvertSettings, LayoutSize, Settings, lay_changes};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_library::writer::Field;
@@ -99,6 +99,7 @@ pub struct ConvertDialog {
     pattern: Entity<InputState>,
     plan: Vec<Entry>,
     parse_error: Option<SharedString>,
+    opened: ConvertSettings,
     scroll: ScrollHandle,
     now_art: Entity<NowPlayingArt>,
     backdrop: WindowBackdrop,
@@ -250,12 +251,14 @@ impl ConvertDialog {
             pattern,
             plan: Vec::new(),
             parse_error: None,
+            opened: ConvertSettings::default(),
             scroll: ScrollHandle::new(),
             now_art: state.now_art,
             backdrop: WindowBackdrop::default(),
             _input_events,
             _backdrop_changed,
         };
+        this.opened = this.choices(cx);
         this.replan(cx);
         if this.custom {
             this.check_soon(false, cx);
@@ -462,27 +465,35 @@ impl ConvertDialog {
             return;
         }
         let skipped = self.plan.len() - items.len();
-        self.remember(&format, dest.clone(), cx);
+        self.remember(cx);
         self.persist_frame(window, cx);
         convert::start(items, format, dest, skipped, cx);
         window.remove_window();
     }
 
-    fn remember(&self, format: &Format, dest: PathBuf, cx: &App) {
-        let preset = format.key().to_owned();
+    fn choices(&self, cx: &App) -> ConvertSettings {
+        // Only a custom pair that doesn't parse yet has no format.
+        let format = self.format(cx);
 
-        let ext = self.typed_ext(cx);
-        let args = self.custom_args.read(cx).value().trim().to_owned();
-        let pattern = self.pattern.read(cx).value().trim().to_owned();
-        let mirror = self.mirroring(cx);
-        Settings::update(move |s| {
-            s.convert.preset = preset;
-            s.convert.destination = Some(dest);
-            s.convert.pattern = pattern;
-            s.convert.mirror = mirror;
-            s.convert.custom_ext = ext;
-            s.convert.custom_args = args;
-        });
+        ConvertSettings {
+            preset: format
+                .as_ref()
+                .map_or(Format::CUSTOM_KEY, Format::key)
+                .to_owned(),
+            destination: self.dest.clone(),
+            pattern: self.pattern.read(cx).value().trim().to_owned(),
+            custom_ext: self.typed_ext(cx),
+            custom_args: self.custom_args.read(cx).value().trim().to_owned(),
+            mirror: self.mirroring(cx),
+            ..ConvertSettings::default()
+        }
+    }
+
+    /// The next dialog opens on this run's choices. One left as the dialog opened stays as the
+    /// file has it.
+    fn remember(&self, cx: &App) {
+        let run = self.choices(cx);
+        Settings::update(|s| lay_changes(&mut s.convert, &self.opened, &run));
     }
 
     fn persist_frame(&self, window: &Window, _cx: &App) {
@@ -885,5 +896,37 @@ impl Render for ConvertDialog {
                     ),
             )
             .child(self.footer(ready, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_run_saves_what_the_dialog_changed_and_leaves_the_rest() {
+        let opened = ConvertSettings {
+            preset: "flac".into(),
+            pattern: "%title%".into(),
+            ..ConvertSettings::default()
+        };
+        let run = ConvertSettings {
+            destination: Some("/music/out".into()),
+            pattern: "%artist%/%title%".into(),
+            mirror: true,
+            ..opened.clone()
+        };
+
+        let mut file = opened.clone();
+        file.preset = "mp3-v0".into();
+        file.custom_args = "-q:a 5".into();
+        file.ffmpeg = "/opt/ffmpeg".into();
+        lay_changes(&mut file, &opened, &run);
+
+        assert_eq!(file.destination, run.destination);
+        assert_eq!((file.pattern, file.mirror), (run.pattern, true));
+        assert_eq!(file.preset, "mp3-v0");
+        assert_eq!(file.custom_args, "-q:a 5");
+        assert_eq!(file.ffmpeg, "/opt/ffmpeg");
     }
 }

@@ -1505,7 +1505,7 @@ impl SourceBrowserPanel {
 
                 match result {
                     Ok(tracks) if !tracks.is_empty() => match how {
-                        NodePlay::Play => this.play(tracks, 0, from, cx),
+                        NodePlay::Play => this.play(tracks, None, from, cx),
                         NodePlay::Next => this.queue(tracks, true, cx),
                         NodePlay::Queue => this.queue(tracks, false, cx),
                     },
@@ -1851,13 +1851,15 @@ impl SourceBrowserPanel {
         .detach();
     }
 
+    /// Plays all of `tracks`, or from the one at `start`.
     fn play(
         &mut self,
         tracks: Vec<PluginTrack>,
-        start: usize,
+        start: Option<usize>,
         from: Place,
         cx: &mut Context<Self>,
     ) {
+        let name = from.node().map(|crumb| crumb.title.clone());
         self.played_from = Some(PlayedFrom {
             place: from,
             keys: tracks.iter().map(|track| track.key.clone()).collect(),
@@ -1866,19 +1868,27 @@ impl SourceBrowserPanel {
         let player = self.state.player.clone();
         let source = self.source().to_string();
         let heard = heard_from(&source, &self.played_from.as_ref().expect("just set").place);
-        let busy = tracks.get(start).map(|track| track.key.clone());
+        let busy = tracks
+            .get(start.unwrap_or(0))
+            .map(|track| track.key.clone());
         self.with_picked(
             tracks,
             busy,
             move |keys, cx| {
                 let follow = plugins::follow_on(&source, cx);
                 player.update(cx, |player, cx| {
-                    player.play_at(keys, start, cx);
+                    match start {
+                        Some(start) => player.play_at(keys, start, cx),
+                        None => player.play_whole(keys, cx),
+                    }
                     // After the play: starting a session clears the scope and the context.
                     if let Some(scope) = follow {
                         player.set_scope(scope);
                     }
                     player.set_context(heard);
+                    if let Some(name) = name {
+                        player.set_played_from(name);
+                    }
                 })
             },
             cx,
@@ -1898,7 +1908,7 @@ impl SourceBrowserPanel {
         let rows: Vec<usize> = (0..self.listing.entries.len()).collect();
         let tracks = self.tracks_at(&rows);
         match how {
-            NodePlay::Play => self.play(tracks, 0, self.listing.place.clone(), cx),
+            NodePlay::Play => self.play(tracks, None, self.listing.place.clone(), cx),
             NodePlay::Next => self.queue(tracks, true, cx),
             NodePlay::Queue => self.queue(tracks, false, cx),
         }
@@ -2030,7 +2040,7 @@ impl SourceBrowserPanel {
 
         let (window, start) = play_window(rows.len(), at, QUEUE_CAP);
         let tracks = self.tracks_at(&rows[window]);
-        self.play(tracks, start, self.listing.place.clone(), cx);
+        self.play(tracks, Some(start), self.listing.place.clone(), cx);
     }
 
     fn queue(&mut self, tracks: Vec<PluginTrack>, next: bool, cx: &mut Context<Self>) {
@@ -2282,7 +2292,7 @@ impl SourceBrowserPanel {
                     rows => {
                         let tracks = self.tracks_at(rows);
                         if !tracks.is_empty() {
-                            self.play(tracks, 0, self.listing.place.clone(), cx);
+                            self.play(tracks, None, self.listing.place.clone(), cx);
                         }
                     }
                 }

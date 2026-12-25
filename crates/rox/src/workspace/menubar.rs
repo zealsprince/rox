@@ -64,6 +64,18 @@ impl Workspace {
                     .player
                     .update(cx, |player, cx| player.set_sleep(after, cx));
             }
+            MenuAction::Speed(percent) => {
+                let speed = f32::from(percent) / 100.;
+                self.state
+                    .player
+                    .update(cx, |player, cx| player.set_speed(speed, cx));
+            }
+            MenuAction::ToggleKeepPitch => {
+                self.state.player.update(cx, |player, cx| {
+                    let on = !player.keep_pitch();
+                    player.set_keep_pitch(on, cx);
+                });
+            }
             MenuAction::Next => {
                 self.state.player.update(cx, |player, cx| player.next(cx));
             }
@@ -554,6 +566,10 @@ pub(crate) fn submenu_rows(menu: usize, entry: usize) -> Vec<NavRow> {
             .into_iter()
             .map(|kept| NavRow::Run(NavRun::KeptLook(kept.path)))
             .collect(),
+        MenuEntry::SpeedSubmenu { .. } => speed_items()
+            .into_iter()
+            .map(|item| NavRow::Run(NavRun::Action(item.action)))
+            .collect(),
         MenuEntry::PluginsSubmenu { target, .. } => plugin_panels()
             .into_iter()
             .map(|panel| NavRow::Run(NavRun::PluginPanel(panel.plugin, panel.key, *target)))
@@ -835,15 +851,21 @@ impl Workspace {
             })
             .child(div().flex_1().h_full())
             .child(self.library_status(window, cx))
-            .children(revealed.then(|| self.window_buttons(window, cx)).flatten())
+            .children(self.window_buttons(revealed, window, cx))
     }
 
+    /// A bar that slides in covers the layout's own buttons, so it always has them. One that's
+    /// always there has them when nothing in the layout can close the window.
     fn window_buttons(
         &self,
+        revealed: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
         if cfg!(target_os = "macos") || settings::os_decorations() {
+            return None;
+        }
+        if !revealed && self.layout_closes(cx) {
             return None;
         }
 
@@ -1215,8 +1237,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let current = settings::menubar_buttons();
-        type Field = fn(&mut MenubarButtons) -> &mut bool;
-        let rows: [(&str, Field); 3] = [
+        let rows: [(&str, ButtonField); 3] = [
             ("menubar-button-tasks", |b| &mut b.tasks),
             ("menubar-button-sleep", |b| &mut b.sleep),
             ("menubar-button-rescan", |b| &mut b.rescan),
@@ -1229,13 +1250,12 @@ impl Workspace {
                     gpui_component::menu::PopupMenuItem::new(rox_i18n::t_static(label))
                         .checked(checked)
                         .on_click(move |_, _, cx| {
-                            let mut next = settings::menubar_buttons();
-                            let slot = field(&mut next);
-                            *slot = !*slot;
-                            settings::set_menubar_buttons(next, cx);
-                            Settings::update(move |s| {
-                                s.look.bundle.appearance.menubar_buttons = next
+                            let mut running = settings::menubar_buttons();
+                            Settings::update(|s| {
+                                let file = &mut s.look.bundle.appearance.menubar_buttons;
+                                flip_button(field, &mut running, file);
                             });
+                            settings::set_menubar_buttons(running, cx);
                         }),
                 );
             }
@@ -1457,12 +1477,17 @@ impl Workspace {
                                         i,
                                         label,
                                         icon,
-                                        catalog::live(section).panels,
+                                        px(160.),
+                                        panel_items(catalog::live(section).panels),
                                         cx,
                                     )
                                     .into_any_element(),
                                 ],
                             },
+                            MenuEntry::SpeedSubmenu { label, icon } => vec![
+                                self.submenu_row(i, label, icon, px(180.), speed_items(), cx)
+                                    .into_any_element(),
+                            ],
                             MenuEntry::LayoutsSubmenu {
                                 label,
                                 icon,
@@ -1521,17 +1546,8 @@ impl Workspace {
 
     fn action_item(&self, item: MenuItem, cx: &mut Context<Self>) -> Div {
         let action = item.action;
-        let checked = match action {
-            MenuAction::ToggleMenubar => settings::hide_menubar(),
-            MenuAction::ToggleDesignMode => settings::design_mode(),
-            MenuAction::ToggleDecorations => settings::os_decorations(),
-            MenuAction::ToggleQuitToTray => settings::quit_to_tray(),
-            MenuAction::ToggleArtTheming => palette::art_theming(),
-            MenuAction::ToggleArtTint => palette::art_tint() == palette::ArtTint::Surfaces,
-            MenuAction::TogglePostShader => settings::post_shader_on(),
-            _ => false,
-        };
         let player = self.state.player.read(cx);
+        let checked = menu_item_checked(action, player.speed(), player.keep_pitch());
         let (is_playing, ab) = (player.is_playing(), player.ab_state());
         let sleep = player.sleep_remaining().map(|left| left.as_secs());
         let (label, icon) = menu_item_display(item, is_playing, ab, sleep);
@@ -1589,7 +1605,8 @@ impl Workspace {
         index: usize,
         label: &'static str,
         icon: &'static str,
-        panels: &'static [PanelDef],
+        width: Pixels,
+        items: Vec<MenuItem>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let open = self.open_submenu == Some(index);
@@ -1636,13 +1653,12 @@ impl Workspace {
                 let level = self.level(1);
                 let list = self
                     .menu_list(level)
-                    .children(panels.iter().enumerate().map(|(row, def)| {
-                        self.action_item(panel_menu_item(def), cx)
-                            .when(self.nav_sub(row), nav_lit)
+                    .children(items.into_iter().enumerate().map(|(row, item)| {
+                        self.action_item(item, cx).when(self.nav_sub(row), nav_lit)
                     }));
                 d.child(Self::flyout_at(
                     self.flyout_left(self.level(0)),
-                    self.menu_frame(level, px(160.), list),
+                    self.menu_frame(level, width, list),
                 ))
             })
     }
@@ -2598,6 +2614,41 @@ fn menu_row(on_click: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static)
         .flex_row()
         .items_center()
         .gap(tokens::SPACE_SM)
+}
+
+type ButtonField = fn(&mut MenubarButtons) -> &mut bool;
+
+/// The file takes this one button only, so an edit to the others waits there for the watch.
+fn flip_button(field: ButtonField, running: &mut MenubarButtons, file: &mut MenubarButtons) {
+    let on = !*field(running);
+    *field(running) = on;
+    *field(file) = on;
+}
+
+#[cfg(test)]
+mod button_tests {
+    use super::*;
+
+    #[test]
+    fn a_flipped_button_leaves_the_others_in_the_file_alone() {
+        let mut running = MenubarButtons::default();
+        let start = running;
+        let mut file = running;
+        file.rescan = !start.rescan;
+
+        for sleep in [!start.sleep, start.sleep] {
+            flip_button(|b| &mut b.sleep, &mut running, &mut file);
+            assert_eq!(running, MenubarButtons { sleep, ..start });
+            assert_eq!(
+                file,
+                MenubarButtons {
+                    sleep,
+                    rescan: !start.rescan,
+                    ..start
+                }
+            );
+        }
+    }
 }
 
 #[cfg(test)]

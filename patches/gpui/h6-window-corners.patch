@@ -1,0 +1,561 @@
+Rounded window corners: `Window::set_window_corners` rounds the frame of
+a window that draws its own border and shadow. gpui clips to rectangles,
+so whatever is painted in a corner covers the shadow there and pokes out
+past any rounded border.
+
+The blade renderer cuts the finished frame along the curve and paints
+the border and the shadow back, in two blended draws over the four
+corners. It needs no copy of the frame. A post shader draws over the
+whole window, so with one running the cut is made again after it, and
+the shadow around the frame is put back whole.
+
+It holds for one frame. A frame that doesn't ask draws no pass, and the
+pipelines are built on the first one that does. An unshown capture isn't
+cut, since it's read for its content. Linux only: the other renderers
+ignore it.
+
+Diffed against the tree with every earlier patch applied.
+
+--- a/src/platform/blade/blade_renderer.rs	2026-12-24 13:16:59.710425092 -0600
++++ b/src/platform/blade/blade_renderer.rs	2026-12-24 13:16:59.720177394 -0600
+@@ -1,11 +1,12 @@
+ // Doing `if let` gives you nice scoping with passes/encoders
+ #![allow(irrefutable_let_patterns)]
+ 
++use super::window_corners::CornerPipelines;
+ use super::{BladeAtlas, BladeContext};
+ use crate::{
+     Background, Bounds, DevicePixels, GpuSpecs, MonochromeSprite, PaintOperation, Path, Point,
+     PolychromeSprite, Primitive, PrimitiveBatch, Quad, ScaledPixels, Scene, Shadow, Size,
+-    TextureSprite, Underline, UserShader, UserShaderRegion,
++    TextureSprite, Underline, UserShader, UserShaderRegion, WindowCorners,
+ };
+ // rox patch: the composed chain and its per-pass bindings, which is what the
+ // pipeline layouts and the draw-time fill are built from.
+@@ -782,6 +783,8 @@
+     post_meta: [f32; 8],
+     post_mouse: [f32; 4],
+     blit_pipeline: Option<gpu::RenderPipeline>,
++    // rox patch: built on the first frame with rounded corners.
++    corner_pipelines: Option<CornerPipelines>,
+     user_shaders: HashMap<u32, UserShaderPipeline>,
+     region_shaders: HashMap<u32, ShaderChain>,
+     region_instances: HashMap<u64, RegionInstance>,
+@@ -924,6 +927,7 @@
+             post_meta: [0.0; 8],
+             post_mouse: [0.0; 4],
+             blit_pipeline: None,
++            corner_pipelines: None,
+             user_shaders: HashMap::default(),
+             region_shaders: HashMap::default(),
+             region_instances: HashMap::default(),
+@@ -1123,6 +1127,9 @@
+             if let Some(mut pipeline) = self.blit_pipeline.take() {
+                 self.gpu.destroy_render_pipeline(&mut pipeline);
+             }
++            if let Some(mut pipelines) = self.corner_pipelines.take() {
++                pipelines.destroy(&self.gpu);
++            }
+             #[cfg(target_os = "macos")]
+             if let Some(mut pipeline) = self.export_pipeline.take() {
+                 self.gpu.destroy_render_pipeline(&mut pipeline);
+@@ -1983,6 +1990,9 @@
+         if let Some(mut pipeline) = self.blit_pipeline.take() {
+             self.gpu.destroy_render_pipeline(&mut pipeline);
+         }
++        if let Some(mut pipelines) = self.corner_pipelines.take() {
++            pipelines.destroy(&self.gpu);
++        }
+         #[cfg(target_os = "macos")]
+         {
+             if let Some(export) = self.export.take() {
+@@ -2339,7 +2349,12 @@
+     /// to the swapchain; with it, it ping-pongs two intermediates so `prev` is
+     /// last frame's finished image, and blits the winner across. Earlier
+     /// passes of a chain draw into their own targets first.
+-    fn draw_post_pass(&mut self, frame_view: gpu::TextureView, screen_view: gpu::TextureView) {
++    fn draw_post_pass(
++        &mut self,
++        corners: Option<&(WindowCorners, f32)>,
++        frame_view: gpu::TextureView,
++        screen_view: gpu::TextureView,
++    ) {
+         let Some(post) = &self.post_shader else {
+             return;
+         };
+@@ -2495,6 +2510,32 @@
+             self.blit(frame_view, final_view);
+             self.post_prev_index = 1 - self.post_prev_index;
+         }
++        self.draw_window_corners(corners, frame_view, true);
++    }
++
++    /// rox patch: rounds the window's corners in `view`, when this frame asked for it.
++    fn draw_window_corners(
++        &mut self,
++        corners: Option<&(WindowCorners, f32)>,
++        view: gpu::TextureView,
++        shaded: bool,
++    ) {
++        let Some((corners, scale)) = corners else {
++            return;
++        };
++
++        let info = self.surface.info();
++        let pipelines = self
++            .corner_pipelines
++            .get_or_insert_with(|| CornerPipelines::new(&self.gpu, info));
++        pipelines.draw(
++            &mut self.command_encoder,
++            view,
++            self.surface_config.size,
++            corners,
++            *scale,
++            shaded,
++        );
+     }
+ 
+     /// The post chain's intermediates. A one-pass chain allocates nothing:
+@@ -3061,6 +3102,8 @@
+         // window goes on showing what it last presented.
+         let capturing = std::mem::take(&mut self.capture_requested);
+         let unshown = std::mem::take(&mut self.capture_unshown) && capturing;
++        // rox patch: an unshown capture is read for its content, so nothing is cut from it.
++        let corners = scene.window_corners.as_ref().filter(|_| !unshown);
+         let frame = (!unshown).then(|| {
+             profiling::scope!("acquire frame");
+             self.surface.acquire_frame()
+@@ -3480,6 +3523,10 @@
+         }
+         drop(pass);
+ 
++        // rox patch: ahead of the post shader, so it reads a rounded frame, and again after it,
++        // since it can draw past the curve.
++        self.draw_window_corners(corners, main_target_view, false);
++
+         // rox patch: a capture reads what the window shows. With a post
+         // shader its pass lands in a copyable texture first and that is
+         // blitted to the swapchain, so the shader runs once either way.
+@@ -3495,7 +3542,7 @@
+                     self.surface_config.size.height,
+                 );
+                 self.command_encoder.init_texture(texture);
+-                self.draw_post_pass(view, intermediate_view);
++                self.draw_post_pass(corners, view, intermediate_view);
+                 let (buffer, size) = self.encode_capture(texture);
+                 capture = Some((buffer, size, Some((texture, view))));
+             } else {
+@@ -3510,11 +3557,11 @@
+                 (true, _) if exporting => match self.export_post_target() {
+                     Some((texture, view)) => {
+                         self.command_encoder.init_texture(texture);
+-                        self.draw_post_pass(view, intermediate_view);
++                        self.draw_post_pass(corners, view, intermediate_view);
+                         exported = self.draw_export(view);
+                         self.blit(frame.texture_view(), view);
+                     }
+-                    None => self.draw_post_pass(frame.texture_view(), intermediate_view),
++                    None => self.draw_post_pass(corners, frame.texture_view(), intermediate_view),
+                 },
+                 #[cfg(target_os = "macos")]
+                 (false, _) if exporting => {
+@@ -3529,12 +3576,14 @@
+                         self.surface_config.size.height,
+                     );
+                     self.command_encoder.init_texture(texture);
+-                    self.draw_post_pass(view, intermediate_view);
++                    self.draw_post_pass(corners, view, intermediate_view);
+                     let (buffer, size) = self.encode_capture(texture);
+                     self.blit(frame.texture_view(), view);
+                     capture = Some((buffer, size, Some((texture, view))));
+                 }
+-                (true, false) => self.draw_post_pass(frame.texture_view(), intermediate_view),
++                (true, false) => {
++                    self.draw_post_pass(corners, frame.texture_view(), intermediate_view)
++                }
+                 (false, true) => {
+                     let (buffer, size) = self.encode_capture(intermediate_texture);
+                     self.blit(frame.texture_view(), intermediate_view);
+--- a/src/platform/blade/window_corners.rs	1969-12-31 17:00:00.000000000 -0700
++++ b/src/platform/blade/window_corners.rs	2026-12-24 13:16:59.720151554 -0600
+@@ -0,0 +1,304 @@
++//! rox patch: rounds the corners of a window that draws its own frame. Content is clipped to
++//! rectangles, so it reaches into the corners, and the frame's shadow under it is lost there.
++//! These draws take out what lies past the curve and paint the frame's border and shadow back,
++//! blending straight onto the finished frame with no copy of it.
++
++use crate::{Hsla, Rgba, WindowCorners};
++use blade_graphics as gpu;
++use bytemuck::{Pod, Zeroable};
++
++// `shadow_alpha` and its helpers follow `fs_shadow` in shaders.wgsl, so the shadow painted here
++// meets the one along the window's edges without a seam.
++const SHADER: &str = "
++struct CornerParams {
++    viewport: vec2<f32>,
++    // How far past the frame's outline to draw.
++    reach: f32,
++    border_width: f32,
++    origin: vec2<f32>,
++    size: vec2<f32>,
++    // Top left, top right, bottom right, bottom left.
++    radii: vec4<f32>,
++    // Both premultiplied.
++    border: vec4<f32>,
++    shadow: vec4<f32>,
++    blur: f32,
++    pad_a: f32,
++    pad_b: f32,
++    pad_c: f32,
++}
++
++var<uniform> corners: CornerParams;
++
++struct CornerVarying {
++    @builtin(position) position: vec4<f32>,
++    @location(0) @interpolate(flat) piece: u32,
++}
++
++// The four corners, then the four sides between them.
++fn piece_rect(piece: u32) -> vec4<f32> {
++    let lo = corners.origin;
++    let hi = corners.origin + corners.size;
++    let out_lo = lo - corners.reach;
++    let out_hi = hi + corners.reach;
++    let r = corners.radii;
++
++    switch (piece) {
++        case 0u: { return vec4<f32>(out_lo, lo + r.x); }
++        case 1u: { return vec4<f32>(hi.x - r.y, out_lo.y, out_hi.x, lo.y + r.y); }
++        case 2u: { return vec4<f32>(hi - r.z, out_hi); }
++        case 3u: { return vec4<f32>(out_lo.x, hi.y - r.w, lo.x + r.w, out_hi.y); }
++        case 4u: { return vec4<f32>(lo.x + r.x, out_lo.y, hi.x - r.y, lo.y); }
++        case 5u: { return vec4<f32>(hi.x, lo.y + r.y, out_hi.x, hi.y - r.z); }
++        case 6u: { return vec4<f32>(lo.x + r.w, hi.y, hi.x - r.z, out_hi.y); }
++        default: { return vec4<f32>(out_lo.x, lo.y + r.x, lo.x, hi.y - r.w); }
++    }
++}
++
++@vertex
++fn vs_corner(@builtin(vertex_index) vertex: u32, @builtin(instance_index) piece: u32) -> CornerVarying {
++    let rect = piece_rect(piece);
++    let unit = vec2<f32>(f32(vertex & 1u), 0.5 * f32(vertex & 2u));
++    let at = mix(rect.xy, rect.zw, unit) / corners.viewport;
++
++    var out = CornerVarying();
++    out.position = vec4<f32>(at.x * 2.0 - 1.0, 1.0 - at.y * 2.0, 0.0, 1.0);
++    out.piece = piece;
++    return out;
++}
++
++// Distance past the frame's outline, and the radius it was measured against.
++fn past_outline(at: vec2<f32>, piece: u32) -> vec2<f32> {
++    let lo = corners.origin;
++    let hi = corners.origin + corners.size;
++    let r = corners.radii;
++
++    switch (piece) {
++        case 0u: { return vec2<f32>(length(lo + r.x - at) - r.x, r.x); }
++        case 1u: { return vec2<f32>(length(vec2<f32>(hi.x, lo.y) + vec2<f32>(-r.y, r.y) - at) - r.y, r.y); }
++        case 2u: { return vec2<f32>(length(hi - r.z - at) - r.z, r.z); }
++        case 3u: { return vec2<f32>(length(vec2<f32>(lo.x, hi.y) + vec2<f32>(r.w, -r.w) - at) - r.w, r.w); }
++        case 4u: { return vec2<f32>(lo.y - at.y, r.x); }
++        case 5u: { return vec2<f32>(at.x - hi.x, r.y); }
++        case 6u: { return vec2<f32>(at.y - hi.y, r.z); }
++        default: { return vec2<f32>(lo.x - at.x, r.w); }
++    }
++}
++
++fn gaussian(x: f32, sigma: f32) -> f32 {
++    return exp(-(x * x) / (2.0 * sigma * sigma)) / (sqrt(2.0 * 3.1415926) * sigma);
++}
++
++fn erf(v: vec2<f32>) -> vec2<f32> {
++    let s = sign(v);
++    let a = abs(v);
++    let r1 = 1.0 + (0.278393 + (0.230389 + (0.000972 + 0.078108 * a) * a) * a) * a;
++    let r2 = r1 * r1;
++    return s - s / (r2 * r2);
++}
++
++fn blur_along_x(x: f32, y: f32, sigma: f32, corner: f32, half_size: vec2<f32>) -> f32 {
++    let delta = min(half_size.y - corner - abs(y), 0.0);
++    let curved = half_size.x - corner + sqrt(max(0.0, corner * corner - delta * delta));
++    let integral = 0.5 + 0.5 * erf((x + vec2<f32>(-curved, curved)) * (sqrt(0.5) / sigma));
++    return integral.y - integral.x;
++}
++
++fn shadow_alpha(at: vec2<f32>, radius: f32) -> f32 {
++    if (corners.blur <= 0.0) {
++        return 0.0;
++    }
++
++    let half_size = corners.size / 2.0;
++    let point = at - corners.origin - half_size;
++    let low = point.y - half_size.y;
++    let high = point.y + half_size.y;
++    let start = clamp(-3.0 * corners.blur, low, high);
++    let end = clamp(3.0 * corners.blur, low, high);
++
++    let step = (end - start) / 4.0;
++    var y = start + step * 0.5;
++    var alpha = 0.0;
++    for (var i = 0; i < 4; i += 1) {
++        let blur = blur_along_x(point.x, point.y - y, corners.blur, radius, half_size);
++        alpha += blur * gaussian(y, corners.blur) * step;
++        y += step;
++    }
++    return alpha;
++}
++
++fn covered(distance: f32) -> f32 {
++    return clamp(0.5 - distance, 0.0, 1.0);
++}
++
++// How much of the frame's own picture a pixel keeps.
++fn kept(distance: f32) -> f32 {
++    return covered(distance + corners.border_width);
++}
++
++@fragment
++fn fs_cut(input: CornerVarying) -> @location(0) vec4<f32> {
++    return vec4<f32>(kept(past_outline(input.position.xy, input.piece).x));
++}
++
++@fragment
++fn fs_mend(input: CornerVarying) -> @location(0) vec4<f32> {
++    let past = past_outline(input.position.xy, input.piece);
++    let shadow = corners.shadow * shadow_alpha(input.position.xy, past.y);
++    let border = corners.border * covered(past.x);
++    return (border + shadow * (1.0 - border.a)) * (1.0 - kept(past.x));
++}
++";
++
++#[repr(C)]
++#[derive(Clone, Copy, Pod, Zeroable)]
++struct CornerParams {
++    viewport: [f32; 2],
++    reach: f32,
++    border_width: f32,
++    origin: [f32; 2],
++    size: [f32; 2],
++    radii: [f32; 4],
++    border: [f32; 4],
++    shadow: [f32; 4],
++    blur: f32,
++    pad: [f32; 3],
++}
++
++#[derive(blade_macros::ShaderData)]
++struct ShaderCornerData {
++    corners: CornerParams,
++}
++
++pub(super) struct CornerPipelines {
++    cut: gpu::RenderPipeline,
++    mend: gpu::RenderPipeline,
++}
++
++impl CornerPipelines {
++    pub(super) fn new(gpu: &gpu::Context, surface_info: gpu::SurfaceInfo) -> Self {
++        use gpu::ShaderData as _;
++
++        let shader = gpu.create_shader(gpu::ShaderDesc { source: SHADER });
++        shader.check_struct_size::<CornerParams>();
++
++        let pipeline = |name, fragment, src_factor, dst_factor| {
++            let component = gpu::BlendComponent {
++                src_factor,
++                dst_factor,
++                operation: gpu::BlendOperation::Add,
++            };
++            gpu.create_render_pipeline(gpu::RenderPipelineDesc {
++                name,
++                data_layouts: &[&ShaderCornerData::layout()],
++                vertex: shader.at("vs_corner"),
++                vertex_fetches: &[],
++                primitive: gpu::PrimitiveState {
++                    topology: gpu::PrimitiveTopology::TriangleStrip,
++                    ..Default::default()
++                },
++                depth_stencil: None,
++                fragment: Some(shader.at(fragment)),
++                color_targets: &[gpu::ColorTargetState {
++                    format: surface_info.format,
++                    blend: Some(gpu::BlendState {
++                        color: component,
++                        alpha: component,
++                    }),
++                    write_mask: gpu::ColorWrites::default(),
++                }],
++                multisample_state: gpu::MultisampleState::default(),
++            })
++        };
++
++        Self {
++            cut: pipeline(
++                "window corners cut",
++                "fs_cut",
++                gpu::BlendFactor::Zero,
++                gpu::BlendFactor::SrcAlpha,
++            ),
++            mend: pipeline(
++                "window corners mend",
++                "fs_mend",
++                gpu::BlendFactor::One,
++                gpu::BlendFactor::One,
++            ),
++        }
++    }
++
++    pub(super) fn destroy(&mut self, gpu: &gpu::Context) {
++        gpu.destroy_render_pipeline(&mut self.cut);
++        gpu.destroy_render_pipeline(&mut self.mend);
++    }
++
++    /// Rounds the frame in `view`. `shaded` is a frame a post shader has been over: its border has
++    /// been shaded with the rest and stays, and everything outside the outline goes back to the
++    /// plain shadow, since the shader drew there too.
++    pub(super) fn draw(
++        &self,
++        encoder: &mut gpu::CommandEncoder,
++        view: gpu::TextureView,
++        viewport: gpu::Extent,
++        corners: &WindowCorners,
++        scale: f32,
++        shaded: bool,
++    ) {
++        let bounds = corners.bounds.scale(scale);
++        let radii = corners.radii.scale(scale);
++        let shadow = corners.shadow.as_ref();
++        let viewport = [viewport.width as f32, viewport.height as f32];
++        let params = CornerParams {
++            viewport,
++            reach: if shaded {
++                viewport[0].max(viewport[1])
++            } else {
++                0.0
++            },
++            border_width: if shaded {
++                0.0
++            } else {
++                corners.border_width.scale(scale).0
++            },
++            origin: [bounds.origin.x.0, bounds.origin.y.0],
++            size: [bounds.size.width.0, bounds.size.height.0],
++            radii: [
++                radii.top_left.0,
++                radii.top_right.0,
++                radii.bottom_right.0,
++                radii.bottom_left.0,
++            ],
++            border: if shaded {
++                [0.0; 4]
++            } else {
++                premultiplied(corners.border_color)
++            },
++            shadow: shadow.map_or([0.0; 4], |shadow| premultiplied(shadow.color)),
++            blur: shadow.map_or(0.0, |shadow| shadow.blur_radius.scale(scale).0),
++            pad: [0.0; 3],
++        };
++
++        let pieces = if shaded { 8 } else { 4 };
++        let mut pass = encoder.render(
++            "window corners",
++            gpu::RenderTargetSet {
++                colors: &[gpu::RenderTarget {
++                    view,
++                    init_op: gpu::InitOp::Load,
++                    finish_op: gpu::FinishOp::Store,
++                }],
++                depth_stencil: None,
++            },
++        );
++        for pipeline in [&self.cut, &self.mend] {
++            let mut encoder = pass.with(pipeline);
++            encoder.bind(0, &ShaderCornerData { corners: params });
++            encoder.draw(0, 4, 0, pieces);
++        }
++    }
++}
++
++fn premultiplied(color: Hsla) -> [f32; 4] {
++    let Rgba { r, g, b, a } = color.into();
++    [r * a, g * a, b * a, a]
++}
+--- a/src/platform/blade.rs	2026-12-24 13:16:59.712516388 -0600
++++ b/src/platform/blade.rs	2026-12-24 13:16:59.722420962 -0600
+@@ -3,6 +3,7 @@
+ mod blade_atlas;
+ mod blade_context;
+ mod blade_renderer;
++mod window_corners;
+ 
+ #[cfg(target_os = "macos")]
+ pub(crate) use apple_compat::*;
+--- a/src/scene.rs	2026-12-24 13:16:59.712924973 -0600
++++ b/src/scene.rs	2026-12-24 13:16:59.722834837 -0600
+@@ -5,8 +5,8 @@
+ use serde::{Deserialize, Serialize};
+ 
+ use crate::{
+-    AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, Hsla, Pixels,
+-    Point, Radians, ScaledPixels, Size, bounds_tree::BoundsTree, point,
++    AtlasTextureId, AtlasTile, Background, Bounds, BoxShadow, ContentMask, Corners, Edges, Hsla,
++    Pixels, Point, Radians, ScaledPixels, Size, bounds_tree::BoundsTree, point,
+ };
+ use std::{
+     fmt::Debug,
+@@ -58,6 +58,26 @@
+     // `Window::paint_screen_shader`. They draw nothing in the main pass; the
+     // renderer walks them at frame end.
+     pub(crate) user_shader_regions: Vec<UserShaderRegion>,
++    // rox patch: the frame's rounded corners and the scale to draw them at, set
++    // by `Window::set_window_corners`. Only the blade renderer reads it.
++    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
++    pub(crate) window_corners: Option<(WindowCorners, f32)>,
++}
++
++/// rox patch: the rounded frame of a window that draws its own, see
++/// `Window::set_window_corners`.
++#[derive(Clone, Debug, PartialEq)]
++pub struct WindowCorners {
++    /// The frame's outer edge, with the shadow around it left out.
++    pub bounds: Bounds<Pixels>,
++    /// Zero for a corner that stays square.
++    pub radii: Corners<Pixels>,
++    /// The line just inside `bounds`.
++    pub border_width: Pixels,
++    /// The line's color.
++    pub border_color: Hsla,
++    /// The shadow the frame casts. Its offset and spread aren't read.
++    pub shadow: Option<BoxShadow>,
+ }
+ 
+ impl Scene {
+@@ -77,6 +97,7 @@
+         self.user_shaders.clear();
+         self.user_shader_regions.clear();
+         self.mask_spans.clear();
++        self.window_corners = None;
+     }
+ 
+     pub fn len(&self) -> usize {
+--- a/src/window.rs	2026-12-24 13:16:59.713278397 -0600
++++ b/src/window.rs	2026-12-24 13:16:59.723171541 -0600
+@@ -1808,6 +1808,15 @@
+         self.platform_window.set_client_inset(inset);
+     }
+ 
++    /// rox patch: rounds the corners of this frame, for a window that draws its own border and
++    /// shadow. Everything painted past the curve is taken out and the border and shadow painted
++    /// back there. It holds for one frame, so call it on every render; a frame without it has
++    /// square corners and no extra pass. Linux only.
++    pub fn set_window_corners(&mut self, corners: crate::WindowCorners) {
++        let scale_factor = self.scale_factor();
++        self.next_frame.scene.window_corners = Some((corners, scale_factor));
++    }
++
+     /// Whether the window's edges resize it by drag (Windows only, and only
+     /// while the OS caption is hidden). Off keeps the frame, its shadow and
+     /// the snap behaviour, and drops the resize cursor and the edge drag.

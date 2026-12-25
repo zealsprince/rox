@@ -20,7 +20,7 @@ start in under a second, it isn't rox.
 | Area      | What's there                                                                                                                                                                                                        |
 | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Library   | Parallel scanner reading full tags, true durations, and each file's own codec, sample rate, and bit depth, live folder watching that handles renames, files with unreadable tags indexed by filename so nothing silently drops, folder tree, filters, and search, cue sheets whose tracks become real rows instead of one long file, a quick-play box over the whole workspace on one key, a duplicate finder that groups copies and trashes the ones you don't keep, ffmpeg-backed conversion writing into a folder pattern you name, sort names read from the files or filled in from MusicBrainz, romanized readings for Japanese, Korean, and Chinese names, and a Library Health window of tiles that open the tracks missing each tag or the pass that fixes them |
-| Playback  | Gapless single-stream engine, queue with shuffle, repeat, and play-next, endless play that refills the queue from your browse order, from what you've neglected, or from what the current track sounds like, crossfade that leaves album-contiguous boundaries alone, recovery when an audio device disappears, media keys and now-playing integration on all three platforms, A-B repeat with no gap at the splice, a sleep timer that lets the current track finish, and bookmarks you drop with a key, shown as chevrons on the seek strip and waveform and listed in their own panel |
+| Playback  | Gapless single-stream engine, queue with shuffle, repeat, and play-next, endless play that refills the queue from your browse order, from what you've neglected, or from what the current track sounds like, crossfade that leaves album-contiguous boundaries alone, recovery when an audio device disappears, media keys and now-playing integration on all three platforms, A-B repeat with no gap at the splice, a speed control from half to double speed with the pitch following it or kept where it was, a cover disc you can hold and scratch, a sleep timer that lets the current track finish, and bookmarks you drop with a key, shown as chevrons on the seek strip and waveform and listed in their own panel |
 | Sound     | Optional local analysis describing how each track actually sounds, driving a sortable Similar column, Play Similar, and a nearest-by-sound shuffle. The built-in extractor needs no download; PANNs CNN10 or a weights file of your own if you want a heavier ear. Nothing leaves the machine |
 | Audio     | A ten-band equalizer in a window of its own, ReplayGain off the tags (Opus R128 gains included) with an EBU R128 pass for the files no tagger ever measured, Opus decoded in pure Rust, windowed-sinc resampling, and an exclusive output mode (ALSA, WASAPI, CoreAudio) that reports the format the hardware accepted |
 | Panels    | Forty-odd panel types (library, queue, history, bookmarks, playlists, lyrics, cover, biography, artist and genre grids, spectrum, spectrogram, oscilloscope, waveform, VU, milkdrop), composed freely, duplicated with independent configs, popped out into OS windows, saved as named presets, drawers that slide out over a panel and a mini layout you shrink into, and a design mode switch so a finished layout stays put |
@@ -188,6 +188,7 @@ fallback, so add `noto-fonts-cjk-sans-static` or `google-noto-sans-cjk-fonts`.
   workspace, an object, a plugin or a renderer, as [File types](#file-types) describes. Double-clicking the file, or dropping
   it on the window, does the same.
 - `--enqueue` / `-e` - append the given files to the up-next queue instead of playing.
+- `--version` / `-V` - print the version and exit, without starting rox.
 - `--new-instance` - start a second rox against the same data directory. Without it a
   launch hands its files to the rox already running, which raises its window and takes
   them.
@@ -229,11 +230,11 @@ built the same way under names of its own, and draws a Renderer panel, a render 
 a canvas, or the backdrop behind the panels. It's switched on from the Renderers settings page, and the
 [renderer guide](README_RENDERERS.md) says how to install and write one.
 
-On Linux both run in a sandbox. A plugin or renderer can't read your files or rox's data
-and has no network unless its manifest asks for more, and everything it asks for is listed
-on the card you approve before it runs. A plugin that names the hosts it talks to is held
-to them. rox can't sandbox on macOS and Windows, and there the card says the program will
-run with your permissions. The guides have the details for
+Both run in a sandbox. A plugin or renderer can't read your files or rox's data and has no
+network unless its manifest asks for more, and everything it asks for is listed on the card
+you approve before it runs. A plugin that names the hosts it talks to is held to them. What
+the sandbox can't hold back on your system is listed on the card too. The guides have the
+details for
 [plugins](README_PLUGINS.md#the-sandbox) and [renderers](README_RENDERERS.md#the-sandbox).
 
 ## Add-ons

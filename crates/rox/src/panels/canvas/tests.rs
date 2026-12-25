@@ -1,4 +1,5 @@
 use super::*;
+use rox_canvas::project;
 use serde_json::json;
 
 #[test]
@@ -563,7 +564,63 @@ fn shape(id: &str, groups: &[&str], corners: [[f32; 2]; 4], kind: ShapeKind) -> 
         anchor: rox_canvas::Anchor::Center,
         own: corners,
         pivot: [0.5, 0.5],
+        clip: None,
     }
+}
+
+#[test]
+fn whats_cut_off_a_filled_item_takes_no_press_and_no_marquee() {
+    let mut cut = shape("cut", &[], square(-50., 0., 200.), ShapeKind::Flat);
+    cut.cut_to([0., 0., 100., 200.]);
+
+    assert!(cut.holds([50., 50.]));
+    assert!(!cut.holds([-20., 50.]));
+    assert!(!cut.holds([120., 50.]));
+
+    assert!(cut.touches([90., 0., 130., 50.]));
+    assert!(!cut.touches([110., 0., 130., 50.]));
+
+    // An item filling a filled group is cut by both.
+    cut.cut_to([40., 0., 300., 200.]);
+    assert_eq!(cut.clip, Some([40., 0., 100., 200.]));
+}
+
+#[test]
+fn a_groups_outline_goes_around_what_shows_of_a_filled_child() {
+    let mut cut = shape("cut", &["g"], square(-50., -50., 200.), ShapeKind::Flat);
+    cut.cut_to([0., 0., 100., 60.]);
+    let beside = shape("beside", &["g"], square(120., 10., 20.), ShapeKind::Flat);
+
+    assert_eq!(
+        super::place::around(&[cut.clone(), beside]),
+        Some([[0., 0.], [140., 0.], [140., 60.], [0., 60.]])
+    );
+
+    cut.cut_to([500., 500., 600., 600.]);
+    assert_eq!(super::place::around(&[cut]), None);
+}
+
+#[test]
+fn a_press_past_a_filled_items_parent_reaches_whats_behind() {
+    let canvas = canvas_of(json!([
+        picture("back", "toggle_playback"),
+        picture("front", "next_track")
+    ]));
+    let mut front = shape("front", &[], square(0., 0., 200.), ShapeKind::Perspective);
+    front.cut_to([0., 0., 100., 200.]);
+    let shapes = [
+        shape("back", &[], square(0., 0., 300.), ShapeKind::Perspective),
+        front,
+    ];
+
+    assert_eq!(
+        hit(&shapes, &canvas, [50., 50.]),
+        command("front", "next_track")
+    );
+    assert_eq!(
+        hit(&shapes, &canvas, [150., 50.]),
+        command("back", "toggle_playback")
+    );
 }
 
 fn picture(id: &str, action: &str) -> Value {

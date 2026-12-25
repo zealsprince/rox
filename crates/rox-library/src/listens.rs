@@ -672,7 +672,7 @@ fn rows_of(p: &Projection, ids: &[i64]) -> Vec<u32> {
         .collect()
 }
 
-fn never_played_ids(conn: &Connection) -> rusqlite::Result<Vec<i64>> {
+pub(crate) fn never_played_ids(conn: &Connection) -> rusqlite::Result<Vec<i64>> {
     let mut stmt = conn.prepare_cached(
         "SELECT id FROM tracks
          WHERE source = 'local' AND id NOT IN (SELECT track_id FROM listens)
@@ -1056,11 +1056,67 @@ pub fn clear(conn: &Connection, what: Clear) -> rusqlite::Result<usize> {
     Ok(gone)
 }
 
+/// The local tracks released in a decade (1990 for the 1990s), in library order. A track's
+/// original year goes first and its own year stands in, as the time by decade is counted.
+pub fn ids_for_decade(conn: &Connection, decade: i32, limit: usize) -> rusqlite::Result<Vec<i64>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT id FROM tracks
+         WHERE source = 'local'
+           AND CASE WHEN COALESCE(original_year, 0) > 0 THEN original_year
+                    ELSE COALESCE(year, 0) END / 10 * 10 = ?1
+         ORDER BY album_artist, album, disc_no, track_no LIMIT ?2",
+    )?;
+
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let rows = stmt.query_map(rusqlite::params![decade, limit], |row| row.get(0))?;
+    rows.collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::projection::SortKey;
     use crate::{TrackRow, store};
+
+    #[test]
+    fn a_decade_holds_its_tracks_by_original_year_first() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        store::init_schema(&conn).unwrap();
+        store::insert_batch(
+            &mut conn,
+            &[
+                track("/m/1.mp3", "One", "A", "First", "rock"),
+                track("/m/2.mp3", "Two", "A", "Second", "rock"),
+                track("/m/3.mp3", "Three", "A", "Third", "rock"),
+                track("/m/4.mp3", "Four", "A", "Fourth", "rock"),
+            ],
+        )
+        .unwrap();
+
+        // A 1994 album, a 2011 reissue of a 1997 one, a 2003 one, and one with no year.
+        for (path, year, original) in [
+            ("/m/1.mp3", 1994, 0),
+            ("/m/2.mp3", 2011, 1997),
+            ("/m/3.mp3", 2003, 0),
+            ("/m/4.mp3", 0, 0),
+        ] {
+            conn.execute(
+                "UPDATE tracks SET year = ?2, original_year = ?3 WHERE path = ?1",
+                rusqlite::params![path, year, original],
+            )
+            .unwrap();
+        }
+
+        assert_eq!(ids_for_decade(&conn, 1990, 10).unwrap().len(), 2);
+        assert_eq!(ids_for_decade(&conn, 1990, 1).unwrap().len(), 1);
+        assert_eq!(ids_for_decade(&conn, 2000, 10).unwrap().len(), 1);
+        assert!(ids_for_decade(&conn, 2010, 10).unwrap().is_empty());
+        assert_eq!(
+            ids_for_decade(&conn, 0, 10).unwrap().len(),
+            1,
+            "a track with no year is in no decade the chart lists"
+        );
+    }
 
     fn track(path: &str, title: &str, artist: &str, album: &str, genre: &str) -> TrackRow {
         TrackRow {

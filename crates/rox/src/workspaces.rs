@@ -12,7 +12,7 @@ use rox_core::settings::icons;
 use rox_core::settings::panel_presets::{self, PresetEntry, PresetScope};
 use rox_core::settings::roxw::{self, Drained};
 use rox_core::settings::{
-    self, Asset, LookState, NamedShader, Settings, WORKSPACE_VERSION, WorkspaceBundle,
+    self, Asset, FileEdit, LookState, NamedShader, Settings, WORKSPACE_VERSION, WorkspaceBundle,
 };
 use rox_design::assets;
 use rox_design::palette::{self, Palette};
@@ -1006,36 +1006,121 @@ fn copy_out(archive: &Path, to: &Path) -> Result<(), String> {
 pub fn apply_look(bundle: &WorkspaceBundle, cx: &mut App) {
     let persist = bundle.clone();
     Settings::update(move |s| persist.apply_to(s));
-    show_look(bundle, cx);
+    show_look(bundle, None, cx);
 }
 
-fn show_look(bundle: &WorkspaceBundle, cx: &mut App) {
+/// Shows `bundle`, or only what sets it apart from `was`: a value a hand edit left alone may be a
+/// slider ahead of its save, which the file would pull back.
+fn show_look(bundle: &WorkspaceBundle, was: Option<&WorkspaceBundle>, cx: &mut App) {
+    let a = &bundle.appearance;
+    let old = was.map(|was| &was.appearance);
+
     // Before the app font is set: gpui remembers a family it couldn't find for the session.
     crate::workspace_fonts::register(cx);
     crate::workspace_icons::show(&bundle.icons, cx);
 
-    palette::set_palettes(
-        Palette::from_map(&bundle.palette_dark),
-        Palette::from_map_over(Palette::light(), &bundle.palette_light),
-        cx,
-    );
-    let a = &bundle.appearance;
-    palette::set_scalars(a.surface_opacity, a.backdrop_strength, cx);
+    let dark = part_moved(was, bundle, |b| &b.palette_dark);
+    let light = part_moved(was, bundle, |b| &b.palette_light);
+    if dark || light {
+        let or_running = |moved: bool, saved: Palette, mode: palette::Mode| {
+            if moved {
+                saved
+            } else {
+                palette::theme_palette(mode)
+            }
+        };
+        palette::set_palettes(
+            or_running(
+                dark,
+                Palette::from_map(&bundle.palette_dark),
+                palette::Mode::Dark,
+            ),
+            or_running(
+                light,
+                Palette::from_map_over(Palette::light(), &bundle.palette_light),
+                palette::Mode::Light,
+            ),
+            cx,
+        );
+    }
+
+    let surface = part_moved(old, a, |a| &a.surface_opacity);
+    let backdrop = part_moved(old, a, |a| &a.backdrop_strength);
+    if surface || backdrop {
+        palette::set_scalars(
+            if surface {
+                a.surface_opacity
+            } else {
+                palette::app_surface_opacity()
+            },
+            if backdrop {
+                a.backdrop_strength
+            } else {
+                palette::app_backdrop_strength()
+            },
+            cx,
+        );
+    }
+
+    if let Some(frame) = part_laid(old, a, |a| &a.frame, settings::app_frame) {
+        settings::set_app_frame(frame, cx);
+    }
+    if let Some(slider) = part_laid(old, a, |a| &a.slider, tokens::app_slider_look) {
+        tokens::set_slider_look(slider, cx);
+    }
+    let milkdrop = || settings::backdrop_visual().look();
+    if let Some(look) = part_laid(old, a, |a| &a.milkdrop, milkdrop) {
+        settings::set_backdrop_visual_look(&look);
+    }
+    match old {
+        Some(old) => settings::declared::reseed_look(old, a, cx),
+        None => settings::declared::seed_look(a, cx),
+    }
+
+    // Switches and picks, each saved as it's made.
     palette::set_backdrop_all_windows(a.backdrop_all_windows, cx);
-    settings::set_app_frame(a.frame, cx);
     palette::set_keep_theme(a.keep_theme, cx);
-    settings::declared::seed_look(a, cx);
     palette::set_theme_ease(a.theme_ease);
     settings::set_app_font(a.app_font.clone(), cx);
     settings::set_display_font(a.display_font.clone(), cx);
-    tokens::set_slider_look(a.slider, cx);
     settings::set_menubar_buttons(a.menubar_buttons, cx);
     settings::set_bare_child_windows(a.bare_child_windows);
     settings::set_child_titlebar(a.child_titlebar);
-    settings::set_backdrop_visual_look(&a.milkdrop);
     crate::backdrop_visual::wake(cx);
     crate::workspace::apply_decorations(cx);
     crate::workspace::apply_resize_border(cx);
+    crate::workspace::apply_window_background(cx);
+}
+
+/// What to show of a part made of several values: the running one with only the edit's changes
+/// laid on it, or None when the edit left the part alone.
+fn part_laid<S, T: Clone + serde::Serialize + serde::de::DeserializeOwned>(
+    was: Option<&S>,
+    now: &S,
+    part: fn(&S) -> &T,
+    running: impl FnOnce() -> T,
+) -> Option<T> {
+    let Some(was) = was else {
+        return Some(part(now).clone());
+    };
+    if !part_moved(Some(was), now, part) {
+        return None;
+    }
+
+    let mut laid = running();
+    settings::lay_changes(&mut laid, part(was), part(now));
+    Some(laid)
+}
+
+/// True when the two hold different values there, or there's nothing to compare with.
+pub(crate) fn part_moved<S, T: serde::Serialize>(
+    was: Option<&S>,
+    now: &S,
+    part: fn(&S) -> &T,
+) -> bool {
+    was.is_none_or(|was| {
+        serde_json::to_value(part(was)).ok() != serde_json::to_value(part(now)).ok()
+    })
 }
 
 fn file_of_in(dir: &Path, name: &str) -> PathBuf {
@@ -1735,32 +1820,6 @@ fn reload_if_active(paths: &[PathBuf], cx: &mut App) {
     }
 }
 
-enum LiveChange {
-    Own(Box<LookState>),
-    Edited(Box<LookState>),
-    Unreadable(String),
-}
-
-fn read_live(text: &str, own: impl Fn(&str) -> bool) -> LiveChange {
-    let look: LookState = match serde_json::from_str(text) {
-        Ok(look) => look,
-        Err(e) => return LiveChange::Unreadable(e.to_string()),
-    };
-
-    if own(text) {
-        return LiveChange::Own(Box::new(look));
-    }
-
-    if look.bundle.version > WORKSPACE_VERSION {
-        return LiveChange::Unreadable(format!(
-            "the look is version {}, newer than this build reads ({WORKSPACE_VERSION})",
-            look.bundle.version
-        ));
-    }
-
-    LiveChange::Edited(Box::new(look))
-}
-
 fn asset_problems(dir: &Path, table: &[Asset]) -> Vec<String> {
     table
         .iter()
@@ -1776,10 +1835,6 @@ fn asset_problems(dir: &Path, table: &[Asset]) -> Vec<String> {
             }
         })
         .collect()
-}
-
-struct LiveSeen {
-    layout: Option<serde_json::Value>,
 }
 
 /// What a batch touched in the two watched folders.
@@ -1871,10 +1926,8 @@ pub(crate) fn watch(cx: &mut App) {
     }
     log::info!("settings watch: watching {}", watching.join(" and "));
 
-    let mut seen = LiveSeen {
-        layout: Settings::load().look.layout,
-    };
-    let mut core_seen = Settings::load();
+    // The first read is what later edits are told from.
+    Settings::load();
     cx.spawn(async move |cx| {
         let _hold = debouncer;
         while let Ok(touched) = events.recv().await {
@@ -1884,10 +1937,10 @@ pub(crate) fn watch(cx: &mut App) {
                     crate::workspaces_window::changed(cx);
                 }
                 if touched.look {
-                    reload_live(&file, &mut seen, cx);
+                    reload_look(&file, cx);
                 }
                 if touched.core {
-                    reload_core(&core, &mut core_seen, cx);
+                    reload_core(&core, cx);
                 }
             });
 
@@ -1900,27 +1953,26 @@ pub(crate) fn watch(cx: &mut App) {
 }
 
 /// A missing, unreadable or half-written file changes nothing: the next event brings the rest.
-fn reload_core(file: &Path, seen: &mut Settings, cx: &mut App) {
-    // Lands a change rox held while the file didn't parse, so the text below already has it.
-    Settings::load();
+fn reload_core(file: &Path, cx: &mut App) {
+    let (before, edited) = match Settings::take_edit() {
+        FileEdit::Read { before, after } => (before, after),
+        FileEdit::Unread => return,
 
-    let Ok(text) = std::fs::read_to_string(file) else {
-        return;
+        FileEdit::Refused(_) => {
+            log::info!(
+                "settings: {} doesn't parse yet, keeping what runs",
+                file.display()
+            );
+            return;
+        }
     };
-
-    let Some(edited) = Settings::from_edit(&text) else {
-        log::info!(
-            "settings: {} doesn't parse yet, keeping what runs",
-            file.display()
-        );
-        return;
-    };
-    let before = std::mem::replace(seen, edited.clone());
     cx.default_global::<crate::settings::SettingsEdited>().0 += 1;
 
-    let mut applied = settings::declared::reseed_core(&edited, cx);
-    applied.extend(reseed_hand_written(&edited, cx));
+    let mut applied = settings::declared::reseed_core(&before, &edited, cx);
+    applied.extend(reseed_hand_written(&before, &edited, cx));
     applied.extend(reseed_playback(&before, &edited, cx));
+    applied.extend(rox_services::player::reseed_eq(&before, &edited, cx));
+    applied.extend(reseed_scrobbling(&before, &edited, cx));
     if applied.is_empty() {
         return;
     }
@@ -1936,32 +1988,43 @@ fn reload_core(file: &Path, seen: &mut Settings, cx: &mut App) {
 
 /// The settings without a declared entry that still apply while rox runs. Each goes through the
 /// same call its Settings page row makes.
-fn reseed_hand_written(edited: &Settings, cx: &mut App) -> Vec<&'static str> {
+fn reseed_hand_written(before: &Settings, edited: &Settings, cx: &mut App) -> Vec<&'static str> {
     let mut applied = Vec::new();
 
-    if settings::set_language(edited.language.as_deref(), cx) {
+    if before.language != edited.language && settings::set_language(edited.language.as_deref(), cx)
+    {
         applied.push("language");
     }
 
-    if settings::set_tempo_analysis(edited.tempo_analysis, cx) {
+    if before.tempo_analysis != edited.tempo_analysis
+        && settings::set_tempo_analysis(edited.tempo_analysis, cx)
+    {
         applied.push("tempo_analysis");
     }
 
-    if settings::orders::reseed(&edited.saved_orders, cx) {
+    if before.saved_orders != edited.saved_orders
+        && settings::orders::reseed(&edited.saved_orders, cx)
+    {
         applied.push("saved_orders");
     }
 
-    if crate::addons::readdress(&edited.addons_listings, cx) {
+    if before.addons_listings != edited.addons_listings
+        && crate::addons::readdress(&edited.addons_listings, cx)
+    {
         applied.push("addons_listings");
     }
 
-    if crate::embeddings::set_analysis(edited.acoustic_analysis, cx) {
+    if before.acoustic_analysis != edited.acoustic_analysis
+        && crate::embeddings::set_analysis(edited.acoustic_analysis, cx)
+    {
         applied.push("acoustic_analysis");
     }
 
     let states = crate::workspace::running_states(cx);
     let library = states.first().map(|state| &state.library);
-    if crate::embeddings::use_extractor(&edited.acoustic_model, library, cx) {
+    if before.acoustic_model != edited.acoustic_model
+        && crate::embeddings::use_extractor(&edited.acoustic_model, library, cx)
+    {
         applied.push("acoustic_model");
     }
 
@@ -1975,10 +2038,6 @@ fn reseed_playback(before: &Settings, edited: &Settings, cx: &mut App) -> Vec<&'
         .into_iter()
         .filter(|value| value.differs(before, edited))
         .collect();
-    if changed.is_empty() {
-        return Vec::new();
-    }
-
     let mut applied = Vec::new();
     for state in crate::workspace::running_states(cx) {
         state.player.update(cx, |player, cx| {
@@ -1987,7 +2046,18 @@ fn reseed_playback(before: &Settings, edited: &Settings, cx: &mut App) -> Vec<&'
                     applied.push(value.key());
                 }
             }
+            player.took_file(edited);
         });
+    }
+    applied
+}
+
+fn reseed_scrobbling(before: &Settings, edited: &Settings, cx: &mut App) -> Vec<&'static str> {
+    let mut applied = Vec::new();
+    for state in crate::workspace::running_states(cx) {
+        applied = state
+            .scrobbler
+            .update(cx, |scrobbler, cx| scrobbler.reseed(before, edited, cx));
     }
     applied
 }
@@ -2003,13 +2073,15 @@ enum Playback {
     GainAuto,
     Crossfade,
     CrossfadeAlbums,
+    Speed,
+    KeepPitch,
     Step,
     StepPreview,
     LiveBuffer,
 }
 
 impl Playback {
-    const ALL: [Playback; 10] = [
+    const ALL: [Playback; 12] = [
         Playback::GainMode,
         Playback::GainPreamp,
         Playback::GainFallback,
@@ -2017,6 +2089,8 @@ impl Playback {
         Playback::GainAuto,
         Playback::Crossfade,
         Playback::CrossfadeAlbums,
+        Playback::Speed,
+        Playback::KeepPitch,
         Playback::Step,
         Playback::StepPreview,
         Playback::LiveBuffer,
@@ -2031,6 +2105,8 @@ impl Playback {
             Playback::GainAuto => "replay_gain.auto",
             Playback::Crossfade => "crossfade_secs",
             Playback::CrossfadeAlbums => "crossfade_albums",
+            Playback::Speed => "speed",
+            Playback::KeepPitch => "speed_keep_pitch",
             Playback::Step => "step_ms",
             Playback::StepPreview => "step_preview_ms",
             Playback::LiveBuffer => "live_buffer_secs",
@@ -2048,6 +2124,8 @@ impl Playback {
             Playback::GainAuto => was.auto != now.auto,
             Playback::Crossfade => before.crossfade_secs != edited.crossfade_secs,
             Playback::CrossfadeAlbums => before.crossfade_albums != edited.crossfade_albums,
+            Playback::Speed => before.speed != edited.speed,
+            Playback::KeepPitch => before.speed_keep_pitch != edited.speed_keep_pitch,
             Playback::Step => before.step_ms != edited.step_ms,
             Playback::StepPreview => before.step_preview_ms != edited.step_preview_ms,
             Playback::LiveBuffer => before.live_buffer_secs != edited.live_buffer_secs,
@@ -2080,6 +2158,12 @@ impl Playback {
             Playback::CrossfadeAlbums => moved(player, cx, Player::crossfade_albums, |p, cx| {
                 p.set_crossfade_albums(edited.crossfade_albums, cx)
             }),
+            Playback::Speed => moved(player, cx, Player::speed, |p, cx| {
+                p.set_speed(edited.speed, cx)
+            }),
+            Playback::KeepPitch => moved(player, cx, Player::keep_pitch, |p, cx| {
+                p.set_keep_pitch(edited.speed_keep_pitch, cx)
+            }),
             Playback::Step => moved(player, cx, Player::step_ms, |p, cx| {
                 p.set_step_ms(edited.step_ms, cx)
             }),
@@ -2104,55 +2188,63 @@ fn moved<T: PartialEq>(
     read(player) != was
 }
 
-fn reload_live(file: &Path, seen: &mut LiveSeen, cx: &mut App) {
-    let Ok(text) = std::fs::read_to_string(file) else {
-        return;
-    };
+fn reload_look(file: &Path, cx: &mut App) {
+    let (before, edited) = match Settings::take_look_edit() {
+        FileEdit::Read { before, after } => (before.look, after.look),
+        FileEdit::Unread => return,
 
-    let edited = match read_live(&text, settings::live_look::is_own_write) {
-        LiveChange::Own(look) => {
-            seen.layout = look.layout;
-            return;
-        }
-        LiveChange::Unreadable(e) => {
+        FileEdit::Refused(e) => {
             log::warn!(
                 "look: {} changed on disk but doesn't read, keeping the current look: {e}",
                 file.display()
             );
             return;
         }
-        LiveChange::Edited(look) => look,
     };
+    if !part_moved(Some(&before), &edited, |look| look) {
+        return;
+    }
     log::info!("look: {} changed on disk, re-applying", file.display());
-    settings::live_look::forget_own_writes();
 
-    let look = Settings::load().look;
-    let dock_moved = edited.layout != seen.layout;
-    seen.layout = edited.layout;
-
-    show_live_look(&look, cx);
-    crate::workspace::reload_live_look_in_front(&look, dock_moved, cx);
+    show_live_look(&edited, Some(&before), cx);
+    crate::workspace::reload_live_look_in_front(&edited, &before, cx);
 }
 
-pub(crate) fn show_live_look(look: &LookState, cx: &mut App) {
+/// With `was`, only what differs from it is shown.
+pub(crate) fn show_live_look(look: &LookState, was: Option<&LookState>, cx: &mut App) {
     for problem in asset_problems(&asset_store::dir(), &look.bundle.assets) {
         log::warn!("look: {problem}");
     }
     asset_store::note(look.bundle.assets.clone());
 
-    show_look(&look.bundle, cx);
-    settings::note_shader_pool(look.bundle.shaders.clone());
-    settings::note_backdrop_shader(look.bundle.backdrop_shader.clone());
-    settings::note_backdrop_renderer(look.bundle.backdrop_renderer.clone());
+    let (bundle, was) = (&look.bundle, was.map(|was| &was.bundle));
+    show_look(bundle, was, cx);
+
+    if part_moved(was, bundle, |b| &b.shaders) {
+        settings::note_shader_pool(bundle.shaders.clone());
+    }
+    if let Some(shader) = part_laid(
+        was,
+        bundle,
+        |b| &b.backdrop_shader,
+        settings::backdrop_shader,
+    ) {
+        settings::note_backdrop_shader(shader);
+    }
+    if let Some(renderer) = part_laid(
+        was,
+        bundle,
+        |b| &b.backdrop_renderer,
+        settings::backdrop_renderer,
+    ) {
+        settings::note_backdrop_renderer(renderer);
+    }
 }
 
 pub(crate) fn read_kept_look(path: &Path) -> Result<LookState, String> {
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
 
-    match read_live(&text, |_| false) {
-        LiveChange::Edited(look) | LiveChange::Own(look) => Ok(*look),
-        LiveChange::Unreadable(e) => Err(e),
-    }
+    settings::read_look(&text)
 }
 
 mod refresh;

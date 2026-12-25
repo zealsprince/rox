@@ -11,6 +11,7 @@ use rox_library::listen_time::Context as ListenContext;
 use rox_library::{store, unknown};
 
 use crate::player::Prefetched;
+use crate::queue_context::EntryFrom;
 
 /// What the last run saved, copied out of the settings for the background read.
 pub struct Saved {
@@ -40,7 +41,7 @@ pub enum Restored {
         station: String,
         prefetched: Prefetched,
         /// What each entry was queued from, by the entry.
-        contexts: Vec<ListenContext>,
+        contexts: Vec<EntryFrom>,
     },
     Track {
         key: TrackKey,
@@ -111,9 +112,13 @@ fn read(db_path: &Path, saved: &Saved) -> rox_library::rusqlite::Result<Restored
             }
             keys.push(key);
             explicit.push(entry.explicit);
-            contexts.push(entry.from.as_ref().map_or(ListenContext::None, |from| {
-                ListenContext::from_columns(&from.kind, &from.id, &from.name)
-            }));
+            contexts.push(EntryFrom {
+                heard: entry.from.as_ref().map_or(ListenContext::None, |from| {
+                    ListenContext::from_columns(&from.kind, &from.id, &from.name)
+                }),
+                name: entry.origin.clone().map(Into::into),
+                refill: entry.refill,
+            });
         }
 
         if !keys.is_empty() {
@@ -374,6 +379,8 @@ mod tests {
             sub: 0,
             explicit: id % 2 == 0,
             from: None,
+            origin: None,
+            refill: false,
         }
     }
 
@@ -433,6 +440,8 @@ mod tests {
         };
         saved.entries[0].from = Some(from.clone());
         saved.entries[1].from = Some(from);
+        saved.entries[2].origin = Some("Alpha".into());
+        saved.entries[2].refill = true;
 
         let saved = Saved {
             queue: Some(saved),
@@ -444,7 +453,14 @@ mod tests {
 
         assert_eq!(
             contexts,
-            vec![mix, ListenContext::None],
+            vec![
+                mix.into(),
+                EntryFrom {
+                    heard: ListenContext::None,
+                    name: Some("Alpha".into()),
+                    refill: true,
+                }
+            ],
             "the gone entry takes its tag"
         );
     }

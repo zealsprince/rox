@@ -283,6 +283,9 @@ pub fn track_matches(terms: &[Term], fields: &TrackFields) -> bool {
             Some(QueryField::AlbumArtist) => contains_fold(fields.album_artist, &t.needle),
             Some(QueryField::Album) => contains_fold(fields.album, &t.needle),
             Some(QueryField::Genre) => contains_fold(fields.genre, &t.needle),
+            Some(QueryField::Folder) if t.whole => {
+                in_folder(&crate::fold::fold(&fields.folder()), &t.needle)
+            }
             Some(QueryField::Folder) => contains_fold(&fields.folder(), &t.needle),
             Some(QueryField::Codec) => contains_fold(fields.codec, &t.needle),
             Some(QueryField::Source) => source_hit(fields.source, &t.needle),

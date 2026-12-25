@@ -143,7 +143,8 @@ pub fn open_owned(
     owned(after, woke, move || open(&request, &shared))
 }
 
-pub(super) fn owned<F, W>(after: Option<Released>, woke: W, opener: F) -> Opening
+/// [`open_owned`] with any opener.
+pub fn owned<F, W>(after: Option<Released>, woke: W, opener: F) -> Opening
 where
     F: FnOnce() -> Result<OpenOutput, String> + Send + 'static,
     W: FnOnce() + Send + 'static,

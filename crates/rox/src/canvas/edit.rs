@@ -1471,6 +1471,7 @@ mod tests {
                 asset: "a".into(),
                 fit: Default::default(),
                 slice: None,
+                pixelated: false,
             },
             ..CanvasItem::default()
         }
@@ -1730,6 +1731,31 @@ mod tests {
             is_flat(&item.content),
         );
         next
+    }
+
+    #[test]
+    fn a_corner_scales_a_covering_box_under_the_pointer() {
+        let mut item = locked();
+        item.place.fill = true;
+        let start = screen_box(&item);
+        assert!(near(start[2] - start[0], 450.) && near(start[3] - start[1], 450.));
+
+        let corner = Edges {
+            right: true,
+            bottom: true,
+            ..Edges::default()
+        };
+        let next = drag(&item, corner, [90., 90.], 10.);
+        let after = screen_box(&next);
+        assert!(next.place.fills());
+        assert!(
+            near(after[0], start[0]) && near(after[1], start[1]),
+            "{after:?}"
+        );
+        assert!(
+            near(after[2], start[2] + 90.) && near(after[3], start[3] + 90.),
+            "{after:?}"
+        );
     }
 
     #[test]

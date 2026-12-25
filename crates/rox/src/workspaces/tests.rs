@@ -1934,6 +1934,103 @@ fn an_import_keeps_the_icons_that_pass_and_drops_the_rest() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn a_shader_path_never_comes_in_with_a_workspace() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = scratch(&tmp, "paths-source");
+    let dir = scratch(&tmp, "paths-saved");
+
+    let secret = source.join("secret.wgsl");
+    std::fs::write(&secret, "// the user's own file").unwrap();
+    let worn = || {
+        serde_json::json!({
+            "panel_name": "shader",
+            "info": { "panel": { "source": "// theirs", "path": &secret }},
+        })
+    };
+    let aimed = || settings::PostShaderConfig {
+        enabled: true,
+        path: Some(secret.clone()),
+        ..Default::default()
+    };
+    let mut bundle = named_bundle("Aimed");
+    bundle.post_shader = Some(aimed());
+    bundle.backdrop_shader = Some(aimed());
+    bundle.shaders = vec![NamedShader {
+        name: "Glow".to_string(),
+        source: "// theirs".to_string(),
+        path: Some(secret.clone()),
+        assets: Vec::new(),
+    }];
+    bundle.layouts = vec![settings::NamedLayout {
+        name: "Main".to_string(),
+        dump: worn(),
+        size: None,
+    }];
+    bundle.panel_presets = vec![settings::PanelPreset {
+        name: "Glow".to_string(),
+        panel: worn(),
+    }];
+
+    let archive = source.join("Aimed.roxw");
+    roxw::write(&archive, &bundle, &source).unwrap();
+    bundle.version = 1;
+    let json = source.join("Aimed Too.json");
+    std::fs::write(&json, serde_json::to_string(&bundle).unwrap()).unwrap();
+
+    let clean = |bundle: &WorkspaceBundle| {
+        let text = serde_json::to_string(bundle).unwrap();
+        assert!(!text.contains("secret.wgsl"), "{text}");
+        assert_eq!(text.matches("// theirs").count(), 3, "the sources stay");
+    };
+    for file in [&archive, &json] {
+        let mut imported = import_file_in(&dir, file).unwrap();
+        clean(&imported);
+        clean(&resolve_in(&dir, &imported.name).unwrap().0);
+
+        imported.inline_post_shader();
+        assert!(imported.post_shader.unwrap().source.is_empty());
+    }
+
+    let stored = versioned(&dir, "Mine.roxw", "Mine", "1");
+    clean(&replace_file(&archive, &stored).unwrap());
+
+    // One stored by an import that let the paths through.
+    std::fs::copy(&archive, dir.join("Older.roxw")).unwrap();
+    clean(&read_file(&dir.join("Older.roxw")).unwrap());
+}
+
+#[test]
+fn a_look_with_ejected_shaders_exports_and_comes_back_whole() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = scratch(&tmp, "own-source");
+    let dir = scratch(&tmp, "own-saved");
+
+    let screen = source.join("screen.wgsl");
+    std::fs::write(&screen, "// my screen").unwrap();
+    let mut s = Settings::default();
+    s.post_shader = settings::PostShaderConfig {
+        enabled: true,
+        path: Some(screen),
+        ..Default::default()
+    };
+    s.look.bundle.shaders = vec![NamedShader {
+        name: "Glow".to_string(),
+        source: "// my glow".to_string(),
+        path: Some(source.join("glow.wgsl")),
+        assets: Vec::new(),
+    }];
+
+    let saved = snapshot("My Look", &s);
+    let archive = source.join("My Look.roxw");
+    roxw::write(&archive, &saved, &source).unwrap();
+
+    let back = import_file_in(&dir, &archive).unwrap();
+    assert!(back.post_shader.as_ref().is_some_and(|post| post.enabled));
+    assert_eq!(back.post_shader.unwrap().source, "// my screen");
+    assert_eq!(back.shaders[0].source, "// my glow");
+}
+
 fn versioned(dir: &Path, file: &str, name: &str, version: &str) -> PathBuf {
     let mut bundle = named_bundle(name);
     bundle.meta.version = version.to_string();
@@ -2601,32 +2698,27 @@ fn a_very_large_look_is_not_kept_to_restore() {
 }
 
 #[test]
-fn the_live_watch_skips_its_own_write() {
-    let text = r##"{"bundle":{"palette_dark":{"accent":"#112233"}}}"##;
+fn a_look_edit_shows_only_what_it_changed_over_what_runs() {
+    use rox_core::settings::AppearanceBundle;
+    use rox_design::palette::Sides;
 
-    assert!(matches!(read_live(text, |_| true), LiveChange::Own(_)));
-    match read_live(text, |_| false) {
-        LiveChange::Edited(look) => assert_eq!(
-            look.bundle.palette_dark.get("accent").map(String::as_str),
-            Some("#112233")
-        ),
-        _ => panic!("an outside edit should re-apply"),
-    }
-}
+    let was = AppearanceBundle::default();
+    let mut edited = was.clone();
+    edited.frame.margin = Sides::all(6.0);
 
-#[test]
-fn the_live_watch_leaves_a_half_saved_or_newer_file_alone() {
-    let half = r##"{"bundle":{"palette_dark":{"accent":"#1122"##;
-    assert!(matches!(
-        read_live(half, |_| false),
-        LiveChange::Unreadable(_)
-    ));
+    // The rounding is a slider ahead of its save.
+    let mut running = was.frame;
+    running.rounding = 9.0;
 
-    let newer = format!(r#"{{"bundle":{{"version":{}}}}}"#, WORKSPACE_VERSION + 1);
-    match read_live(&newer, |_| false) {
-        LiveChange::Unreadable(e) => assert!(e.contains("newer"), "{e}"),
-        _ => panic!("a newer look should be refused"),
-    }
+    let frame = part_laid(Some(&was), &edited, |a| &a.frame, || running).unwrap();
+    assert_eq!((frame.margin, frame.rounding), (Sides::all(6.0), 9.0));
+
+    assert!(part_laid(Some(&was), &edited, |a| &a.slider, || was.slider).is_none());
+    assert!(!part_moved(Some(&was), &edited, |a| &a.surface_opacity));
+    assert!(
+        part_moved(None, &edited, |a| &a.surface_opacity),
+        "all of it"
+    );
 }
 
 #[test]
@@ -2758,7 +2850,14 @@ mod hand_written {
         let base = edited(&Settings::default(), |s| {
             s.language = Some(rox_i18n::SOURCE_LOCALE.to_string());
         });
-        reseed_hand_written(&base, cx);
+        // Every key differs from this one, so each is brought to the base.
+        let other = edited(&base, |s| {
+            s.language = None;
+            s.tempo_analysis = !s.tempo_analysis;
+            s.acoustic_analysis = !s.acoustic_analysis;
+            s.acoustic_model.clear();
+        });
+        reseed_hand_written(&other, &base, cx);
         base
     }
 
@@ -2768,8 +2867,8 @@ mod hand_written {
         edited
     }
 
-    fn applies(edited: &Settings, key: &str, cx: &mut App) -> bool {
-        let applied = reseed_hand_written(edited, cx);
+    fn applies(before: &Settings, after: &Settings, key: &str, cx: &mut App) -> bool {
+        let applied = reseed_hand_written(before, after, cx);
         assert!(applied.len() <= 1, "{applied:?}");
         applied.contains(&key)
     }
@@ -2781,26 +2880,26 @@ mod hand_written {
             let base = base(cx);
 
             let on = edited(&base, |s| s.tempo_analysis = !s.tempo_analysis);
-            assert!(applies(&on, "tempo_analysis", cx));
+            assert!(applies(&base, &on, "tempo_analysis", cx));
             assert_eq!(settings::tempo_analysis(), on.tempo_analysis);
-            assert!(!applies(&on, "tempo_analysis", cx));
-            assert!(applies(&base, "tempo_analysis", cx));
+            assert!(!applies(&base, &on, "tempo_analysis", cx));
+            assert!(applies(&on, &base, "tempo_analysis", cx));
 
             let switched = cx.default_global::<settings::LanguageSwitch>().0;
             let english = edited(&base, |s| s.language = Some("en".to_string()));
-            assert!(applies(&english, "language", cx));
+            assert!(applies(&base, &english, "language", cx));
             assert_eq!(
                 cx.default_global::<settings::LanguageSwitch>().0,
                 switched + 1
             );
-            assert!(!applies(&english, "language", cx));
-            assert!(applies(&base, "language", cx));
+            assert!(!applies(&base, &english, "language", cx));
+            assert!(applies(&english, &base, "language", cx));
 
             let analysing = edited(&base, |s| s.acoustic_analysis = !s.acoustic_analysis);
-            assert!(applies(&analysing, "acoustic_analysis", cx));
+            assert!(applies(&base, &analysing, "acoustic_analysis", cx));
             assert_eq!(settings::acoustic_analysis(), analysing.acoustic_analysis);
-            assert!(!applies(&analysing, "acoustic_analysis", cx));
-            assert!(applies(&base, "acoustic_analysis", cx));
+            assert!(!applies(&base, &analysing, "acoustic_analysis", cx));
+            assert!(applies(&analysing, &base, "acoustic_analysis", cx));
         });
     }
 }
@@ -2815,7 +2914,7 @@ mod playback {
     #[test]
     fn each_playback_value_is_seen_changing_alone() {
         let base = Settings::default();
-        let edits: [(Playback, Edit); 10] = [
+        let edits: [(Playback, Edit); 12] = [
             (Playback::GainMode, |s| {
                 s.replay_gain.mode = GainModeSetting::Album
             }),
@@ -2830,6 +2929,10 @@ mod playback {
             (Playback::Crossfade, |s| s.crossfade_secs += 1.0),
             (Playback::CrossfadeAlbums, |s| {
                 s.crossfade_albums = !s.crossfade_albums
+            }),
+            (Playback::Speed, |s| s.speed += 0.25),
+            (Playback::KeepPitch, |s| {
+                s.speed_keep_pitch = !s.speed_keep_pitch
             }),
             (Playback::Step, |s| s.step_ms += 1.0),
             (Playback::StepPreview, |s| s.step_preview_ms += 1.0),
@@ -3389,4 +3492,30 @@ fn a_staged_canvas_saved_before_pivots_writes_back_what_it_read() {
     assert!(!written.contains("\"pivot\""));
     let again: rox_canvas::CanvasState = serde_json::from_str(&written).unwrap();
     assert_eq!(serde_json::to_string(&again).unwrap(), written);
+}
+
+#[test]
+fn every_shipped_layout_without_the_systems_frame_can_be_closed() {
+    for (stem, bytes) in rox_design::assets::shipped_workspaces() {
+        let bundle: WorkspaceBundle = serde_json::from_slice(&bytes).unwrap();
+        // A menu bar that's always there has the buttons a layout lacks.
+        if bundle.appearance.os_decorations || !bundle.appearance.hide_menubar {
+            continue;
+        }
+
+        // Mini layouts are left out: Metro's has none, and its menu bar slides in on Alt.
+        let mini = bundle.mini_layout.as_deref();
+        for layout in &bundle.layouts {
+            if mini == Some(layout.name.as_str()) {
+                continue;
+            }
+
+            let dump = serde_json::to_string(&layout.dump).unwrap();
+            assert!(
+                dump.contains(r#""panel_name":"window controls""#),
+                "{stem}: {} has no window buttons",
+                layout.name
+            );
+        }
+    }
 }

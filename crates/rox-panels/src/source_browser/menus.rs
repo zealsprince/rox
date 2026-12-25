@@ -92,7 +92,7 @@ impl SourceBrowserPanel {
             panel
                 .update(cx, |this, cx| match single {
                     Some(ix) => this.play_from(ix, cx),
-                    None => this.play(tracks, 0, this.listing.place.clone(), cx),
+                    None => this.play(tracks, None, this.listing.place.clone(), cx),
                 })
                 .ok();
         };

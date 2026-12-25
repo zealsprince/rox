@@ -363,7 +363,7 @@ Each entry under `signals` is one signal the renderer follows:
 
 | Field | Meaning |
 |---|---|
-| `kind` | `band`, `level`, `onset`, `beat`, `trigger` or `aggregate`, the kinds on the [pool line](#the-pool). A kind this rox doesn't know is skipped, so a renderer written for a later rox still loads. Required. |
+| `kind` | `band`, `level`, `onset`, `beat`, `trigger`, `aggregate` or `track`, the kinds on the [pool line](#the-pool). A kind this rox doesn't know is skipped, so a renderer written for a later rox still loads. Required. |
 | `low`, `high` | The band in Hz, for `band`, `onset`, `beat` and `trigger`, required for those and refused on the others. From 20 to 20,000, `low` below `high`. |
 | `name` | What the signal is called if it's added. At most 32 characters, with no control character and no bidi mark, embedding, override or isolate. Optional. |
 | `response` | The Signals window's Response, a whole number from 0 to 100, for the added signal. Optional: 30, the pool's own default. |
@@ -936,12 +936,25 @@ cover, the spectrum, the settings and the exit rules all hold as above. What dif
   slower and darker and Bars drawing its bars at half strength.
 - It's sent no pointer. A backdrop sits under every panel, and what the pointer does over
   the window is theirs. Its session never gets a `pointer` line.
-- Its `palette` line's `stage` is the window's floor, the palette's `bg_elevated` and not
-  its `background`, while song theming is off and no Milkdrop backdrop runs under it. rox
-  paints that floor under the picture then, solid whatever Surface Opacity is
-  (`BackdropRenderer`), so it's what shows wherever the picture is see-through or faded by
-  Strength. With song theming on the blurred cover sits there instead, and with the
-  Milkdrop backdrop its picture. Neither is one colour, so `stage` is left out.
+- It can be told how round the window's corners are, in a `corners` line. A look can round
+  the windows rox draws the frame of (Window Rounding, Linux only), and rox cuts the
+  picture along with everything else, so nothing has to be done about it. The line is for
+  a picture that follows the window's outline, the way a rim or a glow along the edge does.
+  It holds four radii in the picture's pixels, to one decimal: top left, top right, bottom
+  right, bottom left. They're the picture's own curve, a pixel of the window tighter than
+  the frame's (`cut`, `rox/src/backdrop_renderer.rs`). A corner on a tiled edge is 0, and
+  all four are in a maximised or fullscreen window. The line comes once the session runs
+  and the window draws, then again whenever a radius changes, which a new size or Render
+  Scale can do too. It needs no grant. A renderer that has been sent none is in a window
+  with square corners, so one that doesn't know the line loses nothing but the curve.
+- Its `palette` line's `stage` is the window's floor, the palette's `bg_elevated` and
+  not its `background`, while song theming is off, no Milkdrop backdrop runs under it
+  and Window Background is Solid. rox paints that floor under the picture then, solid
+  whatever Surface Opacity is (`BackdropRenderer`), so it's what shows wherever the
+  picture is see-through or faded by Strength. With song theming on the blurred cover
+  sits there instead, and with the Milkdrop backdrop its picture. With Window Background
+  at Clear or Frosted it's the desktop, so a picture that's see-through shows the
+  desktop there. None of them is one colour, so `stage` is left out.
 - It pauses when its window isn't drawn, minimised or out of sight, after the untaken
   frame's 500 ms, as a target does. It doesn't pause because panels cover it: rox draws
   the backdrop whatever covers it, as it draws the Milkdrop backdrop and the backdrop
@@ -1417,7 +1430,7 @@ starts the next. Read each line as JSON. Key order and number spelling aren't pa
 the contract, and a line or key a renderer doesn't know should be skipped.
 
 These are every line rox writes (`hello` in `rox-services/src/renderers/hello.rs`; `pause_line`, `pool_line`, `signals_line`, `Pointer::line`, `palette_line`,
-`cover_line`, `Tempo::line`, `size_line`, `settings_line` and `max_fps_line` in `target.rs`, and `Tags::line` in `target/wire.rs`):
+`cover_line`, `Tempo::line`, `size_line`, `settings_line` and `max_fps_line` in `target.rs`, and `Tags::line` and `Corners::line` in `target/wire.rs`):
 
 ```json
 {"hello":1,"width":1280,"height":720,"handle":0,"host":"panel","locale":"en-CA"}
@@ -1431,6 +1444,7 @@ These are every line rox writes (`hello` in `rox-services/src/renderers/hello.rs
 {"tempo":null}
 {"tags":{"title":"Lanterns Over Kettle Bay","artist":"Marrow Vale","album":"Low Tide Almanac","album_artist":"Marrow Vale","genre":"Ambient","date":"2019-04","year":2019,"disc_no":1,"track_no":3,"duration_ms":241500}}
 {"tags":{}}
+{"corners":[11.0,11.0,11.0,11.0]}
 {"size":{"width":1600,"height":896}}
 {"settings":{"look":"ember","rate":60}}
 {"max_fps":30}
@@ -1451,8 +1465,8 @@ write it in that language. A language switch doesn't restart a session, so the n
 reaches a renderer at its next start, and a renderer treats a missing `locale` as
 unknown. The settings rows rox draws for it follow a switch at once
 ([Settings](#settings)). The lines that follow are the same for every host, but a
-backdrop is sent no pointer and names the window's floor as its stage
-([The backdrop](#the-backdrop)). A renderer whose manifest says
+backdrop is sent no pointer, names the window's floor as its stage and can be told the
+window's corners ([The backdrop](#the-backdrop)). A renderer whose manifest says
 `resizes` finds the mapping's own size under `frames`, the same as
 `ROX_FRAMES_WIDTH` and `ROX_FRAMES_HEIGHT`: the most it can draw at. One that doesn't
 gets no `frames` key, and its `width` and `height` are the mapping's. A renderer whose
@@ -1474,11 +1488,11 @@ only while a limit holds, and a line of its own says when it moves or, with `nul
 
 `pool` describes the signal pool by id, in pool order. A name is the user's, trimmed
 and cut at 64 characters, or one worded in English from the signal's source: `band
-30-120 Hz`, `onset 30-120 Hz`, `beat 30-120 Hz`, `trigger 30-120 Hz`, `level`, or
-`total of <id>` (`wire_name`, `target.rs`). Read what a signal is from `kind`, since
+30-120 Hz`, `onset 30-120 Hz`, `beat 30-120 Hz`, `trigger 30-120 Hz`, `level`,
+`track`, or `total of <id>` (`wire_name`, `target.rs`). Read what a signal is from `kind`, since
 a renamed one says nothing about it in its name: `band`, `level`, `onset`, `beat`,
-`trigger` or `aggregate`, a running total of another signal that wraps at 1
-(`wire_signal`, `target.rs`). A `band`, `onset`, `beat` or `trigger` also has `low`
+`trigger`, `aggregate`, a running total of another signal that wraps at 1, or `track`, a
+pulse when a new track starts (`wire_signal`, `target.rs`). A `band`, `onset`, `beat` or `trigger` also has `low`
 and `high`, the frequency range it listens to in whole hertz, kept between 20 and 20,000
 (`Source::band`, `rox-viz/src/signal.rs`). Past the name an entry holds only those
 fixed words and numbers, and nothing about how rox shapes the value. The line comes once
@@ -1667,7 +1681,8 @@ What follows comes with the canvas's next paint of the target, as it would have 
 the pause: the `pool`
 line if the pool changed while it was paused, ahead of anything else, then the
 `palette` line if a colour changed, the `tempo` line if the tempo or the track changed,
-the `tags` line if the tags or the track changed, the cover written again with its `cover` line if the track changed, and `signals` lines
+the `tags` line if the tags or the track changed, a backdrop's `corners` line if they
+changed, the cover written again with its `cover` line if the track changed, and `signals` lines
 again once music plays (`Outbox` and `Source::feed`,
 `target.rs`). A pool, palette, tempo, tags or cover that didn't change isn't sent again, and
 neither is `hello`. Pointer events and a `signals` line from playing music that were waiting when
@@ -1822,11 +1837,17 @@ Every kind but a total reads one FFT, the hub's (`Hub::advance` and
   wrapped, so add 1. A smaller fall is a drain to 0, from Reset on Track at a new song or
   from Flush, at 8 a second until it's under 0.002 (`FLUSH_DRAIN`, `FLUSH_DONE`), so it
   takes a moment and doesn't snap.
+- `track`, New Track in the Signals window, listens to the player and not to the audio. It
+  goes to 1 when a different entry of the queue is heard, the first one included, and
+  decays as an onset does. A track that repeats or goes on after a pause is the same entry
+  and doesn't fire it. One that's stopped and played again is a new one. At Response 100 it
+  takes about two seconds to fall to 0.05, which suits a scene that changes over from one
+  track to the next.
 
 The gate is a smoothstep. With the threshold `t`, `x = (value - t) / (1 - t)` held
 between 0 and 1, and the output is `x * x * (3 - 2 * x)`. A threshold of 0 passes the
-value as it is. The gate applies to every kind but the trigger and the beat, a total
-included.
+value as it is. The gate applies to every kind but the trigger, the beat and the track, a
+total included.
 
 Once no fresh audio has reached the visualizers for 0.15 s (`SILENT_AFTER`), as when
 playback pauses or stops, a band and the level fall to 0 at their falling rate, an onset's average falls at 2 a second and it re-arms, a
@@ -2030,7 +2051,7 @@ fails with `EACCES` or `EPERM`.
 | Its package folder | Read and run | Its own code. Never written: a write would change its hash |
 | Its cache folder | Read and write, nothing in it runs | See [The cache folder](#the-cache-folder) |
 | The interpreter its entry resolves to | Read and run its install | Only when it's outside the system's folders and the package: see [The interpreter](#the-interpreter) |
-| `/nix/store`, `/run/opengl-driver`, `/usr`, `/lib`, `/lib64`, `/lib32`, `/libx32`, `/bin`, `/sbin`, `/opt`, `/app` | Read and run | The system's libraries and programs, wherever the distro keeps them. NixOS keeps them in the store and names the GPU driver at `/run/opengl-driver`; a Flatpak runtime under `/usr` and `/app` |
+| `/nix/store`, `/run/opengl-driver`, `/usr`, `/lib`, `/lib64`, `/lib32`, `/libx32`, `/bin`, `/sbin`, `/opt`, `/app` | Read and run | The system's libraries and programs, wherever the distro keeps them. NixOS keeps them in the store and names the GPU driver at `/run/opengl-driver`. Of the store it's only what installed programs, the driver and the renderer's own programs are made of, never the whole of it or the dotfiles Home Manager generates, as [the plugins README](README_PLUGINS.md#the-sandbox) describes. A Flatpak keeps its runtime under `/usr` and `/app` |
 | `/etc/ld.so.cache`, `ld.so.preload`, `ld.so.conf` and `ld.so.conf.d`, `localtime`, `vulkan`, `glvnd`, `egl`, `drirc`, `OpenCL`, `fonts` | Read | What the loader, the Vulkan loader, Mesa and fontconfig read. Not `passwd`, `machine-id` or `hostname` |
 | `/sys/devices/system/cpu`, `/dev/urandom`, `/dev/random` | Read | Core counts for thread pools, and randomness |
 | `/dev/null`, `/dev/zero`, `/dev/full` | Read, write, ioctl | A shell redirect and most runtimes open them |
@@ -2065,7 +2086,7 @@ them anyway, and a library that sees them tries and logs a failure.
 A renderer's log line says what it got:
 
 ```
-renderer pulse: sandboxed at Landlock ABI 7: Run /…/renderers/pulse, Run /nix/store, …
+renderer pulse: sandboxed at Landlock ABI 7: Run /…/renderers/pulse, …, Run 4804 paths in /nix/store
 renderer pulse: started at 1280x720, lent a texture, sandboxed
 ```
 
@@ -2370,13 +2391,13 @@ does (`files.rs`, `rox-plugins/src/files.rs` and `rox/src/canvas/target/files.rs
 
 ### Testing it confined
 
-Run it in rox on Linux or Windows. On Linux its `sandboxed at Landlock ABI` line lists every rule it got,
+Run it in rox on Linux or Windows. On Linux its `sandboxed at Landlock ABI` line lists every rule it got, with the Nix store's as a count,
 and what it was refused comes back to it as `EACCES` or `EPERM` and usually reaches its
 stderr in rox's log. `tests/fixtures/sandbox-probe` in `rox-plugins` is a renderer that
 tries every way out and logs what stopped it, and `tests/sandbox.rs` runs it confined.
 A debug build of rox reads `ROX_SANDBOX_SIMULATE`: `no-landlock`, `landlock-off`,
-`no-seccomp` and `abi=N` show the card and the gate a lesser system gets, and
-`apply-fails` fails the apply for real in the child. A release build never reads it.
+`no-seccomp` and `abi=N` show the card and the gate a lesser system gets, `no-nix` the ones
+where Nix doesn't answer, and `apply-fails` fails the apply for real in the child. A release build never reads it.
 
 ### What breaks
 
@@ -2676,7 +2697,7 @@ that paint, from audio the player hands the visualizers every 16 ms (`PUMP_INTER
 that steps faster than lines arrive steps more than once on the same values. One that
 steps slower gets several lines between steps.
 
-An onset, a beat or a trigger is a pulse: it jumps on a hit and falls back at the rate
+An onset, a beat, a trigger or a track is a pulse: it jumps on a hit and falls back at the rate
 its Response sets. Keep the highest value of each since the last step, and start again from
 0 after the step, or a pulse that came and went between two steps is lost. A band, the
 level and a total can take the newest value. The `kind` on the pool line says which is
@@ -2738,10 +2759,10 @@ when rox hasn't opened a loader, when its folder is under `/usr`, `/lib`, `/lib6
 already holds it. That one folder is all it adds: no other library of rox's and no other
 variable. A script renderer gets none, and its interpreter finds its loader as above.
 
-The sandbox's rules don't change for it. A sandboxed renderer can map libraries only
-under the system folders [the sandbox](#the-sandbox) lets it run from, `/nix/store`
-among them, so a loader there opens. One rox opened from anywhere else is named on the
-path and still can't be read. macOS has no loader to hand on, since a renderer draws with
+A sandboxed renderer can map libraries only under the system folders
+[the sandbox](#the-sandbox) lets it run from. A loader in `/nix/store` is one of the
+programs it's given the store paths of, so it opens. One rox opened from anywhere else is
+named on the path and still can't be read. macOS has no loader to hand on, since a renderer draws with
 Metal. On Windows the loader is `vulkan-1.dll` in the system folder, which every process
 finds.
 

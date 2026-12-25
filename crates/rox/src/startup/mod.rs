@@ -5,6 +5,8 @@ pub mod desktop_integration;
 
 #[cfg(any(windows, test))]
 pub mod file_types;
+pub mod licenses;
+pub mod licenses_window;
 pub mod no_window;
 pub mod refusal;
 pub mod signals;

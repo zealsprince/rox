@@ -132,9 +132,15 @@ pub fn complete(bytes: &[u8]) -> bool {
     }
 }
 
+/// An SVG in a tag could name files for the renderer to open, so only the bitmap types pass.
+pub(crate) fn drawable(mime: &str) -> bool {
+    // lofty has no name for WebP.
+    mime == "image/webp" || !matches!(MimeType::from_str(mime), MimeType::Unknown(_))
+}
+
 fn embedded(path: &Path, kind: ArtKind) -> Option<(Vec<u8>, String)> {
-    if let Some(art) = unsync_apic(path, kind) {
-        return Some(art);
+    if let Some((bytes, mime)) = unsync_apic(path, kind) {
+        return drawable(&mime).then_some((bytes, mime));
     }
     let file = catch_unwind(AssertUnwindSafe(|| {
         let probe = lofty::probe::Probe::open(path)?.options(crate::parse_opts());
@@ -456,6 +462,41 @@ mod tests {
         let (bytes, mime) = art.expect("the picture should resolve");
         assert_eq!(bytes, image);
         assert_eq!(mime, "image/jpeg");
+    }
+
+    #[test]
+    fn an_svg_in_a_tag_is_never_a_cover_and_a_webp_is() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("track.mp3");
+        let tagged = |mime: &[u8], image: &[u8]| {
+            let mut body = vec![0x00];
+            body.extend(mime);
+            body.extend([0, 3, 0]);
+            body.extend(image);
+            let mut frame = b"APIC".to_vec();
+            frame.extend(synch(body.len() as u32 + 4));
+            frame.extend([0x00, 0x03]);
+            frame.extend(synch(body.len() as u32));
+            frame.extend(&body);
+            let mut tag = b"ID3\x04\x00\x80".to_vec();
+            tag.extend(synch(frame.len() as u32));
+            tag.extend(&frame);
+            std::fs::write(&path, &tag).unwrap();
+        };
+
+        tagged(
+            b"image/svg+xml",
+            br#"<svg xmlns="http://www.w3.org/2000/svg"><image href="/etc/passwd"/></svg>"#,
+        );
+        assert!(unsync_apic(&path, ArtKind::Front).is_some(), "it's there");
+        assert!(cover_art(&path).is_none());
+
+        let webp = b"RIFF\x04\0\0\0WEBP";
+        tagged(b"image/webp", webp);
+        assert_eq!(
+            cover_art(&path),
+            Some((webp.to_vec(), "image/webp".to_string()))
+        );
     }
 
     #[test]

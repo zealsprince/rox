@@ -22,6 +22,7 @@ use rox_panel_kit::ui as settings_ui;
 use rox_panel_kit::{PickRow, Tip, search_picker};
 
 use crate::canvas::shader::RowState;
+use crate::canvas::states::Pick;
 use crate::canvas::{cost, looks, states, target};
 use crate::keymap;
 use crate::objects;
@@ -908,6 +909,13 @@ fn command_row(
             rox_i18n::t!("button-editor-plugin-action.description"),
             crate::plugin_buttons::options(arg),
         )
+    } else if controls::takes_speed(&item.action) {
+        (
+            "canvas-item-speed",
+            rox_i18n::t!("button-editor-speed"),
+            rox_i18n::t!("button-editor-speed.description"),
+            controls::speed_options(arg),
+        )
     } else {
         return row.into_any_element();
     };
@@ -948,7 +956,18 @@ fn command_row(
 }
 
 fn state_rows(panel: &CanvasPanel, item: &CanvasItem, cx: &mut Context<CanvasPanel>) -> AnyElement {
-    let picker = state_picker(item, cx);
+    let states: Vec<&str> = item.states().collect();
+    let first = div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .justify_end()
+        .items_center()
+        .gap(tokens::SPACE_XS)
+        .child(state_picker(item, 0, cx))
+        .when(states::followed(item).next().is_some(), |d| {
+            d.child(state_menu(item, states.len(), cx))
+        });
 
     let mut rows = div()
         .flex()
@@ -957,45 +976,89 @@ fn state_rows(panel: &CanvasPanel, item: &CanvasItem, cx: &mut Context<CanvasPan
         .child(setting_row(
             rox_i18n::t!("button-editor-state"),
             None,
-            picker,
+            first,
         ));
 
-    if let Some(spec) = states::followed(item) {
+    for ix in 1..states.len() {
+        rows = rows.child(setting_row(
+            rox_i18n::t!("canvas-state-also"),
+            None,
+            state_picker(item, ix, cx),
+        ));
+    }
+
+    if states::follows_several(item) {
+        rows = rows.child(motion_rows::ease_row(item, cx)).child(
+            div()
+                .text_xs()
+                .text_color(palette::text_muted())
+                .child(rox_i18n::t!("canvas-case-rule")),
+        );
+
+        let hint = (!item.cases.iter().any(Case::moves))
+            .then(|| item.cases.iter().position(|case| case.visible))
+            .flatten();
+        for ix in 0..item.cases.len() {
+            rows = rows.child(case_block(panel, item, Pick::At(ix), hint == Some(ix), cx));
+        }
+
+        rows = rows.child(div().flex().flex_row().child(add_case(item, cx)));
+    } else if let Some(spec) = states::followed(item).next() {
         rows = rows.child(motion_rows::ease_row(item, cx));
 
-        let shown = |case: &&StateCase| {
-            item.cases
-                .iter()
-                .find(|held| held.when == case.id)
-                .is_none_or(|held| held.visible)
-        };
+        let shown =
+            |case: &&StateCase| Pick::When(case.id).of(item).is_none_or(|held| held.visible);
         let hint = (!item.cases.iter().any(Case::moves))
             .then(|| spec.cases.iter().find(shown))
             .flatten()
             .map(|case| case.id);
 
         for case in spec.cases {
-            rows = rows.child(case_block(
-                panel,
-                item,
-                spec,
-                case,
-                hint == Some(case.id),
-                cx,
-            ));
+            let hint = hint == Some(case.id);
+            rows = rows.child(case_block(panel, item, Pick::When(case.id), hint, cx));
         }
     }
 
     rows.into_any_element()
 }
 
-fn state_picker(item: &CanvasItem, cx: &mut Context<CanvasPanel>) -> AnyElement {
-    let followed = states::followed(item);
-    let label = followed.map_or_else(
-        || rox_i18n::t!("button-editor-state-none"),
-        |spec| rox_i18n::t!(spec.label_key),
-    );
-    let current = followed.map(|spec| spec.id);
+/// A state's name, or its id where this build doesn't know it.
+fn state_label(id: &str) -> SharedString {
+    match states::spec(id) {
+        Some(spec) => rox_i18n::t!(spec.label_key),
+        None => SharedString::from(id.to_string()),
+    }
+}
+
+fn state_picker(item: &CanvasItem, ix: usize, cx: &mut Context<CanvasPanel>) -> AnyElement {
+    let current = item
+        .states()
+        .nth(ix)
+        .filter(|id| states::follows_several(item) || states::spec(id).is_some());
+    let label = current.map_or_else(|| rox_i18n::t!("button-editor-state-none"), state_label);
+
+    let button = Button::new(("canvas-item-state", ix)).label(label);
+    state_choices(button, item, ix, cx)
+}
+
+/// Picking from it follows one state more.
+fn state_menu(item: &CanvasItem, ix: usize, cx: &mut Context<CanvasPanel>) -> AnyElement {
+    let button = Button::new("canvas-item-state-add")
+        .label(rox_i18n::t!("canvas-state-add"))
+        .tooltip(rox_i18n::t!("canvas-state-add.description"));
+    state_choices(button, item, ix, cx)
+}
+
+/// The states as a menu on `button`, setting the one at `ix`. A state the item follows in
+/// another place is left out.
+fn state_choices(
+    button: Button,
+    item: &CanvasItem,
+    ix: usize,
+    cx: &mut Context<CanvasPanel>,
+) -> AnyElement {
+    let held: Vec<String> = item.states().map(str::to_string).collect();
+    let adding = ix >= held.len().max(1);
 
     let me = cx.entity().downgrade();
     let id = item.id.clone();
@@ -1009,7 +1072,7 @@ fn state_picker(item: &CanvasItem, cx: &mut Context<CanvasPanel>) -> AnyElement 
                     "item.state",
                     move |canvas| {
                         if let Some(item) = canvas.find_mut(&id) {
-                            states::set_state(item, state.to_string());
+                            states::set_state_at(item, ix, state);
                         }
                     },
                     cx,
@@ -1019,20 +1082,35 @@ fn state_picker(item: &CanvasItem, cx: &mut Context<CanvasPanel>) -> AnyElement 
         }
     };
 
-    Button::new("canvas-item-state")
-        .label(label)
+    button
         .small()
         .outline()
         .dropdown_menu(move |mut menu, _, _| {
-            menu = menu.scrollable(true).item(
-                PopupMenuItem::new(rox_i18n::t!("button-editor-state-none"))
-                    .checked(current.is_none())
-                    .on_click(pick("")),
-            );
+            let current = held.get(ix).and_then(|id| states::spec(id));
+            menu = menu.scrollable(true);
+            if !adding {
+                menu = menu.item(
+                    PopupMenuItem::new(rox_i18n::t!("button-editor-state-none"))
+                        .checked(current.is_none())
+                        .on_click(pick("")),
+                );
+            }
 
-            for (heading, specs) in states::picker_groups() {
+            for (nth, (heading, specs)) in states::picker_groups().into_iter().enumerate() {
+                let elsewhere = |spec: &&&'static StateSpec| {
+                    let place = held.iter().position(|id| id == spec.id);
+                    place.is_some_and(|place| place != ix)
+                };
+                let specs: Vec<_> = specs.iter().filter(|spec| !elsewhere(spec)).collect();
+                if specs.is_empty() {
+                    continue;
+                }
+
+                if !adding || nth > 0 {
+                    menu = menu.item(PopupMenuItem::separator());
+                }
                 let heading = rox_i18n::t!(heading);
-                menu = menu.item(PopupMenuItem::separator()).item(
+                menu = menu.item(
                     PopupMenuItem::element(move |_, _| {
                         div()
                             .text_xs()
@@ -1044,7 +1122,7 @@ fn state_picker(item: &CanvasItem, cx: &mut Context<CanvasPanel>) -> AnyElement 
                 for spec in specs {
                     menu = menu.item(
                         PopupMenuItem::new(rox_i18n::t!(spec.label_key))
-                            .checked(current == Some(spec.id))
+                            .checked(current.is_some_and(|held| held.id == spec.id))
                             .on_click(pick(spec.id)),
                     );
                 }
@@ -1054,43 +1132,139 @@ fn state_picker(item: &CanvasItem, cx: &mut Context<CanvasPanel>) -> AnyElement 
         .into_any_element()
 }
 
+fn add_case(item: &CanvasItem, cx: &mut Context<CanvasPanel>) -> AnyElement {
+    let me = cx.entity().downgrade();
+    let id = item.id.clone();
+    settings_ui::small_button(
+        rox_i18n::t!("canvas-case-add"),
+        icons::PLUS,
+        !states::add_case(&mut item.clone()),
+        move |_, _, cx| {
+            let id = id.clone();
+            me.update(cx, |this, cx| {
+                this.change_later(
+                    "case.add",
+                    move |canvas| {
+                        if let Some(item) = canvas.find_mut(&id) {
+                            states::add_case(item);
+                        }
+                    },
+                    cx,
+                )
+            })
+            .ok();
+        },
+    )
+    .keyed("canvas-case-add")
+    .into_any_element()
+}
+
+/// One picker per state for the values a case names, on an item following several.
+fn case_names(item: &CanvasItem, ix: usize, cx: &mut Context<CanvasPanel>) -> Vec<AnyElement> {
+    let Some(case) = item.cases.get(ix) else {
+        return Vec::new();
+    };
+
+    item.states()
+        .map(|state| {
+            let named = case.names(&item.state).find(|(id, _)| *id == state);
+            let current = named.map_or_else(String::new, |(_, value)| value.to_string());
+
+            let known = states::spec(state).map_or(&[][..], |spec| spec.cases);
+            let mut options = vec![(String::new(), rox_i18n::t!("canvas-case-any"))];
+            options.extend(
+                known
+                    .iter()
+                    .map(|case| (case.id.to_string(), rox_i18n::t!(case.label_key))),
+            );
+            if options.iter().all(|(value, _)| *value != current) {
+                options.push((current.clone(), SharedString::from(current.clone())));
+            }
+
+            let (id, of) = (item.id.clone(), state.to_string());
+            let picker = panel::picker(
+                "canvas-case-names",
+                current,
+                options,
+                false,
+                move |this: &mut CanvasPanel, value: String, cx| {
+                    let (id, of) = (id.clone(), of.clone());
+                    this.change_later(
+                        "case.names",
+                        move |canvas| {
+                            if let Some(item) = canvas.find_mut(&id) {
+                                states::name_value(item, ix, &of, &value);
+                            }
+                        },
+                        cx,
+                    )
+                },
+                cx,
+            );
+
+            div()
+                .id(SharedString::from(format!("canvas-case-names:{state}")))
+                .child(setting_row(state_label(state), None, picker))
+                .into_any_element()
+        })
+        .collect()
+}
+
 fn case_block(
     panel: &CanvasPanel,
     item: &CanvasItem,
-    spec: &'static StateSpec,
-    case: &'static StateCase,
+    pick: Pick,
     hint: bool,
     cx: &mut Context<CanvasPanel>,
 ) -> AnyElement {
-    let entry = item
-        .cases
-        .iter()
-        .find(|held| held.when == case.id)
-        .cloned()
-        .unwrap_or_default();
-    let previewing = panel.previewing(item, case.id);
+    let entry = pick.of(item).cloned().unwrap_or_default();
+    let tag = pick.tag();
+    let previewing = panel.previewing(item, &tag);
+
+    let label = match pick {
+        Pick::When(when) => {
+            let mut known = states::followed(item).flat_map(|spec| spec.cases);
+            known
+                .find(|case| case.id == when)
+                .map_or_else(SharedString::default, |case| rox_i18n::t!(case.label_key))
+        }
+        Pick::At(ix) => rox_i18n::t!(
+            "canvas-case-number",
+            n = rox_i18n::format::format_int(ix as i64 + 1)
+        ),
+    };
 
     let me = cx.entity().downgrade();
     let preview_id = item.id.clone();
     let mut eye = settings_ui::icon_button(icons::EYE, false, move |_, _, cx| {
         let id = preview_id.clone();
         me.update(cx, |this, cx| {
-            this.inspector.preview = (!previewing).then(|| (id, case.id.to_string()));
+            this.inspector.preview = (!previewing).then(|| (id, pick.tag().into_owned()));
             cx.notify();
         })
         .ok();
     })
     .keyed(ElementId::Name(
-        format!("canvas-case-preview:{}:{}", spec.id, case.id).into(),
+        format!("canvas-case-preview:{}:{tag}", item.state).into(),
     ));
     if previewing {
         eye = eye.bg(palette::alpha(palette::accent(), 0x40));
     }
     let eye = Tip::keyed(
-        ElementId::Name(format!("canvas-case-preview-tip:{}", case.id).into()),
+        ElementId::Name(format!("canvas-case-preview-tip:{tag}").into()),
         rox_i18n::t!("canvas-case-preview"),
     )
     .apply(div().child(eye));
+
+    let mut tools = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(tokens::SPACE_XS)
+        .child(eye);
+    if let Pick::At(ix) = pick {
+        tools = tools.child(remove_case(item, ix, cx));
+    }
 
     let header = settings_ui::block_header(
         div()
@@ -1100,50 +1274,90 @@ fn case_block(
             } else {
                 palette::text_muted()
             })
-            .child(rox_i18n::t!(case.label_key)),
-        eye,
+            .child(label),
+        tools,
     );
 
     let show = {
-        let (id, when) = (item.id.clone(), case.id);
+        let id = item.id.clone();
         panel::toggle(
             entry.visible,
             move |this: &mut CanvasPanel, on, cx| {
-                edit_case(this, &id, when, "case.visible", move |c| c.visible = on, cx)
+                edit_case(this, &id, pick, "case.visible", move |c| c.visible = on, cx)
             },
             cx,
         )
     };
-    let mut body = div()
-        .flex()
-        .flex_col()
-        .gap(tokens::SPACE_SM)
-        .child(header)
-        .child(setting_row(rox_i18n::t!("canvas-case-show"), None, show));
+
+    let mut body = div().flex().flex_col().gap(tokens::SPACE_SM).child(header);
+    if let Pick::At(ix) = pick {
+        body = body.children(case_names(item, ix, cx));
+    }
+    body = body.child(setting_row(rox_i18n::t!("canvas-case-show"), None, show));
 
     if entry.visible {
-        body = body.child(case_opacity(panel, item, case.id, entry.opacity, cx));
+        body = body.child(case_opacity(panel, item, pick, entry.opacity, cx));
 
         match &item.content {
-            Content::Image { .. } => body = body.child(case_image(&item.id, case.id, &entry, cx)),
-            Content::Text { .. } => body = body.child(case_color(&item.id, case.id, &entry, cx)),
+            Content::Image { .. } => body = body.child(case_image(&item.id, pick, &entry, cx)),
+            Content::Text { .. } => body = body.child(case_color(&item.id, pick, &entry, cx)),
             _ => {}
         }
-        body = body.children(looks::case_rows(panel, item, case.id, cx));
-        body = body.children(case_moves(item, case.id, &entry, hint && !previewing, cx));
+        body = body.children(looks::case_rows(panel, item, pick, cx));
+        body = body.children(case_moves(item, pick, &entry, cx));
     }
 
     div()
-        .id(SharedString::from(format!("canvas-case-{}", case.id)))
+        .id(SharedString::from(format!("canvas-case-{tag}")))
         .child(settings_ui::nested(body))
+        // Under the block rather than in it: text that wraps in there shrinks the rows beside it.
+        .when(entry.visible && hint && !previewing, |d| {
+            d.child(
+                div()
+                    .pt(tokens::SPACE_SM)
+                    .text_xs()
+                    .text_color(palette::text_muted())
+                    .child(rox_i18n::t!("canvas-case-place-hint")),
+            )
+        })
         .into_any_element()
+}
+
+fn remove_case(item: &CanvasItem, ix: usize, cx: &mut Context<CanvasPanel>) -> AnyElement {
+    let me = cx.entity().downgrade();
+    let id = item.id.clone();
+    let trash = settings_ui::icon_button(icons::TRASH, false, move |_, _, cx| {
+        let id = id.clone();
+        me.update(cx, |this, cx| {
+            this.inspector.preview = None;
+            this.change_later(
+                "case.remove",
+                move |canvas| {
+                    if let Some(item) = canvas.find_mut(&id)
+                        && ix < item.cases.len()
+                    {
+                        item.cases.remove(ix);
+                    }
+                },
+                cx,
+            )
+        })
+        .ok();
+    })
+    .keyed(ElementId::Name(format!("canvas-case-remove:{ix}").into()));
+
+    Tip::keyed(
+        ElementId::Name(format!("canvas-case-remove-tip:{ix}").into()),
+        rox_i18n::t!("canvas-case-remove"),
+    )
+    .apply(div().child(trash))
+    .into_any_element()
 }
 
 fn case_moves(
     item: &CanvasItem,
-    when: &'static str,
+    pick: Pick,
     entry: &Case,
-    hint: bool,
     cx: &mut Context<CanvasPanel>,
 ) -> Vec<AnyElement> {
     let mut rows = Vec::new();
@@ -1165,11 +1379,11 @@ fn case_moves(
                         false,
                         move |_, _, cx| {
                             let id = id.clone();
-                            me.update(cx, |this, cx| edit_case(this, &id, when, key, reset, cx))
+                            me.update(cx, |this, cx| edit_case(this, &id, pick, key, reset, cx))
                                 .ok();
                         },
                     )
-                    .keyed(ElementId::Name(format!("{key}:{when}").into())),
+                    .keyed(ElementId::Name(format!("{key}:{}", pick.tag()).into())),
                 )
                 .into_any_element()
         } else {
@@ -1193,23 +1407,13 @@ fn case_moves(
         );
     }
 
-    if hint {
-        rows.push(
-            div()
-                .text_xs()
-                .text_color(palette::text_muted())
-                .child(rox_i18n::t!("canvas-case-place-hint"))
-                .into_any_element(),
-        );
-    }
-
     rows
 }
 
 fn edit_case(
     this: &mut CanvasPanel,
     id: &str,
-    when: &'static str,
+    pick: Pick,
     key: &'static str,
     edit: impl FnOnce(&mut Case) + 'static,
     cx: &mut Context<CanvasPanel>,
@@ -1219,7 +1423,7 @@ fn edit_case(
         key,
         move |canvas| {
             if let Some(item) = canvas.find_mut(&id) {
-                states::edit_case(item, when, edit);
+                states::edit_case(item, pick, edit);
             }
         },
         cx,
@@ -1229,7 +1433,7 @@ fn edit_case(
 fn case_opacity(
     panel: &CanvasPanel,
     item: &CanvasItem,
-    when: &'static str,
+    pick: Pick,
     opacity: f32,
     cx: &mut Context<CanvasPanel>,
 ) -> AnyElement {
@@ -1237,7 +1441,7 @@ fn case_opacity(
         .inspector
         .case_scrubs
         .borrow_mut()
-        .entry(when.to_string())
+        .entry(pick.tag().into_owned())
         .or_default()
         .clone();
 
@@ -1256,7 +1460,7 @@ fn case_opacity(
             edit_case(
                 this,
                 &id,
-                when,
+                pick,
                 "case.opacity",
                 move |c| c.opacity = f.clamp(0., 1.),
                 cx,
@@ -1275,12 +1479,7 @@ fn case_opacity(
         .into_any_element()
 }
 
-fn case_image(
-    id: &str,
-    when: &'static str,
-    entry: &Case,
-    cx: &mut Context<CanvasPanel>,
-) -> AnyElement {
+fn case_image(id: &str, pick: Pick, entry: &Case, cx: &mut Context<CanvasPanel>) -> AnyElement {
     let label = if entry.asset.is_empty() {
         rox_i18n::t!("canvas-case-same-image")
     } else {
@@ -1313,7 +1512,7 @@ fn case_image(
                                 this.change(
                                     |canvas| {
                                         if let Some(item) = canvas.find_mut(&id) {
-                                            states::edit_case(item, when, |c| c.asset = asset);
+                                            states::edit_case(item, pick, |c| c.asset = asset);
                                         }
                                     },
                                     window,
@@ -1330,17 +1529,14 @@ fn case_image(
         me.update(cx, |this, cx| this.open_menu(position, menu, window, cx))
             .ok();
     })
-    .keyed(ElementId::Name(format!("canvas-case-image:{when}").into()));
+    .keyed(ElementId::Name(
+        format!("canvas-case-image:{}", pick.tag()).into(),
+    ));
 
     setting_row(rox_i18n::t!("canvas-image-asset"), None, pick).into_any_element()
 }
 
-fn case_color(
-    id: &str,
-    when: &'static str,
-    entry: &Case,
-    cx: &mut Context<CanvasPanel>,
-) -> AnyElement {
+fn case_color(id: &str, pick: Pick, entry: &Case, cx: &mut Context<CanvasPanel>) -> AnyElement {
     let mut roles = vec![(String::new(), rox_i18n::t!("canvas-case-same-color"))];
     roles.extend(text_roles(&entry.color));
 
@@ -1351,7 +1547,7 @@ fn case_color(
         roles,
         false,
         move |this: &mut CanvasPanel, role: String, cx| {
-            edit_case(this, &id, when, "case.color", move |c| c.color = role, cx)
+            edit_case(this, &id, pick, "case.color", move |c| c.color = role, cx)
         },
         cx,
     );
@@ -1687,9 +1883,14 @@ fn content_rows(
     cx: &mut Context<CanvasPanel>,
 ) -> AnyElement {
     match &item.content {
-        Content::Image { asset, fit, slice } => {
+        Content::Image {
+            asset,
+            fit,
+            slice,
+            pixelated,
+        } => {
             let drawn = panel.drawn_asset(item).unwrap_or(asset);
-            image_rows(panel, &item.id, asset, drawn, *fit, *slice, cx)
+            image_rows(panel, &item.id, asset, drawn, *fit, *slice, *pixelated, cx)
         }
         Content::Shader { .. } => shader_rows(panel, item, window, cx),
         Content::Text {

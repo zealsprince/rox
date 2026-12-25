@@ -221,6 +221,10 @@ pub struct WindowControlsPanel {
 }
 
 impl WindowControlsPanel {
+    pub(crate) fn closes(&self) -> bool {
+        self.config.items.contains(&ControlItem::Close)
+    }
+
     pub fn new(
         state: AppState,
         workspace: WeakEntity<Workspace>,

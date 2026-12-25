@@ -15,8 +15,7 @@ impl SettingsWindow {
                 group.label(),
                 None,
                 |mut rows| {
-                    let plain = |c: &&Command| c.group == group && c.takes.is_none();
-                    for command in keymap::COMMANDS.iter().filter(plain) {
+                    for command in keymap::bindable().filter(|c| c.group == group) {
                         rows = self.command_row(command, rows, cx);
                     }
                     rows
@@ -78,7 +77,7 @@ impl SettingsWindow {
     ) -> Rows<'a> {
         let chords = keymap::chords(command, &self.keymap);
 
-        let label = command.label();
+        let label = keymap::action_label(command.id);
         let description = command.description();
         let mut keywords: Vec<String> = vec![label.to_string(), description.to_string()];
         keywords.extend(chords.iter().map(|chord| chord.to_string()));

@@ -1,4 +1,5 @@
-//! The one way out of a plugin's network namespace. TLS is never terminated or read.
+//! The one way out of a plugin's network namespace. TLS is never terminated: all that's read of
+//! it is the host name a ClientHello asks for in the clear.
 
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
@@ -9,6 +10,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::hosts::{self, Class, Name, Refusal, Refusals, Target, Why};
+
+mod hello;
 
 pub const PORT: u16 = 3128;
 
@@ -26,6 +29,9 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const IDLE: Duration = Duration::from_secs(120);
 
 const TICK: Duration = Duration::from_secs(2);
+
+/// A fatal unrecognized_name alert, so the plugin's TLS library names the reason.
+const UNRECOGNIZED_NAME: [u8; 7] = [21, 3, 3, 0, 2, 2, 112];
 
 pub trait Net: Send + Sync {
     fn resolve(&self, host: &str, port: u16) -> io::Result<Vec<IpAddr>>;
@@ -281,10 +287,21 @@ fn serve(shared: &Shared, id: u64, mut client: TcpStream) {
     }
 
     let mut upstream = upstream;
+    let mut hello = None;
     let began = match ask {
-        Ask::Connect { .. } => client
-            .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
-            .and_then(|()| upstream.write_all(&rest)),
+        Ask::Connect { host, port } => {
+            let opened = client.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n");
+
+            // A literal address was listed for the computer it is, whatever sites that serves.
+            match literal(&host) {
+                true => opened.and_then(|()| upstream.write_all(&rest)),
+                false => {
+                    hello = Some((rest, port));
+                    opened
+                }
+            }
+        }
+
         Ask::Forward { head, .. } => upstream
             .write_all(&head)
             .and_then(|()| upstream.write_all(&rest)),
@@ -294,7 +311,7 @@ fn serve(shared: &Shared, id: u64, mut client: TcpStream) {
     }
 
     log::debug!("{}: proxy opened {target}", shared.tag);
-    splice(shared, client, upstream);
+    splice(shared, client, upstream, hello);
 }
 
 enum Reach {
@@ -354,7 +371,18 @@ fn reach(shared: &Shared, host: &str, port: u16, plain: bool) -> Result<TcpStrea
     Err(Reach::Failed(last))
 }
 
-fn splice(shared: &Shared, client: TcpStream, upstream: TcpStream) {
+fn literal(host: &str) -> bool {
+    host.trim_matches(['[', ']']).parse::<IpAddr>().is_ok()
+}
+
+/// `hello` is a tunnel's port and what the client sent of it along with its CONNECT. None passes
+/// everything on unread.
+fn splice(
+    shared: &Shared,
+    client: TcpStream,
+    mut upstream: TcpStream,
+    hello: Option<(Vec<u8>, u16)>,
+) {
     let clock = Clock {
         began: Instant::now(),
         last: Arc::new(AtomicU64::new(0)),
@@ -371,9 +399,111 @@ fn splice(shared: &Shared, client: TcpStream, upstream: TcpStream) {
             .spawn(move || pump(upstream_in, client_out, &clock))
     };
 
-    pump(client, upstream, &clock);
+    // The way back is already open, since in some protocols the server speaks first.
+    let passed = hello.is_none_or(|(early, port)| {
+        admit(shared, &client, &early, port, &clock)
+            .is_some_and(|bytes| upstream.write_all(&bytes).is_ok())
+    });
+    match passed {
+        true => pump(client, upstream, &clock),
+        false => {
+            let _ = client.shutdown(Shutdown::Both);
+            let _ = upstream.shutdown(Shutdown::Both);
+        }
+    }
+
     if let Ok(back) = back {
         let _ = back.join();
+    }
+}
+
+/// The start of a tunnel, once it's known not to ask a server for a site the manifest doesn't
+/// list. None closes the tunnel with nothing passed on.
+fn admit(
+    shared: &Shared,
+    client: &TcpStream,
+    early: &[u8],
+    port: u16,
+    clock: &Clock,
+) -> Option<Vec<u8>> {
+    let mut opening = Opening {
+        early,
+        client,
+        clock,
+        deadline: None,
+    };
+    let hello = match hello::read(&mut opening) {
+        Ok(hello) => hello,
+        Err(e) => {
+            log::info!("{}: proxy closed a tunnel: {e}", shared.tag);
+            return None;
+        }
+    };
+
+    let listed = |name: &str| shared.targets.iter().any(|t| t.matches(name, port));
+    if let Some(name) = hello.names.iter().find(|name| !listed(name)) {
+        let target = format!("{}:{port}", display_host(name));
+        let why = Why::Undeclared;
+        log::warn!(
+            "{}: proxy refused {target} in a TLS handshake: {why}",
+            shared.tag
+        );
+
+        shared.refusals.note(Refusal { target, why });
+        let _ = (&mut &*client).write_all(&UNRECOGNIZED_NAME);
+        return None;
+    }
+
+    let mut bytes = hello.bytes;
+    bytes.extend_from_slice(opening.early);
+    Some(bytes)
+}
+
+/// A tunnel's first bytes. A client may stay quiet as long as any tunnel may, and from its first
+/// byte has as long as a request's head.
+struct Opening<'a> {
+    early: &'a [u8],
+    client: &'a TcpStream,
+    clock: &'a Clock,
+    deadline: Option<Instant>,
+}
+
+impl Read for Opening<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if !self.early.is_empty() {
+            self.deadline.get_or_insert(Instant::now() + HEAD_TIMEOUT);
+            return self.early.read(buf);
+        }
+
+        self.client.set_read_timeout(Some(TICK))?;
+        loop {
+            let late = match self.deadline {
+                Some(deadline) => Instant::now() > deadline,
+                None => self.clock.idle(),
+            };
+            if late {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "its start was too slow",
+                ));
+            }
+
+            match (&mut &*self.client).read(buf) {
+                Ok(n) => {
+                    self.clock.touch();
+                    self.deadline.get_or_insert(Instant::now() + HEAD_TIMEOUT);
+                    return Ok(n);
+                }
+
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) => {}
+
+                Err(e) => return Err(e),
+            }
+        }
     }
 }
 
@@ -386,6 +516,16 @@ struct Clock {
 impl Clock {
     fn now(&self) -> u64 {
         self.began.elapsed().as_millis() as u64
+    }
+
+    fn touch(&self) {
+        self.last.store(self.now(), Ordering::Relaxed);
+    }
+
+    fn idle(&self) -> bool {
+        let quiet = self.now().saturating_sub(self.last.load(Ordering::Relaxed));
+
+        quiet >= IDLE.as_millis() as u64
     }
 }
 
@@ -405,7 +545,7 @@ fn pump(mut from: TcpStream, mut to: TcpStream, clock: &Clock) {
                     let _ = from.shutdown(Shutdown::Both);
                     return;
                 }
-                clock.last.store(clock.now(), Ordering::Relaxed);
+                clock.touch();
             }
 
             Err(e)
@@ -414,10 +554,7 @@ fn pump(mut from: TcpStream, mut to: TcpStream, clock: &Clock) {
                     io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
                 ) =>
             {
-                let quiet = clock
-                    .now()
-                    .saturating_sub(clock.last.load(Ordering::Relaxed));
-                if quiet >= IDLE.as_millis() as u64 {
+                if clock.idle() {
                     let _ = from.shutdown(Shutdown::Both);
                     let _ = to.shutdown(Shutdown::Both);
                     return;
@@ -458,6 +595,12 @@ fn read_head(client: &mut TcpStream) -> io::Result<(Vec<u8>, Vec<u8>)> {
 
 fn parse(head: &[u8]) -> Result<Ask, String> {
     let text = std::str::from_utf8(head).map_err(|_| "the request isn't text")?;
+
+    // Some servers end a line at either alone, which would hide a second Host in a header.
+    if text.replace("\r\n", "").contains(['\r', '\n']) {
+        return Err("a line of the request ends without CRLF".into());
+    }
+
     let mut lines = text.split("\r\n");
     let line = lines.next().unwrap_or_default();
 
@@ -492,16 +635,27 @@ fn parse(head: &[u8]) -> Result<Ask, String> {
     };
     let (host, port) = authority(authority_text, Some(80))?;
 
-    // One request per connection, so every request's host is checked.
-    let mut out = format!("{method} {path} {version}\r\n");
+    // One request per connection, so every request's host is checked. The Host sent on is the one
+    // checked: a server picks the site by it.
+    let host_sent = match port {
+        80 => host.clone(),
+        port => format!("{host}:{port}"),
+    };
+    let mut out = format!("{method} {path} {version}\r\nHost: {host_sent}\r\n");
     for header in lines.filter(|line| !line.is_empty()) {
+        if header.starts_with([' ', '\t']) {
+            return Err("a header folded over two lines".into());
+        }
+
         let name = header
             .split(':')
             .next()
             .unwrap_or_default()
             .trim()
             .to_ascii_lowercase();
-        if name.starts_with("proxy-") || name == "connection" || name == "keep-alive" {
+        if name.starts_with("proxy-")
+            || matches!(name.as_str(), "host" | "connection" | "keep-alive")
+        {
             continue;
         }
         out.push_str(header);
@@ -605,6 +759,10 @@ mod tests {
     }
 
     fn run(list: &[&str], names: &[(&str, &str)]) -> Run {
+        run_on(list, names, |_| {})
+    }
+
+    fn run_on(list: &[&str], names: &[(&str, &str)], change: impl FnOnce(&mut Stand)) -> Run {
         let server = echo();
         let mut stand = Stand {
             names: HashMap::new(),
@@ -619,6 +777,7 @@ mod tests {
         stand
             .servers
             .insert("192.168.1.20".parse().unwrap(), server);
+        change(&mut stand);
         let net = Arc::new(stand);
 
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -771,6 +930,184 @@ mod tests {
 
         let got = ask(run.at, "GET https://api.example.org/ HTTP/1.1\r\n\r\n", b"");
         assert!(got.starts_with("HTTP/1.1 400"), "{got}");
+    }
+
+    #[test]
+    fn plain_http_names_the_host_that_was_checked() {
+        let run = run(
+            &["http://radio.example.net:8000", "http://www.example.net"],
+            &[
+                ("radio.example.net", "93.184.0.20"),
+                ("www.example.net", "93.184.0.21"),
+            ],
+        );
+
+        for (url, sent, host) in [
+            (
+                "radio.example.net:8000",
+                "Host: hidden.example.net\r\nHOST : also.example.net\r\n",
+                "radio.example.net:8000",
+            ),
+            ("WWW.example.net", "", "www.example.net"),
+        ] {
+            let get = format!("GET http://{url}/live HTTP/1.1\r\n{sent}User-Agent: t\r\n\r\n");
+            let got = ask(run.at, &get, b"");
+            assert_eq!(
+                got,
+                format!(
+                    "echo GET /live HTTP/1.1\r\nHost: {host}\r\nUser-Agent: t\r\nConnection: close\r\n\r\n"
+                )
+            );
+        }
+
+        for smuggled in [
+            "X: a\nHost: hidden.example.net\r\n",
+            "X: a\rHost: hidden.example.net\r\n",
+            "X: a\r\n Host: hidden.example.net\r\n",
+        ] {
+            let get = format!("GET http://www.example.net/ HTTP/1.1\r\n{smuggled}\r\n");
+            let got = ask(run.at, &get, b"");
+            assert!(got.starts_with("HTTP/1.1 400"), "{smuggled:?}: {got}");
+        }
+    }
+
+    fn tunnel(at: SocketAddr, host: &str, parts: &[&[u8]]) -> Vec<u8> {
+        let mut stream = TcpStream::connect(at).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        stream.write_all(connect(host).as_bytes()).unwrap();
+        for part in parts {
+            stream.write_all(part).unwrap();
+            std::thread::sleep(Duration::from_millis(30));
+        }
+
+        let mut got = Vec::new();
+        let _ = stream.read_to_end(&mut got);
+        let head = b"HTTP/1.1 200 Connection established\r\n\r\n";
+        got.strip_prefix(head).expect("the tunnel opened").to_vec()
+    }
+
+    #[test]
+    fn a_handshake_for_an_unlisted_site_is_refused_and_never_passed_on() {
+        let run = run(
+            &["api.example.org", "*.cdn.example.org", "93.184.0.30"],
+            &[
+                ("api.example.org", "93.184.0.10"),
+                ("n1.cdn.example.org", "93.184.0.11"),
+                ("x", "93.184.0.30"),
+            ],
+        );
+        let echoed = |sent: &[u8]| [b"echo ", sent].concat();
+
+        for (host, name) in [
+            ("api.example.org:443", "api.example.org"),
+            ("api.example.org:443", "API.example.org"),
+            ("n1.cdn.example.org:443", "n1.cdn.example.org"),
+            ("api.example.org:443", "n2.cdn.example.org"),
+            ("93.184.0.30:443", "nas.example.net"),
+        ] {
+            let sent = hello::tests::hello(&[name]);
+            assert_eq!(tunnel(run.at, host, &[&sent]), echoed(&sent), "{name}");
+        }
+
+        let nameless = hello::tests::hello(&[]);
+        let got = tunnel(run.at, "api.example.org:443", &[&nameless]);
+        assert_eq!(got, echoed(&nameless));
+        assert!(run.refusals.list().is_empty());
+
+        let hidden = hello::tests::hello(&["hidden.example.org"]);
+        for parts in [
+            vec![&hidden[..]],
+            vec![&hidden[..1], &hidden[1..40], &hidden[40..]],
+        ] {
+            let got = tunnel(run.at, "api.example.org:443", &parts);
+            assert_eq!(got, UNRECOGNIZED_NAME);
+        }
+
+        // Sent in one write with the CONNECT.
+        let got = ask(run.at, &connect("api.example.org:443"), &hidden);
+        assert!(!got.contains("echo"), "{got}");
+
+        assert_eq!(
+            run.refusals.list(),
+            [Refusal {
+                target: "hidden.example.org:443".into(),
+                why: Why::Undeclared
+            }]
+        );
+    }
+
+    #[test]
+    fn a_server_that_speaks_first_is_heard() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = server.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let (mut stream, _) = server.accept().unwrap();
+            stream.write_all(b"OK MPD").unwrap();
+            let mut buf = [0u8; 4];
+            stream.read_exact(&mut buf).unwrap();
+            stream.write_all(&buf).unwrap();
+        });
+
+        let ip: IpAddr = "93.184.0.10".parse().unwrap();
+        let run = run_on(
+            &["api.example.org"],
+            &[("api.example.org", "93.184.0.10")],
+            |stand| {
+                stand.servers.insert(ip, at);
+            },
+        );
+
+        let mut stream = TcpStream::connect(run.at).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        stream
+            .write_all(connect("api.example.org:443").as_bytes())
+            .unwrap();
+        let mut greeting = vec![0u8; b"HTTP/1.1 200 Connection established\r\n\r\nOK MPD".len()];
+        stream.read_exact(&mut greeting).unwrap();
+        assert!(greeting.ends_with(b"OK MPD"));
+
+        stream.write_all(b"ping").unwrap();
+        let mut answer = [0u8; 4];
+        stream.read_exact(&mut answer).unwrap();
+        assert_eq!(&answer, b"ping");
+    }
+
+    #[test]
+    fn a_handshake_that_stalls_is_cut_off() {
+        let (ours, theirs) = {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let ours = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            (ours, listener.accept().unwrap().0)
+        };
+        let clock = Clock {
+            began: Instant::now(),
+            last: Arc::new(AtomicU64::new(0)),
+        };
+
+        // Bytes that keep coming don't move the deadline.
+        let dripping = std::thread::spawn(move || {
+            let mut ours = ours;
+            while ours.write_all(&[0]).is_ok() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+        let mut opening = Opening {
+            early: &[],
+            client: &theirs,
+            clock: &clock,
+            deadline: Some(Instant::now() + Duration::from_millis(200)),
+        };
+        let err = std::iter::repeat_with(|| opening.read(&mut [0u8; 1]))
+            .find_map(Result::err)
+            .unwrap();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+
+        drop(theirs);
+        dripping.join().unwrap();
     }
 
     #[test]

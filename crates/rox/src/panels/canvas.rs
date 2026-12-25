@@ -18,7 +18,7 @@ use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_component::{Icon, Sizable as _};
 use rox_canvas::{
     Anchor, Camera, CanvasItem, CanvasState, Content, Frame, Length, Live, Place, Position,
-    Viewport, inside, project,
+    Viewport, inside,
 };
 use rox_core::settings::AssetKind;
 use rox_core::settings::assets;
@@ -46,6 +46,7 @@ use crate::canvas::text::{self, Values};
 use crate::canvas::texture::{self, TextureView};
 use crate::canvas::{self, Body, Placing};
 use crate::enable_card::EnableCard;
+use crate::hold::Hold;
 use crate::objects;
 use crate::panels::controls;
 use crate::panels::navigation::steer::{self, ViewsChanged};
@@ -135,6 +136,9 @@ pub(crate) struct Shape {
     pub own: [[f32; 2]; 4],
     /// The point the item turns and scales about, as a fraction of `own`.
     pub pivot: [f32; 2],
+    /// Left, top, right and bottom of what cuts the item off, which is where a filled item's
+    /// parent ends.
+    pub clip: Option<[f32; 4]>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -162,6 +166,33 @@ impl Shape {
             origin[0] + extent[0],
             origin[1] + extent[1],
         ]
+    }
+
+    /// Whether the part of the item that shows is under `point`.
+    fn holds(&self, point: [f32; 2]) -> bool {
+        let cut = self.clip.is_some_and(|[left, top, right, bottom]| {
+            point[0] < left || point[0] > right || point[1] < top || point[1] > bottom
+        });
+        !cut && inside(&self.corners, point)
+    }
+
+    /// Whether the part of the item that shows touches `rect`.
+    fn touches(&self, rect: [f32; 4]) -> bool {
+        let Some(clip) = self.clip else {
+            return canvas::selection::touches(&self.corners, rect);
+        };
+
+        let shared = canvas::shared(clip, rect);
+        shared[0] <= shared[2]
+            && shared[1] <= shared[3]
+            && canvas::selection::touches(&self.corners, shared)
+    }
+
+    fn cut_to(&mut self, clip: [f32; 4]) {
+        self.clip = Some(match self.clip {
+            Some(own) => canvas::shared(own, clip),
+            None => clip,
+        });
     }
 
     fn pivot_spot(&self) -> Option<[f32; 2]> {
@@ -616,6 +647,8 @@ pub struct CanvasPanel {
     menu: Option<(Point<Pixels>, Entity<PopupMenu>, Subscription)>,
     text_values: Option<Rc<Values>>,
     pressed: Option<String>,
+    /// The pressed item's command, while it repeats.
+    held: Option<Hold>,
     pointing: Rc<Cell<bool>>,
     hovered: Option<String>,
     looks: canvas::looks::Looks,
@@ -646,7 +679,7 @@ impl CanvasPanel {
             |this: &mut Self, player, cx| {
                 let player = player.read(cx);
                 let running = routes::playback_running(player.is_playing(), player.queue_ended());
-                if routes::running(&this.config.routes) && this.motion.wants(running) {
+                if routes::running(&this.config.routes) && this.motion.ask(running) {
                     cx.notify();
                 }
             },
@@ -774,6 +807,7 @@ impl CanvasPanel {
             menu: None,
             text_values: None,
             pressed: None,
+            held: None,
             pointing: Rc::default(),
             hovered: None,
             looks: canvas::looks::Looks::default(),
@@ -1323,6 +1357,8 @@ impl CanvasPanel {
             Cases::new()
         };
 
+        let turn = states::Turn::between(&was, &self.cases, still || design);
+
         if self.cases != was && states::moves_any(&self.config.canvas) {
             self.settle.set(2);
         }
@@ -1362,7 +1398,7 @@ impl CanvasPanel {
             fades: &mut self.fades,
             rooms: &mut self.rooms,
             now: Instant::now(),
-            still: still || design,
+            turn,
             images: &mut self.images,
             shaders: &mut self.shaders,
             textures: &mut self.textures,
@@ -1618,14 +1654,9 @@ impl CanvasPanel {
             return view;
         };
 
-        if item.state == states::SHAPE {
-            let named = case.split(':').next().unwrap_or(case);
-            let known = states::spec(states::SHAPE)
-                .and_then(|spec| spec.cases.iter().find(|known| known.id == named));
-            if let Some(known) = known {
-                view.cases.insert(states::SHAPE.into(), known.id);
-                view.across = Some(states::SHAPE);
-            }
+        if let Some(shape) = states::shape_of(item, case) {
+            view.cases.insert(states::SHAPE.into(), shape);
+            view.across = Some(states::SHAPE);
         }
         if self.selected.primary() == Some(id) {
             view.preview = Some((id.to_string(), case.to_string()));
@@ -1644,13 +1675,14 @@ impl CanvasPanel {
     pub(crate) fn previewing(&self, item: &CanvasItem, case: &str) -> bool {
         match self.inspector.preview() {
             Some((id, held)) if id == item.id => held == case,
-            Some((id, held)) if item.state == states::SHAPE => {
-                held == case
-                    && self
-                        .config
-                        .canvas
-                        .find(id)
-                        .is_some_and(|other| other.state == states::SHAPE)
+            Some((id, held)) if !held.contains(':') => {
+                let shape = self
+                    .config
+                    .canvas
+                    .find(id)
+                    .and_then(|other| states::shape_of(other, held));
+
+                shape.is_some() && states::shape_of(item, case) == shape
             }
             _ => false,
         }
@@ -1696,7 +1728,7 @@ struct Draw<'a> {
     fades: &'a mut Fades,
     rooms: &'a mut Fades,
     now: Instant,
-    still: bool,
+    turn: states::Turn,
     images: &'a mut Images,
     shaders: &'a mut Shaders,
     textures: &'a mut HashMap<String, Entity<TextureView>>,
@@ -2211,7 +2243,7 @@ impl CanvasPanel {
             .iter()
             .rev()
             .filter(|shape| shape.kind != ShapeKind::Group)
-            .find(|shape| inside(&shape.corners, local))
+            .find(|shape| shape.holds(local))
             .cloned();
 
         // Ahead of the panel hand-off: a grid over the selection would otherwise keep it.
@@ -2274,7 +2306,7 @@ impl CanvasPanel {
             .iter()
             .rev()
             .filter(|shape| self.selected.contains(&shape.id))
-            .find(|shape| !shape.hidden && !shape.locked && inside(&shape.corners, local))
+            .find(|shape| !shape.hidden && !shape.locked && shape.holds(local))
             .map(|shape| shape.id.clone())
     }
 
@@ -2489,25 +2521,9 @@ impl CanvasPanel {
         let mut xs = Vec::new();
         let mut ys = Vec::new();
 
-        let parent_box = CanvasItem {
-            place: Place {
-                anchor: Anchor::TopLeft,
-                size: [Length::Units(parent.size[0]), Length::Units(parent.size[1])],
-                ..Place::default()
-            },
-            ..CanvasItem::default()
-        };
         let camera = self.config.canvas.camera;
-        if let Some(projected) = project(
-            &parent_box,
-            &parent.without_cell(),
-            &camera,
-            viewport,
-            None,
-            false,
-            &Live::default(),
-        ) {
-            let (origin, extent) = canvas::bbox(&projected.corners);
+        if let Some(corners) = rox_canvas::frame_corners(parent, &camera, viewport, None) {
+            let (origin, extent) = canvas::bbox(&corners);
             xs.extend([origin[0], origin[0] + extent[0] / 2., origin[0] + extent[0]]);
             ys.extend([origin[1], origin[1] + extent[1] / 2., origin[1] + extent[1]]);
         }
@@ -3697,6 +3713,7 @@ impl Render for CanvasPanel {
             self.design = design;
             self.pointing.set(false);
             self.pressed = None;
+            self.held = None;
             self.looks.clear(Instant::now());
             if let Some(id) = self.hovered.take() {
                 self.targets.point(&id, Pointer::Leave);

@@ -429,6 +429,131 @@ fn a_shell_runs_confined() {
     assert_eq!(out, "ran\n");
 }
 
+// ── The Nix store ──
+
+/// What a confined program prints, and what it ends with on stderr.
+fn says(scene: &Scene, command: Command, store: sandbox::Store) -> (String, Vec<String>) {
+    let program = PathBuf::from(command.get_program());
+    let (home, data) = scene.plugin_folders();
+    let profile = Profile::plugin(
+        &scene.package,
+        &scene.install(&program),
+        &home,
+        &data,
+        &[],
+        false,
+    )
+    .with_store(store);
+
+    let (mut process, pipes) = process::spawn_confined(
+        "plugin",
+        "store",
+        command,
+        &scene.package,
+        Extra::None,
+        &profile,
+        abi(),
+    )
+    .unwrap();
+
+    let mut out = String::new();
+    let mut stdout = pipes.stdout;
+    stdout.read_to_string(&mut out).unwrap();
+    process.wait_for(Duration::from_secs(10));
+
+    (out, process.last_words(Duration::from_secs(2)))
+}
+
+/// A dotfile of this user's that Home Manager links into the store, where there is one.
+fn dotfile() -> Option<PathBuf> {
+    let home = std::env::home_dir()?;
+
+    [home.clone(), home.join(".config")]
+        .iter()
+        .filter_map(|dir| std::fs::read_dir(dir).ok())
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| {
+            std::fs::read_link(path)
+                .is_ok_and(|to| to.to_string_lossy().contains("-home-manager-files/"))
+                && path.is_file()
+        })
+}
+
+#[test]
+fn a_plugin_reads_no_dotfile_through_the_nix_store_and_cant_list_it() {
+    if !runnable() || !Path::new("/nix/store").is_dir() {
+        return;
+    }
+
+    let scene = Scene::new("store");
+    let script = "import os, sys\n\
+        def attempt(name, what):\n\
+        \x20   try: what(); print(name, 'open')\n\
+        \x20   except PermissionError: print(name, 'refused')\n\
+        attempt('list', lambda: os.listdir('/nix/store'))\n\
+        for path in sys.argv[1:]: attempt('dotfile', lambda: open(path).read())\n";
+    let dotfile = dotfile();
+    let ask = |store| {
+        let mut command = Command::new(manifest::find_program("python3", None).unwrap());
+        command.args(["-c", script]).args(&dotfile);
+        says(&scene, command, store).0
+    };
+
+    let (kept, open) = match dotfile {
+        Some(_) => (
+            "list refused\ndotfile refused\n",
+            "list open\ndotfile open\n",
+        ),
+        None => ("list refused\n", "list open\n"),
+    };
+    assert_eq!(ask(sandbox::Store::default()), kept);
+    assert_eq!(ask(sandbox::Store::Whole), open, "what the card warns of");
+}
+
+#[test]
+fn a_confined_python_still_starts_the_systems_programs() {
+    if !runnable() || manifest::find_program("git", None).is_none() {
+        return;
+    }
+
+    let scene = Scene::new("system-programs");
+    let script = "import os, subprocess\n\
+        repo = os.environ['HOME'] + '/repo'\n\
+        run = lambda *args: subprocess.run(args, check=True, capture_output=True, text=True).stdout\n\
+        run('git', 'init', '-q', repo)\n\
+        print(run('ls', '-A', repo).strip())\n\
+        print(run('git', '-C', repo, 'status', '--porcelain') == '')\n";
+    let mut command = Command::new(manifest::find_program("python3", None).unwrap());
+    command.args(["-c", script]);
+
+    let (out, said) = says(&scene, command, sandbox::Store::default());
+    assert_eq!(out, ".git\nTrue\n", "{said:?}");
+}
+
+#[test]
+fn a_store_path_a_program_isnt_given_is_said_in_its_last_words() {
+    if !runnable() {
+        return;
+    }
+
+    let scene = Scene::new("store-hint");
+    let refused = "/nix/store/00000000000000000000000000000000-gone/lib/libgone.so";
+    let mut command = Command::new("sh");
+    command.args([
+        "-c",
+        &format!("echo '{refused}: cannot open shared object file' >&2"),
+    ]);
+
+    let (_, said) = says(&scene, command, sandbox::Store::default());
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(
+        said[1].contains("store paths installed programs"),
+        "{said:?}"
+    );
+}
+
 #[test]
 #[ignore]
 fn what_starting_confined_costs() {
@@ -489,8 +614,9 @@ fn what_starting_confined_costs() {
                     took
                 })
                 .collect();
+            let first = runs[0];
             runs.sort();
-            runs[runs.len() / 2]
+            (first, runs[runs.len() / 2])
         };
 
         let (open, closed) = (time(false), time(true));

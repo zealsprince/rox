@@ -1,0 +1,160 @@
+A blurred window with rounded corners on Wayland keeps the blur inside
+the curve.
+
+`update_window` commits a blur without a region, which KWin takes for the
+whole frame, so the blur stuck out square past corners that
+`set_window_corners` rounds.
+
+A rounded window's blur now has a shape: the frame less its corners, one
+pixel row at a time. It's checked before each frame is drawn, so the
+frame's commit carries it, and a new blur object goes out only when the
+shape changed. KWin reads a region when the object arrives and not again
+for the same one. The coordinates start at the frame's corner and not the
+surface's as the protocol has it, because that's where KWin's blur effect
+lays it (`BlurEffect::blurRegion` in 6.6.6).
+
+Not droppable on a gpui bump: the corners are a rox patch.
+
+--- a/src/platform/linux/wayland/window.rs
++++ b/src/platform/linux/wayland/window.rs
+@@ -25,7 +25,7 @@
+ use wayland_protocols_plasma::blur::client::org_kde_kwin_blur;
+ 
+ use crate::{
+-    AnyWindowHandle, Bounds, Decorations, Globals, GpuSpecs, Modifiers, Output, Pixels,
++    AnyWindowHandle, Bounds, Corners, Decorations, Globals, GpuSpecs, Modifiers, Output, Pixels,
+     PlatformDisplay, PlatformInput, Point, PromptButton, PromptLevel, RequestFrameOptions,
+     ResizeEdge, Size, Tiling, WaylandClientStatePtr, WindowAppearance, WindowBackgroundAppearance,
+     WindowBounds, WindowControlArea, WindowControls, WindowDecorations, WindowParams, px, size,
+@@ -116,6 +116,9 @@
+     in_progress_window_controls: Option<WindowControls>,
+     window_controls: WindowControls,
+     client_inset: Option<Pixels>,
++    // rox patch: the frame's rounded corners as last drawn, and the shape the blur was last given.
++    corner_radii: Corners<Pixels>,
++    blur_shape: Option<(Size<i32>, Corners<i32>)>,
+     // rox patch: set when the window drops, ahead of the client dropping it from its map.
+     destroyed: bool,
+ }
+@@ -193,6 +196,8 @@
+             in_progress_window_controls: None,
+             window_controls: WindowControls::default(),
+             client_inset: None,
++            corner_radii: Corners::default(),
++            blur_shape: None,
+             destroyed: false,
+         })
+     }
+@@ -1111,6 +1116,13 @@
+ 
+     fn draw(&self, scene: &Scene) {
+         let mut state = self.borrow_mut();
++        // rox patch: ahead of the frame, whose commit carries the blur's shape with it.
++        state.corner_radii = scene
++            .window_corners
++            .as_ref()
++            .map(|(corners, _)| corners.radii)
++            .unwrap_or_default();
++        update_blur(&mut state);
+         state.renderer.draw(scene);
+     }
+ 
+@@ -1311,23 +1323,86 @@
+         state.surface.set_opaque_region(None);
+     }
+ 
+-    if let Some(ref blur_manager) = state.globals.blur_manager {
+-        if state.background_appearance == WindowBackgroundAppearance::Blurred {
+-            if state.blur.is_none() {
+-                let blur = blur_manager.create(&state.surface, &state.globals.qh, ());
+-                state.blur = Some(blur);
+-            }
+-            state.blur.as_ref().unwrap().commit();
+-        } else {
+-            // It probably doesn't hurt to clear the blur for opaque windows
++    region.destroy();
++    update_blur(&mut state);
++}
++
++/// rox patch: cuts the frame's rounded corners out of the blur. KWin takes a blur without a region
++/// for the whole frame, the shadow left out, so a square window sends none.
++fn update_blur(state: &mut WaylandWindowState) {
++    let Some(blur_manager) = state.globals.blur_manager.clone() else {
++        return;
++    };
++
++    if state.background_appearance != WindowBackgroundAppearance::Blurred {
++        state.blur_shape = None;
++        if let Some(blur) = state.blur.take() {
+             blur_manager.unset(&state.surface);
+-            if let Some(b) = state.blur.take() {
+-                b.release()
++            blur.release();
++        }
++        return;
++    }
++
++    let radii = state.corner_radii.map(|radius| radius.0.ceil() as i32);
++    let rounded = radii != Corners::default();
++    let frame = if rounded {
++        inset_by_tiling(state.bounds, state.inset(), state.tiling)
++            .size
++            .map(|v| v.0 as i32)
++    } else {
++        Size::default()
++    };
++    if state.blur_shape == Some((frame, radii)) {
++        return;
++    }
++
++    // KWin counts the region from the frame's corner, though the protocol says the surface's.
++    let region = rounded.then(|| {
++        let region = state
++            .globals
++            .compositor
++            .create_region(&state.globals.qh, ());
++        region.add(0, 0, frame.width, frame.height);
++
++        for (radius, on_left, on_top) in [
++            (radii.top_left, true, true),
++            (radii.top_right, false, true),
++            (radii.bottom_right, false, false),
++            (radii.bottom_left, true, false),
++        ] {
++            for row in 0..radius {
++                let cut = corner_cut(radius, row);
++                region.subtract(
++                    if on_left { 0 } else { frame.width - cut },
++                    if on_top { row } else { frame.height - row - 1 },
++                    cut,
++                    1,
++                );
+             }
+         }
++        region
++    });
++
++    // KWin reads the region when a blur object arrives, and not again for the same object.
++    let blur = blur_manager.create(&state.surface, &state.globals.qh, ());
++    if let Some(region) = &region {
++        blur.set_region(Some(region));
++    }
++    blur.commit();
++    if let Some(old) = state.blur.replace(blur) {
++        old.release();
++    }
++    if let Some(region) = region {
++        region.destroy();
+     }
++    state.blur_shape = Some((frame, radii));
++}
+ 
+-    region.destroy();
++/// rox patch: how many pixels a rounded corner takes off a row, counted from the frame's edge.
++fn corner_cut(radius: i32, row: i32) -> i32 {
++    let radius = radius as f32;
++    let rise = radius - row as f32 - 0.5;
++    (radius - (radius * radius - rise * rise).max(0.0).sqrt()).round() as i32
+ }
+ 
+ impl WindowDecorations {

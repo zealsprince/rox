@@ -7,6 +7,7 @@
 
 use rusqlite::Connection;
 
+use crate::listen_scope::{self, Artists};
 use crate::listens::{self, NamePlays, Rollup, TrackPlays};
 
 pub(crate) const TABLE: &str = "listen_time_hourly";
@@ -192,7 +193,8 @@ pub fn began(conn: &Connection) -> rusqlite::Result<i64> {
 /// measured rows from the table, and derived rows for listens with no measured time. A derived
 /// row stands for its track's length while the track is still there and is gone with it. `?3`
 /// is the local origin and `?4` when measuring began.
-const SPENT: &str = "SELECT hour AS at, track_id, title, artist, album, genre, path, source, ms
+pub(crate) const SPENT: &str =
+    "SELECT hour AS at, track_id, title, artist, album, genre, path, source, ms
        FROM listen_time_hourly WHERE hour >= ?1 AND hour < ?2
      UNION ALL
      SELECT l.played_at, l.track_id, l.title, l.artist, l.album, l.genre, l.path, l.source,
@@ -202,7 +204,7 @@ const SPENT: &str = "SELECT hour AS at, track_id, title, artist, album, genre, p
         AND (l.origin <> ?3 OR l.played_at < ?4)";
 
 /// `SPENT`'s parameters for `[since, until)`.
-fn spent_params(since: i64, until: i64, began: i64) -> [rusqlite::types::Value; 4] {
+pub(crate) fn spent_params(since: i64, until: i64, began: i64) -> [rusqlite::types::Value; 4] {
     [
         since.into(),
         until.into(),
@@ -366,6 +368,19 @@ pub fn first_heard(
     })
 }
 
+/// The `AND` clause a rollup by time filters `SPENT` joined to `t` with. A station files its own
+/// name as the album, and its time has a list of its own.
+pub(crate) fn station_clause(by: Rollup) -> String {
+    match by {
+        Rollup::Album => format!(
+            "AND COALESCE(t.source, l.source) <> '{}'",
+            crate::stations::SOURCE
+        ),
+
+        _ => String::new(),
+    }
+}
+
 /// `listens::rollup` by time: names as the plays rollup reads them, each with its milliseconds
 /// in `plays`.
 pub fn rollup(
@@ -378,15 +393,7 @@ pub fn rollup(
 ) -> rusqlite::Result<Vec<NamePlays>> {
     let (column, sub) = listens::rollup_columns(by);
     let clip = listens::rollup_clip(by, limit, fold);
-
-    // A station files its own name as the album, and its time has a list of its own.
-    let stations = match by {
-        Rollup::Album => format!(
-            "AND COALESCE(t.source, l.source) <> '{}'",
-            crate::stations::SOURCE
-        ),
-        _ => String::new(),
-    };
+    let stations = station_clause(by);
 
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT COALESCE(t.{column}, l.{column}) AS name, {sub}, SUM(l.ms) AS spent,
@@ -601,23 +608,37 @@ pub struct Exported {
     pub timing: Timing,
 }
 
-/// Every listen and every measured hour in `[since, until)`, oldest first, by the same cut
-/// `total_between` makes. An hour row and a listen at the same instant come hour first.
-pub fn exported(conn: &Connection, since: i64, until: i64) -> rusqlite::Result<Vec<Exported>> {
+/// Every listen and every measured hour of `artists` in `[since, until)`, oldest first, by the
+/// same cut `total_between` makes. An hour row and a listen at the same instant come hour
+/// first. A row is an artist's by the name the Stats page groups it under.
+pub fn exported(
+    conn: &Connection,
+    since: i64,
+    until: i64,
+    artists: Artists,
+) -> rusqlite::Result<Vec<Exported>> {
     let began = began(conn)?;
-    let mut stmt = conn.prepare(
-        "SELECT 0, hour, title, artist, album, source, ms, 0, id
-           FROM listen_time_hourly WHERE hour >= ?1 AND hour < ?2
+    let theirs = listen_scope::artist_clause(artists, 5);
+    let mut stmt = conn.prepare(&format!(
+        "SELECT 0, l.hour, l.title, l.artist, l.album, l.source, l.ms, 0, l.id
+           FROM listen_time_hourly l LEFT JOIN tracks t ON t.id = l.track_id
+          WHERE l.hour >= ?1 AND l.hour < ?2 AND {theirs}
          UNION ALL
          SELECT 1, l.played_at, l.title, l.artist, l.album, l.source, t.duration_ms,
                 CASE WHEN l.origin = ?3 AND l.played_at >= ?4 THEN 1 ELSE 0 END, l.id
            FROM listens l LEFT JOIN tracks t ON t.id = l.track_id
-          WHERE l.played_at >= ?1 AND l.played_at < ?2
-         ORDER BY 2, 1, 9",
-    )?;
+          WHERE l.played_at >= ?1 AND l.played_at < ?2 AND {theirs}
+         ORDER BY 2, 1, 9"
+    ))?;
 
     let rows = stmt.query_map(
-        rusqlite::params![since, until, crate::listens::ORIGIN_LOCAL, began],
+        rusqlite::params![
+            since,
+            until,
+            crate::listens::ORIGIN_LOCAL,
+            began,
+            listen_scope::names_json(artists)
+        ],
         |row| {
             let listen = row.get::<_, i64>(0)? == 1;
             let ms = row.get::<_, Option<i64>>(6)?.map(|ms| ms.max(0) as u64);
@@ -1239,7 +1260,7 @@ mod tests {
 
         let since = HOUR - 3 * HOUR_SECS;
         let until = HOUR + 3 * HOUR_SECS;
-        let rows = exported(&conn, since, until).unwrap();
+        let rows = exported(&conn, since, until, Artists::All).unwrap();
 
         let seen: Vec<_> = rows
             .iter()
@@ -1274,10 +1295,42 @@ mod tests {
         add(&conn, &spent(id, HOUR, 1_000)).unwrap();
 
         assert!(
-            exported(&conn, HOUR + HOUR_SECS, HOUR + 2 * HOUR_SECS)
+            exported(&conn, HOUR + HOUR_SECS, HOUR + 2 * HOUR_SECS, Artists::All)
                 .unwrap()
                 .is_empty()
         );
-        assert!(exported(&library(), 0, i64::MAX).unwrap().is_empty());
+        assert!(
+            exported(&library(), 0, i64::MAX, Artists::All)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn an_export_of_one_artist_leaves_the_others_out() {
+        let conn = library();
+        let theirs = track(&conn, "local", "/m/a.flac", 180_000);
+        let other = track(&conn, "local", "/m/b.flac", 200_000);
+        conn.execute("UPDATE tracks SET artist = 'Other' WHERE id = ?1", [other])
+            .unwrap();
+        set_began(&conn, HOUR);
+
+        listen(&conn, theirs, HOUR - HOUR_SECS, listens::ORIGIN_LOCAL);
+        listen(&conn, other, HOUR - HOUR_SECS + 60, listens::ORIGIN_LOCAL);
+        add(&conn, &spent(theirs, HOUR, 170_000)).unwrap();
+        add(&conn, &spent(other, HOUR, 90_000)).unwrap();
+
+        // The listen and the hour of the other track were filed under A, as the helpers file
+        // everything. The track's own artist is what the Stats page groups it under.
+        let only = ["A".to_string()];
+        let rows = exported(&conn, 0, i64::MAX, Artists::Only(&only)).unwrap();
+        let seen: Vec<_> = rows.iter().map(|r| (r.shape, r.ms)).collect();
+        assert_eq!(
+            seen,
+            [(Shape::Listen, Some(180_000)), (Shape::Hour, Some(170_000))]
+        );
+
+        let all = exported(&conn, 0, i64::MAX, Artists::All).unwrap();
+        assert_eq!(all.len(), 4);
     }
 }

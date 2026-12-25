@@ -1,14 +1,15 @@
 use std::cell::Cell;
-use std::f32::consts::TAU;
+use std::f32::consts::{PI, TAU};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Corners, Div, EventEmitter, FocusHandle, Focusable,
-    Image, ImageFormat, MouseButton, MouseDownEvent, ObjectFit, Pixels, RenderImage, SharedString,
-    Size, Subscription, Transformation, WeakEntity, Window, canvas, div, img, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Corners, CursorStyle, Div, EventEmitter, FocusHandle,
+    Focusable, HitboxBehavior, Image, ImageFormat, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ObjectFit, Pixels, Point, RenderImage, SharedString, Size, Stateful,
+    Subscription, Task, Transformation, WeakEntity, Window, canvas, div, img, prelude::*, px,
     radians, relative, svg,
 };
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
@@ -16,6 +17,8 @@ use gpui_component::tooltip::Tooltip;
 use image::Frame;
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_library::cue::{Origin, SourceId, TrackKey};
+use rox_net::providers;
+use rox_services::album_cover::{self, Album, Picture};
 use serde::{Deserialize, Serialize};
 
 use crate::assets::icons;
@@ -43,6 +46,23 @@ const SPIN_RPM_TYPED_MAX: f32 = 1800.0;
 const SPIN_RAMP_MAX: f32 = 10.0;
 const SPIN_RAMP_DEFAULT: f32 = 2.0;
 
+/// How long a disc let go of takes to get most of the way back to its own speed.
+const COAST_SECS: f32 = 0.9;
+/// What a coasting disc sheds on top of that, in radians a second each second. Easing alone
+/// leaves it creeping for seconds after the eye has called it stopped.
+const COAST_DRAG: f32 = 0.8;
+/// Within this of its own speed, in radians a second, a coasting disc is back on it.
+const COAST_DONE: f32 = 0.02;
+/// The fastest a throw turns the disc, in radians a second: about 290 rpm, well short of where
+/// a frame's turn starts to read as backwards.
+const THROW_MAX: f32 = 30.0;
+/// A pointer that sat this long before letting go was holding the disc still, not throwing it.
+/// The action Escape sends an open menu.
+const MENU_CANCEL: &str = "ui::Cancel";
+const THROW_STALE_SECS: f32 = 0.08;
+/// What a disc that isn't set to spin turns at for the sound under a hand, in rpm.
+const RECORD_RPM: f32 = 100. / 3.;
+
 const COVER_GROUP: &str = "cover-art";
 
 const INSPECT_BUTTON: f32 = 26.;
@@ -50,6 +70,12 @@ const INSPECT_BUTTON: f32 = 26.;
 /// Below this on its shorter side the art keeps its corner: the button would cover a good part
 /// of it, and a double-click still opens the inspector.
 const INSPECT_MIN_SIDE: f32 = 96.;
+
+/// Below this the confirm button drops its label, which would run under the search button.
+const CONFIRM_LABEL_MIN: f32 = 200.;
+
+/// How strongly a suggested cover shows before it's confirmed.
+const SUGGESTED_OPACITY: f32 = 0.4;
 
 fn inspect_fits(art: Size<Pixels>) -> bool {
     art.width.min(art.height) >= px(INSPECT_MIN_SIDE)
@@ -228,6 +254,8 @@ enum Slide {
     Radio,
     /// The handle belongs to the shared art entity, so this panel must never drop its decode.
     Live(Arc<Image>, f32),
+    /// Found online for an album without a cover, and in none of its files.
+    Suggested(Arc<Image>, f32),
     Art(Arc<Image>, f32, Option<Arc<RenderImage>>),
 }
 
@@ -238,7 +266,8 @@ impl Slide {
             | (Slide::Empty, Slide::Empty)
             | (Slide::Disc, Slide::Disc)
             | (Slide::Radio, Slide::Radio) => true,
-            (Slide::Live(a, _), Slide::Live(b, _)) => a.id() == b.id(),
+            (Slide::Live(a, _), Slide::Live(b, _))
+            | (Slide::Suggested(a, _), Slide::Suggested(b, _)) => a.id() == b.id(),
             (Slide::Art(a, _, base_a), Slide::Art(b, _, base_b)) => {
                 a.id() == b.id()
                     && match (base_a, base_b) {
@@ -255,6 +284,14 @@ impl Slide {
         matches!(self, Slide::Art(..) | Slide::Live(..))
     }
 
+    /// The image this panel decoded for itself, and so has to drop.
+    fn owned(&self) -> Option<&Arc<Image>> {
+        match self {
+            Slide::Art(image, ..) | Slide::Suggested(image, _) => Some(image),
+            _ => None,
+        }
+    }
+
     fn disc_base(&self) -> Option<&Arc<RenderImage>> {
         match self {
             Slide::Art(_, _, Some(base)) => Some(base),
@@ -264,6 +301,120 @@ impl Slide {
 }
 
 type LoadedArt = Option<(Arc<Image>, f32, Option<Arc<RenderImage>>)>;
+
+/// Why a track without a cover gets no search. A pick is saved into the album's files, so there
+/// has to be one that takes it.
+#[derive(Clone, Debug, PartialEq)]
+enum Blocked {
+    Remote,
+    /// A local file the library doesn't list.
+    Unlisted,
+    Missing,
+    /// The file's extension, as the tooltip shows it.
+    Format(String),
+    Offline,
+}
+
+impl Blocked {
+    fn reason(&self) -> SharedString {
+        match self {
+            Blocked::Remote => rox_i18n::t!("cover-search-blocked-remote"),
+            Blocked::Unlisted => rox_i18n::t!("cover-search-blocked-unlisted"),
+            Blocked::Missing => rox_i18n::t!("cover-search-blocked-missing"),
+            Blocked::Format(format) => {
+                rox_i18n::t!("cover-search-blocked-format", format = format.clone())
+            }
+            Blocked::Offline => rox_i18n::t!(
+                "cover-search-blocked-offline",
+                page = rox_i18n::t!("settings-page-providers").to_string()
+            ),
+        }
+    }
+}
+
+/// Whether a cover could be saved for the album. Reads the files.
+fn takes_cover(album: &Album) -> Result<(), Blocked> {
+    if album.takes_cover() {
+        return Ok(());
+    }
+
+    let there = album.tracks.iter().find(|track| track.path.exists());
+    let Some(track) = there else {
+        return Err(Blocked::Missing);
+    };
+    let format = track.path.extension().unwrap_or_default();
+    Err(Blocked::Format(format.to_string_lossy().to_uppercase()))
+}
+
+/// What the panel can do about an album without a cover.
+struct Offer {
+    album: Album,
+    /// Whether this one searches by itself.
+    auto: bool,
+    /// Whether any of the album's files takes a cover. None until they've been read.
+    takes: Option<Result<(), Blocked>>,
+    found: Option<Found>,
+    writing: bool,
+    /// Dropped with the offer, so an album that leaves the panel is no longer searched for.
+    _search: Option<Task<()>>,
+}
+
+#[derive(Clone)]
+struct Found {
+    picture: Arc<Picture>,
+    image: Arc<Image>,
+    ratio: f32,
+}
+
+impl Offer {
+    fn new(album: Album, auto: bool) -> Self {
+        Offer {
+            album,
+            auto,
+            takes: None,
+            found: None,
+            writing: false,
+            _search: None,
+        }
+    }
+
+    /// Whether this offer still stands for `album`: another track of it changes nothing.
+    fn stands(&self, album: &Album, auto: bool) -> bool {
+        self.auto == auto && self.album == *album
+    }
+
+    /// What a confirm would write, once. None with nothing found or a write already running.
+    fn confirm(&mut self) -> Option<(Album, Arc<Picture>)> {
+        if self.writing {
+            return None;
+        }
+
+        let picture = self.found.as_ref()?.picture.clone();
+        self.writing = true;
+        Some((self.album.clone(), picture))
+    }
+}
+
+/// A disc in the pointer's hold.
+struct Hold {
+    /// The pointer's angle round the disc's centre.
+    bearing: f32,
+    /// How fast the pointer was last turning the disc, in radians a second, and when.
+    speed: f32,
+    moved: Instant,
+}
+
+/// The pointer's angle round the middle of a box, clockwise on screen from three o'clock.
+fn bearing(at: Point<Pixels>, art: Size<Pixels>) -> f32 {
+    let dx = f32::from(at.x) - f32::from(art.width) / 2.;
+    let dy = f32::from(at.y) - f32::from(art.height) / 2.;
+    dy.atan2(dx)
+}
+
+/// The turn from one bearing to another, the short way round.
+fn turn(from: f32, to: f32) -> f32 {
+    (to - from + PI).rem_euclid(TAU) - PI
+}
 
 fn decode_art(bytes: Vec<u8>, mime: &str, disc: Option<DiscShape>) -> LoadedArt {
     let format = ImageFormat::from_mime_type(mime)?;
@@ -287,6 +438,11 @@ pub struct CoverArtPanel {
     pending: Option<PathBuf>,
     live_ratio: Option<(u64, f32)>,
     resolved: ResolvedTrack,
+    offer: Option<Offer>,
+    /// The track `offer` was last checked against. None asks for another check.
+    offered: Option<TrackKey>,
+    /// Whether the track showing no cover comes from a server or a plugin.
+    remote: bool,
     generation: u64,
     from: Slide,
     to: Slide,
@@ -294,6 +450,12 @@ pub struct CoverArtPanel {
     angle: f32,
     velocity: f32,
     spin_tick: Instant,
+    hold: Option<Hold>,
+    /// Let go of and still on its way back to its own speed.
+    coasting: bool,
+    /// How far the disc has turned, in radians, since a hand took the sound with it. None
+    /// when the sound isn't following the disc.
+    scratch: Option<f32>,
     /// The art's box as last laid out, which decides whether it has room for the inspect button.
     art_size: Rc<Cell<Option<Size<Pixels>>>>,
     rpm_scrub: ScrubState,
@@ -325,6 +487,7 @@ impl CoverArtPanel {
                 }
                 this.resolved.invalidate();
                 this.art = None;
+                this.offered = None;
                 cx.notify();
             },
         );
@@ -336,12 +499,12 @@ impl CoverArtPanel {
                 std::mem::replace(&mut this.from, Slide::Blank),
                 std::mem::replace(&mut this.to, Slide::Blank),
             ] {
-                if let Slide::Art(image, _, disc) = slide {
-                    image.remove_asset(cx);
+                if let Some(image) = slide.owned() {
+                    image.clone().remove_asset(cx);
+                }
 
-                    if let Some(disc) = disc {
-                        cx.drop_image(disc, None);
-                    }
+                if let Slide::Art(_, _, Some(disc)) = slide {
+                    cx.drop_image(disc, None);
                 }
             }
         });
@@ -352,6 +515,9 @@ impl CoverArtPanel {
             pending: None,
             live_ratio: None,
             resolved: ResolvedTrack::default(),
+            offer: None,
+            offered: None,
+            remote: false,
             generation: 0,
             from: Slide::Blank,
             to: Slide::Blank,
@@ -359,6 +525,9 @@ impl CoverArtPanel {
             angle: 0.0,
             velocity: 0.0,
             spin_tick: Instant::now(),
+            hold: None,
+            coasting: false,
+            scratch: None,
             art_size: Rc::default(),
             rpm_scrub: ScrubState::default(),
             ramp_scrub: ScrubState::default(),
@@ -480,7 +649,9 @@ impl CoverArtPanel {
     fn inspect(&mut self, cx: &mut Context<Self>) {
         let image = match &self.to {
             Slide::Art(image, ..) | Slide::Live(image, _) => image.clone(),
-            Slide::Blank | Slide::Empty | Slide::Disc | Slide::Radio => return,
+            Slide::Blank | Slide::Empty | Slide::Disc | Slide::Radio | Slide::Suggested(..) => {
+                return;
+            }
         };
 
         let track = match (&self.to, &self.art) {
@@ -493,6 +664,156 @@ impl CoverArtPanel {
         };
         let player = self.state.player.entity_id();
         cx.defer(move |cx| inspector::open(player, image, track, cx));
+    }
+
+    /// Keeps the offer in step with a local track that turned out to have no cover.
+    fn check_offer(&mut self, key: &TrackKey, cx: &mut Context<Self>) {
+        // A sent copy makes no requests of its own.
+        if rox_panel_api::share::mirrored(cx.entity_id()) {
+            return;
+        }
+
+        let auto = providers::suggest_covers() && providers::art_online();
+        let checked = self.offered.as_ref() == Some(key);
+        if checked && self.offer.as_ref().is_none_or(|offer| offer.auto == auto) {
+            return;
+        }
+
+        self.offered = Some(key.clone());
+        let Some(album) = Album::of(self.state.library.read(cx), key) else {
+            self.offer = None;
+            return;
+        };
+        if self
+            .offer
+            .as_ref()
+            .is_some_and(|offer| offer.stands(&album, auto))
+        {
+            return;
+        }
+
+        let mut offer = Offer::new(album.clone(), auto);
+        offer._search = Some(cx.spawn(async move |this, cx| {
+            let takes = cx
+                .background_executor()
+                .spawn({
+                    let album = album.clone();
+                    async move { takes_cover(&album) }
+                })
+                .await;
+            let refused = takes.is_err();
+            this.update(cx, |this, cx| {
+                if let Some(offer) = &mut this.offer {
+                    offer.takes = Some(takes);
+                    cx.notify();
+                }
+            })
+            .ok();
+            if refused || !auto {
+                return;
+            }
+
+            let Some(picture) = album_cover::suggest(album, cx).await else {
+                return;
+            };
+            let found = cx
+                .background_executor()
+                .spawn(async move {
+                    let (image, ratio, _) = decode_art(picture.bytes.clone(), &picture.mime, None)?;
+                    Some(Found {
+                        picture,
+                        image,
+                        ratio,
+                    })
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                if let Some(offer) = &mut this.offer {
+                    offer.found = found;
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
+        self.offer = Some(offer);
+    }
+
+    fn drop_offer(&mut self) {
+        self.offer = None;
+        self.offered = None;
+    }
+
+    fn can_search(&self) -> bool {
+        matches!(self.to, Slide::Disc | Slide::Suggested(..))
+            && self
+                .offer
+                .as_ref()
+                .is_some_and(|offer| offer.takes == Some(Ok(())))
+            && providers::art_online()
+    }
+
+    /// What stops a search on a track showing no cover. None while its files are being read.
+    fn search_blocked(&self) -> Option<Blocked> {
+        if !matches!(self.to, Slide::Disc) {
+            return None;
+        }
+        if self.remote {
+            return Some(Blocked::Remote);
+        }
+
+        self.offered.as_ref()?;
+        match &self.offer {
+            None => Some(Blocked::Unlisted),
+            Some(offer) => match offer.takes.as_ref()? {
+                Err(blocked) => Some(blocked.clone()),
+                Ok(()) => (!providers::art_online()).then_some(Blocked::Offline),
+            },
+        }
+    }
+
+    fn search_online(&mut self, cx: &mut Context<Self>) {
+        if !self.can_search() {
+            return;
+        }
+        let Some(key) = self.offered.clone() else {
+            return;
+        };
+
+        let (library, now_art) = (self.state.library.clone(), self.state.now_art.clone());
+        cx.defer(move |cx| rox_panel_api::openers::cover_matcher(library, now_art, key, cx));
+    }
+
+    /// Writes the suggested cover into the album's files.
+    fn confirm_cover(&mut self, cx: &mut Context<Self>) {
+        let Some((album, picture)) = self.offer.as_mut().and_then(Offer::confirm) else {
+            return;
+        };
+        cx.notify();
+
+        // Detached: a write that has begun finishes whatever the panel goes on to show.
+        let library = self.state.library.clone();
+        cx.spawn(async move |this, cx| {
+            let given = album_cover::give(&library, album.clone(), picture, cx).await;
+            if let Err(reason) = &given {
+                log::warn!("cover suggestion: save failed: {reason}");
+                let line = rox_i18n::t!("cover-suggest-failed", reason = reason.to_string());
+                library
+                    .update(cx, |library, cx| library.show_status(line, cx))
+                    .ok();
+            }
+
+            this.update(cx, |this, cx| {
+                if let Some(offer) = &mut this.offer
+                    && offer.album == album
+                {
+                    offer.writing = false;
+                }
+                // Some of the files can have taken it when others failed.
+                this.reload_art(cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn retarget(&mut self, slide: Slide, cx: &mut App) {
@@ -512,11 +833,11 @@ impl CoverArtPanel {
 
     /// gpui's asset cache never evicts, so without this each album played pins a full-size bitmap.
     fn retire(&self, slide: Slide, cx: &mut App) {
-        let Slide::Art(image, _, disc) = slide else {
+        let Some(image) = slide.owned().cloned() else {
             return;
         };
 
-        if let Some(disc) = disc {
+        if let Slide::Art(_, _, Some(disc)) = slide {
             let showing =
                 |s: &Slide| matches!(s, Slide::Art(_, _, Some(d)) if Arc::ptr_eq(d, &disc));
             if !showing(&self.from) && !showing(&self.to) {
@@ -524,7 +845,8 @@ impl CoverArtPanel {
             }
         }
         let id = image.id();
-        let showing = |s: &Slide| matches!(s, Slide::Art(img, ..) if img.id() == id);
+        // An image's id is its bytes', so a confirmed cover shares its suggestion's.
+        let showing = |s: &Slide| s.owned().is_some_and(|img| img.id() == id);
         if showing(&self.from) || showing(&self.to) {
             return;
         }
@@ -557,6 +879,10 @@ impl CoverArtPanel {
         }
     }
 
+    fn can_spin(&self) -> bool {
+        self.config.disc_style != DiscStyle::Off || self.config.art == ArtPick::Disc
+    }
+
     fn set_disc_style(&mut self, style: DiscStyle, cx: &mut Context<Self>) {
         self.edit_disc_config(|config| config.disc_style = style, cx);
     }
@@ -566,7 +892,102 @@ impl CoverArtPanel {
         if !on {
             self.angle = 0.0;
             self.velocity = 0.0;
+            self.coasting = false;
         }
+    }
+
+    /// Whether the disc on show is the record that's playing, so a hand on it is a hand on
+    /// the sound.
+    fn shows_playing(&mut self, cx: &mut Context<Self>) -> bool {
+        let shown = self.resolved.get(self.config.source, &self.state, cx);
+        let playing = self.state.player.read(cx).now_playing().map(|now| now.key);
+
+        shown.is_some() && shown == playing
+    }
+
+    /// The disc's speed that plays the sound at its own, in radians a second.
+    fn record_speed(&self) -> f32 {
+        let rpm = match self.config.spin_rpm > f32::EPSILON {
+            true => self.config.spin_rpm,
+            false => RECORD_RPM,
+        };
+        rpm * TAU / 60.0
+    }
+
+    /// Tells the player where the disc has turned to and how fast it's going.
+    fn say_turn(&self, speed: f32, cx: &App) {
+        let Some(turned) = self.scratch else {
+            return;
+        };
+        let own = self.record_speed();
+
+        self.state
+            .player
+            .read(cx)
+            .scratch_turn(f64::from(turned / own), f64::from(speed / own));
+    }
+
+    /// Gives the sound back to the player.
+    fn end_scratch(&mut self, cx: &App) {
+        if self.scratch.take().is_some() {
+            self.state.player.read(cx).scratch_let_go();
+        }
+    }
+
+    /// Takes the disc in hand: it stops where it is and turns with the pointer from here.
+    fn hold_disc(&mut self, at: Point<Pixels>, art: Size<Pixels>, cx: &mut Context<Self>) {
+        // Taken again mid-coast, the sound is still in hand and carries on from where it is.
+        let taken = self.shows_playing(cx) && self.state.player.read(cx).scratch_take();
+        self.scratch = taken.then_some(0.0);
+
+        self.velocity = 0.0;
+        self.coasting = false;
+        self.hold = Some(Hold {
+            bearing: bearing(at, art),
+            speed: 0.0,
+            moved: Instant::now(),
+        });
+        cx.notify();
+    }
+
+    fn turn_disc(&mut self, at: Point<Pixels>, art: Size<Pixels>, cx: &mut Context<Self>) {
+        let Some(hold) = &mut self.hold else {
+            return;
+        };
+
+        let to = bearing(at, art);
+        let turned = turn(hold.bearing, to);
+        let dt = hold.moved.elapsed().as_secs_f32().max(0.001);
+
+        // Smoothed, so one jittery sample at the end doesn't decide the throw.
+        hold.speed = hold.speed * 0.5 + (turned / dt) * 0.5;
+        hold.bearing = to;
+        hold.moved = Instant::now();
+
+        self.angle = (self.angle + turned).rem_euclid(TAU);
+        let speed = hold.speed;
+
+        if let Some(total) = &mut self.scratch {
+            *total += turned;
+        }
+        self.say_turn(speed, cx);
+        cx.notify();
+    }
+
+    /// Lets the disc go with the speed the pointer gave it, to coast back to its own.
+    fn release_disc(&mut self, cx: &mut Context<Self>) {
+        let Some(hold) = self.hold.take() else {
+            return;
+        };
+
+        let thrown = hold.moved.elapsed().as_secs_f32() < THROW_STALE_SECS;
+        self.velocity = match thrown && !rox_core::settings::reduce_motion() {
+            true => hold.speed.clamp(-THROW_MAX, THROW_MAX),
+            false => 0.0,
+        };
+        self.coasting = true;
+        self.spin_tick = Instant::now();
+        cx.notify();
     }
 
     fn edit_disc_config(&mut self, edit: impl FnOnce(&mut CoverConfig), cx: &mut Context<Self>) {
@@ -600,6 +1021,32 @@ impl CoverArtPanel {
         cx.notify();
     }
 
+    /// A check row for a pick that can make the cover a disc or stop it being one. A submenu
+    /// stays open on a click, and the menu it hangs off was built with or without Spin Disc,
+    /// so a pick that changes that closes the menu.
+    fn disc_pick_row(
+        label: impl Into<SharedString>,
+        is_on: impl Fn(&Self) -> bool + 'static,
+        pick: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        panel: &gpui::Entity<Self>,
+    ) -> PopupMenuItem {
+        let weak = panel.downgrade();
+
+        panel::check_row(label, None, is_on, |_, _| {}, panel).on_click(move |_, window, cx| {
+            let Some(panel) = weak.upgrade() else { return };
+
+            let stale = panel.update(cx, |this, cx| {
+                let could = this.can_spin();
+                pick(this, cx);
+                cx.notify();
+                this.can_spin() != could
+            });
+            if stale && let Ok(cancel) = cx.build_action(MENU_CANCEL, None) {
+                window.dispatch_action(cancel, cx);
+            }
+        })
+    }
+
     fn config_menu(
         &self,
         menu: PopupMenu,
@@ -622,9 +1069,8 @@ impl CoverArtPanel {
             panel::follow_panel(&panel, cx);
             let mut submenu = submenu.check_side(gpui_component::Side::Right);
             for (label, pick) in Self::art_picks() {
-                submenu = submenu.item(panel::check_row(
+                submenu = submenu.item(Self::disc_pick_row(
                     label,
-                    None,
                     move |this: &Self| this.config.art == pick,
                     move |this, cx| this.set_art(pick, cx),
                     &panel,
@@ -641,9 +1087,8 @@ impl CoverArtPanel {
             panel::follow_panel(&panel, cx);
             let mut submenu = submenu.check_side(gpui_component::Side::Right);
             for (label, style) in DISC_STYLES {
-                submenu = submenu.item(panel::check_row(
+                submenu = submenu.item(Self::disc_pick_row(
                     rox_i18n::t!(label),
-                    None,
                     move |this: &Self| this.config.disc_style == style,
                     move |this, cx| this.set_disc_style(style, cx),
                     &panel,
@@ -671,6 +1116,13 @@ impl CoverArtPanel {
             submenu
         });
         let menu = menu.item(PopupMenuItem::submenu(rox_i18n::t!("cover-fit"), submenu));
+
+        // Spin turns a disc, so it's offered only where the cover is one: a disc style, or the
+        // disc artwork it crops to a disc.
+        if !self.can_spin() {
+            return menu;
+        }
+
         let panel = cx.entity();
         menu.separator().item(panel::check_row(
             rox_i18n::t!("cover-spin-disc"),
@@ -712,7 +1164,9 @@ impl PanelSettings for CoverArtPanel {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PageBody {
-        let spin = self.config.spin;
+        // Spin and its rows are a disc's, as in the context menu.
+        let can_spin = self.can_spin();
+        let spin = can_spin && self.config.spin;
         PageBody::new().section(Section::bare(q, |rows| {
             let rows = source::source_rows(
                 rows,
@@ -779,15 +1233,17 @@ impl PanelSettings for CoverArtPanel {
                 ),
             );
 
-            let rows = rows.keyed(
-                "cover-spin",
-                &["rotate", "turntable"],
-                panel::toggle(
-                    self.config.spin,
-                    |this: &mut Self, on, cx| this.set_spin(on, cx),
-                    cx,
-                ),
-            );
+            let rows = rows.when(can_spin, |rows| {
+                rows.keyed(
+                    "cover-spin",
+                    &["rotate", "turntable"],
+                    panel::toggle(
+                        self.config.spin,
+                        |this: &mut Self, on, cx| this.set_spin(on, cx),
+                        cx,
+                    ),
+                )
+            });
 
             rows.when(spin, |rows| {
                 let rpm = spin_rpm_fraction(self.config.spin_rpm).clamp(0., 1.);
@@ -973,6 +1429,11 @@ fn layer(
         align,
     );
 
+    let strength = match slide {
+        Slide::Suggested(..) => SUGGESTED_OPACITY,
+        _ => 1.0,
+    };
+
     match slide {
         Slide::Blank => base,
         Slide::Empty => {
@@ -996,17 +1457,22 @@ fn layer(
             )
         }
 
-        Slide::Disc => base.child(stand_in(crate::assets::icons::DISC, rounding)),
+        Slide::Disc => base.child(
+            stand_in(crate::assets::icons::DISC, rounding)
+                .relative()
+                .children(overlay),
+        ),
         Slide::Radio => base.child(stand_in(crate::assets::icons::RADIO, rounding)),
-        Slide::Live(image, _) if fit != CoverFit::Letterbox => base
+        Slide::Live(image, _) | Slide::Suggested(image, _) if fit != CoverFit::Letterbox => base
             .child(
                 img(image.clone())
                     .object_fit(fit.object_fit())
                     .size_full()
+                    .opacity(strength)
                     .when_some(rounding, |d, radius| d.rounded(px(radius))),
             )
             .children(overlay),
-        Slide::Live(image, ratio) => {
+        Slide::Live(image, ratio) | Slide::Suggested(image, ratio) => {
             let mut frame = div().w_full().max_h_full().relative();
             frame.style().aspect_ratio = Some(*ratio);
             base.child(
@@ -1015,6 +1481,7 @@ fn layer(
                         img(image.clone())
                             .object_fit(ObjectFit::Contain)
                             .size_full()
+                            .opacity(strength)
                             .when_some(rounding, |d, radius| d.rounded(px(radius))),
                     )
                     .children(overlay),
@@ -1073,6 +1540,33 @@ fn layer(
     .into_any_element()
 }
 
+/// A button along the bottom of the art. The caller gives it its side and its width.
+fn corner_button(id: &'static str, icon: &'static str) -> Stateful<Div> {
+    let base = palette::bg_root_opaque();
+
+    div()
+        .id(id)
+        .absolute()
+        .bottom(tokens::SPACE_SM)
+        .h(px(INSPECT_BUTTON))
+        .rounded_full()
+        .bg(palette::alpha(base, 0xCC))
+        .border_1()
+        .border_color(palette::alpha(palette::text_bright(), 0x33))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .hover(move |d| d.bg(palette::alpha(base, 0xF0)))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(
+            svg()
+                .path(icon)
+                .size(px(14.))
+                .text_color(palette::text_bright()),
+        )
+}
+
 impl Render for CoverArtPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let chrome = self.config.chrome.clone();
@@ -1085,8 +1579,13 @@ impl Render for CoverArtPanel {
 impl CoverArtPanel {
     fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         match self.resolved.get(self.config.source, &self.state, cx) {
-            None => self.retarget(Slide::Empty, cx),
+            None => {
+                self.drop_offer();
+                self.retarget(Slide::Empty, cx);
+            }
+
             Some(key) if self.on_air(&key, cx) => {
+                self.drop_offer();
                 let target = match self.state.now_art.read(cx).live_art() {
                     Some(image) => {
                         let ratio = self.live_ratio(&image);
@@ -1104,14 +1603,32 @@ impl CoverArtPanel {
                 } else {
                     Slide::Disc
                 };
-                let path = key.path;
+                let path = key.path.clone();
                 self.ensure_art(&path, remote, cx);
+
+                let bare = match &self.art {
+                    Some((cached, art)) if *cached == path => Some(art.is_none()),
+                    _ => None,
+                };
+                self.remote = bare == Some(true) && !key.is_local();
+                match bare {
+                    Some(true) if key.is_local() => self.check_offer(&key, cx),
+
+                    Some(_) => self.drop_offer(),
+
+                    None => {}
+                }
+                let found = self.offer.as_ref().and_then(|offer| offer.found.as_ref());
+
                 let target = match &self.art {
                     Some((cached, art)) if *cached == path => Some(match art {
                         Some((image, ratio, base)) => {
                             Slide::Art(image.clone(), *ratio, base.clone())
                         }
-                        None => stand_in,
+                        None => match found {
+                            Some(found) => Slide::Suggested(found.image.clone(), found.ratio),
+                            None => stand_in,
+                        },
                     }),
                     _ => None,
                 };
@@ -1124,17 +1641,34 @@ impl CoverArtPanel {
         let shape = match &self.to {
             Slide::Blank => 0.0,
             Slide::Empty | Slide::Disc | Slide::Radio | Slide::Art(_, _, Some(_)) => 1.0,
-            Slide::Art(_, _, None) | Slide::Live(..) if self.config.fit != CoverFit::Letterbox => {
+            Slide::Art(_, _, None) | Slide::Live(..) | Slide::Suggested(..)
+                if self.config.fit != CoverFit::Letterbox =>
+            {
                 -1.0
             }
-            Slide::Art(_, ratio, None) | Slide::Live(_, ratio) => *ratio,
+            Slide::Art(_, ratio, None) | Slide::Live(_, ratio) | Slide::Suggested(_, ratio) => {
+                *ratio
+            }
         };
         panel::shader::note_content_shape(cx.entity().entity_id(), shape);
 
         let has_disc = self.to.disc_base().is_some() || self.from.disc_base().is_some();
         let still = rox_core::settings::reduce_motion();
         let mut spinning = false;
-        if has_disc {
+        if !has_disc {
+            self.hold = None;
+            self.end_scratch(cx);
+        }
+
+        // A hand holding still sends no moves, and the sound has to hear that it stopped.
+        if let Some(hold) = &self.hold
+            && self.scratch.is_some()
+        {
+            let moving = hold.moved.elapsed().as_secs_f32() < THROW_STALE_SECS;
+            self.say_turn(if moving { hold.speed } else { 0.0 }, cx);
+            spinning = true;
+        }
+        if has_disc && self.hold.is_none() {
             let dt = self.spin_tick.elapsed().as_secs_f32().min(0.1);
             let full = self.config.spin_rpm.max(0.0) * TAU / 60.0;
             let target = if self.config.spin && !still && self.state.player.read(cx).is_playing() {
@@ -1142,14 +1676,41 @@ impl CoverArtPanel {
             } else {
                 0.0
             };
-            if still || self.config.spin_ramp <= f32::EPSILON || full <= f32::EPSILON {
+
+            if still {
+                self.velocity = target;
+                self.coasting = false;
+            } else if self.coasting {
+                // A throw eases back on its own clock: the ramp is the motor's, and a disc with
+                // no ramp or no spin still has to carry what the hand gave it.
+                let off = target - self.velocity;
+                let eased = off * (1.0 - (-dt / COAST_SECS).exp());
+                let drag = COAST_DRAG * dt;
+                self.velocity += (eased + drag.copysign(off)).clamp(-off.abs(), off.abs());
+
+                if (self.velocity - target).abs() < COAST_DONE {
+                    self.velocity = target;
+                    self.coasting = false;
+                }
+            } else if self.config.spin_ramp <= f32::EPSILON || full <= f32::EPSILON {
                 self.velocity = target;
             } else {
                 let step = full / self.config.spin_ramp * dt;
                 self.velocity += (target - self.velocity).clamp(-step, step);
             }
+
             self.angle = (self.angle + self.velocity * dt).rem_euclid(TAU);
             spinning = self.velocity != 0.0 || target != 0.0;
+
+            // Let go, the sound follows the disc until the disc is back on its own speed.
+            if let Some(total) = &mut self.scratch {
+                *total += self.velocity * dt;
+                self.say_turn(self.velocity, cx);
+
+                if !self.coasting {
+                    self.end_scratch(cx);
+                }
+            }
         }
         self.spin_tick = Instant::now();
 
@@ -1166,7 +1727,10 @@ impl CoverArtPanel {
         let fit = self.config.fit;
         // Absolute insets resolve against the container minus its border only, so the theme's
         // padding on the root would never apply to them.
-        let overlay = self.to.inspectable().then(|| self.inspect_button(cx));
+        let blocked = self.search_blocked();
+        let overlay =
+            (self.to.inspectable() || self.can_search() || self.suggesting() || blocked.is_some())
+                .then(|| self.face_overlay(blocked, cx));
         let inner = div().size_full().relative();
         let inner = if u >= 1.0 {
             inner.child(layer(&self.to, angle, 1.0, align, rounding, fit, overlay))
@@ -1188,18 +1752,29 @@ impl CoverArtPanel {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                    if event.click_count > 1 {
-                        this.inspect(cx);
+                    if event.click_count < 2 {
+                        return;
+                    }
+
+                    match this.to.inspectable() {
+                        true => this.inspect(cx),
+                        false => this.search_online(cx),
                     }
                 }),
             )
             .child(inner)
     }
 
-    /// Covers the art's box: it measures that box for the next frame, and holds the button in its
-    /// bottom right corner while the box has room for one.
-    fn inspect_button(&self, cx: &mut Context<Self>) -> AnyElement {
-        let roomy = self.art_size.get().is_some_and(inspect_fits);
+    fn suggesting(&self) -> bool {
+        matches!(self.to, Slide::Suggested(..))
+    }
+
+    /// Covers the art's box: it measures that box for the next frame, and holds the buttons in
+    /// its bottom corners while the box has room for them.
+    fn face_overlay(&self, blocked: Option<Blocked>, cx: &mut Context<Self>) -> AnyElement {
+        let room = |art: Size<Pixels>| (inspect_fits(art), art.width >= px(CONFIRM_LABEL_MIN));
+        let drawn = self.art_size.get().map_or((false, false), room);
+        let (roomy, wide) = drawn;
 
         let art_size = self.art_size.clone();
         let panel = cx.entity().downgrade();
@@ -1207,7 +1782,7 @@ impl CoverArtPanel {
             move |bounds, _, cx| {
                 art_size.set(Some(bounds.size));
 
-                if inspect_fits(bounds.size) != roomy {
+                if room(bounds.size) != drawn {
                     panel.update(cx, |_, cx| cx.notify()).ok();
                 }
             },
@@ -1216,42 +1791,148 @@ impl CoverArtPanel {
         .absolute()
         .size_full();
 
-        let base = palette::bg_root_opaque();
-        let button = roomy.then(|| {
-            div()
-                .id("cover-inspect")
-                .absolute()
+        let inspect = (roomy && self.to.inspectable()).then(|| {
+            corner_button("cover-inspect", icons::SEARCH)
                 .right(tokens::SPACE_SM)
-                .bottom(tokens::SPACE_SM)
-                .size(px(INSPECT_BUTTON))
-                .rounded_full()
-                .bg(palette::alpha(base, 0xCC))
-                .border_1()
-                .border_color(palette::alpha(palette::text_bright(), 0x33))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
+                .w(px(INSPECT_BUTTON))
                 .opacity(0.)
                 .group_hover(COVER_GROUP, |d| d.opacity(1.))
-                .hover(|d| d.bg(palette::alpha(base, 0xF0)))
                 .tooltip(|window, cx| Tooltip::new(rox_i18n::t!("cover-inspect")).build(window, cx))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.inspect(cx)))
-                .child(
-                    svg()
-                        .path(icons::SEARCH)
-                        .size(px(14.))
-                        .text_color(palette::text_bright()),
-                )
         });
 
+        let search = (roomy && self.can_search()).then(|| {
+            corner_button("cover-search", icons::SEARCH)
+                .right(tokens::SPACE_SM)
+                .w(px(INSPECT_BUTTON))
+                .opacity(0.)
+                .group_hover(COVER_GROUP, |d| d.opacity(1.))
+                .tooltip(|window, cx| {
+                    Tooltip::new(rox_i18n::t!("cover-editor-search-online")).build(window, cx)
+                })
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.search_online(cx)))
+        });
+
+        let blocked = blocked.filter(|_| roomy).map(|blocked| {
+            corner_button("cover-search-blocked", icons::SEARCH)
+                .right(tokens::SPACE_SM)
+                .w(px(INSPECT_BUTTON))
+                .cursor_default()
+                .opacity(0.)
+                .group_hover(COVER_GROUP, |d| d.opacity(0.5))
+                .tooltip(move |window, cx| Tooltip::new(blocked.reason()).build(window, cx))
+        });
+
+        let hold = self.to.disc_base().is_some().then(|| self.disc_hold(cx));
+        let confirm = (roomy && self.suggesting()).then(|| self.confirm_button(wide, cx));
         div()
             .absolute()
             .inset_0()
             .child(measure)
-            .children(button)
+            .children(hold)
+            .children(inspect)
+            .children(search)
+            .children(blocked)
+            .children(confirm)
             .into_any_element()
+    }
+
+    /// Always shown, unlike the others: the faded cover needs something to say it isn't saved.
+    fn confirm_button(&self, wide: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let writing = self.offer.as_ref().is_some_and(|offer| offer.writing);
+        let label = match writing {
+            true => rox_i18n::t!("cover-matcher-setting"),
+            false => rox_i18n::t!("cover-suggest-confirm"),
+        };
+
+        corner_button("cover-confirm", icons::CHECK)
+            .left(tokens::SPACE_SM)
+            .map(|d| match wide {
+                true => d.gap(tokens::SPACE_XS).px(tokens::SPACE_SM).child(
+                    div()
+                        .text_xs()
+                        .text_color(palette::text_bright())
+                        .child(label),
+                ),
+                false => d.w(px(INSPECT_BUTTON)),
+            })
+            .when(writing, |d| d.opacity(0.5))
+            .tooltip(|window, cx| {
+                Tooltip::new(rox_i18n::t!("cover-suggest-confirm-hint")).build(window, cx)
+            })
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.confirm_cover(cx)))
+    }
+
+    /// Lies over a disc and lets the pointer take it: a press holds it, a drag turns it round
+    /// its centre, and letting go throws it. The handlers are the window's, so a drag that
+    /// leaves the box keeps turning the disc.
+    fn disc_hold(&self, cx: &mut Context<Self>) -> AnyElement {
+        let held = self.hold.is_some();
+        let panel = cx.entity().downgrade();
+
+        canvas(
+            |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+            move |bounds, hitbox, window, _| {
+                let cursor = match held {
+                    true => CursorStyle::ClosedHand,
+                    false => CursorStyle::OpenHand,
+                };
+                window.set_cursor_style(cursor, &hitbox);
+
+                let (origin, art) = (bounds.origin, bounds.size);
+
+                window.on_mouse_event({
+                    let panel = panel.clone();
+                    move |event: &MouseDownEvent, phase, window, cx| {
+                        // A second click is the inspector's.
+                        let takes = phase.bubble()
+                            && event.button == MouseButton::Left
+                            && event.click_count == 1
+                            && hitbox.is_hovered(window);
+                        if !takes {
+                            return;
+                        }
+
+                        let at = event.position - origin;
+                        panel
+                            .update(cx, |this, cx| this.hold_disc(at, art, cx))
+                            .ok();
+                    }
+                });
+
+                if !held {
+                    return;
+                }
+
+                window.on_mouse_event({
+                    let panel = panel.clone();
+                    move |event: &MouseMoveEvent, phase, _, cx| {
+                        if !phase.bubble() {
+                            return;
+                        }
+
+                        // A release outside the window never reaches the up handler, so a move
+                        // without the button held ends the hold.
+                        let at = event.position - origin;
+                        panel
+                            .update(cx, |this, cx| match event.pressed_button {
+                                Some(MouseButton::Left) => this.turn_disc(at, art, cx),
+                                _ => this.release_disc(cx),
+                            })
+                            .ok();
+                    }
+                });
+
+                window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                    if phase.bubble() {
+                        panel.update(cx, |this, cx| this.release_disc(cx)).ok();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_full()
+        .into_any_element()
     }
 }
 
@@ -1281,6 +1962,24 @@ mod tests {
             assert!(back.disc_style == config.disc_style, "{key}");
             assert!(back.chrome.title.is_none(), "{key}");
         }
+    }
+
+    #[test]
+    fn a_held_disc_turns_the_short_way_with_the_pointer() {
+        let art = Size {
+            width: px(200.),
+            height: px(200.),
+        };
+        let at = |x: f32, y: f32| bearing(gpui::point(px(x), px(y)), art);
+
+        // Three o'clock to six o'clock is a quarter turn clockwise, as the screen draws it.
+        let quarter = turn(at(200., 100.), at(100., 200.));
+        assert!((quarter - TAU / 4.).abs() < 1e-5);
+
+        // Across nine o'clock the bearing wraps, and the turn must not go the long way round.
+        let across = turn(at(0., 101.), at(0., 99.));
+        assert!(across > 0. && across < 0.1, "{across}");
+        assert!((turn(at(0., 99.), at(0., 101.)) + across).abs() < 1e-5);
     }
 
     #[test]
@@ -1315,7 +2014,15 @@ mod tests {
 
         assert!(Slide::Art(image.clone(), 1.0, None).inspectable());
         assert!(Slide::Live(image, 1.0).inspectable());
-        for stand_in in [Slide::Blank, Slide::Empty, Slide::Disc, Slide::Radio] {
+        let suggested =
+            Slide::Suggested(Arc::new(Image::from_bytes(ImageFormat::Png, vec![1])), 1.0);
+        for stand_in in [
+            Slide::Blank,
+            Slide::Empty,
+            Slide::Disc,
+            Slide::Radio,
+            suggested,
+        ] {
             assert!(!stand_in.inspectable());
         }
 
@@ -1327,6 +2034,100 @@ mod tests {
             "a wide strip is as short as its height"
         );
         assert!(!inspect_fits(side(40., 40.)));
+    }
+
+    fn album(title: &str) -> Album {
+        Album {
+            artist: "Air".to_string(),
+            title: title.to_string(),
+            tracks: vec![TrackKey::from(PathBuf::from(format!("/m/{title}.flac")))],
+        }
+    }
+
+    fn found(bytes: &[u8]) -> Found {
+        Found {
+            picture: Arc::new(Picture {
+                bytes: bytes.to_vec(),
+                mime: "image/png".to_string(),
+            }),
+            image: Arc::new(Image::from_bytes(ImageFormat::Png, bytes.to_vec())),
+            ratio: 1.0,
+        }
+    }
+
+    #[test]
+    fn a_file_that_takes_no_cover_says_why() {
+        let tmp = tempfile::tempdir().unwrap();
+        let on = |name: &str| Album {
+            tracks: vec![TrackKey::from(tmp.path().join(name))],
+            ..album("Moon Safari")
+        };
+
+        std::fs::write(tmp.path().join("a.wav"), b"RIFF\0\0\0\0WAVEfmt ").unwrap();
+        assert_eq!(
+            takes_cover(&on("a.wav")),
+            Err(Blocked::Format("WAV".to_string()))
+        );
+        assert_eq!(takes_cover(&on("gone.flac")), Err(Blocked::Missing));
+    }
+
+    #[test]
+    fn an_offer_stands_for_its_own_album_and_setting_only() {
+        let offer = Offer::new(album("Moon Safari"), true);
+        assert!(offer.stands(&album("Moon Safari"), true));
+        assert!(!offer.stands(&album("Talkie Walkie"), true));
+        assert!(
+            !offer.stands(&album("Moon Safari"), false),
+            "switching the search off or on starts over"
+        );
+    }
+
+    #[test]
+    fn a_confirm_writes_what_is_shown_and_only_once() {
+        let mut offer = Offer::new(album("Moon Safari"), true);
+        assert!(offer.confirm().is_none(), "nothing found, nothing to write");
+
+        offer.found = Some(found(b"cover"));
+        let (into, picture) = offer.confirm().unwrap();
+        assert_eq!(into, album("Moon Safari"));
+        assert_eq!(picture.bytes, b"cover");
+        assert!(offer.confirm().is_none(), "a second press while it writes");
+    }
+
+    #[test]
+    fn a_confirmed_cover_still_counts_as_its_suggestions_image() {
+        let found = found(b"cover");
+        let suggested = Slide::Suggested(found.image.clone(), 1.0);
+        let saved = Slide::Art(
+            Arc::new(Image::from_bytes(ImageFormat::Png, b"cover".to_vec())),
+            1.0,
+            None,
+        );
+
+        assert!(
+            !suggested.same(&saved),
+            "the panel moves on to the saved one"
+        );
+        assert_eq!(
+            suggested.owned().map(|image| image.id()),
+            saved.owned().map(|image| image.id())
+        );
+    }
+
+    #[test]
+    fn a_saved_auto_search_key_is_ignored() {
+        let mut dump = serde_json::to_value(CoverConfig {
+            fit: CoverFit::Crop,
+            ..CoverConfig::default()
+        })
+        .unwrap();
+        dump["auto_search"] = true.into();
+
+        let back: CoverConfig = panel::config_from_info(&rox_dock::PanelInfo::panel(dump));
+        assert_eq!(back.fit, CoverFit::Crop);
+
+        let saved = serde_json::to_value(&back).unwrap();
+        assert!(saved.get("auto_search").is_none());
     }
 
     #[test]

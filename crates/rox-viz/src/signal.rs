@@ -38,6 +38,8 @@ pub enum Source {
     /// A running total of another signal, wrapping at 1: a phase a shader reads
     /// as music-driven time, keeping its precision however long the app runs.
     Aggregate { of: u64, rate: f32 },
+    /// A pulse when a new track starts. One that repeats is the same track and doesn't fire it.
+    Track,
 }
 
 impl Source {
@@ -51,7 +53,7 @@ impl Source {
                 let lo = lo.clamp(BAND_MIN_HZ, BAND_MAX_HZ / 1.01);
                 Some((lo, hi.max(lo * 1.01).min(BAND_MAX_HZ)))
             }
-            Source::Level | Source::Aggregate { .. } => None,
+            Source::Level | Source::Aggregate { .. } | Source::Track => None,
         }
     }
 
@@ -71,7 +73,7 @@ pub struct Signal {
     /// The user's name for it. Empty uses the label derived from the source.
     pub name: String,
     pub source: Source,
-    /// Smoothing, 0 snaps to the music and 1 drifts. On onset, beat and trigger, the pulse decay.
+    /// Smoothing, 0 snaps to the music and 1 drifts. On onset, beat, trigger and track, the pulse decay.
     pub smooth: f32,
     /// The gate, 0 to 1 (0 is off): output under it is nothing, and above it
     /// eases in through a smoothstep. On a trigger, the fire level instead; on
@@ -406,12 +408,15 @@ impl Slot {
 
 pub struct Signals {
     slots: HashMap<u64, Slot>,
+    /// Held until the next step, which can be a frame after the track changed.
+    track_started: bool,
 }
 
 impl Signals {
     pub fn new() -> Self {
         Signals {
             slots: HashMap::new(),
+            track_started: false,
         }
     }
 
@@ -421,6 +426,10 @@ impl Signals {
 
     pub fn output(&self, id: u64) -> Option<f32> {
         self.slots.get(&id).map(|slot| slot.output)
+    }
+
+    pub fn track_started(&mut self) {
+        self.track_started = true;
     }
 
     pub fn settling(&self, pool: &[Signal]) -> bool {
@@ -444,6 +453,8 @@ impl Signals {
         pool: &[Signal],
     ) {
         self.slots.retain(|id, _| pool.iter().any(|s| s.id == *id));
+        let track_started = std::mem::take(&mut self.track_started);
+
         for signal in pool {
             if signal.aggregate().is_some() {
                 continue;
@@ -539,6 +550,16 @@ impl Signals {
                     }
                 }
 
+                Source::Track => {
+                    let decay =
+                        ONSET_DECAY_FAST * (ONSET_DECAY_SLOW / ONSET_DECAY_FAST).powf(smooth);
+                    slot.value -= slot.value * (decay * dt).min(1.0);
+                    if track_started {
+                        slot.value = 1.0;
+                    }
+                    slot.output = slot.value;
+                }
+
                 Source::Aggregate { .. } => {}
             }
         }
@@ -548,7 +569,10 @@ impl Signals {
                 continue;
             };
 
-            if matches!(signal.source, Source::Trigger { .. } | Source::Beat { .. }) {
+            if matches!(
+                signal.source,
+                Source::Trigger { .. } | Source::Beat { .. } | Source::Track
+            ) {
                 continue;
             }
             slot.output = signal.gated(slot.value);
@@ -656,7 +680,9 @@ impl Hub {
             for id in ids {
                 self.engine.flush(id);
             }
+            self.engine.track_started();
         }
+
         let now = Instant::now();
         let dt = match self.last_tick {
             Some(t) => {
@@ -1713,5 +1739,66 @@ mod tests {
         feed.set_track(Some(1));
         hub.raw_value(1);
         assert!(draining(&hub), "the song change should start the drain");
+    }
+
+    #[test]
+    fn a_new_track_pulses_once_and_a_repeat_stays_quiet() {
+        let track = Signal {
+            id: 1,
+            source: Source::Track,
+            smooth: 0.0,
+            threshold: 0.9,
+            ..Signal::default()
+        };
+        let feed = Arc::new(AudioFeed::new());
+        let hub = SignalHub::with_feed(vec![track], feed.clone());
+        let next = |hub: &SignalHub| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            hub.value(1).unwrap()
+        };
+
+        assert_eq!(next(&hub), 0.0, "nothing has played");
+
+        feed.set_track(Some(0));
+        assert_eq!(next(&hub), 1.0, "the first track starts too");
+        let after = next(&hub);
+        assert!(0.0 < after && after < 1.0, "it dies away: {after}");
+        assert!(hub.settling(), "an idle view has to draw the rest of it");
+
+        feed.set_track(None);
+        feed.set_track(Some(0));
+        assert!(next(&hub) < after, "the same entry isn't a new track");
+
+        feed.set_track(Some(1));
+        assert_eq!(next(&hub), 1.0);
+    }
+
+    #[test]
+    fn a_track_change_between_two_steps_still_pulses() {
+        let track = Signal {
+            id: 1,
+            source: Source::Track,
+            ..Signal::default()
+        };
+        let mut hub = SignalHub::new(vec![track]).inner.into_inner().unwrap();
+        let feed = AudioFeed::new();
+
+        hub.advance(&feed);
+        feed.set_track(Some(4));
+        // Too soon after the last step for this one to run.
+        hub.last_tick = Some(Instant::now());
+        hub.advance(&feed);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        hub.advance(&feed);
+
+        assert_eq!(hub.engine.output(1), Some(1.0));
+    }
+
+    #[test]
+    fn track_json_round_trips_unchanged() {
+        let json = r#"{"kind":"track"}"#;
+        let source: Source = serde_json::from_str(json).unwrap();
+        assert!(matches!(source, Source::Track));
+        assert_eq!(serde_json::to_string(&source).unwrap(), json);
     }
 }

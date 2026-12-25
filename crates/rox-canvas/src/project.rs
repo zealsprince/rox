@@ -199,6 +199,18 @@ pub fn project_points<const N: usize>(
     Some(out)
 }
 
+/// Where a frame's own box draws.
+pub fn frame_corners(
+    frame: &Frame,
+    camera: &Camera,
+    viewport: Viewport,
+    pointer: Option<[f32; 2]>,
+) -> Option<[[f32; 2]; 4]> {
+    let [width, height] = frame.size;
+    let corners = [[0., 0.], [width, 0.], [width, height], [0., height]];
+    project_points(frame, camera, viewport, pointer, corners)
+}
+
 pub fn paint_order(depths: &[f32]) -> Vec<usize> {
     let mut order: Vec<usize> = (0..depths.len()).collect();
     order.sort_by(|&a, &b| depths[a].total_cmp(&depths[b]));
@@ -552,6 +564,45 @@ mod tests {
         let denom = d1[0] * d2[1] - d1[1] * d2[0];
         let t = ((q[0] - p[0]) * d2[1] - (q[1] - p[1]) * d2[0]) / denom;
         [p[0] + t * d1[0], p[1] + t * d1[1]]
+    }
+
+    #[test]
+    fn a_filling_group_covers_the_stage_with_its_children_lined_up() {
+        let mut scene = item(Anchor::Center, [0.; 3], [0.; 2]);
+        scene.place.size = [Length::Stage(1.); 2];
+        scene.place.aspect = Some(16. / 9.);
+        scene.place.fill = true;
+        scene.content = Content::Group { items: Vec::new() };
+
+        let mut mark = item(Anchor::TopLeft, [0.; 3], [0.; 2]);
+        mark.place.position.xy = [Length::Stage(0.4), Length::Stage(0.5)];
+        mark.place.size = [Length::Stage(0.2), Length::Stage(0.1)];
+
+        for (width, height) in [(3440., 1440.), (1080., 1920.)] {
+            let view = Viewport { width, height };
+            let stage = Frame::stage(&Stage::default(), view);
+            let drawn = |item: &CanvasItem, parent: &Frame| {
+                project(item, parent, &ORTHO, view, None, false, &Live::default())
+                    .unwrap()
+                    .corners
+            };
+
+            let [from, _, to, _] = drawn(&scene, &stage);
+            assert!(from[0] < 1e-2 && from[1] < 1e-2, "{from:?}");
+            assert!(to[0] > width - 1e-2 && to[1] > height - 1e-2, "{to:?}");
+
+            let frame = child_frame(&scene, &stage, &Live::default());
+            let marked = drawn(&mark, &frame);
+            for (corner, share) in [(marked[0], [0.4, 0.5]), (marked[2], [0.6, 0.6])] {
+                for axis in 0..2 {
+                    let wanted = from[axis] + share[axis] * (to[axis] - from[axis]);
+                    assert!(near(corner[axis], wanted), "{corner:?} at {share:?}");
+                }
+            }
+
+            let around = frame_corners(&stage, &ORTHO, view, None).unwrap();
+            assert!(same(around, rect(0., 0., width, height)), "{around:?}");
+        }
     }
 
     #[test]

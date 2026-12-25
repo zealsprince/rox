@@ -81,7 +81,10 @@ modules:
       - /include
       - /lib/*.a
       - /lib/*.la
-      - /share
+      - /share/doc
+      - /share/man
+    post-install:
+      - install -Dm644 -t /app/share/licenses/com.zealsprince.rox/lame COPYING LICENSE
     sources:
       - type: archive
         url: https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz
@@ -116,6 +119,8 @@ modules:
       - /lib/pkgconfig
       - /lib/*.a
       - /share/ffmpeg
+    post-install:
+      - install -Dm644 -t /app/share/licenses/com.zealsprince.rox/ffmpeg COPYING.LGPLv2.1 LICENSE.md
     sources:
       - type: archive
         url: https://ffmpeg.org/releases/ffmpeg-9.0.1.tar.xz
@@ -159,6 +164,7 @@ modules:
       - install -Dm644 crates/rox/assets/app/rox-music.svg /app/share/icons/hicolor/scalable/apps/rox.svg
       - install -Dm644 crates/rox/assets/app/rox.metainfo.xml /app/share/metainfo/rox.metainfo.xml
       - install -Dm644 crates/rox/assets/app/com.zealsprince.rox.xml /app/share/mime/packages/com.zealsprince.rox.xml
+      - install -Dm644 -t /app/share/licenses/com.zealsprince.rox/rox LICENSE licenses/THIRD-PARTY.txt
     sources:
       # The release as its tag and the commit the tag points at; Flathub
       # wants both. scripts/flatpak/prepare.sh rewrites the two lines for the

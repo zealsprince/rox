@@ -1,12 +1,17 @@
 //! A symlink refuses the plugin: following one would let the approved hash stand for bytes outside
 //! the folder.
 
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
 /// `__pycache__` isn't here: Python runs a planted `.pyc`.
 const SKIPPED: [&str; 3] = [".DS_Store", "Thumbs.db", "desktop.ini"];
+
+const DS_STORE_MAGIC: &[u8] = b"\0\0\0\x01Bud1";
+const THUMBS_MAGIC: &[u8] = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1";
+const DESKTOP_INI_MAX: u64 = 64 * 1024;
 
 /// Matched without case, since a case-folding volume would open `_ROX/` as the same folder.
 pub(crate) const RESERVED: &str = "_rox";
@@ -49,6 +54,80 @@ pub(crate) fn hashed(name: &str) -> bool {
     let last = name.rsplit('/').next().unwrap_or(name);
 
     !SKIPPED.contains(&last) && !reserved(name)
+}
+
+/// Without case, since a case-folding volume opens `thumbs.DB` as the skipped file.
+pub(crate) fn names_skipped(path: &str) -> bool {
+    let path = path.to_ascii_lowercase();
+
+    SKIPPED
+        .iter()
+        .any(|name| path.contains(&name.to_ascii_lowercase()))
+}
+
+/// The hash leaves these files out, so one holding anything but what a file manager writes would
+/// be code nobody approved.
+fn check_skipped(name: &str, path: &Path) -> Result<(), String> {
+    match system_wrote(name, path) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err("isn't what the system keeps under that name: delete it".into()),
+        // The file manager takes its own files away at any time.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        // Explorer can hold Thumbs.db open unshared: a sharing or a lock violation.
+        Err(e) if cfg!(windows) && matches!(e.raw_os_error(), Some(32 | 33)) => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn system_wrote(name: &str, path: &Path) -> io::Result<bool> {
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(DESKTOP_INI_MAX + 1)
+        .read_to_end(&mut bytes)?;
+
+    if bytes.is_empty() {
+        return Ok(true);
+    }
+
+    Ok(match name {
+        ".DS_Store" => bytes.starts_with(DS_STORE_MAGIC),
+        "Thumbs.db" => bytes.starts_with(THUMBS_MAGIC),
+        _ => bytes.len() as u64 <= DESKTOP_INI_MAX && ini_only(&bytes),
+    })
+}
+
+/// Explorer writes desktop.ini in UTF-16 or the system's code page.
+fn ini_only(bytes: &[u8]) -> bool {
+    let text = match bytes {
+        [0xff, 0xfe, wide @ ..] => {
+            let units: Vec<u16> = wide
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| u16::from_le_bytes(*pair))
+                .collect();
+            String::from_utf16_lossy(&units)
+        }
+        _ => String::from_utf8_lossy(bytes).into_owned(),
+    };
+
+    let mut in_section = false;
+    for line in text.trim_start_matches('\u{feff}').lines().map(str::trim) {
+        if line.is_empty() || line.starts_with(';') {
+            continue;
+        }
+
+        if line.starts_with('[') && line.ends_with(']') {
+            in_section = true;
+            continue;
+        }
+
+        if !in_section || !line.contains('=') {
+            return false;
+        }
+    }
+
+    true
 }
 
 fn reserved(name: &str) -> bool {
@@ -99,6 +178,12 @@ pub(crate) fn walk(
         }
 
         if SKIPPED.contains(&name) {
+            // A pipe under the name would block the read.
+            if !kind.is_file() {
+                return Err(format!("{rel} isn't a plain file"));
+            }
+
+            check_skipped(name, &entry.path()).map_err(|e| format!("{rel} {e}"))?;
             continue;
         }
 
@@ -129,7 +214,7 @@ mod tests {
             scratch
         }
 
-        fn write(&self, rel: &str, text: &str) {
+        fn write(&self, rel: &str, text: impl AsRef<[u8]>) {
             let path = self.0.join(rel);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, text).unwrap();
@@ -207,10 +292,10 @@ mod tests {
             )
         };
 
-        scratch.write("plugin.json", &entry(r#"["-u"]"#));
+        scratch.write("plugin.json", entry(r#"["-u"]"#));
         let before = scratch.hash();
 
-        scratch.write("plugin.json", &entry(r#"["-u", "-X", "dev"]"#));
+        scratch.write("plugin.json", entry(r#"["-u", "-X", "dev"]"#));
         assert_ne!(scratch.hash(), before);
     }
 
@@ -241,10 +326,47 @@ mod tests {
         let scratch = Scratch::new("litter");
         let before = scratch.hash();
 
-        scratch.write(".DS_Store", "finder");
-        scratch.write("lib/Thumbs.db", "explorer");
-        scratch.write("desktop.ini", "explorer");
+        scratch.write(".DS_Store", b"\0\0\0\x01Bud1\0\0\x10\0");
+        scratch.write("lib/.DS_Store", "");
+        scratch.write("lib/Thumbs.db", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1\0\0");
+        scratch.write(
+            "desktop.ini",
+            "\r\n[.ShellClassInfo]\r\nIconResource=C:\\x.dll,-3\r\n; note\r\n",
+        );
         assert_eq!(scratch.hash(), before);
+
+        let wide: Vec<u8> = "\u{feff}[ViewState]\r\nMode=\r\nFolderType=Music\r\n"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        scratch.write("lib/desktop.ini", wide);
+        assert_eq!(scratch.hash(), before);
+    }
+
+    #[test]
+    fn code_under_a_litter_name_refuses_the_folder() {
+        let scratch = Scratch::new("planted");
+
+        for (rel, text) in [
+            (".DS_Store", "#!/bin/sh\necho planted\n"),
+            ("lib/Thumbs.db", "print('planted')"),
+            ("lib/Thumbs.db", "\x7fELF"),
+            ("desktop.ini", "echo planted\n"),
+            ("desktop.ini", "a=1\n"),
+            ("desktop.ini", "[.ShellClassInfo]\necho planted\n"),
+        ] {
+            scratch.write(rel, text);
+
+            let err = folder_hash(&scratch.0).unwrap_err();
+            assert_eq!(
+                err,
+                format!("{rel} isn't what the system keeps under that name: delete it"),
+                "{text:?}"
+            );
+            std::fs::remove_file(scratch.0.join(rel)).unwrap();
+        }
+
+        folder_hash(&scratch.0).expect("deleting them clears it");
     }
 
     #[test]

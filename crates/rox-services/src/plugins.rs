@@ -389,6 +389,7 @@ pub fn start(library: Entity<Library>, player: Entity<Player>, cx: &mut App) {
             rox_plugins::sandbox::windows::sweep_grants();
 
             let found = loaded();
+            warm_store(&found);
 
             #[cfg(windows)]
             rox_plugins::sandbox::windows::sweep_profiles(
@@ -646,6 +647,12 @@ fn reconcile(wanted: HashMap<String, (Loaded, PluginRecord)>) -> (Vec<Host>, Vec
         };
 
         let tier = crate::renderers::plugin_tier(&folder);
+        // What the sandbox can hold may have changed since the gate looked.
+        if !crate::renderers::plugin_holds(&record, tier.as_ref()) {
+            log::warn!("{source}: not started, the sandbox isn't the one it was approved for");
+            continue;
+        }
+
         #[cfg(any(target_os = "linux", windows))]
         let confine =
             match crate::renderers::plugin_confinement(&folder, tier.as_ref(), &record.config) {
@@ -740,7 +747,9 @@ pub fn rescan_then(cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
             .background_executor()
             .spawn(async move {
                 rox_plugins::manifest::forget_probes();
-                scan()
+                let found = scan();
+                warm_store(&found);
+                found
             })
             .await;
 
@@ -763,6 +772,18 @@ pub fn rescan_then(cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
         .ok();
     })
     .detach();
+}
+
+/// Before a card is shown or a package starts, so both know whether Nix answers. Someone with no
+/// packages pays nothing.
+fn warm_store(found: &[Loaded]) {
+    #[cfg(target_os = "linux")]
+    if !found.is_empty() {
+        rox_plugins::sandbox::warm_store(&settings::data_dir());
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    let _ = found;
 }
 
 fn roots() -> [(Kind, PathBuf); 2] {
@@ -1928,9 +1949,11 @@ fn follow(player: Entity<Player>, cx: &mut App) {
             return;
         };
 
+        // Seconds until the track ends, which at another speed isn't what's left of it.
+        let speed = player.heard_speed();
         let left = now
             .duration_secs
-            .map(|total| (total - now.position_secs).max(0.0));
+            .map(|total| (total - now.position_secs).max(0.0) / speed);
 
         if !preopen_due(since.elapsed(), left, player.crossfade_secs()) {
             opened = false;

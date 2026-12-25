@@ -203,6 +203,17 @@ pub(crate) fn bbox(corners: &[[f32; 2]; 4]) -> ([f32; 2], [f32; 2]) {
     (min, [max[0] - min[0], max[1] - min[1]])
 }
 
+/// What two boxes share, each left, top, right and bottom. Boxes apart give one that ends before
+/// it starts.
+pub(crate) fn shared(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    [
+        a[0].max(b[0]),
+        a[1].max(b[1]),
+        a[2].min(b[2]),
+        a[3].min(b[3]),
+    ]
+}
+
 pub(crate) fn on_stage(corners: &[[f32; 2]; 4], viewport: Viewport) -> bool {
     let (origin, extent) = bbox(corners);
 

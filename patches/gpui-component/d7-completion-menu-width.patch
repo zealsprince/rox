@@ -1,0 +1,93 @@
+The completion menu is as wide as its widest item.
+
+The menu's list is virtual and fills the width it's given, so the menu
+never grew past its 120px minimum and cut off every longer label and all
+of an item's detail. It measures its items and states the width, up to
+the maximum it had.
+
+--- a/src/input/popovers/completion_menu.rs	2026-12-23 13:06:27.085666488 -0600
++++ b/src/input/popovers/completion_menu.rs	2026-12-23 13:06:27.100580827 -0600
+@@ -2,15 +2,20 @@
+ 
+ use gpui::{
+     Action, AnyElement, App, AppContext, Bounds, Context, Corner, DismissEvent, Empty, Entity,
+-    EventEmitter, HighlightStyle, InteractiveElement as _, IntoElement, ParentElement, Pixels,
++    EventEmitter, FontStyle, HighlightStyle, InteractiveElement as _, IntoElement, ParentElement, Pixels,
+     Point, Render, RenderOnce, SharedString, Styled, StyledText, Subscription, Window, anchored,
+     canvas, deferred, div, point, prelude::FluentBuilder, px, relative,
+ };
+ use lsp_types::{CompletionItem, CompletionTextEdit};
+ 
++const MIN_MENU_WIDTH: Pixels = px(120.);
+ const MAX_MENU_WIDTH: Pixels = px(320.);
+ const MAX_MENU_HEIGHT: Pixels = px(240.);
+ const POPOVER_GAP: Pixels = px(4.);
++/// Between an item's label and its detail.
++const ITEM_GAP: Pixels = px(8.);
++/// The menu's own padding and border and an item's padding, both sides.
++const MENU_PADDING: Pixels = px(18.);
+ 
+ use crate::{
+     ActiveTheme, IndexPath, Selectable, actions, h_flex,
+@@ -369,6 +374,43 @@
+         cx.notify();
+     }
+ 
++    /// The width the widest item takes. The list is virtual and fills whatever
++    /// it's given, so the menu has to state one or it stays at its narrowest.
++    fn content_width(&self, window: &Window, cx: &App) -> Pixels {
++        let font_size = window.rem_size() * 0.75;
++        let style = window.text_style();
++        let measure = |text: &str, italic: bool| {
++            // A shaped line can't hold a break, and a label can.
++            let text = SharedString::from(text.replace(['\n', '\r'], " "));
++            let mut run = style.to_run(text.len());
++            if italic {
++                run.font.style = FontStyle::Italic;
++            }
++
++            window
++                .text_system()
++                .shape_line(text, font_size, &[run], None)
++                .width
++        };
++
++        let widest = self
++            .list
++            .read(cx)
++            .delegate()
++            .items
++            .iter()
++            .map(|item| {
++                let detail = item
++                    .detail
++                    .as_ref()
++                    .map_or(px(0.), |detail| ITEM_GAP + measure(detail, true));
++                measure(&item.label, false) + detail
++            })
++            .fold(px(0.), Pixels::max);
++
++        widest.ceil() + MENU_PADDING
++    }
++
+     /// The top left of the cursor's own line, in window coordinates: the point
+     /// the menu anchors to. It hangs a line below this by default, and flips to
+     /// sit on top of it when there's no room below.
+@@ -412,6 +454,7 @@
+             .and_then(|item| item.documentation.clone());
+ 
+         let max_width = MAX_MENU_WIDTH.min(window.bounds().size.width - anchor.x);
++        let width = self.content_width(window, cx).max(MIN_MENU_WIDTH);
+         let vertical_layout =
+             anchor.x + MAX_MENU_WIDTH + POPOVER_GAP + MAX_MENU_WIDTH + POPOVER_GAP
+                 > window.bounds().size.width;
+@@ -437,7 +480,8 @@
+                         .child(
+                             editor_popover("completion-menu", cx)
+                                 .max_w(max_width)
+-                                .min_w(px(120.))
++                                .min_w(MIN_MENU_WIDTH)
++                                .w(width)
+                                 .child(List::new(&self.list).max_h(MAX_MENU_HEIGHT))
+                                 .child(
+                                     canvas(

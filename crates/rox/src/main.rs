@@ -26,6 +26,7 @@ mod eq_presets;
 mod eq_window;
 mod goto_dialog;
 mod health_window;
+mod hold;
 mod icons_window;
 mod integrations;
 mod keymap;
@@ -47,7 +48,9 @@ mod plugin_buttons;
 mod preset_sources;
 mod previews;
 mod quick_play;
+mod recap_charts;
 mod recap_image;
+mod recap_style;
 mod recap_window;
 mod recordings_job;
 mod replaygain_job;
@@ -207,6 +210,7 @@ fn open_workspace_window(
 
         window.activate_window();
         window.set_resize_border(resize_border());
+        window.set_background_appearance(palette::window_appearance(true));
         // The platform's appearance read borrows the Wayland client, already borrowed here.
         note_os_appearance(window.appearance(), cx);
         window
@@ -249,6 +253,7 @@ fn install_openers() {
         tags_editor: tags::editor::open,
         tags_matcher: tags::matcher::open,
         cover_editor: cover::editor::open,
+        cover_matcher: cover::matcher::open,
         rename_dialog: tags::rename::open,
         convert_dialog: convert_dialog::open,
         trash_tracks: workspace::trash_tracks,
@@ -256,6 +261,9 @@ fn install_openers() {
         convert_available: convert::available,
         playlist_create: playlist_create::open,
         playlist_rename: playlist_create::open_rename,
+        playlist_create_in: playlist_create::open_in,
+        playlist_folder_create: playlist_create::open_folder,
+        playlist_folder_rename: playlist_create::open_folder_rename,
         bookmark_new: bookmark_dialog::open_new,
         bookmark_edit: bookmark_dialog::open_edit,
         smart_playlist: smart_playlist::open,
@@ -403,6 +411,14 @@ fn main() {
         std::process::exit(code);
     }
 
+    // Answered before anything of rox starts, so a script that asks never gets a window or
+    // has this build open the library.
+    if matches!(std::env::args().nth(1).as_deref(), Some("--version" | "-V")) {
+        rox_cli::console::attach();
+        println!("rox {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+
     // A socket client only: no window, audio, instance claim, log or data folder of its own.
     if std::env::args().nth(1).as_deref() == Some("ctl") {
         std::process::exit(rox_cli::ctl(std::env::args().skip(2).collect()));
@@ -414,6 +430,7 @@ fn main() {
 
     install_openers();
 
+    rox_library::open_files::set_library(Settings::library_roots_on_disk);
     let launch = rox_library::open_files::from_args();
     // Before the instance claim and the log, the first things that write in the folder, so a
     // refused folder, or one still waiting on its question, is left exactly as it was.
@@ -430,6 +447,16 @@ fn main() {
         return;
     };
 
+    // After the claim, so a launch handed to a running rox copies nothing, and before the stamp
+    // and the library's open change what the earlier release left.
+    let kept = match startup::adopt::keep_release(&shape, &folder) {
+        Ok(kept) => kept,
+        Err(failed) => {
+            drop(instance);
+            startup::refusal::show(failed.into(), folder);
+        }
+    };
+
     // The library's open below writes in the folder long before `finish`. A first launch that
     // dies in between would leave a library and no stamp, and that reads as an older rox's.
     startup::adopt::mark(&shape, &folder);
@@ -438,6 +465,12 @@ fn main() {
     // construction. What the job reads from process state is set first: its log lines, the
     // source labels' language, and whether the projection folds case.
     logging::init();
+    if let Some(set) = &kept {
+        log::info!(
+            "data folder: kept the last release's files in {}",
+            set.display()
+        );
+    }
     // Before anything can write settings.json.
     note_first_run();
     let early = Settings::load();
@@ -581,11 +614,13 @@ fn main() {
             integrations::notifications::sync(cx);
         }
         providers::set_lyrics_online(settings.accounts.providers.lrclib);
+        providers::set_lyrics_on_start(settings.accounts.providers.lyrics_on_start);
         providers::set_metadata_online(settings.accounts.providers.musicbrainz);
         providers::set_acoustid_online(settings.accounts.providers.acoustid);
         providers::set_itunes_online(settings.accounts.providers.itunes);
         providers::set_deezer_online(settings.accounts.providers.deezer);
         providers::set_lastfm_art_online(settings.accounts.providers.lastfm_art);
+        providers::set_suggest_covers(settings.accounts.providers.suggest_covers);
         providers::set_artist_online(settings.accounts.providers.artist);
         rox_services::sources::install_registry();
 
@@ -622,6 +657,7 @@ fn lend_settings() {
 fn hook_settings() {
     declared::OS_DECORATIONS.on_change(workspace::apply_decorations);
     declared::RESIZE_BORDER.on_change(workspace::apply_resize_border);
+    declared::WINDOW_BACKGROUND.on_change(workspace::apply_window_background);
     // The palette repaints through each window's handle, which misses a window mid-update. On the
     // hook, not in `after`, so the page's scrub doesn't refresh every window on every tick.
     declared::APP_FONT_SIZE.on_change(|cx| cx.refresh_windows());

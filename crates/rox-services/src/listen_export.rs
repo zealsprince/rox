@@ -12,6 +12,7 @@ use std::path::Path;
 use chrono::{SecondsFormat, TimeZone, Utc};
 use serde::Serialize;
 
+use rox_library::listen_scope::{self, Artists};
 use rox_library::listen_time::{self, Exported, Shape, Timing};
 use rox_library::rusqlite::Connection;
 
@@ -39,6 +40,16 @@ pub struct Span {
     pub name: String,
     pub since: i64,
     pub until: i64,
+    /// The one artist whose listening is written. None writes everyone's.
+    pub artist: Option<OneArtist>,
+}
+
+/// The artist an export is narrowed to, by the name the Stats page groups them under.
+#[derive(Clone, Debug)]
+pub struct OneArtist {
+    pub name: String,
+    /// Whether a name that differs only by case is theirs too.
+    pub fold: bool,
 }
 
 /// What the file says if it's opened.
@@ -62,7 +73,17 @@ pub fn to_file<Tz: TimeZone>(
 where
     Tz::Offset: std::fmt::Display,
 {
-    let rows = listen_time::exported(conn, span.since.max(0), span.until)
+    let names = match &span.artist {
+        Some(artist) => listen_scope::spellings(conn, &artist.name, artist.fold)
+            .map_err(|e| format!("reading the artist's names: {e}"))?,
+        None => Vec::new(),
+    };
+    let artists = match &span.artist {
+        Some(_) => Artists::Only(&names),
+        None => Artists::All,
+    };
+
+    let rows = listen_time::exported(conn, span.since.max(0), span.until, artists)
         .map_err(|e| format!("reading the listens: {e}"))?;
 
     let file = open(path, overwrite).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -158,6 +179,8 @@ struct RangeHeader<'a> {
     name: &'a str,
     since: Option<String>,
     until: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    artist: Option<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -192,6 +215,7 @@ where
             name: &span.name,
             since: (span.since > 0).then(|| when(span.since, tz)),
             until: (span.until < i64::MAX).then(|| when(span.until, tz)),
+            artist: span.artist.as_ref().map(|artist| artist.name.as_str()),
         },
     };
 
@@ -285,6 +309,7 @@ mod tests {
             name: "calendar:2026".into(),
             since: NOON - 3600,
             until: i64::MAX,
+            artist: None,
         }
     }
 
@@ -409,6 +434,69 @@ mod tests {
     }
 
     #[test]
+    fn an_export_of_one_artist_names_them_and_writes_only_theirs() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = Connection::open_in_memory().unwrap();
+        rox_library::store::init_schema(&conn).unwrap();
+
+        for (n, artist) in ["Band", "band", "Other"].into_iter().enumerate() {
+            conn.execute(
+                "INSERT INTO tracks (source, path, title, artist, album, genre, year, track_no,
+                                     duration_ms, size, mtime)
+                 VALUES ('local', ?1, 'T', ?2, 'B', 'G', 0, 0, 180000, 0, 0)",
+                rox_library::rusqlite::params![format!("/m/{n}.flac"), artist],
+            )
+            .unwrap();
+            rox_library::listens::append(
+                &conn,
+                &rox_library::listens::Listen {
+                    track_id: conn.last_insert_rowid(),
+                    played_at: NOON + n as i64 * 60,
+                    title: "T".into(),
+                    artist: artist.into(),
+                    album: "B".into(),
+                    genre: "G".into(),
+                    path: String::new(),
+                },
+            )
+            .unwrap();
+        }
+
+        let of = |fold: bool| Span {
+            name: "all".into(),
+            since: 0,
+            until: i64::MAX,
+            artist: Some(OneArtist {
+                name: "Band".into(),
+                fold,
+            }),
+        };
+        let write = |name: &str, span: &Span| {
+            let path = dir.path().join(name);
+            let rows = to_file(&conn, span, &path, Overwrite::Never, NOON, &mountain()).unwrap();
+            (rows, std::fs::read_to_string(path).unwrap())
+        };
+
+        let (rows, text) = write("folded.json", &of(true));
+        let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(rows, 2);
+        assert_eq!(json["export"]["range"]["artist"], "Band");
+        assert_eq!(json["rows"][1]["artist"], "band");
+
+        assert_eq!(write("exact.csv", &of(false)).0, 1);
+
+        // Everyone's listening says nothing about an artist.
+        let everyone = Span {
+            artist: None,
+            ..of(true)
+        };
+        let (rows, text) = write("all.json", &everyone);
+        let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(rows, 3);
+        assert!(json["export"]["range"].get("artist").is_none());
+    }
+
+    #[test]
     fn a_file_nobody_confirmed_is_never_written_over() {
         let dir = tempfile::tempdir().unwrap();
         let conn = Connection::open_in_memory().unwrap();
@@ -421,6 +509,7 @@ mod tests {
             name: "all".into(),
             since: 0,
             until: i64::MAX,
+            artist: None,
         };
         assert!(to_file(&conn, &all, &path, Overwrite::Never, NOON, &mountain()).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), b"kept");

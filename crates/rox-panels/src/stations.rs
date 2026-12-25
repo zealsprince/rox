@@ -825,7 +825,7 @@ impl StationsPanel {
 
         let homepage = self.state.player.read(cx).station_info()?.homepage;
 
-        (!homepage.trim().is_empty()).then(|| homepage.trim().to_string())
+        rox_core::desktop::web_link(&homepage)
     }
 
     fn find(&self, cx: &mut App) {

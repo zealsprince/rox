@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use gpui::{
-    App, Bounds, Context, Div, Entity, EntityId, Image, ObjectFit, ScrollHandle, SharedString,
-    Subscription, Task, WeakEntity, Window, div, img, prelude::*, px, size,
+    App, Bounds, Context, Div, Entity, EntityId, Image, ObjectFit, Pixels, ScrollHandle,
+    SharedString, Subscription, Task, WeakEntity, Window, div, img, prelude::*, px, size,
 };
 use gpui_component::Sizable as _;
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -21,7 +21,8 @@ use rox_services::catalog::Library;
 
 const DEFAULT_SIZE: (f32, f32) = (720., 560.);
 
-const TILE: f32 = 132.0;
+/// The narrowest a tile gets. A row's tiles widen to share what's left over.
+const TILE_MIN: f32 = 132.0;
 
 const SEARCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(350);
 
@@ -343,7 +344,8 @@ impl CoverMatch {
             .child(field(rox_i18n::t!("head-piece-album"), &self.album_input))
     }
 
-    fn grid(&self, loaded: &[Loaded], cx: &mut Context<Self>) -> Div {
+    fn grid(&self, loaded: &[Loaded], width: Pixels, cx: &mut Context<Self>) -> Div {
+        let tile = tile_side(width);
         let mut grid = div().flex().flex_row().flex_wrap().gap(tokens::SPACE_MD);
         for (ix, slot) in loaded.iter().enumerate() {
             let selected = self.selected == Some(ix);
@@ -374,7 +376,7 @@ impl CoverMatch {
             grid = grid.child(
                 div()
                     .id(("cover", ix))
-                    .w(px(TILE))
+                    .w(tile)
                     .flex()
                     .flex_col()
                     .gap(tokens::SPACE_XS)
@@ -385,8 +387,8 @@ impl CoverMatch {
                     }))
                     .child(
                         div()
-                            .w(px(TILE))
-                            .h(px(TILE))
+                            .w(tile)
+                            .h(tile)
                             .rounded(tokens::RADIUS)
                             .border_2()
                             .border_color(if selected {
@@ -475,6 +477,14 @@ impl CoverMatch {
     }
 }
 
+/// The side of a tile when a row holds as many as fit in `width` and leaves no room beside them.
+fn tile_side(width: Pixels) -> Pixels {
+    let gap = tokens::SPACE_MD;
+    let lanes = ((width + gap) / (px(TILE_MIN) + gap)).floor().max(1.);
+
+    ((width - gap * (lanes - 1.)) / lanes).floor().max(px(1.))
+}
+
 impl Render for CoverMatch {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let can_apply = self.blocker().is_none();
@@ -492,6 +502,7 @@ impl Render for CoverMatch {
             _ => None,
         };
 
+        let width = window.viewport_size().width - tokens::SPACE_MD * 2.;
         let content = match &self.phase {
             Phase::Searching => {
                 rox_panel_api::spin::wait_face(rox_i18n::t!("cover-matcher-searching"))
@@ -508,7 +519,7 @@ impl Render for CoverMatch {
                 .size_full()
                 .overflow_y_scroll()
                 .track_scroll(&self.scroll)
-                .child(self.grid(loaded, cx))
+                .child(self.grid(loaded, width, cx))
                 .into_any_element(),
         };
 
@@ -548,5 +559,22 @@ impl Render for CoverMatch {
                     ),
             )
             .child(self.footer(can_apply, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_covers_fill_the_row() {
+        for (width, lanes) in [(100., 1.), (696., 4.), (1000., 7.)] {
+            let used = tile_side(px(width)) * lanes + tokens::SPACE_MD * (lanes - 1.);
+
+            assert!(
+                used <= px(width) && used > px(width - lanes),
+                "{lanes} in {width}"
+            );
+        }
     }
 }

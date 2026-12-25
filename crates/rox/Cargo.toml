@@ -77,6 +77,8 @@ rox-viz = { path = "../rox-viz" }
 dirs = "5"
 # The tray icon, and in tests the shipped workspaces' images.
 image = { workspace = true }
+# Reads a font file's family name. Matches cosmic-text's version.
+fontdb = "0.16.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Artwork rides the control socket as base64.
@@ -123,8 +125,7 @@ tar = "0.4"
 # Taskbar progress over Unity's LauncherEntry and the MPRIS player, on async-io
 # rather than tokio.
 zbus = { version = "5", default-features = false, features = ["async-io"] }
-# cjk_fonts.rs predicts cosmic-text's fallback, so these match cosmic-text's versions.
-fontdb = "0.16.2"
+# cjk_fonts.rs predicts cosmic-text's fallback, so this and fontdb match cosmic-text's versions.
 sys-locale = "0.3.2"
 
 # Shaders ride blade's pipelines, so on Mac blade must be the renderer, and

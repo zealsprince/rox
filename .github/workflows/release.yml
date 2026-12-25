@@ -158,6 +158,15 @@ jobs:
             sudo xcodebuild -downloadComponent MetalToolchain
           fi
 
+      # The other runners come with rustup, the Ubuntu container doesn't.
+      - name: Install rustup
+        if: runner.os == 'Linux'
+        run: |
+          curl --proto '=https' --tlsv1.2 --retry 10 --retry-connrefused -fsSL \
+            https://sh.rustup.rs -o /tmp/rustup-init.sh
+          sh /tmp/rustup-init.sh -y --default-toolchain none --no-modify-path
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
       # Reads rust-toolchain.toml.
       - name: Install Rust
         run: rustup toolchain install

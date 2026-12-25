@@ -293,10 +293,7 @@ impl SettingsWindow {
                     if !self.ai_enabled {
                         return rows;
                     }
-                    let heading = rox_i18n::t!("settings-acoustic-analysis-heading");
-                    let rows = rows.custom(&["ml", "model", "acoustic"], || {
-                        settings_ui::header(heading).into_any_element()
-                    });
+                    let rows = rows.group("settings-acoustic-analysis-heading");
                     self.model_rows(rows, q.active(), cx)
                 },
             ))
@@ -311,6 +308,8 @@ impl SettingsWindow {
                         &["resume", "reopen", "track", "queue"],
                         panel::toggle(self.restore_last_track, Self::set_restore_last_track, cx),
                     )
+                    .toggle(&declared::REFRESH_SHIPPED_WORKSPACES, cx)
+                    .group("settings-group-updates")
                     .keyed(
                         "settings-application-check-updates",
                         &["release", "version", "upgrade"],
@@ -345,7 +344,6 @@ impl SettingsWindow {
                             )
                         })
                     })
-                    .toggle(&declared::REFRESH_SHIPPED_WORKSPACES, cx)
                 },
             ))
             .section(Section::new(

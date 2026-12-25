@@ -419,6 +419,7 @@ impl SettingsWindow {
             rox_i18n::t!("settings-audio-section-output"),
             self.exclusive_notice(cx),
             |rows| {
+                let rows = rows.group("settings-group-device");
                 let key = "settings-audio-exclusive-mode";
                 let words = ["bit perfect", "wasapi", "asio", "hog"];
                 // Two calls rather than one erased control, so the switch still leads its row.
@@ -440,6 +441,7 @@ impl SettingsWindow {
                     &["device", "soundcard", "headphones", "interface", "rescan"],
                     || self.output_devices_block(cx).into_any_element(),
                 )
+                .group("settings-group-format")
                 .described(
                     rox_i18n::t!("settings-audio-output-sample-rate").as_ref(),
                     rox_i18n::t!("settings-audio-output-sample-rate.description").as_ref(),
@@ -458,6 +460,7 @@ impl SettingsWindow {
                     &["buffer", "latency", "period", "underrun"],
                     || self.output_period_row(cx).into_any_element(),
                 )
+                .split()
                 .custom(&["status", "negotiated", "stream", "fallback"], || {
                     self.output_status_block(cx).into_any_element()
                 })

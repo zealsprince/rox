@@ -3787,7 +3787,7 @@ impl Render for PanelSettingsWindow {
                         .min_w_0()
                         .h_full()
                         .relative()
-                        .bg(palette::bg_elevated())
+                        .bg(palette::bg_panel())
                         .child(
                             div()
                                 .id("panel-settings-page")

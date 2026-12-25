@@ -555,48 +555,52 @@ fn description_text(description: SharedString) -> Div {
 }
 
 fn row_label(label: SharedString) -> Div {
-    div().font_weight(FontWeight::BOLD).child(label)
+    div().child(label)
 }
 
-/// A label with its help behind an (i), when it has any.
-fn label_line(label: SharedString, help: Option<SharedString>) -> Div {
-    let help = help.map(|text| hint(&label, text));
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(tokens::SPACE_SM)
-        .min_w_0()
-        .child(row_label(label).min_w_0())
-        .children(help)
-}
-
-/// A row for anything but a switch: the label, the control under it, then any note that
-/// has to stay on the page, all on the one left edge.
-fn stacked_row(
+/// A setting's name over what it does, taking the room its control leaves.
+fn label_column(
     label: SharedString,
     help: Option<SharedString>,
     note: Option<SharedString>,
-    control: AnyElement,
 ) -> Div {
     div()
+        .flex_1()
+        .min_w(rems(14.))
         .flex()
         .flex_col()
-        .gap(px(6.))
-        .child(label_line(label.clone(), help))
+        .gap(px(2.))
+        .child(row_label(label))
+        .children(help.map(description_text))
+        .children(note.map(description_text))
+}
+
+/// The label on the left, the control on the right. A control too wide to share the line
+/// drops under the label.
+fn split_row(label: Div, control: AnyElement, id: SharedString) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap_x(tokens::SPACE_MD)
+        .gap_y(tokens::SPACE_SM)
+        .child(label)
         .child(
-            // A row around the control, so it keeps its own width.
             div()
-                .id(ElementId::Name(label))
+                .id(ElementId::Name(id))
                 .flex()
                 .flex_row()
+                .justify_end()
+                .items_center()
+                .ml_auto()
+                .max_w_full()
                 .min_w_0()
                 .child(control),
         )
-        .when_some(note, |d, note| d.child(description_text(note)))
 }
 
-/// A switch with something it governs, drawn under the switch's label.
+/// A switch with something it governs, drawn beside it.
 #[derive(IntoElement)]
 pub struct Valued {
     switch: Toggle,
@@ -664,13 +668,16 @@ fn row(
     control: impl IntoElement + 'static,
 ) -> Div {
     match as_switch(control) {
-        Ok((switch, below)) => leading_row(label, help, note, switch, below),
-        Err(control) => stacked_row(label, help, note, control.into_any_element()),
+        Ok((switch, below)) => switch_row(label, help, note, switch, below),
+        Err(control) => split_row(
+            label_column(label.clone(), help, note),
+            control.into_any_element(),
+            label,
+        ),
     }
 }
 
-/// The same row as [`setting_row_dyn`]. A control has the row's whole width to itself
-/// either way.
+/// The same row as [`setting_row_dyn`], which already wraps a control that doesn't fit.
 pub fn setting_row_wrap(
     label: impl Into<SharedString>,
     description: Option<SharedString>,
@@ -717,7 +724,7 @@ fn block(
                 .items_center()
                 .justify_between()
                 .gap(tokens::SPACE_MD)
-                .child(label_line(label, help))
+                .child(label_column(label, help, None))
                 .when_some(trailing, |d, trailing| {
                     d.child(div().flex_none().ml_auto().child(trailing))
                 }),
@@ -1357,8 +1364,8 @@ pub fn toggle_face(on: bool) -> Div {
     toggle_track(on)
 }
 
-/// A row whose whole control is a switch puts it ahead of the label, where the eye
-/// finds the two together. Hands the control back when it is anything else.
+/// Picks out a control that is a switch, whose label flips it too. Hands the control back
+/// when it is anything else.
 fn as_switch<E: 'static>(control: E) -> Result<(Toggle, Option<AnyElement>), E> {
     let mut slot = Some(control);
     let any = &mut slot as &mut dyn std::any::Any;
@@ -1372,20 +1379,17 @@ fn as_switch<E: 'static>(control: E) -> Result<(Toggle, Option<AnyElement>), E> 
     Err(slot.expect("filled above"))
 }
 
-/// The switch, then its label, which flips it too.
-fn leading_row(
+/// A row ending in a switch, whose label flips it too.
+fn switch_row(
     label: SharedString,
     help: Option<SharedString>,
     note: Option<SharedString>,
     switch: Toggle,
     below: Option<AnyElement>,
 ) -> Div {
-    let help = help.map(|text| hint(&label, text));
     let flip = switch.on_change.clone();
-    let name = div()
+    let name = label_column(label.clone(), help, note)
         .id(ElementId::Name(format!("label:{label}").into()))
-        .font_weight(FontWeight::BOLD)
-        .child(label.clone())
         .when_some(flip, |d, flip| {
             d.cursor_pointer()
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
@@ -1393,63 +1397,47 @@ fn leading_row(
                     flip(&ui::Press, window, cx)
                 })
         });
-
-    div()
+    let control = div()
         .flex()
         .flex_row()
-        .items_start()
-        .gap(tokens::SPACE_SM)
-        .child(
-            div()
-                .id(ElementId::Name(label))
-                .flex_none()
-                .pt(px(2.))
-                .child(switch),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                // In a row of its own, so only the words take the click.
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(tokens::SPACE_SM)
-                        .child(name)
-                        .children(help),
-                )
-                .when_some(below, |d, below| {
-                    d.child(div().flex().flex_row().child(below))
-                })
-                .when_some(note, |d, note| d.child(description_text(note))),
-        )
-}
+        .items_center()
+        .gap(tokens::SPACE_MD)
+        .children(below)
+        .child(switch);
 
-/// The description, kept out of the way behind an (i) until it is asked for.
-fn hint(label: &SharedString, text: SharedString) -> Stateful<Div> {
-    div()
-        .id(ElementId::Name(format!("hint:{label}").into()))
-        .flex_none()
-        .child(
-            svg()
-                .path(icons::INFO)
-                .size(px(13.))
-                .text_color(palette::text_faint()),
-        )
-        .tooltip(move |window, cx| {
-            let text = text.clone();
-            Tooltip::element(move |_, _| div().max_w(rems(22.)).text_xs().child(text.clone()))
-                .build(window, cx)
-        })
+    split_row(
+        div().flex_1().min_w(rems(14.)).flex().child(name),
+        control.into_any_element(),
+        label,
+    )
 }
 
 fn toggle_track(on: bool) -> Div {
-    ui::checkbox(on)
+    div()
+        .flex_none()
+        .w(px(30.))
+        .h(px(18.))
+        .p(px(2.))
+        .flex()
+        .flex_row()
+        .when(on, |d| d.justify_end())
+        .rounded_full()
+        .border_1()
+        .border_color(if on {
+            palette::accent()
+        } else {
+            palette::text_faint()
+        })
+        .bg(if on {
+            palette::accent()
+        } else {
+            palette::bg_control()
+        })
+        .child(div().size(px(12.)).rounded_full().bg(if on {
+            palette::text_on_accent()
+        } else {
+            palette::text_muted()
+        }))
 }
 
 pub fn toggle<P: 'static>(

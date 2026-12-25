@@ -935,7 +935,13 @@ impl SettingsWindow {
                             cx,
                         ),
                     )
+                    .keyed(
+                        "settings-appearance-keep-theme",
+                        &["dark", "light", "lock", "pin"],
+                        panel::toggle(self.keep_theme, Self::set_keep_theme, cx),
+                    )
                     .toggle(&declared::WORKSPACE_ICONS, cx)
+                    .group("settings-group-album-art")
                     .keyed(
                         "settings-appearance-song-theming",
                         &["album art", "tint", "accent"],
@@ -959,11 +965,6 @@ impl SettingsWindow {
                             Self::set_art_tint,
                             cx,
                         ),
-                    )
-                    .keyed(
-                        "settings-appearance-keep-theme",
-                        &["dark", "light", "lock", "pin"],
-                        panel::toggle(self.keep_theme, Self::set_keep_theme, cx),
                     )
                 },
             ))
@@ -1100,73 +1101,79 @@ impl SettingsWindow {
                 rox_i18n::t!("settings-appearance-section-frame"),
                 None,
                 |rows| {
-                    rows.keyed(
-                        "settings-appearance-margin",
-                        &["spacing", "gap", "outside", "sides"],
-                        self.frame_sides_row(
-                            &self.margin_scrub,
-                            self.frame.margin,
-                            self.margin_split,
-                            MARGIN_MAX,
-                            Self::split_margin,
-                            Self::set_margin,
-                            cx,
-                        ),
-                    )
-                    .keyed(
-                        "settings-appearance-padding",
-                        &["spacing", "inset", "inside", "sides"],
-                        self.frame_sides_row(
-                            &self.padding_scrub,
-                            self.frame.padding,
-                            self.padding_split,
-                            PADDING_MAX,
-                            Self::split_padding,
-                            Self::set_padding,
-                            cx,
-                        ),
-                    )
-                    .keyed(
-                        "settings-appearance-rounding",
-                        &["corner radius", "rounded"],
-                        self.frame_row(
-                            &self.rounding_scrub,
-                            self.frame.rounding,
-                            ROUNDING_MAX,
-                            Self::set_rounding,
-                            cx,
-                        ),
-                    )
-                    .keyed(
-                        "settings-appearance-border",
-                        &["outline", "stroke", "edge", "sides"],
-                        self.frame_sides_row(
-                            &self.border_scrub,
-                            self.frame.border,
-                            self.border_split,
-                            BORDER_MAX,
-                            Self::split_border,
-                            Self::set_border,
-                            cx,
-                        ),
-                    )
-                    .toggle(&declared::SEAMS, cx)
-                    .keyed(
-                        "settings-appearance-slider-rounding",
-                        &["corner radius", "rounded", "volume", "square"],
-                        self.frame_row(
-                            &self.slider_rounding_scrub,
-                            tokens::app_slider_look().rounding,
-                            tokens::SLIDER_ROUNDING_MAX,
-                            Self::set_slider_rounding,
-                            cx,
-                        ),
-                    )
-                    .keyed(
-                        "settings-appearance-slider-knob",
-                        &["handle", "thumb", "volume", "drag"],
-                        panel::toggle(tokens::app_slider_look().knob, Self::set_slider_knob, cx),
-                    )
+                    rows.group("settings-group-edges")
+                        .keyed(
+                            "settings-appearance-margin",
+                            &["spacing", "gap", "outside", "sides"],
+                            self.frame_sides_row(
+                                &self.margin_scrub,
+                                self.frame.margin,
+                                self.margin_split,
+                                MARGIN_MAX,
+                                Self::split_margin,
+                                Self::set_margin,
+                                cx,
+                            ),
+                        )
+                        .keyed(
+                            "settings-appearance-padding",
+                            &["spacing", "inset", "inside", "sides"],
+                            self.frame_sides_row(
+                                &self.padding_scrub,
+                                self.frame.padding,
+                                self.padding_split,
+                                PADDING_MAX,
+                                Self::split_padding,
+                                Self::set_padding,
+                                cx,
+                            ),
+                        )
+                        .keyed(
+                            "settings-appearance-rounding",
+                            &["corner radius", "rounded"],
+                            self.frame_row(
+                                &self.rounding_scrub,
+                                self.frame.rounding,
+                                ROUNDING_MAX,
+                                Self::set_rounding,
+                                cx,
+                            ),
+                        )
+                        .keyed(
+                            "settings-appearance-border",
+                            &["outline", "stroke", "edge", "sides"],
+                            self.frame_sides_row(
+                                &self.border_scrub,
+                                self.frame.border,
+                                self.border_split,
+                                BORDER_MAX,
+                                Self::split_border,
+                                Self::set_border,
+                                cx,
+                            ),
+                        )
+                        .toggle(&declared::SEAMS, cx)
+                        .group("settings-group-sliders")
+                        .keyed(
+                            "settings-appearance-slider-rounding",
+                            &["corner radius", "rounded", "volume", "square"],
+                            self.frame_row(
+                                &self.slider_rounding_scrub,
+                                tokens::app_slider_look().rounding,
+                                tokens::SLIDER_ROUNDING_MAX,
+                                Self::set_slider_rounding,
+                                cx,
+                            ),
+                        )
+                        .keyed(
+                            "settings-appearance-slider-knob",
+                            &["handle", "thumb", "volume", "drag"],
+                            panel::toggle(
+                                tokens::app_slider_look().knob,
+                                Self::set_slider_knob,
+                                cx,
+                            ),
+                        )
                 },
             ))
             .section(self.colors_section(q, columns, cx))
@@ -1385,6 +1392,7 @@ impl SettingsWindow {
                     );
                 }
                 rows = rows
+                    .group("settings-group-presets")
                     .keyed(
                         "settings-appearance-milkdrop-preset",
                         &[
@@ -1496,7 +1504,6 @@ impl SettingsWindow {
                             },
                         )
                     });
-                rows = Self::milkdrop_folders(rows, cx);
                 rows = rows
                     .keyed(
                         "settings-appearance-milkdrop-locked",
@@ -1561,7 +1568,10 @@ impl SettingsWindow {
                                 .child(rox_i18n::t!("milkdrop-no-favorites"))
                                 .into_any_element()
                         })
-                    })
+                    });
+                rows = Self::milkdrop_folders(rows, cx);
+                rows = rows
+                    .group("settings-group-beat")
                     .keyed(
                         "settings-appearance-milkdrop-beat-sensitivity",
                         &["milkdrop", "beat", "sensitivity", "detect"],
@@ -1579,6 +1589,7 @@ impl SettingsWindow {
                         &["milkdrop", "beat", "cut", "switch"],
                         panel::toggle(config.hard_cuts, Self::set_backdrop_visual_hard_cuts, cx),
                     )
+                    .group("settings-group-performance")
                     .max_fps_row(
                         "settings-appearance-milkdrop-fps",
                         &[
@@ -1616,6 +1627,7 @@ impl SettingsWindow {
                             cx,
                         ),
                     )
+                    .group("settings-group-look")
                     .keyed(
                         "settings-appearance-milkdrop-strength",
                         &["milkdrop", "visual", "opacity", "blend", "intensity"],

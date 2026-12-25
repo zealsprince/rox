@@ -178,6 +178,11 @@ enum Page {
 }
 
 impl Page {
+    /// Whether the nav can unfold this page. The rest draw one untitled block.
+    fn has_sections(self) -> bool {
+        !matches!(self, Page::Mcp | Page::Plugins | Page::Renderers)
+    }
+
     fn holds_custom_content(self) -> bool {
         matches!(
             self,
@@ -326,7 +331,10 @@ impl Pending {
 struct SettingsWindow {
     page: Page,
     /// The title of the section shown on a page that splits. `None` is the first.
+    /// The section last picked in the nav. `None` lets the scroll position say which.
     section: Option<SharedString>,
+    /// Pages whose sections are unfolded in the nav.
+    unfolded: Vec<Page>,
     search: Entity<SearchBox>,
     search_scoped: bool,
     base: Palette,
@@ -1060,6 +1068,7 @@ impl SettingsWindow {
             landing: std::cell::Cell::new(None),
             order_form,
             nav_scroll: ScrollHandle::new(),
+            unfolded: Vec::new(),
             library,
             state: app_state,
             signals: state.signals,
@@ -1379,6 +1388,24 @@ impl SettingsWindow {
         cx.notify();
     }
 
+    fn listed_pages(&self) -> Vec<(Page, &'static str, &'static str)> {
+        PAGES
+            .iter()
+            .copied()
+            .filter(|&(page, ..)| self.ai_enabled || page != Page::Mcp)
+            .collect()
+    }
+
+    /// The sidebar's width: [`NAV_W`], or more where a page's name needs it.
+    fn nav_w(&self, window: &Window) -> Pixels {
+        let labels: Vec<SharedString> = self
+            .listed_pages()
+            .iter()
+            .map(|&(_, label, _)| rox_i18n::t!(label))
+            .collect();
+        nav_width(&labels, settings::app_font(), window).max(NAV_W)
+    }
+
     fn open_section(&mut self, title: SharedString, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
         self.flush_pending_edits(this, cx).detach();
@@ -1386,7 +1413,35 @@ impl SettingsWindow {
         self.landing.set(None);
         self.order_form.forget_reach();
         self.section = Some(title);
-        self.scroll.set_offset(Default::default());
+        cx.notify();
+    }
+
+    /// Opens `page` if it isn't on screen and scrolls to the section titled `title`.
+    fn jump_to(
+        &mut self,
+        page: Page,
+        title: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.page != page {
+            self.open_page(page, window, cx);
+        }
+        let page_w = page_width(self.nav_w(window), window);
+        let body = self.build_page(page, &Query::parse(""), page_w, window, cx);
+        if let Some(at) = body.index_of(&title) {
+            self.scroll.scroll_to_top_of_item(at);
+        }
+        self.open_section(title, cx);
+    }
+
+    fn toggle_unfolded(&mut self, page: Page, cx: &mut Context<Self>) {
+        match self.unfolded.iter().position(|open| *open == page) {
+            Some(at) => {
+                self.unfolded.remove(at);
+            }
+            None => self.unfolded.push(page),
+        }
         cx.notify();
     }
 
@@ -1758,7 +1813,7 @@ impl Render for SettingsWindow {
         self.post_shader_route_ui.sync(&self.post_shader_routes);
 
         let text = self.search.read(cx).query().trim().to_string();
-        let q = Query::parse(&text);
+        let q = Query::parse(&text).listed();
         let scoped = self.search_scoped;
 
         self.sync_layout_lists(self.page == Page::Layout || (q.active() && !scoped));
@@ -1768,16 +1823,8 @@ impl Render for SettingsWindow {
                 .update(cx, |previews, cx| previews.sync(cx));
         }
 
-        let pages: Vec<(Page, &str, &str)> = PAGES
-            .iter()
-            .copied()
-            .filter(|&(page, ..)| self.ai_enabled || page != Page::Mcp)
-            .collect();
-        let labels: Vec<SharedString> = pages
-            .iter()
-            .map(|&(_, label, _)| rox_i18n::t!(label))
-            .collect();
-        let nav_w = nav_width(&labels, settings::app_font(), window).max(NAV_W);
+        let pages = self.listed_pages();
+        let nav_w = self.nav_w(window);
         let page_w = page_width(nav_w, window);
 
         let results: Option<Vec<_>> = (q.active() && !scoped).then(|| {
@@ -1800,37 +1847,50 @@ impl Render for SettingsWindow {
             .update(cx, |search, cx| search.element_with_suffix(Some(scope), cx));
 
         panel::window_body(player, || {
-            // Built ahead of the sidebar, which lists the sections of the page on screen.
+            // Built ahead of the sidebar, which lists the sections of the pages unfolded in it.
             let mut titles = Vec::new();
             let mut shown = None;
             let page = match results.as_ref() {
-                Some(_) => None,
+                Some(_) => Vec::new(),
                 None => {
-                    let mut body = self.build_page(self.page, &q, page_w, window, cx);
+                    let body = self.build_page(self.page, &q, page_w, window, cx);
                     if q.active() && body.hits() == 0 {
-                        Some(Self::no_matches(&text))
+                        vec![Self::no_matches(&text)]
                     } else {
-                        // A lone section has nothing to pick between.
-                        if !q.active() && body.titles().len() > 1 {
+                        if !q.active() {
                             titles = body.titles();
                             if let Some(title) =
                                 self.landing.get().and_then(|name| body.title_of(name))
                             {
                                 self.landing.set(None);
-                                self.scroll.set_offset(Default::default());
+                                if let Some(at) = body.index_of(&title) {
+                                    self.scroll.scroll_to_top_of_item(at);
+                                }
                                 self.section = Some(title);
                             }
                             shown = self
                                 .section
                                 .clone()
                                 .filter(|picked| titles.contains(picked))
-                                .or_else(|| titles.first().cloned());
-                            body = body.only(shown.as_ref());
+                                .or_else(|| titles.get(self.scroll.top_item()).cloned());
                         }
-                        Some(body.element())
+                        body.into_sections(shown.as_ref())
                     }
                 }
             };
+            let listed: Vec<Page> = pages
+                .iter()
+                .map(|&(page, ..)| page)
+                .filter(|page| !q.active() && self.unfolded.contains(page))
+                .collect();
+            let mut unfolded = Vec::with_capacity(listed.len());
+            for page in listed {
+                let titles = match page == self.page {
+                    true => titles.clone(),
+                    false => self.build_page(page, &q, page_w, window, cx).titles(),
+                };
+                unfolded.push((page, titles));
+            }
 
             let sidebar = sidebar()
                 .w(nav_w)
@@ -1848,7 +1908,7 @@ impl Render for SettingsWindow {
                     &self.nav_scroll,
                     |nav| {
                         nav.children(pages.iter().enumerate().flat_map(
-                            |(index, &(page, label, icon))| {
+                            |(index, &(page, label, _))| {
                                 let empty = results
                                     .as_ref()
                                     .is_some_and(|results| results[index].3.hits() == 0);
@@ -1858,35 +1918,42 @@ impl Render for SettingsWindow {
                                         !pages[before].0.holds_custom_content()
                                     });
                                 let current = self.page == page;
-                                let children: Vec<AnyElement> = current
-                                    .then_some(&titles)
+                                let open = unfolded.iter().find(|(open, _)| *open == page);
+                                let children: Vec<AnyElement> = open
                                     .into_iter()
-                                    .flatten()
+                                    .flat_map(|(_, titles)| titles)
                                     .map(|title| {
-                                        let picked = shown.as_ref() == Some(title);
+                                        let picked = current && shown.as_ref() == Some(title);
                                         let title = title.clone();
-                                        settings_ui::nav_child(
+                                        settings_ui::tree_child(
                                             title.clone(),
                                             picked,
-                                            move |this: &mut Self, _, cx| {
-                                                this.open_section(title.clone(), cx);
+                                            move |this: &mut Self, window, cx| {
+                                                this.jump_to(page, title.clone(), window, cx);
                                             },
                                             cx,
                                         )
                                         .into_any_element()
                                     })
                                     .collect();
-                                // With its sections listed, the picked one carries the highlight.
+                                // With its sections listed, the one in view carries the highlight.
                                 let picked = current && children.is_empty();
                                 let pick =
-                                move |this: &mut Self,
-                                      window: &mut Window,
-                                      cx: &mut Context<Self>| {
-                                    this.open_page(page, window, cx);
-                                };
-                                let row = settings_ui::nav_item(
+                                    move |this: &mut Self,
+                                          window: &mut Window,
+                                          cx: &mut Context<Self>| {
+                                        if this.page == page {
+                                            this.toggle_unfolded(page, cx);
+                                        } else {
+                                            this.open_page(page, window, cx);
+                                            if !this.unfolded.contains(&page) {
+                                                this.toggle_unfolded(page, cx);
+                                            }
+                                        }
+                                    };
+                                let row = settings_ui::tree_item(
                                     rox_i18n::t!(label),
-                                    icon,
+                                    page.has_sections().then_some(open.is_some()),
                                     picked,
                                     pick,
                                     cx,
@@ -1915,9 +1982,15 @@ impl Render for SettingsWindow {
                     cx,
                 ));
 
+            let heading = results.is_none().then(|| {
+                pages
+                    .iter()
+                    .find(|(page, ..)| *page == self.page)
+                    .map(|&(_, label, _)| rox_i18n::t!(label))
+            });
             let page = match results {
-                Some(results) => self.search_results(&text, results, cx),
-                None => page.expect("built above when there are no results"),
+                Some(results) => vec![self.search_results(&text, results, cx)],
+                None => page,
             };
 
             div()
@@ -1949,21 +2022,48 @@ impl Render for SettingsWindow {
                         .min_w_0()
                         .h_full()
                         .relative()
-                        .bg(palette::bg_elevated())
+                        .bg(palette::bg_panel())
+                        .flex()
+                        .flex_col()
+                        .children(heading.flatten().map(|heading| {
+                            div()
+                                .flex_none()
+                                .px(tokens::SPACE_MD)
+                                .py(tokens::SPACE_SM)
+                                .text_lg()
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .child(heading)
+                        }))
                         .child(
                             div()
-                                .id("settings-page")
-                                .size_full()
-                                .overflow_y_scroll()
-                                .track_scroll(&self.scroll)
-                                .p(tokens::SPACE_MD)
-                                .child(page),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .child(Scrollbar::vertical(&self.scroll)),
+                                .flex_1()
+                                .min_h_0()
+                                .relative()
+                                .child(
+                                    div()
+                                        .id("settings-page")
+                                        .size_full()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(settings_ui::ISLAND_GAP)
+                                        .overflow_y_scroll()
+                                        .track_scroll(&self.scroll)
+                                        .on_scroll_wheel(cx.listener(|this, _, _, cx| {
+                                            this.section = None;
+                                            cx.notify();
+                                        }))
+                                        .p(tokens::SPACE_MD)
+                                        .children(page.into_iter().map(|section| {
+                                            // Kept at its own height, so the page scrolls.
+                                            div().flex_none().child(section)
+                                        })),
+                                )
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .inset_0()
+                                        .child(Scrollbar::vertical(&self.scroll)),
+                                ),
                         ),
                 )
                 .children(self.subsonic_dialog(window, cx))

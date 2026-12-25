@@ -501,6 +501,7 @@ panel-copy-title = Copier le titre
 panel-copy-artist = Copier l'artiste
 panel-copy-album = Copier l'album
 panel-copy-artist-album = Copier l'artiste et l'album
+panel-copy-artist-title = Copier l'artiste et le titre
 panel-copy-filename = Copier le nom du fichier
 panel-copy-path = Copier le chemin
 panel-copy-link = Copier le lien

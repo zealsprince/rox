@@ -479,6 +479,7 @@ panel-copy-title = 复制标题
 panel-copy-artist = 复制艺术家
 panel-copy-album = 复制专辑
 panel-copy-artist-album = 复制艺术家和专辑
+panel-copy-artist-title = 复制艺术家和标题
 panel-copy-filename = 复制文件名
 panel-copy-path = 复制路径
 panel-copy-link = 复制链接

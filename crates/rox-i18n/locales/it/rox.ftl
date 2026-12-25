@@ -493,6 +493,7 @@ panel-copy-title = Copia titolo
 panel-copy-artist = Copia artista
 panel-copy-album = Copia album
 panel-copy-artist-album = Copia artista e album
+panel-copy-artist-title = Copia artista e titolo
 panel-copy-filename = Copia nome file
 panel-copy-path = Copia percorso
 panel-copy-link = Copia link

@@ -507,6 +507,7 @@ panel-copy-title = Copy Title
 panel-copy-artist = Copy Artist
 panel-copy-album = Copy Album
 panel-copy-artist-album = Copy Artist and Album
+panel-copy-artist-title = Copy Artist and Title
 panel-copy-filename = Copy Filename
 panel-copy-path = Copy Path
 panel-copy-link = Copy Link

@@ -479,6 +479,7 @@ panel-copy-title = タイトルをコピー
 panel-copy-artist = アーティストをコピー
 panel-copy-album = アルバムをコピー
 panel-copy-artist-album = アーティストとアルバムをコピー
+panel-copy-artist-title = アーティストとタイトルをコピー
 panel-copy-filename = ファイル名をコピー
 panel-copy-path = パスをコピー
 panel-copy-link = リンクをコピー

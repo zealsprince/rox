@@ -811,6 +811,12 @@ fn copy_picks() -> Vec<Pick> {
             Lines::Once,
         ),
         (
+            rox_i18n::t!("panel-copy-artist-title"),
+            icons::MUSIC,
+            artist_and_title,
+            Lines::PerRow,
+        ),
+        (
             rox_i18n::t!("panel-copy-filename"),
             icons::FILE_TEXT,
             |t| {
@@ -830,9 +836,17 @@ fn copy_picks() -> Vec<Pick> {
     ]
 }
 
-/// Whichever half is there stands alone, so no line starts or ends on the hyphen.
 fn artist_and_album(text: &CopyText) -> String {
-    [text.artist.as_str(), text.album.as_str()]
+    joined(&text.artist, &text.album)
+}
+
+fn artist_and_title(text: &CopyText) -> String {
+    joined(&text.artist, &text.title)
+}
+
+/// Whichever half is there stands alone, so no line starts or ends on the hyphen.
+fn joined(first: &str, second: &str) -> String {
+    [first, second]
         .into_iter()
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
@@ -2355,7 +2369,8 @@ mod naming_tests {
 #[cfg(test)]
 mod tests {
     use super::{
-        CopyText, Lines, PanelChrome, PillSide, artist_and_album, copy_lines, pill_side, themed,
+        CopyText, Lines, PanelChrome, PillSide, artist_and_album, artist_and_title, copy_lines,
+        pill_side, themed,
     };
     use gpui::{
         Bounds, Context, Div, Hsla, IntoElement, ParentElement as _, Render, Styled as _,
@@ -2401,6 +2416,30 @@ mod tests {
         assert_eq!(
             copy_lines(|t| t.album.clone(), Lines::PerRow, &rows),
             ["Mezzanine", "Mezzanine", "Dummy", "Mezzanine"]
+        );
+    }
+
+    #[test]
+    fn artist_and_title_copy_as_one_line_for_every_row() {
+        let text = |artist: &str, title: &str| CopyText {
+            path: PathBuf::new(),
+            title: title.into(),
+            artist: artist.into(),
+            album: "Mezzanine".into(),
+        };
+
+        let rows = [
+            text("Massive Attack", "Teardrop"),
+            text("Massive Attack", "Angel"),
+            text("", "Teardrop"),
+        ];
+        assert_eq!(
+            copy_lines(artist_and_title, Lines::PerRow, &rows),
+            [
+                "Massive Attack - Teardrop",
+                "Massive Attack - Angel",
+                "Teardrop"
+            ]
         );
     }
 

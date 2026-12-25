@@ -1,4 +1,4 @@
-//! The APEv2 tag at the end of a WavPack or a Monkey's Audio file. lofty reads one, but its generic
+//! The APEv2 tag at the end of a WavPack, a Monkey's Audio or a Musepack file. lofty reads one, but its generic
 //! tag drops the covers and a few keys taggers use, and its writer holds the whole file in memory
 //! to save it.
 
@@ -10,10 +10,12 @@ use lofty::ape::{APE_PICTURE_TYPES, ApeFile, ApeItem, ApeTag};
 use lofty::config::ParseOptions;
 use lofty::file::{AudioFile, FileType, TaggedFile, TaggedFileExt};
 use lofty::id3::v2::{Frame, Id3v2Tag};
+use lofty::musepack::{MpcFile, MpcProperties};
 use lofty::picture::{MimeType, Picture, PictureType};
 use lofty::tag::{ItemKey, ItemValue, Tag, TagItem, TagType};
 use lofty::wavpack::WavPackFile;
 
+use crate::replaygain::ReplayGain;
 use crate::{art, cue, rating};
 
 const PREAMBLE: &[u8] = b"APETAGEX";
@@ -121,7 +123,7 @@ pub(crate) fn generic(tag: ApeTag) -> Tag {
     generic
 }
 
-/// A WavPack or a Monkey's Audio file, with the tag from `generic` in place of all that lofty found,
+/// A file that keeps its tags in an APE one, with the tag from `generic` in place of all that lofty found,
 /// and the tag as stored. In a file that has none, that's what its other tags say.
 pub(crate) fn read_file<R: Read + Seek>(
     reader: &mut R,
@@ -136,6 +138,11 @@ pub(crate) fn read_file<R: Read + Seek>(
         Ok(match kind {
             FileType::Ape => {
                 let file = ApeFile::read_from(&mut view, opts)?;
+                let custom = file.id3v2().map(custom).unwrap_or_default();
+                (file.ape().cloned(), custom, TaggedFile::from(file))
+            }
+            FileType::Mpc => {
+                let file = MpcFile::read_from(&mut view, opts)?;
                 let custom = file.id3v2().map(custom).unwrap_or_default();
                 (file.ape().cloned(), custom, TaggedFile::from(file))
             }
@@ -217,11 +224,56 @@ fn converted(other: &Tag, custom: Vec<ApeItem>) -> ApeTag {
     tag
 }
 
-/// Whether it's a Monkey's Audio file. lofty takes one behind two ID3v2 tags for an MP3.
-pub(crate) fn is_monkeys(path: &Path) -> bool {
-    File::open(path)
-        .and_then(|mut file| front(&mut file))
-        .is_ok_and(|(.., magic)| magic == b"MAC " || magic == b"MACF")
+/// Whether it's a Monkey's Audio or a Musepack file. lofty takes one behind two ID3v2 tags for an
+/// MP3.
+pub(crate) fn kind_of(path: &Path) -> Option<FileType> {
+    let mut file = File::open(path).ok()?;
+    let (.., magic) = front(&mut file).ok()?;
+    match &magic[..] {
+        b"MAC " | b"MACF" => Some(FileType::Ape),
+        b"MPCK" | [b'M', b'P', b'+', _] => Some(FileType::Mpc),
+        _ => None,
+    }
+}
+
+/// The gain in the header of a Musepack file, where its own tools put it.
+pub(crate) fn musepack_gain(reader: &mut (impl Read + Seek)) -> Option<ReplayGain> {
+    let (_, at, magic) = front(reader).ok()?;
+    let gain = if magic.starts_with(b"MP+") {
+        let mut head = [0; 20];
+        reader.seek(SeekFrom::Start(at)).ok()?;
+        reader.read_exact(&mut head).ok()?;
+        let word = |at| u16::from_le_bytes([head[at], head[at + 1]]);
+        // lofty takes the hundredths of a dB for a number without a sign.
+        let gain = |at| (word(at) != 0).then(|| f32::from(word(at) as i16) / 100.0);
+        let peak = |at| (word(at) != 0).then(|| f32::from(word(at)) / 32_768.0);
+        ReplayGain {
+            track_db: gain(14),
+            track_peak: peak(12),
+            album_db: gain(18),
+            album_peak: peak(16),
+        }
+    } else if magic == b"MPCK" {
+        let opts = ParseOptions::new().read_tags(false);
+        let file = MpcFile::read_from(&mut View::new(reader, 0).ok()?, opts).ok()?;
+        let MpcProperties::Sv8(properties) = file.properties() else {
+            return None;
+        };
+        // How loud it is, against the level version 7 has its gain from.
+        let db = |value: u16| (value != 0).then(|| f32::from(value) / 256.0);
+        let gain = |value| db(value).map(|loud| 64.82 - loud);
+        let peak = |value| db(value).map(|peak| 10f32.powf(peak / 20.0) / 32_768.0);
+        let stored = properties.replay_gain;
+        ReplayGain {
+            track_db: gain(stored.title_gain),
+            track_peak: peak(stored.title_peak),
+            album_db: gain(stored.album_gain),
+            album_peak: peak(stored.album_peak),
+        }
+    } else {
+        return None;
+    };
+    gain.any().then_some(gain)
 }
 
 /// Where the last of the ID3v2 tags in front of a file starts, where the file itself does, and its

@@ -258,6 +258,8 @@ pub fn extension_for(content_type: &str) -> Option<&'static str> {
 
         "audio/x-ape" | "audio/ape" | "audio/x-monkeys-audio" => Some("ape"),
 
+        "audio/x-musepack" | "audio/musepack" => Some("mpc"),
+
         _ => None,
     }
 }
@@ -1779,6 +1781,7 @@ mod tests {
         assert_eq!(extension_for("AUDIO/FLAC"), Some("flac"));
         assert_eq!(extension_for("audio/x-wavpack"), Some("wv"));
         assert_eq!(extension_for("audio/wavpack"), Some("wv"));
+        assert_eq!(extension_for("audio/x-musepack"), Some("mpc"));
         assert_eq!(extension_for("application/octet-stream"), None);
     }
 

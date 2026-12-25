@@ -18,6 +18,7 @@ pub mod latency;
 pub mod local;
 pub mod memory;
 pub mod mount;
+pub mod musepack;
 pub mod opus;
 pub mod output;
 pub mod pace;

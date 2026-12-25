@@ -401,7 +401,12 @@ pub fn writes_to_file(sub: u16) -> bool {
 pub fn takes_tempo(path: &Path) -> bool {
     matches!(
         file_type(path),
-        Ok(FileType::Mpeg | FileType::Flac | FileType::Opus | FileType::WavPack | FileType::Ape)
+        Ok(FileType::Mpeg
+            | FileType::Flac
+            | FileType::Opus
+            | FileType::WavPack
+            | FileType::Ape
+            | FileType::Mpc)
     )
 }
 
@@ -495,7 +500,7 @@ fn commit_inner(
         _ => None,
     };
     let ape_before = match kind {
-        FileType::WavPack | FileType::Ape => Some(stored(path, kind)?),
+        FileType::WavPack | FileType::Ape | FileType::Mpc => Some(stored(path, kind)?),
         _ => None,
     };
     let id3_in_front = match kind {

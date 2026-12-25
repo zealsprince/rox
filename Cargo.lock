@@ -5956,6 +5956,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxideav-musepack"
+version = "0.0.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a71bac4a367b8458e89a65b434f7c33b0c572db981e7c914998e24a01943c5d0"
+dependencies = [
+ "oxideav-core",
+]
+
+[[package]]
 name = "oxideav-wavpack"
 version = "0.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7356,6 +7365,7 @@ dependencies = [
  "log",
  "mp3lame-encoder",
  "opus-pure",
+ "oxideav-musepack",
  "oxideav-wavpack",
  "realfft",
  "rox-ape",

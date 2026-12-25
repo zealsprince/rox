@@ -4134,6 +4134,15 @@ Texts: 313
 
 ----------------------------------------------------------------------------------------------------
 
+Name: oxideav-musepack
+Version: 0.0.5
+License: MIT
+Source: https://crates.io/crates/oxideav-musepack/0.0.5
+Repository: https://github.com/OxideAV/oxideav-musepack
+Texts: 313
+
+----------------------------------------------------------------------------------------------------
+
 Name: oxideav-wavpack
 Version: 0.0.6
 License: MIT

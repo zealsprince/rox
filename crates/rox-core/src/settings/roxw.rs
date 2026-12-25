@@ -52,6 +52,8 @@ pub fn read_bundle(archive: &Path) -> Result<WorkspaceBundle, String> {
         log::warn!("workspace {}: {dropped}", archive.display());
     }
 
+    // Whoever made the archive could aim a path at any file here. A saved look never holds one.
+    bundle.scrub_paths();
     shown::workspace(&mut bundle);
 
     Ok(bundle)
@@ -291,6 +293,7 @@ pub fn read_v1(json: &Path) -> Result<(WorkspaceBundle, Drained), String> {
     }
 
     let drained = upgrade(&mut bundle);
+    bundle.scrub_paths();
     shown::workspace(&mut bundle);
 
     Ok((bundle, drained))

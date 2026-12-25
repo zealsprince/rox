@@ -1369,6 +1369,7 @@ pub struct BroadcastSettings {
     pub enabled: bool,
     pub host: String,
     pub port: u16,
+    pub tls: bool,
     pub mount: String,
     pub user: String,
     pub password: String,
@@ -1382,6 +1383,7 @@ impl Default for BroadcastSettings {
             enabled: false,
             host: String::new(),
             port: 8000,
+            tls: false,
             mount: "/rox".into(),
             user: "source".into(),
             password: String::new(),
@@ -1879,6 +1881,22 @@ impl Settings {
 
     pub fn load() -> Settings {
         snapshot::STORE.load(&data_dir_unmade(), data_dir)
+    }
+
+    /// The library's folders as settings.json has them, without the checks and repairs `load`
+    /// makes. For a launch that hasn't looked at its data folder yet.
+    pub fn library_roots_on_disk() -> Vec<PathBuf> {
+        #[derive(Default, Deserialize)]
+        #[serde(default)]
+        struct Folders {
+            library_roots: Vec<PathBuf>,
+        }
+
+        std::fs::read_to_string(data_dir_unmade().join("settings.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str::<Folders>(&text).ok())
+            .unwrap_or_default()
+            .library_roots
     }
 
     /// For quit: a file still unparsable gets its last good text back with the held changes.

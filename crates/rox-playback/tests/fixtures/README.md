@@ -183,3 +183,15 @@ ffmpeg -i triangles-16.wv -t 0.1 -c copy -fflags +bitexact triangles-16.mka
 Made with wavpack 5.6.0. The blocks are far shorter than the encoder's usual
 half second, so a small file still has several to seek between. The Matroska
 file holds the first two of them without their headers, which rox refuses.
+
+## broadcast-localhost.cert.der and broadcast-localhost.key.der
+
+A throwaway certificate for `localhost` and its key, for the in-memory Icecast
+server in `src/broadcast.rs`'s TLS tests. It signs itself and nothing trusts
+it, which is what the refusal tests need. The key guards nothing.
+
+```
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout k.pem -out c.pem -days 36500 -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost" -addext "basicConstraints=critical,CA:FALSE"
+openssl x509 -in c.pem -outform DER -out broadcast-localhost.cert.der
+openssl pkcs8 -topk8 -nocrypt -in k.pem -outform DER -out broadcast-localhost.key.der
+```

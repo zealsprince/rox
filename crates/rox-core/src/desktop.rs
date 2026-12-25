@@ -90,8 +90,53 @@ pub fn open_url(cx: &App, what: &str, url: &str) {
     if refuse("link", what) {
         return;
     }
+    if !web_url(url) {
+        log::warn!("link refused, not a web address: {what}");
+        return;
+    }
 
     cx.open_url(url);
+}
+
+/// The OS runs whatever handles the scheme it's given, `file:` included, so only http and https
+/// reach it.
+fn web_url(url: &str) -> bool {
+    let clean = !url.chars().any(|c| c.is_whitespace() || c.is_control());
+
+    let rest = url
+        .split_once("://")
+        .filter(|(scheme, _)| {
+            scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
+        })
+        .map(|(_, rest)| rest);
+
+    clean && rest.is_some_and(|rest| !rest.is_empty() && !rest.starts_with(['/', '\\']))
+}
+
+/// The web address in text a stranger wrote, such as a station's homepage. A bare host gets
+/// `http://`, which is how many stations write theirs.
+pub fn web_link(text: &str) -> Option<String> {
+    let text = text.trim();
+    if web_url(text) {
+        return Some(text.to_string());
+    }
+
+    let authority = &text[..text.find(['/', '?', '#']).unwrap_or(text.len())];
+    let (host, port) = match authority.split_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (authority, None),
+    };
+    let bare_host = host.contains('.')
+        && !host.starts_with(['.', '-'])
+        && !host.ends_with(['.', '-'])
+        && host
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '.' || c == '-');
+    let digits = port.is_none_or(|port| {
+        (1..=5).contains(&port.len()) && port.bytes().all(|b| b.is_ascii_digit())
+    });
+
+    Some(format!("http://{text}")).filter(|url| bare_host && digits && web_url(url))
 }
 
 /// The OS opens whatever it's given, so this is the only check.
@@ -192,6 +237,72 @@ mod tests {
 
         let long = format!("https://host/{}", "a".repeat(LINK_MAX));
         assert!(!plain_https(&long));
+    }
+
+    #[test]
+    fn only_a_web_address_reaches_the_os() {
+        for good in [
+            "https://github.com/zealsprince/rox",
+            "http://radio.example:8000/status?a=b#c",
+            "HTTPS://Radio.Example/",
+            "https://k\u{f6}ln.example/",
+        ] {
+            assert!(web_url(good), "{good}");
+        }
+
+        for bad in [
+            "",
+            "file:///etc/passwd",
+            "file://attacker.example/share/run.exe",
+            r"\\attacker.example\share\run.exe",
+            r"C:\Windows\System32\calc.exe",
+            "javascript:alert(1)",
+            "ms-settings:privacy",
+            "steam://run/1",
+            "http:",
+            "https://",
+            "http:///path",
+            r"http://\\host",
+            "http://host/a b",
+            "http://host/\n",
+        ] {
+            assert!(!web_url(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_stations_homepage_opens_as_a_web_address_or_not_at_all() {
+        for (text, link) in [
+            ("http://radio.example", "http://radio.example"),
+            (
+                " https://radio.example/on-air ",
+                "https://radio.example/on-air",
+            ),
+            ("www.radio.example", "http://www.radio.example"),
+            (
+                "radio.example:8000/live?x=1",
+                "http://radio.example:8000/live?x=1",
+            ),
+        ] {
+            assert_eq!(web_link(text).as_deref(), Some(link), "{text}");
+        }
+
+        for text in [
+            "",
+            "The best jazz on the internet",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "mailto:me@radio.example",
+            "vscode.open:thing",
+            r"\\attacker.example\share\run.exe",
+            "//attacker.example/share",
+            "/usr/bin/true",
+            r"C:\Windows\System32\calc.exe",
+            "radio.example/a b",
+            "../run.example",
+        ] {
+            assert_eq!(web_link(text), None, "{text}");
+        }
     }
 
     fn poll_once<F: Future + Unpin>(mut future: F) -> Poll<F::Output> {

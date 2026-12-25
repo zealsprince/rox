@@ -583,6 +583,7 @@ impl SettingsWindow {
                 return;
             };
             rox_core::settings::scrub_dump_send_keys(&mut dump);
+            rox_core::settings::scrub_dump_paths(&mut dump);
             let stem = path
                 .file_stem()
                 .map(|s| s.to_string_lossy().into_owned())

@@ -430,6 +430,7 @@ fn main() {
 
     install_openers();
 
+    rox_library::open_files::set_library(Settings::library_roots_on_disk);
     let launch = rox_library::open_files::from_args();
     // Before the instance claim and the log, the first things that write in the folder, so a
     // refused folder, or one still waiting on its question, is left exactly as it was.

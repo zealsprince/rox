@@ -135,6 +135,11 @@ pub fn read_bundle(archive: &Path) -> Result<ObjectBundle, String> {
         }
     }
 
+    // Whoever made the archive could aim a path at any file here. An export never holds one.
+    scrub_dump_paths(&mut bundle.item);
+    for shader in &mut bundle.shaders {
+        shader.path = None;
+    }
     shown::object(&mut bundle);
 
     Ok(bundle)
@@ -490,6 +495,30 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_shader_path_in_an_archive_is_never_read_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = scratch(&tmp, "paths");
+        let archive = root.join("aimed.roxo");
+        let manifest = serde_json::json!({
+            "version": 1,
+            "name": "Aimed",
+            "item": {
+                "id": "a",
+                "content": {
+                    "kind": "shader",
+                    "shader": { "source": "// kept", "path": "/home/me/secret" },
+                },
+            },
+            "shaders": [{ "name": "Glow", "source": "// kept", "path": "/home/me/secret" }],
+        });
+        raw_zip(&archive, &[(MANIFEST, manifest.to_string().as_bytes())]);
+
+        let back = serde_json::to_string(&read_bundle(&archive).unwrap()).unwrap();
+        assert!(!back.contains("/home/me/secret"), "{back}");
+        assert_eq!(back.matches("// kept").count(), 2);
     }
 
     #[test]

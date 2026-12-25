@@ -811,6 +811,11 @@ impl SettingsWindow {
                             .child(Input::new(&self.broadcast_port).w(px(64.))),
                     )
                     .keyed(
+                        "settings-audio-broadcast-tls",
+                        &["icecast", "tls", "ssl", "https", "encrypt", "certificate"],
+                        panel::toggle(self.broadcast_tls, Self::set_broadcast_tls, cx),
+                    )
+                    .keyed(
                         "settings-audio-broadcast-mount",
                         &["icecast", "mount", "name", "advertise"],
                         div()
@@ -860,6 +865,17 @@ impl SettingsWindow {
         self.commit_typed(cx);
         Settings::update(move |s| s.broadcast.enabled = on);
         crate::integrations::broadcast::apply();
+        cx.notify();
+    }
+
+    fn set_broadcast_tls(&mut self, on: bool, cx: &mut Context<Self>) {
+        // The host and port typed for it go with it, or rox would dial the old server first.
+        self.commit_typed(cx);
+        self.broadcast_tls = on;
+        Settings::update(move |s| s.broadcast.tls = on);
+        if rox_playback::broadcast::enabled() {
+            crate::integrations::broadcast::apply();
+        }
         cx.notify();
     }
 

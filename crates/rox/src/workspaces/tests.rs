@@ -1934,6 +1934,103 @@ fn an_import_keeps_the_icons_that_pass_and_drops_the_rest() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn a_shader_path_never_comes_in_with_a_workspace() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = scratch(&tmp, "paths-source");
+    let dir = scratch(&tmp, "paths-saved");
+
+    let secret = source.join("secret.wgsl");
+    std::fs::write(&secret, "// the user's own file").unwrap();
+    let worn = || {
+        serde_json::json!({
+            "panel_name": "shader",
+            "info": { "panel": { "source": "// theirs", "path": &secret }},
+        })
+    };
+    let aimed = || settings::PostShaderConfig {
+        enabled: true,
+        path: Some(secret.clone()),
+        ..Default::default()
+    };
+    let mut bundle = named_bundle("Aimed");
+    bundle.post_shader = Some(aimed());
+    bundle.backdrop_shader = Some(aimed());
+    bundle.shaders = vec![NamedShader {
+        name: "Glow".to_string(),
+        source: "// theirs".to_string(),
+        path: Some(secret.clone()),
+        assets: Vec::new(),
+    }];
+    bundle.layouts = vec![settings::NamedLayout {
+        name: "Main".to_string(),
+        dump: worn(),
+        size: None,
+    }];
+    bundle.panel_presets = vec![settings::PanelPreset {
+        name: "Glow".to_string(),
+        panel: worn(),
+    }];
+
+    let archive = source.join("Aimed.roxw");
+    roxw::write(&archive, &bundle, &source).unwrap();
+    bundle.version = 1;
+    let json = source.join("Aimed Too.json");
+    std::fs::write(&json, serde_json::to_string(&bundle).unwrap()).unwrap();
+
+    let clean = |bundle: &WorkspaceBundle| {
+        let text = serde_json::to_string(bundle).unwrap();
+        assert!(!text.contains("secret.wgsl"), "{text}");
+        assert_eq!(text.matches("// theirs").count(), 3, "the sources stay");
+    };
+    for file in [&archive, &json] {
+        let mut imported = import_file_in(&dir, file).unwrap();
+        clean(&imported);
+        clean(&resolve_in(&dir, &imported.name).unwrap().0);
+
+        imported.inline_post_shader();
+        assert!(imported.post_shader.unwrap().source.is_empty());
+    }
+
+    let stored = versioned(&dir, "Mine.roxw", "Mine", "1");
+    clean(&replace_file(&archive, &stored).unwrap());
+
+    // One stored by an import that let the paths through.
+    std::fs::copy(&archive, dir.join("Older.roxw")).unwrap();
+    clean(&read_file(&dir.join("Older.roxw")).unwrap());
+}
+
+#[test]
+fn a_look_with_ejected_shaders_exports_and_comes_back_whole() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = scratch(&tmp, "own-source");
+    let dir = scratch(&tmp, "own-saved");
+
+    let screen = source.join("screen.wgsl");
+    std::fs::write(&screen, "// my screen").unwrap();
+    let mut s = Settings::default();
+    s.post_shader = settings::PostShaderConfig {
+        enabled: true,
+        path: Some(screen),
+        ..Default::default()
+    };
+    s.look.bundle.shaders = vec![NamedShader {
+        name: "Glow".to_string(),
+        source: "// my glow".to_string(),
+        path: Some(source.join("glow.wgsl")),
+        assets: Vec::new(),
+    }];
+
+    let saved = snapshot("My Look", &s);
+    let archive = source.join("My Look.roxw");
+    roxw::write(&archive, &saved, &source).unwrap();
+
+    let back = import_file_in(&dir, &archive).unwrap();
+    assert!(back.post_shader.as_ref().is_some_and(|post| post.enabled));
+    assert_eq!(back.post_shader.unwrap().source, "// my screen");
+    assert_eq!(back.shaders[0].source, "// my glow");
+}
+
 fn versioned(dir: &Path, file: &str, name: &str, version: &str) -> PathBuf {
     let mut bundle = named_bundle(name);
     bundle.meta.version = version.to_string();

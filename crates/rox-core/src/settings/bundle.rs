@@ -545,7 +545,9 @@ pub(crate) const SHADER_PANEL: &str = "shader";
 const SOURCE_BROWSER_PANEL: &str = "source browser";
 const PLAYLISTS_PANEL: &str = "playlists";
 
-pub(super) fn scrub_dump_paths(value: &mut serde_json::Value) {
+/// Drops every shader's file path. A file at that path runs as the user's own pick, past the
+/// approval gate, so a dump arriving from elsewhere never carries one.
+pub fn scrub_dump_paths(value: &mut serde_json::Value) {
     match value {
         serde_json::Value::Object(map) => {
             if let Some(serde_json::Value::Object(shader)) = map.get_mut("shader") {
@@ -827,6 +829,9 @@ impl WorkspaceBundle {
         }
         for layout in &mut self.layouts {
             scrub_dump_paths(&mut layout.dump);
+        }
+        for preset in &mut self.panel_presets {
+            scrub_dump_paths(&mut preset.panel);
         }
     }
 

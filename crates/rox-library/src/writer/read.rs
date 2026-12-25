@@ -545,7 +545,10 @@ fn read_pictures_inner(path: &Path) -> Result<Vec<(PicKind, Vec<u8>, String)>, S
         && let Some((data, mime)) = art::unsync_apic(path, art::ArtKind::Front)
     {
         front.1 = data;
-        front.2 = mime;
+        front.2 = match art::drawable(&mime) {
+            true => mime,
+            false => String::new(),
+        };
     }
     Ok(out)
 }

@@ -241,7 +241,7 @@ fn has_stored_sheet(path: &Path, lyrics_dir: Option<&Path>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::writer::{flac_file, mp3_file, scratch, wavpack_file};
+    use crate::writer::{ape_file, flac_file, mp3_file, scratch, wavpack_file};
 
     fn library(rows: &[(&Path, u16)]) -> Connection {
         let conn = Connection::open_in_memory().unwrap();
@@ -320,9 +320,14 @@ mod tests {
     }
 
     #[test]
-    fn a_wavpack_file_takes_every_source() {
+    fn a_file_with_an_ape_tag_takes_every_source() {
         let tmp = tempfile::tempdir().unwrap();
-        let path = wavpack_file(&scratch(&tmp, "bake-wavpack"), "track.wv");
+        let dir = scratch(&tmp, "bake-ape-tag");
+        takes_every_source(wavpack_file(&dir, "track.wv"));
+        takes_every_source(ape_file(&dir, "track.ape"));
+    }
+
+    fn takes_every_source(path: PathBuf) {
         let gain = ReplayGain {
             track_db: Some(-7.35),
             track_peak: Some(0.987654),

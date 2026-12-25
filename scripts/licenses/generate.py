@@ -443,6 +443,15 @@ def parts(packages, texts):
             "rox changes it. The changed source is crates/rox-dock in rox's source, " + ROX,
         ),
         part(
+            "Monkey's Audio SDK and ape-codec",
+            "",
+            "BSD-3-Clause",
+            "https://www.monkeysaudio.com",
+            [read(ROOT / "crates/rox-ape/LICENSE")],
+            "The Monkey's Audio decoder is a port of both. ape-codec is at https://github.com/StayBlue/ape-codec.",
+            "rox rewrote it. The source is crates/rox-ape in rox's source, " + ROX,
+        ),
+        part(
             "Inter",
             "4.1",
             "OFL-1.1",

@@ -2,7 +2,8 @@ use std::path::PathBuf;
 
 use super::super::{
     Failure, GainKind, PicKind, UnknownValue, commit, commit_with, picture_kinds, read,
-    read_pictures, read_unknown, scratch, takes_tempo, tempo_change, tmp_path, wavpack_file,
+    read_pictures, read_unknown, scratch, takes_tempo, tempo_change, tests::fixture, tmp_path,
+    wavpack_file,
 };
 use super::*;
 use crate::text_tags::TextTag;
@@ -77,6 +78,20 @@ fn id3v1(title: &str) -> Vec<u8> {
     out
 }
 
+/// In version 2.3, each frame with its body.
+fn id3v2(frames: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut body = Vec::new();
+    for (id, value) in frames {
+        body.extend(id.as_bytes());
+        body.extend((value.len() as u32).to_be_bytes());
+        body.extend([0, 0]);
+        body.extend(*value);
+    }
+    let size = body.len();
+    let size = [21, 14, 7, 0].map(|shift| (size >> shift & 0x7f) as u8);
+    [b"ID3\x03\0\0", &size[..], &body].concat()
+}
+
 struct Track {
     path: PathBuf,
     audio: Vec<u8>,
@@ -86,6 +101,16 @@ impl Track {
     fn new(dir: &Path, name: &str, behind: &[&[u8]]) -> Track {
         let path = wavpack_file(dir, name);
         let audio = fs::read(&path).unwrap();
+        Track::around(path, audio, behind)
+    }
+
+    /// A Monkey's Audio file, with other tags than APE ones in front of it too.
+    fn monkeys(dir: &Path, source: &str, front: &[u8], behind: &[&[u8]]) -> Track {
+        let audio = fs::read(fixture(source)).unwrap();
+        Track::around(dir.join(source), [front, &audio].concat(), behind)
+    }
+
+    fn around(path: PathBuf, audio: Vec<u8>, behind: &[&[u8]]) -> Track {
         fs::write(&path, [&audio, &behind.concat()[..]].concat()).unwrap();
         Track { path, audio }
     }
@@ -462,6 +487,232 @@ fn a_key_or_a_size_the_format_does_not_allow_is_refused() {
 }
 
 #[test]
+fn a_key_no_writer_should_have_used_stays_and_stops_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let items: [RawItem<'_>; 3] = [
+        ("X", TEXT, b"1"),
+        ("Clé", TEXT, b"2"),
+        ("Title", TEXT, b"Old"),
+    ];
+    let dir = scratch(&tmp, "ape-odd-keys");
+    let track = Track::new(&dir, "track.wv", &[&tag(&items, true)]);
+    track.commit(&[set(Field::Title, "New")]);
+    let expected = [items[0], items[1], ("Title", TEXT, b"New")];
+    assert_eq!(track.behind(), tag(&expected, true));
+}
+
+#[test]
+fn a_first_ape_tag_takes_over_what_the_others_say() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "ape-first");
+    let mut old = id3v1("Old");
+    old[33..41].copy_from_slice(b"Ida Berg");
+    old[93..97].copy_from_slice(b"1998");
+    // Track 7, genre 8.
+    old[125..].copy_from_slice(&[0, 7, 8]);
+    let track = Track::monkeys(&dir, "triangles-old.ape", &[], &[&old]);
+    assert_eq!(track.value(&Field::Artist).as_deref(), Some("Ida Berg"));
+
+    track.commit(&[set(Field::Genre, "Swing")]);
+    let found = crate::scanner::read_one(&track.path).unwrap();
+    assert_eq!((&found.title[..], &found.artist[..]), ("Old", "Ida Berg"));
+    assert_eq!((found.track_no, found.year), (7, 1998));
+    assert_eq!(found.genre, "Swing");
+    assert!(track.behind().ends_with(&old));
+
+    let picture = [b"\0image/jpeg\0\x03\0", &jpeg(1)[..]].concat();
+    let front = id3v2(&[
+        ("TIT2", b"\0In front"),
+        ("TBPM", b"\x00128"),
+        ("TPUB", b"\0Label"),
+        ("TRCK", b"\x003/9"),
+        ("APIC", &picture),
+    ]);
+    let track = Track::monkeys(&dir, "triangles-16.ape", &front, &[&old]);
+    let before = crate::scanner::read_one(&track.path).unwrap();
+    assert_eq!((&before.title[..], before.bpm), ("In front", Some(128.0)));
+
+    track.commit(&[set(Field::Genre, "Swing")]);
+    let after = crate::scanner::read_one(&track.path).unwrap();
+    assert_eq!((&after.title[..], after.bpm), ("In front", Some(128.0)));
+    assert_eq!((after.track_no, &after.genre[..]), (3, "Swing"));
+    assert_eq!(after.text_tags, before.text_tags);
+    let back = cover(PicKind::Back, Some(jpeg(2)));
+    commit_with(&track.path, &[], &[back]).unwrap();
+    assert_eq!(read_pictures(&track.path).unwrap().len(), 2);
+    assert!(track.behind().ends_with(&old));
+}
+
+/// The library reads the covers and the gains of every tag of an MP3.
+#[test]
+fn the_cover_and_the_gain_of_a_hidden_tag_stay_hidden() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "ape-hidden");
+    let picture = [b"\0image/jpeg\0\x03\0", &jpeg(1)[..]].concat();
+    let front = id3v2(&[
+        ("TXXX", b"\0replaygain_track_gain\x00-3.20 dB"),
+        ("APIC", &picture),
+    ]);
+    let track = Track::monkeys(&dir, "triangles-16.ape", &front, &[]);
+    let shown = |track: &Track| {
+        let cover = crate::art::cover_art(&track.path).map(|(image, _)| image);
+        let row = crate::scanner::read_one(&track.path).unwrap();
+        (cover, row.replay_gain.track_db)
+    };
+    assert_eq!(shown(&track), (Some(jpeg(1)), Some(-3.2)));
+
+    let new = cover(PicKind::Front, Some(jpeg(2)));
+    commit_with(&track.path, &[], &[new]).unwrap();
+    assert_eq!(shown(&track), (Some(jpeg(2)), Some(-3.2)));
+    let none = cover(PicKind::Front, None);
+    let gain = clear(Field::ReplayGain(GainKind::TrackDb));
+    commit_with(&track.path, &[gain], &[none]).unwrap();
+    assert_eq!(shown(&track), (None, None));
+}
+
+/// lofty through 0.24 undoes this twice, which eats zeros of the image.
+#[test]
+fn an_unsynchronised_cover_moves_into_the_first_ape_tag_whole() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "ape-unsync");
+    let image = b"\xFF\xD8\xFF\xE0\0\x10\xFF\0\x59\xFF\xD9";
+    let stuffed = b"\0image/jpeg\0\x03\0\xFF\xD8\xFF\0\xE0\0\x10\xFF\0\0\x59\xFF\xD9";
+    let size = |len: usize| [0, 0, 0, len as u8];
+    let front = [
+        &b"ID3\x04\0\x80"[..],
+        &size(stuffed.len() + 14),
+        b"APIC",
+        &size(stuffed.len() + 4),
+        &[0, 3],
+        &size(stuffed.len() - 2),
+        stuffed,
+    ]
+    .concat();
+    let track = Track::monkeys(&dir, "triangles-16.ape", &front, &[]);
+    let shown = || crate::art::cover_art(&track.path).unwrap().0;
+    assert_eq!(shown(), image);
+    track.commit(&[set(Field::Title, "New")]);
+    assert_eq!(shown(), image);
+    assert_eq!(read_pictures(&track.path).unwrap()[0].1, image);
+    let new = cover(PicKind::Front, Some(jpeg(2)));
+    commit_with(&track.path, &[], &[new]).unwrap();
+    assert_eq!(shown(), jpeg(2));
+}
+
+#[test]
+fn a_first_ape_tag_leaves_out_what_itunes_noted_and_keeps_every_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "ape-itunes");
+    let front = id3v2(&[
+        ("COMM", b"\0engiTunNORM\0 00000101 00000202"),
+        ("COMM", b"\0eng\0Real"),
+        ("TPUB", b"\0L1\0L2"),
+    ]);
+    let track = Track::monkeys(&dir, "triangles-16.ape", &front, &[]);
+    let before = crate::scanner::read_one(&track.path).unwrap();
+    assert_eq!(before.text_tags.get(TextTag::Label), "L1; L2");
+    track.commit(&[set(Field::Title, "New")]);
+    let after = crate::scanner::read_one(&track.path).unwrap();
+    assert_eq!(after.text_tags, before.text_tags);
+    assert_eq!(track.value(&Field::Comment).as_deref(), Some("Real"));
+}
+
+#[test]
+fn a_first_ape_tag_takes_over_a_rating_and_the_fields_a_listener_named() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "ape-custom");
+    let front = id3v2(&[
+        ("TIT2", b"\0Old"),
+        ("POPM", b"Windows Media Player 9 Series\0\xC4\0\0\0\x05"),
+        ("TXXX", b"\0Mood\0Calm"),
+        ("TXXX", b"\0replaygain_track_gain\0-3.20 dB"),
+        // An APE tag can't have a key this short.
+        ("TXXX", b"\0X\0lost"),
+    ]);
+    let track = Track::monkeys(&dir, "triangles-16.ape", &front, &[]);
+    let shown = || {
+        let row = crate::scanner::read_one(&track.path).unwrap();
+        let unknown = read_unknown(&track.path).unwrap();
+        (row.rating, row.replay_gain.track_db, unknown)
+    };
+    let before = shown();
+    let mood = ("Mood".to_string(), UnknownValue::Text("Calm".into()));
+    assert_eq!(before, (80, Some(-3.2), vec![mood]));
+
+    track.commit(&[set(Field::Title, "New")]);
+    assert_eq!(shown(), before);
+    let tail = Tail::read(&track.path).unwrap();
+    let text = |key| text_of(&tail.items, key);
+    assert_eq!(text("Rating").as_deref(), Some("4"));
+    assert_eq!(text("Mood").as_deref(), Some("Calm"));
+}
+
+/// The title behind it would come back if the tag went with its last field.
+#[test]
+fn a_cleared_field_stays_cleared_over_a_tag_of_another_kind() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "ape-cleared");
+    let last = id3v1("Old");
+    let own = tag(&[("Title", TEXT, b"New")], true);
+    for behind in [&[&own[..], &last][..], &[&last]] {
+        let track = Track::new(&dir, "track.wv", behind);
+        track.commit(&[clear(Field::Title)]);
+        assert_eq!(track.behind(), [tag(&[], true), last.clone()].concat());
+        assert_eq!(read(&track.path).unwrap(), []);
+        assert_eq!(
+            crate::scanner::read_one(&track.path).unwrap().title,
+            "track"
+        );
+
+        track.commit(&[set(Field::Title, "Newer")]);
+        let items: [RawItem<'_>; 1] = [("Title", TEXT, b"Newer")];
+        assert_eq!(track.behind(), [tag(&items, true), last.clone()].concat());
+    }
+}
+
+/// Of two items with one key, readers take the last that isn't empty.
+#[test]
+fn a_number_there_twice_or_with_a_nul_still_edits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "ape-numbers");
+    for items in [
+        &[("Track", TEXT, &b"1/9"[..]), ("TRACK", TEXT, b"3/12")][..],
+        &[("Track", TEXT, b"3/12"), ("Track", TEXT, b"")],
+        &[("Track", TEXT, b"3/12\0")],
+        // The NUL and the space of version 1 taggers in Russia.
+        &[("Track", TEXT, b"3\xA0/12")],
+    ] {
+        let track = Track::new(&dir, "track.wv", &[&tag(items, true)]);
+        track.commit(&[set(Field::TrackNo, "4")]);
+        let found = track.behind();
+        let edited: [RawItem<'_>; 1] = [("Track", TEXT, b"4/12")];
+        assert_eq!(found, tag(&edited, true));
+    }
+}
+
+/// 128 bytes before the end, where an ID3v1 tag would start, this one's header says `TAG`.
+#[test]
+fn an_ape_tag_is_not_taken_for_an_id3v1_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "ape-131");
+    let title = "x".repeat(131 - 64 - 8 - 6);
+    let whole = tag(&[("Title", TEXT, title.as_bytes())], true);
+    assert_eq!(whole.len(), 131);
+    let files = [
+        Track::new(&dir, "track.wv", &[]),
+        Track::monkeys(&dir, "triangles-16.ape", &[], &[]),
+    ];
+    for track in files {
+        track.commit(&[set(Field::Title, &title)]);
+        assert_eq!(track.behind(), whole);
+        let row = crate::scanner::read_one(&track.path).unwrap();
+        assert_eq!((&row.title, &row.artist[..]), (&title, ""));
+        track.commit(&[clear(Field::Title)]);
+        assert!(track.behind().is_empty());
+    }
+}
+
+#[test]
 fn a_damaged_tag_is_refused() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = scratch(&tmp, "ape-damaged");
@@ -473,13 +724,25 @@ fn a_damaged_tag_is_refused() {
     for (at, value) in [
         (footer + 12, 8),
         (footer + 12, u32::MAX),
-        (footer + 16, 9),
         (footer + 16, 1),
+        (footer + 16, 9),
         (32, 400),
     ] {
         let mut broken = whole.clone();
         broken[at..at + 4].copy_from_slice(&value.to_le_bytes());
-        Track::new(&dir, "track.wv", &[&broken]).refuses(&[set(Field::Title, "New")]);
+        let files = [
+            (Track::new(&dir, "track.wv", &[&broken]), 500),
+            (
+                Track::monkeys(&dir, "triangles-32.ape", &[], &[&broken]),
+                63,
+            ),
+        ];
+        for (track, length) in files {
+            track.refuses(&[set(Field::Title, "New")]);
+            // The library still knows how long it plays.
+            let row = crate::scanner::read_one(&track.path).unwrap();
+            assert_eq!(row.duration_ms, length);
+        }
     }
 }
 
@@ -506,5 +769,196 @@ fn the_check_catches_an_item_that_changed_on_its_own() {
         (vec![artist], &id3v1("New")),
     ] {
         verdict(&wrong, last).unwrap_err();
+    }
+}
+
+/// Of integers, of floats, which start with another magic, and from 2002, with the older header.
+const MONKEYS: [(&str, u8, u32); 3] = [
+    ("triangles-16.ape", 16, 1_814),
+    ("triangles-float.ape", 32, 136),
+    ("triangles-old.ape", 16, 136),
+];
+
+#[test]
+fn a_monkeys_audio_file_takes_every_field() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "monkeys-fields");
+    for (source, depth, length) in MONKEYS {
+        let track = Track::monkeys(&dir, source, &[], &[]);
+        let bare = crate::scanner::read_one(&track.path).unwrap();
+        assert_eq!(bare.title, source.trim_end_matches(".ape"));
+        assert_eq!(bare.codec, "ape");
+        assert_eq!((bare.sample_rate_hz, bare.bit_depth), (44_100, depth));
+        assert_eq!(bare.duration_ms, length);
+        assert!(bare.bitrate_kbps > 0);
+
+        let mut changes: Vec<Change> = (every_field().into_iter())
+            .map(|(field, value)| set(field, value))
+            .collect();
+        changes.push(tempo_change(127.6));
+        track.commit(&changes);
+        for (field, value) in every_field() {
+            if !matches!(field, Field::ReplayGain(_)) {
+                assert_eq!(track.value(&field).as_deref(), Some(value), "{field:?}");
+            }
+        }
+
+        let found = crate::scanner::read_one(&track.path).unwrap();
+        assert_eq!(
+            (found.title, found.artist),
+            ("Élan".into(), "Ida Berg".into())
+        );
+        assert_eq!((found.track_no, found.disc_no, found.year), (3, 2, 2004));
+        assert_eq!((found.rating, found.bpm), (75, Some(128.0)));
+        assert_eq!(found.replay_gain.track_db, Some(-7.35));
+        assert_eq!(found.duration_ms, length, "the tag isn't audio");
+
+        let gone: Vec<Change> = every_field().into_iter().map(|(f, _)| clear(f)).collect();
+        track.commit(&gone);
+        track.commit(&[clear(Field::Tempo)]);
+        assert_eq!(read(&track.path).unwrap(), []);
+        assert!(track.behind().is_empty(), "an empty tag isn't written");
+    }
+}
+
+#[test]
+fn a_monkeys_audio_file_takes_covers() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "monkeys-covers");
+    for (source, ..) in MONKEYS {
+        let track = Track::monkeys(&dir, source, &[], &[]);
+        assert_eq!(picture_kinds(&track.path), PicKind::ALL);
+        let all = PicKind::ALL.map(|kind| cover(kind, Some(jpeg(kind as u8))));
+        commit_with(&track.path, &[], &all).unwrap();
+        let found: Vec<_> = read_pictures(&track.path).unwrap();
+        let found = found.into_iter().map(|(kind, data, _)| (kind, data));
+        assert!(found.eq(PicKind::ALL.map(|kind| (kind, jpeg(kind as u8)))));
+        let (image, _) = crate::art::cover_art(&track.path).unwrap();
+        assert_eq!(image, jpeg(PicKind::Front as u8));
+
+        let none = PicKind::ALL.map(|kind| cover(kind, None));
+        commit_with(&track.path, &[], &none).unwrap();
+        assert!(track.behind().is_empty());
+        assert_eq!(crate::art::cover_art(&track.path), None);
+    }
+}
+
+#[test]
+fn tags_of_other_kinds_around_a_monkeys_audio_file_stay_as_they_are() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "monkeys-others");
+    let front = id3v2(&[("TIT2", b"\0In front")]);
+    let last = id3v1("Behind");
+
+    for (source, ..) in MONKEYS {
+        let items: [RawItem<'_>; 1] = [("Dummy", BINARY, &[1, 2])];
+        let track = Track::monkeys(&dir, source, &front, &[&tag(&items, true), &last]);
+        track.commit(&[set(Field::Title, "New")]);
+        let expected: [RawItem<'_>; 2] = [items[0], ("Title", TEXT, b"New")];
+        assert_eq!(
+            track.behind(),
+            [tag(&expected, true), last.clone()].concat()
+        );
+        assert_eq!(crate::scanner::read_one(&track.path).unwrap().title, "New");
+    }
+}
+
+/// It had no header, and its text the encoding of the system and a NUL at the end.
+#[test]
+fn the_first_version_of_the_tag_reads_and_becomes_the_second() {
+    let tmp = tempfile::tempdir().unwrap();
+    let image = [b"front.jpg\0", &jpeg(1)[..]].concat();
+    let items: [RawItem<'_>; 7] = [
+        ("Title", TEXT, b"\xC9lan\0"),
+        ("Artist", TEXT, b"L\x92\xCEle\0"),
+        ("Track", TEXT, b"3/12\0"),
+        ("Year", TEXT, b"2002\0"),
+        ("Cover Art (Front)", TEXT, &image),
+        // Windows-1250 and 1251, which it takes for others.
+        ("Composer", TEXT, b"\x8Da\x9Ek\xFD\0"),
+        ("Comment", TEXT, b"\xCF\xE5\xF1\xED\xFF\0"),
+    ];
+    let mut old = tag(&items, false);
+    let version = old.len() - 24;
+    old[version..version + 4].copy_from_slice(&1000u32.to_le_bytes());
+
+    let dir = scratch(&tmp, "monkeys-first");
+    let track = Track::monkeys(&dir, "triangles-old.ape", &[], &[&old, &id3v1("lan")]);
+    let found = crate::scanner::read_one(&track.path).unwrap();
+    assert_eq!((&found.title[..], &found.artist[..]), ("Élan", "L’Île"));
+    assert_eq!((found.track_no, found.year), (3, 2002));
+    assert_eq!(found.duration_ms, 136);
+
+    track.commit(&[set(Field::Album, "Première")]);
+    let expected: [RawItem<'_>; 8] = [
+        ("Title", TEXT, b"\xC9lan"),
+        ("Artist", TEXT, b"L\x92\xCEle"),
+        ("Track", TEXT, b"3/12"),
+        ("Year", TEXT, b"2002"),
+        ("Cover Art (Front)", BINARY, &image),
+        ("Composer", TEXT, b"\x8Da\x9Ek\xFD"),
+        ("Comment", TEXT, b"\xCF\xE5\xF1\xED\xFF"),
+        ("Album", TEXT, "Première".as_bytes()),
+    ];
+    assert_eq!(
+        track.behind(),
+        [tag(&expected, true), id3v1("lan")].concat()
+    );
+    let after = crate::scanner::read_one(&track.path).unwrap();
+    assert_eq!((after.title, after.artist), (found.title, found.artist));
+}
+
+/// Taggers did write it into version 2, which is UTF-8 by its own rules.
+#[test]
+fn text_that_is_not_utf_8_reads_and_keeps_its_bytes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "ape-text");
+    let image = [b"front.jpg\0", &jpeg(1)[..]].concat();
+    let items: [RawItem<'_>; 4] = [
+        ("Title", TEXT, b"M\xE9lodies"),
+        ("Artist", TEXT, "Élan".as_bytes()),
+        ("Album", TEXT, b"\x83\x81\x83\x8D\x83\x66\x83\x42"),
+        ("Cover Art (Front)", BINARY, &image),
+    ];
+    for source in ["track.wv", "triangles-16.ape"] {
+        let behind = tag(&items, true);
+        let track = match source.ends_with("ape") {
+            true => Track::monkeys(&dir, source, &[], &[&behind]),
+            false => Track::new(&dir, source, &[&behind]),
+        };
+        let found = crate::scanner::read_one(&track.path).unwrap();
+        assert_eq!(
+            [&found.title[..], &found.artist, &found.album],
+            ["Mélodies", "Élan", "メロディ"]
+        );
+        assert!(found.duration_ms > 0, "{source}");
+        assert_eq!(read_pictures(&track.path).unwrap().len(), 1, "{source}");
+
+        track.commit(&[set(Field::Artist, "Ida Berg")]);
+        let mut expected = items;
+        expected[1].2 = b"Ida Berg";
+        assert_eq!(track.behind(), tag(&expected, true), "{source}");
+    }
+}
+
+#[test]
+fn a_monkeys_audio_file_behind_two_id3v2_tags_shows_the_last_and_edits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "ape-two");
+    let front = [
+        id3v2(&[("TIT2", b"\0First")]),
+        id3v2(&[("TIT2", b"\0Second"), ("TPE1", b"\0Ida Berg")]),
+    ];
+    for source in ["triangles-16.ape", "triangles-float.ape"] {
+        let track = Track::monkeys(&dir, source, &front.concat(), &[]);
+        assert_eq!(track.value(&Field::Title).as_deref(), Some("Second"));
+        track.commit(&[set(Field::Album, "New")]);
+        for (field, value) in [
+            (Field::Title, "Second"),
+            (Field::Artist, "Ida Berg"),
+            (Field::Album, "New"),
+        ] {
+            assert_eq!(track.value(&field).as_deref(), Some(value), "{source}");
+        }
     }
 }

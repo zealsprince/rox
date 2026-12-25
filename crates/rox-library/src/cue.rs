@@ -294,7 +294,7 @@ pub(crate) fn encode_cp1252(text: &str) -> Result<Vec<u8>, char> {
         .collect()
 }
 
-fn decode(bytes: &[u8]) -> String {
+pub(crate) fn decode(bytes: &[u8]) -> String {
     decode_as(bytes, detect(bytes))
 }
 

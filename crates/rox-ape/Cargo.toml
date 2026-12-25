@@ -1,0 +1,10 @@
+[package]
+name = "rox-ape"
+version.workspace = true
+edition.workspace = true
+# A port of BSD code, so it stays under that licence. LICENSE has both notices.
+license = "BSD-3-Clause"
+
+[lib]
+# No doc examples in this crate, so rustdoc's test pass would only cost a build.
+doctest = false

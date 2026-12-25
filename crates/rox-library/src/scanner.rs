@@ -21,7 +21,7 @@ use crate::store;
 /// Shared by the scan and external opens. No video containers: a scan must not swallow films.
 pub const EXTENSIONS: &[&str] = &[
     "flac", "mp3", "wav", "ogg", "oga", "opus", "m4a", "m4b", "aac", "aif", "aiff", "aifc", "mka",
-    "caf", "wv",
+    "caf", "wv", "ape",
 ];
 
 pub const CUE_EXTENSION: &str = "cue";
@@ -876,9 +876,9 @@ fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
                 Some((TaggedFile::from(mp4), reads))
             }
 
-            Some(lofty::file::FileType::WavPack) => {
+            Some(kind @ (lofty::file::FileType::WavPack | lofty::file::FileType::Ape)) => {
                 let mut reader = probe.into_inner();
-                let (file, tag) = crate::ape::read_wavpack(&mut reader, opts).ok()?;
+                let (file, tag) = crate::ape::read_file(&mut reader, kind, opts).ok()?;
                 let reads = FormatReads {
                     rating: tag.as_ref().and_then(crate::rating::from_ape),
                     raw: tag.as_ref().map(raw_ape).unwrap_or_default(),
@@ -928,6 +928,7 @@ fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
         lofty::file::FileType::Aiff => Some("aiff"),
         lofty::file::FileType::Aac => Some("aac"),
         lofty::file::FileType::WavPack => Some("wavpack"),
+        lofty::file::FileType::Ape => Some("ape"),
         _ => None,
     } {
         row.codec = codec.to_string();

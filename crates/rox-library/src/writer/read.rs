@@ -146,8 +146,8 @@ fn read_inner(path: &Path) -> Result<Vec<(Field, String)>, String> {
                 }
             }
         }
-        FileType::WavPack => {
-            let tag = parse_ape(path)?;
+        FileType::WavPack | FileType::Ape => {
+            let tag = parse_ape(path, kind)?;
             let generic = crate::ape::generic(tag.clone());
             text_fields(super::text::read_ape(&tag, &generic), &mut out);
             named_fields(generic, &mut out);
@@ -311,8 +311,8 @@ pub(super) fn read_unknown_inner(path: &Path) -> Result<Vec<(String, UnknownValu
                 }
             }
         }
-        FileType::WavPack => {
-            for item in &parse_ape(path)? {
+        FileType::WavPack | FileType::Ape => {
+            for item in &parse_ape(path, kind)? {
                 let key = item.key();
                 let mapped = crate::ape::mapped(key);
                 let named = mapped
@@ -508,7 +508,7 @@ pub(super) fn embedded_pictures(
             .iter()
             .map(pic_tuple)
             .collect(),
-        FileType::WavPack => crate::ape::generic(parse_ape(path)?)
+        FileType::WavPack | FileType::Ape => crate::ape::generic(parse_ape(path, kind)?)
             .pictures()
             .iter()
             .map(pic_tuple)

@@ -7032,6 +7032,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rox-ape"
+version = "2.2.0"
+
+[[package]]
 name = "rox-canvas"
 version = "2.2.0"
 dependencies = [
@@ -7333,6 +7337,7 @@ dependencies = [
  "opus-pure",
  "oxideav-wavpack",
  "realfft",
+ "rox-ape",
  "rox-library",
  "rtrb",
  "rubato 5.0.0",

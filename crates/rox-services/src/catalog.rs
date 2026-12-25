@@ -209,6 +209,10 @@ pub struct ListenStats {
     pub albums_other: Vec<u64>,
     pub genres_other: Vec<u64>,
     pub tracks_other: Vec<u64>,
+    /// The source each row plays from, row for row, None for a name nothing here can play.
+    pub artists_from: Vec<Option<String>>,
+    pub albums_from: Vec<Option<String>>,
+    pub genres_from: Vec<Option<String>>,
     /// How many places each artist rose against the ranking over `ListenAsk::before`, None
     /// for one that wasn't ranked there. Empty with nothing before.
     pub artist_moves: Vec<Option<i64>>,
@@ -244,6 +248,8 @@ pub struct ListenAsk {
     pub before: Option<(i64, i64)>,
     /// Narrows the page to one artist, by the name the artist rollup groups under.
     pub artist: Option<String>,
+    /// The connected sources a name can play from when no file has it.
+    pub streams: Vec<String>,
 }
 
 pub fn listen_stats<Tz: chrono::TimeZone>(
@@ -252,11 +258,14 @@ pub fn listen_stats<Tz: chrono::TimeZone>(
     tz: &Tz,
 ) -> rusqlite::Result<ListenStats> {
     if let Some(artist) = &ask.artist {
-        return crate::listen_page::artist_stats(conn, ask, artist, tz);
+        let mut stats = crate::listen_page::artist_stats(conn, ask, artist, tz)?;
+        crate::listen_page::fill_sources(conn, ask, &mut stats)?;
+        return Ok(stats);
     }
 
     let mut stats = whole_stats(conn, ask)?;
     crate::listen_page::fill(conn, ask, &mut stats)?;
+    crate::listen_page::fill_sources(conn, ask, &mut stats)?;
 
     Ok(stats)
 }
@@ -2022,7 +2031,12 @@ impl Library {
 
     pub fn ids_for_rollup(&self, by: listens::Rollup, name: &str, limit: usize) -> Vec<i64> {
         let fold = rox_core::settings::fold_case();
-        self.listen_query(|conn| listens::ids_for_name(conn, by, name, limit, fold))
+        let streams = crate::sources::streams();
+
+        self.listen_query(|conn| {
+            let found = listens::tracks_for_name(conn, by, name, limit, fold, &streams)?;
+            Ok(found.map(|tracks| tracks.ids).unwrap_or_default())
+        })
     }
 
     /// The local tracks released in a decade, 1990 for the 1990s.
@@ -4545,6 +4559,7 @@ mod tests {
             measure: Measure::Plays,
             before: None,
             artist: None,
+            streams: Vec::new(),
         };
         let stats = listen_stats(&conn, &ask, &chrono::Utc).unwrap();
         assert_eq!(stats.total, 400);

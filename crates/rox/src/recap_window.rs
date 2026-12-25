@@ -196,6 +196,8 @@ pub enum Show {
     Year(i32),
     /// A year and its month, 1 for January.
     Month(i32, u32),
+    /// The week a date is in, as far as it's in the date's year.
+    Week(NaiveDate),
     Day(NaiveDate),
 }
 
@@ -204,7 +206,7 @@ impl Show {
         match self {
             Show::All => None,
             Show::Year(year) | Show::Month(year, _) => Some(year),
-            Show::Day(date) => Some(date.year()),
+            Show::Week(date) | Show::Day(date) => Some(date.year()),
         }
     }
 }
@@ -221,6 +223,10 @@ fn page_name(show: Show) -> SharedString {
             month = rox_i18n::format::format_month(month as u8),
             year = year.to_string()
         ),
+
+        Show::Week(date) => week_span(date.year(), week_of(date))
+            .map(|(from, to)| week_name(from, to))
+            .unwrap_or_default(),
 
         Show::Day(date) => {
             rox_i18n::format::format_date(date.year(), date.month() as u8, date.day() as u8).into()
@@ -355,6 +361,8 @@ enum Level {
     Year,
     /// A month of the year showing, 1 for January.
     Month(u32),
+    /// A week of the year showing, 0 for the one January 1 is in.
+    Week(usize),
     Day(NaiveDate),
 }
 
@@ -635,6 +643,23 @@ impl RecapWindow {
         }
     }
 
+    /// Shows a week of the year showing. It's drawn from that year's read, as a month is.
+    fn show_week(&mut self, week: usize, cx: &mut Context<Self>) {
+        let held = self
+            .shown_year()
+            .is_some_and(|year| week_span(year, week).is_some());
+        if self.level == Level::Week(week) || !held {
+            return;
+        }
+
+        let from_all = self.level == Level::All;
+        self.level = Level::Week(week);
+        self.turn(cx);
+        if from_all {
+            self.ask(cx);
+        }
+    }
+
     fn show_day(&mut self, date: NaiveDate, cx: &mut Context<Self>) {
         if self.level == Level::Day(date) {
             return;
@@ -672,6 +697,18 @@ impl RecapWindow {
 
             Show::Month(..) => {}
 
+            Show::Week(date) => {
+                let loaded = self.shown_year() == Some(date.year()) && self.level != Level::All;
+                if loaded {
+                    return self.show_week(week_of(date), cx);
+                }
+
+                self.year = Some(date.year());
+                self.level = Level::Week(week_of(date));
+                self.turn(cx);
+                self.ask(cx);
+            }
+
             Show::Day(date) => self.show_day(date, cx),
         }
     }
@@ -691,6 +728,10 @@ impl RecapWindow {
             Level::All => Some(Show::All),
             Level::Year => self.shown_year().map(Show::Year),
             Level::Month(month) => self.shown_year().map(|year| Show::Month(year, month)),
+            Level::Week(week) => self
+                .shown_year()
+                .and_then(|year| week_span(year, week))
+                .map(|(from, _)| Show::Week(from)),
             Level::Day(date) => Some(Show::Day(date)),
         }
     }
@@ -785,8 +826,8 @@ impl RecapWindow {
         spin::wait_shows(self.asked.map(|since| since.elapsed()), pending)
     }
 
-    /// Steps to the year, month or day before or after the one showing. Years go in the order
-    /// they run, and months and days stay inside their year.
+    /// Steps to the year, month, week or day before or after the one showing. Years go in the
+    /// order they run, and the rest stay inside their year.
     fn step(&mut self, older: bool, cx: &mut Context<Self>) {
         match self.level {
             Level::All => return,
@@ -796,6 +837,17 @@ impl RecapWindow {
             Level::Month(month) => {
                 let next = if older { month - 1 } else { month + 1 };
                 return self.show_month(next, cx);
+            }
+
+            Level::Week(week) => {
+                let next = match older {
+                    true => week.checked_sub(1),
+                    false => Some(week + 1),
+                };
+                if let Some(next) = next {
+                    self.show_week(next, cx);
+                }
+                return;
             }
 
             Level::Day(date) => {
@@ -837,6 +889,7 @@ impl RecapWindow {
             fold: rox_core::settings::fold_case(),
         };
         let library = self.state.library.clone();
+        let streams = rox_services::sources::streams();
 
         self.read.read(
             &library,
@@ -847,7 +900,8 @@ impl RecapWindow {
                 let life = trends::lifetime(conn, &chrono::Local, &ask)?;
 
                 let held = |by: Rollup, name: &str| {
-                    listens::ids_for_name(conn, by, name, 1, ask.fold).map(|ids| !ids.is_empty())
+                    listens::tracks_for_name(conn, by, name, 1, ask.fold, &streams)
+                        .map(|found| found.is_some())
                 };
                 let plays = LifePlays {
                     genres: life
@@ -885,6 +939,7 @@ impl RecapWindow {
             names: TOP,
             songs: 0,
             fold: rox_core::settings::fold_case(),
+            streams: rox_services::sources::streams(),
         };
         let trends_ask = TrendsAsk {
             genres: GENRES,
@@ -928,8 +983,9 @@ impl RecapWindow {
                             .genre_months
                             .iter()
                             .map(|genre| {
-                                let by = Rollup::Genre;
-                                any(listens::ids_for_name(conn, by, &genre.name, 1, ask.fold))
+                                let (by, name) = (Rollup::Genre, &genre.name);
+                                listens::tracks_for_name(conn, by, name, 1, ask.fold, &ask.streams)
+                                    .map(|found| found.is_some())
                             })
                             .collect::<rox_library::rusqlite::Result<_>>()?,
                         decades: trends
@@ -1157,7 +1213,7 @@ impl RecapWindow {
             Level::Day(date) => {
                 self.recap.is_some() && self.day.as_ref().is_some_and(|day| day.date == date)
             }
-            Level::Year | Level::Month(_) => self.recap.is_some(),
+            Level::Year | Level::Month(_) | Level::Week(_) => self.recap.is_some(),
         };
 
         self.shot.is_none() && page && self.read.landed()
@@ -1174,6 +1230,10 @@ impl RecapWindow {
             (Level::All, _) => "all-years".to_string(),
             (Level::Year, Some(recap)) => recap.year.to_string(),
             (Level::Month(month), Some(recap)) => format!("{}-{month:02}", recap.year),
+            (Level::Week(week), Some(recap)) => match week_span(recap.year, week) {
+                Some((from, to)) => format!("{from}-to-{to}"),
+                None => return,
+            },
             (Level::Day(date), Some(_)) => date.to_string(),
             (_, None) => return,
         };
@@ -1343,7 +1403,7 @@ impl RecapWindow {
                     .when(hover.is_some_and(|h| heard_in(recap, h.week)), |d| {
                         d.cursor_pointer()
                     })
-                    .on_click(cx.listener(|this, _, window, cx| this.play_week(window, cx)))
+                    .on_click(cx.listener(|this, _, _, cx| this.open_week(cx)))
                     .when_some(hover, |d, hover| d.child(self.ridge_tip(recap, hover, cx)))
                     .into_any_element()
             }
@@ -1367,13 +1427,44 @@ impl RecapWindow {
             .flex_col()
             .gap(tokens::SPACE_XS)
             .child(chart)
-            .child(plate::mono_label().child(caption))
-            .when(on_screen, |d| {
-                d.child(
-                    plate::mono_label()
-                        .text_color(palette::text_faint())
-                        .child(hint),
-                )
+            .child(match on_screen {
+                // The image has nothing to hover, so it spells the chart out.
+                false => plate::mono_label().child(caption).into_any_element(),
+
+                true => {
+                    let label = div()
+                        .id("recap-ridges-about")
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(tokens::SPACE_XS)
+                        .child(
+                            svg()
+                                .path(icons::INFO)
+                                .size(px(12.))
+                                .flex_none()
+                                .text_color(palette::text_muted()),
+                        )
+                        .child(plate::mono_label().child(rox_i18n::t!("recap-weeks")))
+                        .tooltip(move |window, cx| {
+                            let (caption, hint) = (caption.clone(), hint.clone());
+                            let width = px(TIP_W).min(window.viewport_size().width * 0.8);
+
+                            // A set width, since text under a cap is measured unwrapped.
+                            Tooltip::element(move |_, _| {
+                                div()
+                                    .w(width)
+                                    .flex()
+                                    .flex_col()
+                                    .gap(tokens::SPACE_SM)
+                                    .child(caption.clone())
+                                    .child(hint.clone())
+                            })
+                            .build(window, cx)
+                        });
+
+                    div().flex().flex_row().child(label).into_any_element()
+                }
             })
     }
 
@@ -1886,6 +1977,22 @@ struct Sitting {
     /// The artist most of it went to, and that artist's albums in the order they came up.
     artist: String,
     albums: Vec<String>,
+    /// Everyone else heard in it, the most time first.
+    others: Vec<String>,
+}
+
+impl Sitting {
+    fn label(&self) -> String {
+        let lead = match self.albums.is_empty() {
+            true => self.artist.clone(),
+            false => format!("{}: {}", self.artist, self.albums.join(", ")),
+        };
+
+        std::iter::once(lead)
+            .chain(self.others.iter().cloned())
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
 }
 
 /// A day's listens, oldest first, cut into sittings wherever more than `SITTING_GAP` passed
@@ -1913,11 +2020,14 @@ fn sittings(listens: &[DayListen]) -> Vec<Sitting> {
                     None => artists.push((&listen.artist, listen.ms)),
                 }
             }
-            let artist = artists
+            artists.sort_by_key(|(_, ms)| std::cmp::Reverse(*ms));
+            let artist = artists.first().map_or("", |(name, _)| *name);
+            let others = artists
                 .iter()
-                .rev()
-                .max_by_key(|(_, ms)| *ms)
-                .map_or("", |(name, _)| *name);
+                .skip(1)
+                .map(|(name, _)| name.to_string())
+                .filter(|name| !name.is_empty())
+                .collect();
 
             let mut albums: Vec<String> = Vec::new();
             for listen in run.iter().filter(|listen| listen.artist == artist) {
@@ -1933,6 +2043,7 @@ fn sittings(listens: &[DayListen]) -> Vec<Sitting> {
                 ms: run.iter().map(|listen| listen.ms).sum(),
                 artist: artist.to_string(),
                 albums,
+                others,
             }
         })
         .collect()
@@ -3155,6 +3266,13 @@ impl RecapWindow {
                 steps.push((month_name(month), None));
             }
 
+            Level::Week(week) => {
+                steps.push((named(year), year.map(Go::Year)));
+                if let Some((from, to)) = year.and_then(|year| week_span(year, week)) {
+                    steps.push((week_name(from, to), None));
+                }
+            }
+
             Level::Day(date) => {
                 steps.push((named(Some(date.year())), Some(Go::Year(date.year()))));
                 steps.push((month_name(date.month()), Some(Go::Month(date.month()))));
@@ -3427,7 +3545,7 @@ impl RecapWindow {
     }
 
     /// The weeks with a day in the month: their dates, who they went to and their time. On
-    /// screen a week with anything in it replays.
+    /// screen a week with anything in it opens on a click, and its button replays it.
     fn week_rows(
         &self,
         recap: &Recap,
@@ -3436,10 +3554,8 @@ impl RecapWindow {
         on_screen: bool,
         cx: &mut Context<Self>,
     ) -> Div {
-        let short = |date: NaiveDate| {
-            rox_i18n::format::format_month_day(date.year(), date.month() as u8, date.day() as u8)
-        };
         let line = palette::alpha(palette::text_bright(), 0x1c);
+        let wash = palette::alpha(palette::text_bright(), 0x14);
 
         let mut body = div().flex().flex_col();
         for week in month_weeks(recap.year, month, recap.weeks.len()) {
@@ -3448,10 +3564,7 @@ impl RecapWindow {
             };
 
             let ms: u64 = recap.weeks[week].iter().sum();
-            let dates: SharedString = match from == to {
-                true => short(from).into(),
-                false => rox_i18n::t!("recap-week", from = short(from), to = short(to)),
-            };
+            let dates = week_name(from, to);
             let names = recap
                 .week_tops
                 .get(week)
@@ -3493,6 +3606,8 @@ impl RecapWindow {
                     ("recap-week-replay", week),
                     rox_i18n::t!("recap-replay"),
                     cx.listener(move |this, _, window, cx| {
+                        // The row under the button opens the week.
+                        cx.stop_propagation();
                         let nothing = rox_i18n::t!("recap-week-nothing");
                         this.replay(span, lead.clone(), nothing, window, cx);
                     }),
@@ -3503,7 +3618,7 @@ impl RecapWindow {
             let row = div().py(px(7.)).border_b_1().border_color(line);
 
             // A narrow page gives the artists a line of their own.
-            body = body.child(match layout.stacked {
+            let row = match layout.stacked {
                 true => row
                     .flex()
                     .flex_col()
@@ -3524,10 +3639,290 @@ impl RecapWindow {
                         .children(time)
                         .children(replay),
                 ),
-            });
+            };
+
+            body = match on_screen && ms > 0 {
+                false => body.child(row),
+                true => body.child(
+                    row.id(("recap-week-row", week))
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(wash))
+                        .on_click(cx.listener(move |this, _, _, cx| this.show_week(week, cx))),
+                ),
+            };
         }
 
         section(rox_i18n::t!("recap-weeks"), None, body)
+    }
+
+    /// A week: its time, its days hour by hour, and who and what it went to.
+    fn week_page(
+        &self,
+        recap: &Recap,
+        week: usize,
+        sheet: &Sheet,
+        layout: Layout,
+        on_screen: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let (from, to) = week_span(recap.year, week).unwrap_or_default();
+        let dates = week_name(from, to);
+
+        let sum = |hours: &[u64]| hours.iter().sum::<u64>();
+        let total = recap.weeks.get(week).map_or(0, |hours| sum(hours));
+        let busiest = recap.weeks.iter().map(|hours| sum(hours)).max();
+
+        let time = round_time(total);
+        let headline = rox_i18n::t!("recap-week-headline", time = time.clone());
+        let note = match total {
+            0 => rox_i18n::t!("recap-week-quiet"),
+
+            total if Some(total) == busiest => {
+                rox_i18n::t!("recap-week-busiest", year = recap.year.to_string())
+            }
+
+            total => rox_i18n::t!(
+                "recap-month-share",
+                share = rox_i18n::format::format_percent(
+                    (total as f64 / recap.total.max(1) as f64 * 100.).round()
+                ),
+                year = recap.year.to_string()
+            ),
+        };
+
+        div()
+            .w(px(layout.width))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(28.))
+            .p(px(layout.pad))
+            .child(masthead(
+                on_screen.then(|| self.crumbs(cx)),
+                dates.to_string(),
+                (&headline, &time),
+                total,
+                note,
+                layout.scale,
+                self.style,
+            ))
+            .child(self.week_days(recap, week, sheet, layout, on_screen, cx))
+            .children(self.week_most(recap, week, total))
+    }
+
+    /// The week's days, each a strip of its hours inked heavier the more was heard in them. On
+    /// screen a day opens on a click.
+    fn week_days(
+        &self,
+        recap: &Recap,
+        week: usize,
+        sheet: &Sheet,
+        layout: Layout,
+        on_screen: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let title = rox_i18n::t!("recap-days");
+        let Some(hours) = recap.weeks.get(week).filter(|_| heard_in(recap, week)) else {
+            let quiet = div()
+                .text_color(palette::text_muted())
+                .child(rox_i18n::t!("recap-week-quiet"));
+            return section(title, None, quiet);
+        };
+
+        let ink = sheet
+            .inks(self.colours, 1)
+            .first()
+            .copied()
+            .unwrap_or_else(palette::accent);
+        let empty = palette::alpha(palette::text_bright(), 0x12);
+        let line = palette::alpha(palette::text_bright(), 0x1c);
+        let wash = palette::alpha(palette::text_bright(), 0x14);
+        let most = hours.iter().copied().max().unwrap_or(0).max(1);
+
+        let (name_w, time_w) = match layout.stacked {
+            true => (44., 64.),
+            false => (110., 90.),
+        };
+
+        let mut body = div().flex().flex_col();
+        for day in 0..7 {
+            let Some(date) = week_day(recap.year, week, day) else {
+                continue;
+            };
+            let (y, m, d) = (date.year(), date.month() as u8, date.day() as u8);
+            let cells = &hours[day * 24..(day + 1) * 24];
+            let ms: u64 = cells.iter().sum();
+
+            let name = match layout.stacked {
+                true => rox_i18n::format::format_month_day(y, m, d),
+                false => rox_i18n::format::format_weekday_month_day(y, m, d),
+            };
+            let who = recap
+                .day_artists
+                .get(date.ordinal0() as usize)
+                .and_then(|top| top.as_ref())
+                .filter(|_| ms > 0)
+                .map_or_else(
+                    || rox_i18n::t!("recap-week-quiet"),
+                    |top| SharedString::from(top.name.clone()),
+                );
+
+            let strip = div()
+                .h(px(20.))
+                .flex()
+                .flex_row()
+                .gap(px(2.))
+                .children(cells.iter().map(|&heard| {
+                    let share = heard as f32 / most as f32;
+                    div().flex_1().h_full().bg(match heard {
+                        0 => empty,
+                        _ => palette::alpha(ink, (0x38 as f32 + share * 0xc7 as f32) as u8),
+                    })
+                }));
+
+            let row = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(tokens::SPACE_SM)
+                .py(px(7.))
+                .border_b_1()
+                .border_color(line)
+                .child(
+                    plate::mono_label()
+                        .w(px(name_w))
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .child(SharedString::from(name)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .child(strip)
+                        .child(
+                            div()
+                                .truncate()
+                                .text_xs()
+                                .text_color(match ms {
+                                    0 => palette::text_muted(),
+                                    _ => palette::text_bright(),
+                                })
+                                .child(who),
+                        ),
+                )
+                .child(
+                    div()
+                        .w(px(time_w))
+                        .flex_none()
+                        .text_xs()
+                        .text_right()
+                        .text_color(palette::text_muted())
+                        .children((ms > 0).then(|| SharedString::from(round_time(ms)))),
+                );
+
+            body = match on_screen && ms > 0 {
+                false => body.child(row),
+                true => body.child(
+                    row.id(("recap-week-day", day))
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(wash))
+                        .on_click(cx.listener(move |this, _, _, cx| this.show_day(date, cx))),
+                ),
+            };
+        }
+
+        // The hours under the strips, every sixth named over its own column.
+        let ticks = div()
+            .flex()
+            .flex_row()
+            .gap(tokens::SPACE_SM)
+            .child(div().w(px(name_w)).flex_none())
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_row()
+                    .children((0..4u8).map(|quarter| {
+                        plate::mono_label()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(9.))
+                            .child(SharedString::from(rox_i18n::format::format_hour(
+                                quarter * 6,
+                            )))
+                    })),
+            )
+            .child(div().w(px(time_w)).flex_none());
+
+        let span = week_span(recap.year, week).and_then(|(from, to)| {
+            let days = (to - from).num_days() as u64 + 1;
+            recap::span_bounds(from, days, recap.since, recap.until, &chrono::Local)
+        });
+        let replay = span.filter(|_| on_screen).map(|span| {
+            let lead = week_lead(recap, week);
+            replay_button(
+                "recap-week-page-replay",
+                rox_i18n::t!("recap-replay-week"),
+                cx.listener(move |this, _, window, cx| {
+                    let nothing = rox_i18n::t!("recap-week-nothing");
+                    this.replay(span, lead.clone(), nothing, window, cx);
+                }),
+            )
+        });
+
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(tokens::SPACE_SM)
+            .children(replay.map(|replay| div().flex().flex_row().child(replay)))
+            .child(body)
+            .child(ticks)
+            .when(on_screen, |d| {
+                d.child(
+                    plate::mono_label()
+                        .text_color(palette::text_faint())
+                        .child(rox_i18n::t!("recap-days-hint")),
+                )
+            });
+
+        section(title, Some(rox_i18n::t!("recap-week-days-sub")), body)
+    }
+
+    /// Who the week went to, and its most heard song. None for a quiet week, whatever the year
+    /// read for it.
+    fn week_most(&self, recap: &Recap, week: usize, total: u64) -> Option<Div> {
+        let top = recap
+            .week_tops
+            .get(week)
+            .filter(|top| total > 0 && !top.artists.is_empty())?;
+        let line = palette::alpha(palette::text_bright(), 0x1c);
+
+        let mut body = div().flex().flex_col();
+        for artist in &top.artists {
+            body = body.child(
+                div()
+                    .py(px(7.))
+                    .border_b_1()
+                    .border_color(line)
+                    .child(tip_artist(artist)),
+            );
+        }
+        if let Some(song) = &top.song {
+            body = body.child(
+                div()
+                    .pt(px(7.))
+                    .text_xs()
+                    .text_color(palette::text_secondary())
+                    .truncate()
+                    .child(song_line(song)),
+            );
+        }
+
+        Some(section(rox_i18n::t!("recap-week-most"), None, body))
     }
 
     /// A day: its time, and its sittings laid out down the hours they ran through.
@@ -3657,10 +4052,7 @@ impl RecapWindow {
                 .map_or(palette::text_muted(), |k| inks[k % inks.len()]);
             let (top, tall) = places[ix];
 
-            let what = match sitting.albums.is_empty() {
-                true => sitting.artist.clone(),
-                false => format!("{}: {}", sitting.artist, sitting.albums.join(", ")),
-            };
+            let what = sitting.label();
 
             let block = div()
                 .absolute()
@@ -4149,6 +4541,11 @@ impl RecapWindow {
             Level::Month(month) => {
                 let recap = self.recap.clone()?;
                 Some(self.month_page(&recap, month, sheet, layout, on_screen, cx))
+            }
+
+            Level::Week(week) => {
+                let recap = self.recap.clone()?;
+                Some(self.week_page(&recap, week, sheet, layout, on_screen, cx))
             }
 
             Level::Day(date) => {
@@ -4780,9 +5177,30 @@ fn paint_ridge_grid(
 
 /// The first and last day of a week of the year that are in the year. Weeks run Monday to
 /// Sunday, the first one holding January 1.
-fn week_span(year: i32, week: usize) -> Option<(NaiveDate, NaiveDate)> {
+pub(crate) fn week_span(year: i32, week: usize) -> Option<(NaiveDate, NaiveDate)> {
     let days: Vec<NaiveDate> = (0..7).filter_map(|day| week_day(year, week, day)).collect();
     Some((*days.first()?, *days.last()?))
+}
+
+/// Which week of its year a date is in, 0 for the one holding January 1.
+pub(crate) fn week_of(date: NaiveDate) -> usize {
+    let lead = date
+        .with_ordinal(1)
+        .map_or(0, |first| first.weekday().num_days_from_monday());
+
+    (date.ordinal0() + lead) as usize / 7
+}
+
+/// A week's days as one line, and one date alone for a week the year has a single day of.
+fn week_name(from: NaiveDate, to: NaiveDate) -> SharedString {
+    let short = |date: NaiveDate| {
+        rox_i18n::format::format_month_day(date.year(), date.month() as u8, date.day() as u8)
+    };
+
+    match from == to {
+        true => short(from).into(),
+        false => rox_i18n::t!("recap-week", from = short(from), to = short(to)),
+    }
 }
 
 /// The date of a weekday, 0 for Monday, in a week of the year. None when it falls in the year
@@ -4842,16 +5260,12 @@ impl RecapWindow {
         let Some(hours) = recap.weeks.get(hover.week) else {
             return div().into_any_element();
         };
-        let short = |date: NaiveDate| {
-            rox_i18n::format::format_month_day(date.year(), date.month() as u8, date.day() as u8)
-        };
         let spent = |ms: u64| match ms {
             0 => rox_i18n::t!("recap-week-quiet").to_string(),
             ms => fmt_listened(ms),
         };
 
-        let dates = week_span(recap.year, hover.week)
-            .map(|(from, to)| rox_i18n::t!("recap-week", from = short(from), to = short(to)));
+        let dates = week_span(recap.year, hover.week).map(|(from, to)| week_name(from, to));
         let week_ms: u64 = hours.iter().sum();
         let day_ms: u64 = hours[hover.day * 24..(hover.day + 1) * 24].iter().sum();
 
@@ -4958,21 +5372,12 @@ impl RecapWindow {
                 .children(artists.iter().map(tip_artist))
             })
             .when_some(song.filter(|_| !artists.is_empty()), |d, song| {
-                let line = match song.artist.is_empty() {
-                    true => song.title.clone(),
-                    false => rox_i18n::t!(
-                        "recap-week-song",
-                        title = song.title.clone(),
-                        artist = song.artist.clone()
-                    )
-                    .to_string(),
-                };
                 d.child(
                     div()
                         .text_xs()
                         .text_color(palette::text_secondary())
                         .truncate()
-                        .child(SharedString::from(line)),
+                        .child(song_line(song)),
                 )
             })
             .when(week_ms > 0, |d| {
@@ -4987,32 +5392,18 @@ impl RecapWindow {
             .into_any_element()
     }
 
-    /// Plays back the week under the pointer: its listens in the order they were heard, from
-    /// the first one on the day pointed at. The listens are read when the click lands.
-    fn play_week(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Opens the week under the pointer.
+    fn open_week(&mut self, cx: &mut Context<Self>) {
         if self.shot.is_some() {
             return;
         }
         let (Some(recap), Some(hover)) = (self.recap.clone(), self.ridge_hover) else {
             return;
         };
-        if !heard_in(&recap, hover.week) {
-            return;
+
+        if heard_in(&recap, hover.week) {
+            self.show_week(hover.week, cx);
         }
-
-        let tz = chrono::Local;
-        let Some((first, last)) = week_span(recap.year, hover.week) else {
-            return;
-        };
-        let days = (last - first).num_days() as u64 + 1;
-        let Some((since, until)) = recap::span_bounds(first, days, recap.since, recap.until, &tz)
-        else {
-            return;
-        };
-
-        let nothing = rox_i18n::t!("recap-week-nothing");
-        let lead = week_lead(&recap, hover.week);
-        self.replay((since, until), lead, nothing, window, cx);
     }
 
     /// Plays what was heard in `span`, queued as `order` says. `nothing` is what to say when
@@ -5092,7 +5483,18 @@ fn heard_in(recap: &Recap, week: usize) -> bool {
         .is_some_and(|hours| hours.iter().any(|&ms| ms > 0))
 }
 
-/// One of a week's top artists in the ridge tooltip: the name, cut short, and its time.
+fn song_line(song: &TrackPlays) -> SharedString {
+    match song.artist.is_empty() {
+        true => song.title.clone().into(),
+        false => rox_i18n::t!(
+            "recap-week-song",
+            title = song.title.clone(),
+            artist = song.artist.clone()
+        ),
+    }
+}
+
+/// One of a week's top artists: the name, cut short, and its time.
 fn tip_artist(row: &NamePlays) -> Div {
     div()
         .flex()
@@ -5684,13 +6086,11 @@ impl Render for RecapWindow {
                                 )
                                 .child(Scrollbar::vertical(&self.scroll))
                         })
+                        // Built in the style's colours too, since it stands on the style's page.
                         .when(waiting && first, |d| {
-                            d.child(
-                                div()
-                                    .absolute()
-                                    .inset_0()
-                                    .child(spin::wait_face(rox_i18n::t!("library-wait-loading"))),
-                            )
+                            let wait = sheet
+                                .within(|| spin::wait_face(rox_i18n::t!("library-wait-loading")));
+                            d.child(div().absolute().inset_0().child(wait))
                         })
                         // Another year is on its way: the one showing dims under the mark and
                         // takes no clicks.
@@ -6025,9 +6425,11 @@ mod tests {
         assert_eq!(sittings[0].ms, 38 * 60_000);
         assert_eq!(sittings[0].artist, "B", "most of the sitting's time");
         assert_eq!(sittings[0].albums, ["Other"]);
+        assert_eq!(sittings[0].label(), "B: Other; A", "nobody goes unnamed");
 
         assert_eq!(sittings[1].start, 3 * 3600);
         assert_eq!(sittings[1].artist, "A");
+        assert_eq!(sittings[1].label(), "A: First");
 
         assert!(super::sittings(&[]).is_empty());
     }
@@ -6227,6 +6629,11 @@ mod tests {
         );
         assert_eq!(week_day(2026, weeks - 1, 4), None);
         assert_eq!(week_span(2026, weeks), None);
+
+        for week in 0..weeks {
+            let (from, to) = week_span(2026, week).unwrap();
+            assert_eq!((week_of(from), week_of(to)), (week, week));
+        }
     }
 
     #[test]

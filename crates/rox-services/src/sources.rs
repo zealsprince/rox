@@ -237,6 +237,11 @@ fn live_in_order(accounts: &AccountsState, present: &dyn Fn(&str) -> bool) -> Ve
     servers.chain(plugins).collect()
 }
 
+/// The servers and plugins that are switched on, in their saved order.
+pub fn streams() -> Vec<String> {
+    live_in_order(&accounts_now(), &crate::plugins::present)
+}
+
 pub fn live_ids(accounts: &AccountsState) -> HashSet<String> {
     live_ids_in(accounts, &crate::plugins::present)
 }

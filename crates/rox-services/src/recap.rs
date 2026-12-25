@@ -24,11 +24,13 @@ pub const WEEK_HOURS: usize = 7 * 24;
 pub const WEEK_ARTISTS: usize = 3;
 
 /// The row limits a recap is read with.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct RecapAsk {
     pub names: usize,
     pub songs: usize,
     pub fold: bool,
+    /// The connected sources a name can play from when no file has it.
+    pub streams: Vec<String>,
 }
 
 /// One calendar year. Every amount is milliseconds.
@@ -129,11 +131,15 @@ fn busiest(amounts: &[u64]) -> Option<(usize, u64)> {
 }
 
 /// Asks the library what a click on each top entry would find, the way playing it looks: an
-/// album or artist by its library tracks, a song by its own key.
-fn playable(conn: &Connection, recap: &Recap, fold: bool) -> rusqlite::Result<Playable> {
+/// album or artist by the tracks its name plays, a song by its own key.
+fn playable(conn: &Connection, recap: &Recap, ask: &RecapAsk) -> rusqlite::Result<Playable> {
     let named = |by: Rollup, rows: &[NamePlays]| -> rusqlite::Result<Vec<bool>> {
         rows.iter()
-            .map(|row| Ok(!listens::ids_for_name(conn, by, &row.name, 1, fold)?.is_empty()))
+            .map(|row| {
+                let found =
+                    listens::tracks_for_name(conn, by, &row.name, 1, ask.fold, &ask.streams)?;
+                Ok(found.is_some())
+            })
             .collect()
     };
 
@@ -308,7 +314,7 @@ pub fn recap<Tz: TimeZone>(
     recap.tracks = listen_page::played_tracks(conn, year, ask.names)?;
     recap.playlists = listen_time::playlists(conn, since, until, ask.names)?;
     recap.stations = listen_time::stations(conn, since, until, ask.names, ask.songs)?;
-    recap.playable = playable(conn, &recap, ask.fold)?;
+    recap.playable = playable(conn, &recap, ask)?;
 
     // Weeks and days start at local midnight and are cut at the year's own edges.
     let range = |from: NaiveDate, days: u64| span_bounds(from, days, since, until, tz);
@@ -359,6 +365,7 @@ mod tests {
         names: 10,
         songs: 3,
         fold: false,
+        streams: Vec::new(),
     };
 
     fn library() -> Connection {

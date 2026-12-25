@@ -283,6 +283,28 @@ pub(crate) fn fill(
     Ok(())
 }
 
+/// Where a play of each name on the page comes from.
+pub(crate) fn fill_sources(
+    conn: &Connection,
+    ask: &ListenAsk,
+    stats: &mut ListenStats,
+) -> rusqlite::Result<()> {
+    let from = |by, rows: &[NamePlays]| -> rusqlite::Result<Vec<Option<String>>> {
+        rows.iter()
+            .map(|row| {
+                let found =
+                    listens::tracks_for_name(conn, by, &row.name, 1, ask.fold, &ask.streams)?;
+                Ok(found.map(|tracks| tracks.source))
+            })
+            .collect()
+    };
+
+    stats.artists_from = from(Rollup::Artist, &stats.artists)?;
+    stats.albums_from = from(Rollup::Album, &stats.albums)?;
+    stats.genres_from = from(Rollup::Genre, &stats.genres)?;
+    Ok(())
+}
+
 /// Whether each of `rows` is missing from `earlier`, everything heard before them. Empty when
 /// `earlier` is, since every row would be new.
 fn unheard(rows: &[NamePlays], earlier: &[NamePlays], fold: bool) -> Vec<bool> {
@@ -494,6 +516,7 @@ mod tests {
             measure: Measure::Plays,
             before: Some((now - 14 * DAY, now - 7 * DAY)),
             artist: Some("A".into()),
+            streams: Vec::new(),
         };
         let stats = artist_stats(&conn, &ask, "A", &chrono::Utc).unwrap();
 
@@ -574,6 +597,7 @@ mod tests {
             measure: Measure::Time,
             before: None,
             artist: None,
+            streams: Vec::new(),
         };
         let stats = crate::catalog::listen_stats(&conn, &ask, &chrono::Utc).unwrap();
 

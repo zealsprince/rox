@@ -949,6 +949,7 @@ mod tests {
         names: 10,
         songs: 3,
         fold: false,
+        streams: Vec::new(),
     };
 
     const ASK: TrendsAsk = TrendsAsk {

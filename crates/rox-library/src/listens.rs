@@ -951,8 +951,51 @@ pub fn histogram(conn: &Connection, edges: &[i64], until: i64) -> rusqlite::Resu
         .collect()
 }
 
+/// A name's local tracks.
 pub fn ids_for_name(
     conn: &Connection,
+    by: Rollup,
+    name: &str,
+    limit: usize,
+    fold: bool,
+) -> rusqlite::Result<Vec<i64>> {
+    ids_for_name_in(conn, crate::cue::LOCAL, by, name, limit, fold)
+}
+
+/// The tracks a name plays, all from one source.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NameTracks {
+    pub source: String,
+    pub ids: Vec<i64>,
+}
+
+/// A name's local tracks, or those of the first of `streams` that has any. One source only, so
+/// an album two services hold isn't played twice.
+pub fn tracks_for_name(
+    conn: &Connection,
+    by: Rollup,
+    name: &str,
+    limit: usize,
+    fold: bool,
+    streams: &[String],
+) -> rusqlite::Result<Option<NameTracks>> {
+    let sources = std::iter::once(crate::cue::LOCAL).chain(streams.iter().map(String::as_str));
+
+    for source in sources {
+        let ids = ids_for_name_in(conn, source, by, name, limit, fold)?;
+        if !ids.is_empty() {
+            return Ok(Some(NameTracks {
+                source: source.to_string(),
+                ids,
+            }));
+        }
+    }
+    Ok(None)
+}
+
+fn ids_for_name_in(
+    conn: &Connection,
+    source: &str,
     by: Rollup,
     name: &str,
     limit: usize,
@@ -966,10 +1009,10 @@ pub fn ids_for_name(
 
     if fold || matches!(by, Rollup::Genre) {
         let mut stmt = conn.prepare_cached(&format!(
-            "SELECT id, {column} FROM tracks WHERE source = 'local'
+            "SELECT id, {column} FROM tracks WHERE source = ?1
              ORDER BY album_artist, album, disc_no, track_no"
         ))?;
-        let rows = stmt.query_map([], |row| {
+        let rows = stmt.query_map([source], |row| {
             Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
         })?;
         let mut out = Vec::new();
@@ -989,12 +1032,12 @@ pub fn ids_for_name(
         return Ok(out);
     }
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT id FROM tracks WHERE source = 'local' AND {column} = ?1
-         ORDER BY album_artist, album, disc_no, track_no LIMIT ?2"
+        "SELECT id FROM tracks WHERE source = ?1 AND {column} = ?2
+         ORDER BY album_artist, album, disc_no, track_no LIMIT ?3"
     ))?;
 
     let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-    let rows = stmt.query_map(rusqlite::params![name, limit], |row| row.get(0))?;
+    let rows = stmt.query_map(rusqlite::params![source, name, limit], |row| row.get(0))?;
     rows.collect()
 }
 
@@ -1661,6 +1704,40 @@ mod tests {
             local,
             "and the one a genre takes"
         );
+    }
+
+    #[test]
+    fn a_name_with_no_files_plays_from_the_first_source_that_has_it() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        store::init_schema(&conn).unwrap();
+        store::insert_batch(&mut conn, &[track("/m/1.mp3", "One", "A", "Owned", "rock")]).unwrap();
+        for (source, path, album) in [
+            ("plugin:a", "1", "Owned"),
+            ("plugin:a", "2", "Streamed"),
+            ("plugin:b", "3", "Streamed"),
+            ("plugin:off", "4", "Hidden"),
+        ] {
+            conn.execute(
+                "INSERT INTO tracks (source, path, title, artist, album_artist, album, genre, year,
+                    track_no, duration_ms, size, mtime)
+                 VALUES (?1, ?2, 'T', 'A', 'A', ?3, 'rock', 0, 1, 0, 0, 0)",
+                [source, path, album],
+            )
+            .unwrap();
+        }
+
+        let streams = ["plugin:b".to_string(), "plugin:a".to_string()];
+        let found = |name: &str, fold| {
+            tracks_for_name(&conn, Rollup::Album, name, 10, fold, &streams)
+                .unwrap()
+                .map(|tracks| (tracks.source, tracks.ids.len()))
+        };
+
+        for fold in [false, true] {
+            assert_eq!(found("Owned", fold), Some(("local".into(), 1)));
+            assert_eq!(found("Streamed", fold), Some(("plugin:b".into(), 1)));
+            assert_eq!(found("Hidden", fold), None);
+        }
     }
 
     #[test]

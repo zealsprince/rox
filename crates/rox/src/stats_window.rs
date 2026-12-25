@@ -17,10 +17,12 @@ use gpui_component::scroll::Scrollbar;
 use gpui_component::tooltip::Tooltip;
 
 use rox_core::fmt::{fmt_ago, fmt_date};
+use rox_library::cue::PLUGIN_PREFIX;
 use rox_library::listen_reach::Reach;
 use rox_library::listen_time::{self, StationTime};
 use rox_library::listens::{self, NamePlays, Rollup, TrackPlays};
 use rox_panel_kit::motif;
+use rox_panel_kit::plate::{Baseline, Face};
 use rox_playback::engine::shuffle_slice;
 
 use rox_core::settings::{Settings, StatsWindowState};
@@ -39,7 +41,7 @@ use rox_services::history::HistoryEvent;
 use rox_services::recap;
 
 use crate::listen_play::{self, MenuTarget, TrackList, is_unknown, local_files};
-use crate::recap_window::Show;
+use crate::recap_window::{Show, week_of, week_span};
 use rox_services::thumbs::Thumb;
 use rox_services::{library_io, listen_export};
 
@@ -436,11 +438,17 @@ fn range_for<Tz: TimeZone>(show: Show, tz: &Tz) -> Option<StatsRange> {
             span(first, (next - first).num_days() as u64)
         }
 
+        Show::Week(date) => {
+            let (first, last) = week_span(date.year(), week_of(date))?;
+
+            span(first, (last - first).num_days() as u64 + 1)
+        }
+
         Show::Day(date) => span(date, 1),
     }
 }
 
-/// The Timelines page nearest a range: the day, month or year that holds all of it, and every
+/// The Timelines page nearest a range: the day, whole week, month or year that holds all of it, and every
 /// year at once for one that crosses years. A range that rolls with the clock goes by where it
 /// ends.
 fn timelines_for<Tz: TimeZone>(range: StatsRange, now: i64, tz: &Tz) -> Show {
@@ -460,6 +468,9 @@ fn timelines_for<Tz: TimeZone>(range: StatsRange, now: i64, tz: &Tz) -> Show {
 
         StatsRange::Span { since, until } => match (date(since), date(until - 1)) {
             (Some(from), Some(to)) if from == to => Show::Day(from),
+            (Some(from), Some(to)) if week_span(from.year(), week_of(from)) == Some((from, to)) => {
+                Show::Week(from)
+            }
             (Some(from), Some(to)) if month(from) == month(to) => {
                 Show::Month(from.year(), from.month())
             }
@@ -695,6 +706,9 @@ struct StatsData {
     albums_other: Vec<u64>,
     genres_other: Vec<u64>,
     tracks_other: Vec<u64>,
+    artists_from: Vec<Option<String>>,
+    albums_from: Vec<Option<String>>,
+    genres_from: Vec<Option<String>>,
     artist_moves: Vec<Option<i64>>,
     artists_new: Vec<bool>,
     reach: Option<Reach>,
@@ -809,6 +823,7 @@ impl StatsWindow {
         let pick = self.pick();
         let (range, measure, artist) = pick.clone();
         let fold = rox_core::settings::fold_case();
+        let streams = rox_services::sources::streams();
         let library = self.state.library.clone();
 
         self.listened_read.read(
@@ -835,6 +850,7 @@ impl StatsWindow {
                     measure,
                     before: range.before(now),
                     artist,
+                    streams,
                 };
                 let years = recap::years(conn, &chrono::Local)?;
                 Ok((chart, listen_stats(conn, &ask, &chrono::Local)?, years))
@@ -942,6 +958,9 @@ impl StatsWindow {
             albums_other: stats.albums_other,
             genres_other: stats.genres_other,
             tracks_other: stats.tracks_other,
+            artists_from: stats.artists_from,
+            albums_from: stats.albums_from,
+            genres_from: stats.genres_from,
             artist_moves: stats.artist_moves,
             artists_new: stats.artists_new,
             reach: stats.reach,
@@ -1279,25 +1298,14 @@ impl StatsWindow {
 
         // A figure with each of its numbers large and the unit beside it on the same baseline.
         let figure = |(lead, rest): (String, Option<String>), large: bool| {
-            let mut row = div()
-                .flex()
-                .flex_row()
-                .items_baseline()
-                .gap(px(6.))
-                .flex_none();
-
-            // Baseline alignment levels the boxes' bottoms. In a line as tall as its text, a
-            // baseline sits about 0.137 of the size above that, so the smaller unit is lifted
-            // by that share of the difference to land on the number's.
-            let size = if large { 1.875 } else { 1.25 };
-            let lift = gpui::rems((size - 0.875) * 0.137);
+            let mut row = HEADLINE.row().gap(px(6.)).flex_none();
+            let size = if large { HEADLINE_LARGE } else { FIGURE };
 
             for part in [Some(lead), rest].into_iter().flatten() {
                 let (number, unit) = figure_parts(&part);
                 row = row.child(
-                    div()
-                        .text_size(gpui::rems(size))
-                        .line_height(relative(1.))
+                    HEADLINE
+                        .set(div(), Face::Body, size)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(palette::text_bright())
                         .child(SharedString::from(number.to_string())),
@@ -1305,10 +1313,8 @@ impl StatsWindow {
 
                 if !unit.is_empty() {
                     row = row.child(
-                        div()
-                            .text_sm()
-                            .line_height(relative(1.))
-                            .pb(lift)
+                        HEADLINE
+                            .set(div(), Face::Body, UNIT)
                             .text_color(palette::text_secondary())
                             .child(SharedString::from(unit.trim().to_string())),
                     );
@@ -1334,11 +1340,9 @@ impl StatsWindow {
                     .child(title),
             )
             .child(
-                div()
-                    .flex()
-                    .flex_row()
+                HEADLINE
+                    .row()
                     .flex_wrap()
-                    .items_baseline()
                     .justify_center()
                     .gap_x(tokens::SPACE_MD * 2.)
                     .child(figure(figures(data.range_total, data.measure), true))
@@ -1577,10 +1581,10 @@ impl StatsWindow {
 
     fn name_section(&self, list: NameList, cx: &mut Context<Self>) -> Stateful<Div> {
         let data = &self.data;
-        let (rows, other) = match list {
-            NameList::Artists => (&data.artists, &data.artists_other),
-            NameList::Albums => (&data.albums, &data.albums_other),
-            NameList::Genres => (&data.genres, &data.genres_other),
+        let (rows, other, from) = match list {
+            NameList::Artists => (&data.artists, &data.artists_other, &data.artists_from),
+            NameList::Albums => (&data.albums, &data.albums_other, &data.albums_from),
+            NameList::Genres => (&data.genres, &data.genres_other, &data.genres_from),
         };
         let by = list.by();
 
@@ -1614,19 +1618,27 @@ impl StatsWindow {
                 _ => None,
             };
 
+            let source = from.get(i).and_then(|source| source.as_deref());
             let played = name.clone();
-            let line = ranked_row(
-                i,
-                art,
-                div().truncate().child(SharedString::from(name.clone())),
-                row.sub.clone(),
-                row.plays as f32 / lead as f32,
-                play_button(
+            let play = match source {
+                Some(_) => play_button(
                     (list.id(), i),
                     rox_i18n::t_static("stats-play-these-tracks"),
                     move |this, cx| this.play_name(by, &played, cx),
                     cx,
                 ),
+                None => play_slot(),
+            };
+            let line = ranked_row(
+                i,
+                art,
+                with_source(
+                    div().truncate().child(SharedString::from(name.clone())),
+                    source,
+                ),
+                row.sub.clone(),
+                row.plays as f32 / lead as f32,
+                play,
                 self.figures(row.plays, other.get(i).copied().unwrap_or(0), moved),
             );
 
@@ -1643,11 +1655,11 @@ impl StatsWindow {
                     cx.listener(move |this, _, _, cx| this.set_artist(Some(name.clone()), cx)),
                 ),
 
-                NameList::Genres => item.cursor_pointer().on_click(
+                NameList::Genres if source.is_some() => item.cursor_pointer().on_click(
                     cx.listener(move |this, _, _, cx| this.play_name(Rollup::Genre, &name, cx)),
                 ),
 
-                NameList::Albums => item,
+                NameList::Albums | NameList::Genres => item,
             });
         }
 
@@ -2209,6 +2221,21 @@ fn figure_parts(figure: &str) -> (&str, &str) {
     (number.trim_end(), unit)
 }
 
+/// Text sizes in rems: a figure's number, the headline's own, and the unit beside either.
+const FIGURE: f32 = 1.25;
+const HEADLINE_LARGE: f32 = 1.875;
+const UNIT: f32 = 0.875;
+
+const CARD: Baseline = Baseline::new(1.75, &[(Face::Body, FIGURE), (Face::Body, UNIT)]);
+const HEADLINE: Baseline = Baseline::new(
+    HEADLINE_LARGE * 1.2,
+    &[
+        (Face::Body, HEADLINE_LARGE),
+        (Face::Body, FIGURE),
+        (Face::Body, UNIT),
+    ],
+);
+
 /// What a range card shows.
 struct Card {
     label: &'static str,
@@ -2254,33 +2281,26 @@ fn stat_card(
         .child(
             // The second unit sits beside the first while the card has the width, and drops
             // under it when it doesn't.
-            div()
-                .flex()
-                .flex_row()
+            CARD.row()
                 .flex_wrap()
-                .items_baseline()
                 .gap_x(px(4.))
                 .gap_y(px(2.))
                 .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_baseline()
+                    CARD.row()
                         .gap(px(4.))
                         .min_w_0()
                         .max_w_full()
                         .overflow_hidden()
                         .child(
-                            div()
+                            CARD.set(div(), Face::Body, FIGURE)
                                 .flex_none()
-                                .text_xl()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(palette::text_bright())
                                 .child(SharedString::from(number.to_string())),
                         )
                         .when(!unit.is_empty(), |d| {
                             d.child(
-                                div()
+                                CARD.set(div(), Face::Body, UNIT)
                                     .truncate()
                                     .text_color(palette::text_secondary())
                                     .child(SharedString::from(unit.to_string())),
@@ -2289,7 +2309,7 @@ fn stat_card(
                 )
                 .when_some(card.rest, |d, rest| {
                     d.child(
-                        div()
+                        CARD.set(div(), Face::Body, UNIT)
                             .min_w_0()
                             .truncate()
                             .text_color(palette::text_secondary())
@@ -2410,8 +2430,30 @@ fn ranked_row(
         .child(readout)
 }
 
-fn track_title(row: &TrackPlays) -> Div {
+/// A title with the icon of the plugin it plays from after it.
+fn with_source(title: Div, source: Option<&str>) -> Div {
+    let Some(source) = source.filter(|source| source.starts_with(PLUGIN_PREFIX)) else {
+        return title;
+    };
+    let icon = rox_services::plugins::icon(source).unwrap_or_else(|| icons::PLUG.into());
+
     div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(tokens::SPACE_XS)
+        .child(title.min_w_0())
+        .child(
+            svg()
+                .path(icon)
+                .size(px(12.))
+                .flex_none()
+                .text_color(palette::text_muted()),
+        )
+}
+
+fn track_title(row: &TrackPlays) -> Div {
+    let title = div()
         .flex()
         .flex_row()
         .items_center()
@@ -2430,7 +2472,9 @@ fn track_title(row: &TrackPlays) -> Div {
             div()
                 .truncate()
                 .child(SharedString::from(row.title.clone())),
-        )
+        );
+
+    with_source(title, Some(&row.source))
 }
 
 fn track_sub(row: &TrackPlays) -> String {
@@ -3219,6 +3263,11 @@ mod tests {
 
         let day = NaiveDate::from_ymd_opt(2026, 8, 31).unwrap();
         assert!(range_for(Show::Day(day), &tz) == span(at(2026, 8, 31), at(2026, 9, 1)));
+
+        let monday = NaiveDate::from_ymd_opt(2026, 8, 31).unwrap();
+        let week = range_for(Show::Week(monday), &tz).unwrap();
+        assert!(Some(week) == span(at(2026, 8, 31), at(2026, 9, 7)));
+        assert_eq!(timelines_for(week, 0, &tz), Show::Week(monday));
 
         // A month's page and the range it opens name each other.
         let month = range_for(Show::Month(2026, 8), &tz).unwrap();

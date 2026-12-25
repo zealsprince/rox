@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Context, Div, ElementId, FocusHandle, Global, Interactivity, KeyDownEvent,
-    MouseButton, Pixels, ScrollAnchor, ScrollHandle, SharedString, Stateful, StyleRefinement,
-    Window, div, prelude::*, px, svg,
+    MouseButton, Pixels, Rgba, ScrollAnchor, ScrollHandle, SharedString, Stateful, StyleRefinement,
+    Window, div, prelude::*, px, relative, svg,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -2209,6 +2209,35 @@ pub fn role_grid(columns: usize, mut cell: impl FnMut(usize) -> AnyElement) -> D
         i = end;
     }
     body
+}
+
+/// A count on the top right corner of the 16 px icon centred in a panel. It covers the panel, so
+/// it goes in a `relative` box of the panel's own size. With too little room beside the icon the
+/// count moves left, as far as the panel's centre.
+pub fn icon_badge(text: SharedString, bg: Rgba, color: Rgba) -> Div {
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .flex_row()
+        .items_center()
+        .child(div().flex_basis(relative(0.5)).flex_shrink().min_w_0())
+        .child(
+            div()
+                .flex_none()
+                .relative()
+                .top(px(-8.))
+                .ml(px(2.))
+                .mr(px(1.))
+                .px(px(4.))
+                .whitespace_nowrap()
+                .rounded_full()
+                .bg(bg)
+                .text_color(color)
+                .text_size(px(9.))
+                .line_height(px(12.))
+                .child(text),
+        )
 }
 
 #[cfg(test)]

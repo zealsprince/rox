@@ -1,5 +1,5 @@
 use gpui::{
-    App, Bounds, Context, Div, EventEmitter, FocusHandle, Focusable, Path, Pixels, Point,
+    App, Bounds, Context, Div, EventEmitter, FocusHandle, Focusable, Path, Pixels, Point, Rgba,
     SharedString, Subscription, WeakEntity, Window, canvas, div, fill, point, prelude::*, px, svg,
 };
 use gpui_component::Icon;
@@ -140,11 +140,7 @@ impl EqWidgetPanel {
             (false, _) => palette::text_muted(),
         };
 
-        let badge_bg = if enabled {
-            palette::accent()
-        } else {
-            palette::alpha(palette::text_muted(), 0x99)
-        };
+        let badge_bg = badge_bg(enabled);
         div()
             .relative()
             .flex_none()
@@ -166,22 +162,26 @@ impl EqWidgetPanel {
                     .size(px(16.))
                     .text_color(tint),
             )
-            .when(self.config.badge && active > 0, |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(-6.))
-                        .left(px(10.))
-                        .px(px(4.))
-                        .whitespace_nowrap()
-                        .rounded_full()
-                        .bg(badge_bg)
-                        .text_color(palette::text_on(badge_bg))
-                        .text_size(px(9.))
-                        .line_height(px(12.))
-                        .child(SharedString::from(active.to_string())),
-                )
-            })
+            // Alone in the panel the icon's count covers the whole panel instead.
+            .when(
+                self.config.badge && active > 0 && self.config.readout == EqReadout::Both,
+                |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .top(px(-6.))
+                            .left(px(10.))
+                            .px(px(4.))
+                            .whitespace_nowrap()
+                            .rounded_full()
+                            .bg(badge_bg)
+                            .text_color(palette::text_on(badge_bg))
+                            .text_size(px(9.))
+                            .line_height(px(12.))
+                            .child(SharedString::from(active.to_string())),
+                    )
+                },
+            )
     }
 
     fn spark(&self, enabled: bool, curve: Vec<f32>) -> Div {
@@ -266,8 +266,27 @@ impl EqWidgetPanel {
                     d.child(self.glyph(eq.enabled, active, player::convolver_enabled()))
                 })
                 .when_some(curve, |d, curve| d.child(self.spark(eq.enabled, curve)))
+                .relative()
+                .when(
+                    self.config.badge && active > 0 && self.config.readout == EqReadout::Icon,
+                    |d| {
+                        let bg = badge_bg(eq.enabled);
+                        d.child(rox_panel_kit::ui::icon_badge(
+                            active.to_string().into(),
+                            bg,
+                            palette::text_on(bg),
+                        ))
+                    },
+                )
                 .tooltip(move |_window, cx| cx.new(|_| tooltip.clone()).into()),
         )
+    }
+}
+
+fn badge_bg(enabled: bool) -> Rgba {
+    match enabled {
+        true => palette::accent(),
+        false => palette::alpha(palette::text_muted(), 0x99),
     }
 }
 

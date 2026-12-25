@@ -361,35 +361,25 @@ impl Render for QueueWidgetPanel {
                             }
                         })
                     })
+                    .relative()
                     .child(
-                        div()
-                            .relative()
-                            .child(svg().path(icons::LIST_MUSIC).size(px(16.)).text_color(
-                                if count > 0 {
-                                    palette::text()
-                                } else {
-                                    palette::text_muted()
-                                },
-                            ))
-                            .when(count > 0, |d| {
-                                d.child(
-                                    div()
-                                        .absolute()
-                                        .top(px(-6.))
-                                        .left(px(10.))
-                                        .px(px(4.))
-                                        .whitespace_nowrap()
-                                        .rounded_full()
-                                        .bg(palette::accent())
-                                        .text_color(palette::text_on_accent())
-                                        .text_size(px(9.))
-                                        .line_height(px(12.))
-                                        .child(SharedString::from(rox_i18n::format::format_int(
-                                            count as i64,
-                                        ))),
-                                )
+                        svg()
+                            .path(icons::LIST_MUSIC)
+                            .size(px(16.))
+                            .flex_none()
+                            .text_color(if count > 0 {
+                                palette::text()
+                            } else {
+                                palette::text_muted()
                             }),
                     )
+                    .when(count > 0, |d| {
+                        d.child(rox_panel_kit::ui::icon_badge(
+                            rox_i18n::format::format_int(count as i64).into(),
+                            palette::accent(),
+                            palette::text_on_accent(),
+                        ))
+                    })
                     .when(count > 0, |d| {
                         let weak = weak.clone();
                         d.tooltip(move |_window, cx| {

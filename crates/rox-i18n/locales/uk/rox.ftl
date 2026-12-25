@@ -4283,6 +4283,7 @@ cover-disc-off = Вимк.
 cover-disc-cd = CD
 cover-disc-vinyl = Вініл
 cover-editor-choose-image = Вибрати зображення
+cover-editor-from-folder = З файлу { $file } у теці, у треку обкладинки немає
 cover-editor-multiple = Кілька
 cover-editor-none = Немає
 cover-editor-not-an-image = Цей файл - не зображення, яке rox може вбудувати

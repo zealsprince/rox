@@ -4061,6 +4061,7 @@ cover-disc-off = 关
 cover-disc-cd = CD
 cover-disc-vinyl = 黑胶唱片
 cover-editor-choose-image = 选择图片
+cover-editor-from-folder = 来自文件夹中的 { $file }，未嵌入音轨
 cover-editor-multiple = 多个
 cover-editor-none = 无
 cover-editor-not-an-image = 那个文件不是 rox 能嵌入的图片

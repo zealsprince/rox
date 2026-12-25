@@ -8,6 +8,7 @@ use gpui::{
 };
 
 use rox_core::fmt::fmt_ms;
+use rox_library::art::{self, ArtSource, Cover};
 use rox_library::cue::{TrackKey, local};
 use rox_library::writer::{self, Edit, PicChange, PicKind};
 
@@ -88,6 +89,11 @@ struct CoverTrack {
     duration_ms: u32,
 }
 
+struct FolderImage {
+    name: SharedString,
+    image: Arc<Image>,
+}
+
 enum Current {
     None,
     Mixed,
@@ -117,6 +123,8 @@ pub struct CoverEditor {
     tracks: Vec<CoverTrack>,
     baselines: Option<Vec<FilePictures>>,
     slots: Vec<Slot>,
+    /// The image file the tracks show when none of them has a front cover inside.
+    folder: Option<FolderImage>,
     error: Option<SharedString>,
     saving: bool,
     save_done: usize,
@@ -200,6 +208,7 @@ impl CoverEditor {
                     taken: true,
                 })
                 .collect(),
+            folder: None,
             error: None,
             saving: false,
             save_done: 0,
@@ -230,11 +239,28 @@ impl CoverEditor {
                         .map(|path| writer::picture_kinds(path))
                         .collect();
 
-                    (reads, kinds)
+                    let front = reads
+                        .iter()
+                        .flatten()
+                        .flatten()
+                        .any(|(kind, ..)| *kind == PicKind::Front);
+                    let folder = match front {
+                        true => None,
+                        false => folder_image(&paths),
+                    };
+
+                    (reads, kinds, folder)
                 })
                 .await;
-            let (reads, kinds) = reads;
+            let (reads, kinds, folder) = reads;
             this.update_in(cx, |this, _, cx| {
+                this.folder = folder.and_then(|(name, bytes, mime)| {
+                    Some(FolderImage {
+                        name: name.into(),
+                        image: decode(&bytes, &mime)?,
+                    })
+                });
+
                 for (slot, kind) in this.slots.iter_mut().zip(SLOTS) {
                     slot.taken = kinds.iter().all(|takes| takes.contains(kind));
                 }
@@ -385,6 +411,12 @@ impl CoverEditor {
             None => self.error = Some(rox_i18n::t!("cover-editor-not-decoded")),
         }
         cx.notify();
+    }
+
+    fn shows_folder(&self, slot: usize) -> bool {
+        SLOTS[slot] == PicKind::Front
+            && matches!(self.slots[slot].action, Action::Keep)
+            && matches!(self.slots[slot].current, Current::None)
     }
 
     fn removable(&self, slot: usize) -> bool {
@@ -657,6 +689,7 @@ impl CoverEditor {
 
     fn slot_card(&self, slot: usize, cx: &mut Context<Self>) -> Div {
         let label = slot_label(SLOTS[slot]);
+        let folder = self.folder.as_ref().filter(|_| self.shows_folder(slot));
         let content: gpui::AnyElement = match &self.slots[slot].action {
             Action::Set { image, .. } => art(image.clone()).into_any_element(),
             Action::Remove => placeholder(icons::TRASH, rox_i18n::t!("cover-editor-will-remove"))
@@ -665,9 +698,11 @@ impl CoverEditor {
                 Current::Image(image) => art(image.clone()).into_any_element(),
                 Current::Mixed => placeholder(icons::IMAGE, rox_i18n::t!("cover-editor-multiple"))
                     .into_any_element(),
-                Current::None => {
-                    placeholder(icons::IMAGE, rox_i18n::t!("cover-editor-none")).into_any_element()
-                }
+                Current::None => match folder {
+                    Some(folder) => art(folder.image.clone()).into_any_element(),
+                    None => placeholder(icons::IMAGE, rox_i18n::t!("cover-editor-none"))
+                        .into_any_element(),
+                },
             },
         };
         let mut preview = div()
@@ -762,7 +797,42 @@ impl CoverEditor {
                     .child(div().text_color(palette::text_muted()).child(label))
                     .child(actions),
             )
+            .children(folder.map(|folder| {
+                div()
+                    .text_xs()
+                    .text_color(palette::text_muted())
+                    .child(rox_i18n::t!(
+                        "cover-editor-from-folder",
+                        file = folder.name.to_string()
+                    ))
+            }))
     }
+}
+
+/// The image file beside the tracks that stands in for their front cover, as its name, bytes and
+/// type. Nothing when they don't all show the same one.
+fn folder_image(paths: &[PathBuf]) -> Option<(String, Vec<u8>, String)> {
+    let mut shown: Option<(PathBuf, Vec<u8>, String)> = None;
+    for path in paths {
+        let Cover::Found {
+            bytes,
+            mime,
+            source: ArtSource::Folder { file, .. },
+        } = art::cover_art_source(path)
+        else {
+            return None;
+        };
+
+        match &shown {
+            Some((first, ..)) if *first != file => return None,
+            Some(_) => {}
+            None => shown = Some((file, bytes, mime)),
+        }
+    }
+
+    let (file, bytes, mime) = shown?;
+    let name = file.file_name()?.to_string_lossy().into_owned();
+    Some((name, bytes, mime))
 }
 
 fn art(image: Arc<Image>) -> Div {
@@ -858,5 +928,39 @@ impl Render for CoverEditor {
             )
             .child(self.footer(cx))
             .children(unsaved::prompt(self, window, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_folder_image_shows_only_when_every_track_uses_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let track = |album: &str| {
+            let dir = tmp.path().join(album);
+            std::fs::create_dir_all(&dir).unwrap();
+            dir.join("track.mp3")
+        };
+        let (one, two, bare) = (track("one"), track("two"), track("bare"));
+        for with_cover in [&one, &two] {
+            std::fs::write(
+                with_cover.with_file_name("cover.jpg"),
+                [0xFF, 0xD8, 0xFF, 0xD9],
+            )
+            .unwrap();
+        }
+        let sibling = one.with_file_name("other.mp3");
+
+        let shown = folder_image(&[one.clone(), sibling]).unwrap();
+        assert_eq!(
+            (shown.0.as_str(), shown.2.as_str()),
+            ("cover.jpg", "image/jpeg")
+        );
+
+        assert!(folder_image(&[one.clone(), two]).is_none(), "two albums");
+        assert!(folder_image(&[one, bare]).is_none(), "one has no cover");
+        assert!(folder_image(&[]).is_none());
     }
 }

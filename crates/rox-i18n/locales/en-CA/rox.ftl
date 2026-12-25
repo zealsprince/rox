@@ -4256,6 +4256,7 @@ cover-disc-off = Off
 cover-disc-cd = CD
 cover-disc-vinyl = Vinyl
 cover-editor-choose-image = Choose Image
+cover-editor-from-folder = From { $file } in the folder, not in the track
 cover-editor-multiple = Multiple
 cover-editor-none = None
 cover-editor-not-an-image = That file is not an image rox can embed

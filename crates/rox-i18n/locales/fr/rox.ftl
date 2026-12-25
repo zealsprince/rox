@@ -4274,6 +4274,7 @@ cover-disc-off = Désactivé
 cover-disc-cd = CD
 cover-disc-vinyl = Vinyle
 cover-editor-choose-image = Choisir une image
+cover-editor-from-folder = Depuis { $file } dans le dossier, pas dans le morceau
 cover-editor-multiple = Multiples
 cover-editor-none = Aucune
 cover-editor-not-an-image = Ce fichier n'est pas une image que rox peut intégrer

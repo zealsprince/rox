@@ -4062,6 +4062,7 @@ cover-disc-off = オフ
 cover-disc-cd = CD
 cover-disc-vinyl = レコード
 cover-editor-choose-image = 画像を選ぶ
+cover-editor-from-folder = フォルダーの { $file } を表示中。トラックには埋め込まれていません
 cover-editor-multiple = 複数
 cover-editor-none = なし
 cover-editor-not-an-image = そのファイルは rox が埋め込める画像ではありません

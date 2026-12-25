@@ -31,7 +31,7 @@ use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, Po
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{Disableable as _, Icon, Selectable as _, Sizable as _};
 use rox_dock::{Panel, PanelEvent, PanelState, PanelView, TabPanel};
-use rox_library::order::Cut;
+use rox_library::order::{Cut, Units};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -46,10 +46,11 @@ use rox_design::tokens;
 use rox_library::cue::PLUGIN_PREFIX;
 use rox_panel_api::panel::{self, AppState, PanelChrome, PanelSettings, Query, Section};
 use rox_panel_api::panel_settings;
+use rox_panel_api::query::shared_query::SharedQueryEvent;
 use rox_panel_kit::ui as settings_ui;
 use rox_panel_kit::{OwnIcon, ScrubState, choices_shared, compact_icon_picker, picker};
 use rox_panels::source_browser::SourceBrowserPanel;
-use rox_services::catalog::LibraryEvent;
+use rox_services::catalog::{Library, LibraryEvent};
 use rox_services::plugins;
 
 /// Short on purpose: a view change is a swap in place, and a long fade reads as lag.
@@ -966,12 +967,66 @@ fn past() -> Instant {
     Instant::now() - std::time::Duration::from_secs_f32(FADE_SECS)
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 struct Counts {
+    /// Which rows the shared query leaves, `None` when it leaves them all.
+    hits: Option<Vec<bool>>,
     tracks: usize,
     albums: usize,
     artists: usize,
     genres: usize,
+}
+
+impl Counts {
+    fn of(library: &Library, hits: Option<Vec<bool>>) -> Self {
+        let left = hits.as_deref();
+        let units = |cut| {
+            library
+                .units(cut)
+                .map_or(0, |units| units_left(&units, left))
+        };
+
+        Counts {
+            tracks: match left {
+                Some(hits) => hits.iter().filter(|&&hit| hit).count(),
+                None => library.projection().map_or(0, |p| p.len()),
+            },
+            albums: units(Cut::Album),
+            artists: units(Cut::Artist),
+            genres: units(Cut::GenreTerm),
+            hits,
+        }
+    }
+}
+
+/// How many units keep a track.
+fn units_left(units: &Units, hits: Option<&[bool]>) -> usize {
+    let Some(hits) = hits else {
+        return units.len();
+    };
+
+    (0..units.len() as u32)
+        .filter(|&unit| units.rows(unit).iter().any(|&row| hits[row as usize]))
+        .count()
+}
+
+/// How many playlists keep a track.
+fn playlists_left(library: &Library, hits: Option<&[bool]>) -> usize {
+    let playlists = library.playlists();
+    let Some(hits) = hits else {
+        return playlists.len();
+    };
+
+    playlists
+        .iter()
+        .filter(|playlist| {
+            library
+                .playlist_ids(playlist.id)
+                .into_iter()
+                .filter_map(|id| library.row_of(id))
+                .any(|row| hits[row as usize])
+        })
+        .count()
 }
 
 /// What a row on the strip is, resolved against the views.
@@ -1035,6 +1090,7 @@ pub struct NavigationPanel {
     end_at: Rc<Cell<Option<gpui::Bounds<Pixels>>>>,
     shelf: pins::Shelf,
     _library: Subscription,
+    _query: Subscription,
     _thumbs: Subscription,
 }
 
@@ -1072,6 +1128,15 @@ impl NavigationPanel {
                 }
             },
         );
+        let _query = cx.subscribe(
+            &state.query,
+            |this: &mut Self, _, _: &SharedQueryEvent, cx| {
+                this.counts = None;
+                if this.counts_shown() {
+                    cx.notify();
+                }
+            },
+        );
         let _thumbs = cx.observe(&state.thumbs, |this: &mut Self, _, cx| {
             if this.blocks_shown() {
                 cx.notify();
@@ -1100,6 +1165,7 @@ impl NavigationPanel {
             end_at: Rc::new(Cell::new(None)),
             shelf: pins::Shelf::default(),
             _library,
+            _query,
             _thumbs,
         }
     }
@@ -1291,38 +1357,34 @@ impl NavigationPanel {
         config.counts && config.views.iter().any(|view| view.count.is_some())
     }
 
+    /// How many of `source` the shared query leaves.
     fn count(&mut self, source: CountSource, cx: &App) -> usize {
-        if source == CountSource::Playlists {
-            if let Some(n) = self.playlists {
-                return n;
-            }
-            let n = self.state.library.read(cx).playlists().len();
-            self.playlists = Some(n);
-            return n;
-        }
-
         let library = self.state.library.read(cx);
         let generation = library.projection_gen();
-        let counts = match self.counts {
-            Some((at, counts)) if at == generation => counts,
-            _ => {
-                let units = |cut| library.units(cut).map_or(0, |units| units.len());
-                let counts = Counts {
-                    tracks: library.projection().map_or(0, |p| p.len()),
-                    albums: units(Cut::Album),
-                    artists: units(Cut::Artist),
-                    genres: units(Cut::GenreTerm),
-                };
-                self.counts = Some((generation, counts));
-                counts
-            }
+        if self.counts.as_ref().is_none_or(|(at, _)| *at != generation) {
+            let query = self.state.query.read(cx);
+            let hits = library
+                .projection()
+                .and_then(|p| rox_panels::hits(p, query.text(), query.filter()));
+            self.counts = Some((generation, Counts::of(library, hits)));
+            self.playlists = None;
+        }
+        let Some((_, counts)) = &self.counts else {
+            return 0;
         };
+
         match source {
             CountSource::Tracks => counts.tracks,
             CountSource::Albums => counts.albums,
             CountSource::Artists => counts.artists,
             CountSource::Genres => counts.genres,
-            CountSource::Playlists => 0,
+
+            CountSource::Playlists => {
+                let hits = counts.hits.as_deref();
+                *self
+                    .playlists
+                    .get_or_insert_with(|| playlists_left(library, hits))
+            }
         }
     }
 
@@ -3942,6 +4004,46 @@ mod tests {
     use gpui::{TestAppContext, VisualTestContext};
     use rox_dock::{PanelInfo, PanelRegistry, register_panel};
     use serde_json::{Value, json};
+
+    #[test]
+    fn a_unit_counts_while_the_query_leaves_one_of_its_tracks() {
+        use rox_library::order::Index;
+        use rox_library::projection::Projection;
+        use rox_library::rusqlite::Connection;
+        use rox_library::{TrackRow, store};
+
+        let track = |path: &str, artist: &str, album: &str| TrackRow {
+            path: format!("/m/{path}.mp3"),
+            title: path.into(),
+            artist: artist.into(),
+            album_artist: artist.into(),
+            album: album.into(),
+            ..Default::default()
+        };
+        let rows = [
+            track("one", "Ana", "First"),
+            track("two", "Ana", "First"),
+            track("three", "Ana", "Second"),
+            track("four", "Ben", "Third"),
+        ];
+        let mut conn = Connection::open_in_memory().unwrap();
+        store::init_schema(&conn).unwrap();
+        store::insert_batch(&mut conn, &rows).unwrap();
+        let p = Projection::load_serial(&conn, true).unwrap();
+        let index = Index::new(Arc::new(p.sort_canonical()));
+        let left = |cut, query: &str| {
+            let hits = rox_panels::hits(&p, query, &Default::default());
+            units_left(index.units(&p, cut), hits.as_deref())
+        };
+
+        assert_eq!((left(Cut::Album, ""), left(Cut::Artist, "")), (3, 2));
+        assert_eq!((left(Cut::Album, "ana"), left(Cut::Artist, "ana")), (2, 1));
+        assert_eq!((left(Cut::Album, "two"), left(Cut::Artist, "two")), (1, 1));
+        assert_eq!(
+            (left(Cut::Album, "nope"), left(Cut::Artist, "nope")),
+            (0, 0)
+        );
+    }
 
     /// A leaf that remembers a number and how often it was shown and hidden.
     struct Leaf {

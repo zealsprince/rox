@@ -325,8 +325,8 @@ pub(crate) struct Tail {
     /// Whether there is an APE tag. One without items still hides those of other kinds, whose
     /// fields would come back if it went.
     pub found: bool,
-    /// As stored, except from version 1 of the tag, whose text had the encoding of the system.
-    /// Those are UTF-8 here, and a write makes the tag version 2.
+    /// As stored, except that version 1 of the tag ended each text with a NUL and had no other type,
+    /// not even for a cover. A write makes the tag version 2.
     pub items: Vec<Item>,
     /// An ID3v1 tag that follows the APE one, as stored.
     pub id3v1: Vec<u8>,
@@ -376,8 +376,11 @@ impl Tail {
                 if cover_type(&item.key).is_some() {
                     item.flags = BINARY;
                 } else {
+                    // Its text had the encoding of the system, which nothing names, so what isn't
+                    // UTF-8 is only guessed to show it, never to save it.
                     item.flags = 0;
-                    item.value = item.decoded().into_bytes();
+                    let text = item.value.trim_suffix(&[0]).len();
+                    item.value.truncate(text);
                 }
             }
         }

@@ -838,12 +838,15 @@ fn tags_of_other_kinds_around_a_monkeys_audio_file_stay_as_they_are() {
 fn the_first_version_of_the_tag_reads_and_becomes_the_second() {
     let tmp = tempfile::tempdir().unwrap();
     let image = [b"front.jpg\0", &jpeg(1)[..]].concat();
-    let items: [RawItem<'_>; 5] = [
+    let items: [RawItem<'_>; 7] = [
         ("Title", TEXT, b"\xC9lan\0"),
         ("Artist", TEXT, b"L\x92\xCEle\0"),
         ("Track", TEXT, b"3/12\0"),
         ("Year", TEXT, b"2002\0"),
         ("Cover Art (Front)", TEXT, &image),
+        // Windows-1250 and 1251, which it takes for others.
+        ("Composer", TEXT, b"\x8Da\x9Ek\xFD\0"),
+        ("Comment", TEXT, b"\xCF\xE5\xF1\xED\xFF\0"),
     ];
     let mut old = tag(&items, false);
     let version = old.len() - 24;
@@ -857,18 +860,22 @@ fn the_first_version_of_the_tag_reads_and_becomes_the_second() {
     assert_eq!(found.duration_ms, 136);
 
     track.commit(&[set(Field::Album, "Première")]);
-    let expected: [RawItem<'_>; 6] = [
-        ("Title", TEXT, "Élan".as_bytes()),
-        ("Artist", TEXT, "L’Île".as_bytes()),
+    let expected: [RawItem<'_>; 8] = [
+        ("Title", TEXT, b"\xC9lan"),
+        ("Artist", TEXT, b"L\x92\xCEle"),
         ("Track", TEXT, b"3/12"),
         ("Year", TEXT, b"2002"),
         ("Cover Art (Front)", BINARY, &image),
+        ("Composer", TEXT, b"\x8Da\x9Ek\xFD"),
+        ("Comment", TEXT, b"\xCF\xE5\xF1\xED\xFF"),
         ("Album", TEXT, "Première".as_bytes()),
     ];
     assert_eq!(
         track.behind(),
         [tag(&expected, true), id3v1("lan")].concat()
     );
+    let after = crate::scanner::read_one(&track.path).unwrap();
+    assert_eq!((after.title, after.artist), (found.title, found.artist));
 }
 
 /// Taggers did write it into version 2, which is UTF-8 by its own rules.

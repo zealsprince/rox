@@ -263,6 +263,26 @@ fn a_seek_reads_all_that_the_packet_behind_it_needs() {
 }
 
 #[test]
+fn a_frame_that_cannot_be_read_ahead_takes_nothing_from_the_one_that_plays() {
+    let whole = decode(bytes("triangles-mono.ape"));
+    let (mut format, stalled) = Stalling::open("triangles-mono.ape", b"", true);
+    let (_, mut decoder) = open(bytes("triangles-mono.ape")).unwrap();
+    let mut got = next(&mut format, &mut decoder).unwrap().1;
+    stalled.store(true, Ordering::Relaxed);
+    while got.len() < FRAME {
+        got.extend(next(&mut format, &mut decoder).unwrap().1);
+    }
+    assert!(got == whole[..FRAME]);
+    assert!(format.next_packet().is_err(), "its turn has come");
+
+    stalled.store(false, Ordering::Relaxed);
+    while let Some((_, samples)) = next(&mut format, &mut decoder) {
+        got.extend(samples);
+    }
+    assert!(got == whole);
+}
+
+#[test]
 fn the_player_plays_it_and_seeks_in_it() {
     let file = rox_library::locator::Locator::Local(path("triangles-16.ape"));
     let play = |from| crate::engine::decode_window(&file, from, 44_100, 1_000_000).unwrap();

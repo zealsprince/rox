@@ -131,6 +131,9 @@ pub struct ApeReader<'s> {
     /// The first frame the decoder hasn't been given, and what has been read of it.
     unsent: u32,
     coming: Vec<u8>,
+    /// Reading ahead has failed. What is playing goes on, and the frame is only read again, and
+    /// the error reported, once its turn comes.
+    stopped: bool,
 }
 
 impl<'s> ApeReader<'s> {
@@ -174,6 +177,7 @@ impl<'s> ApeReader<'s> {
             next: 0,
             unsent: 0,
             coming: Vec::new(),
+            stopped: false,
         })
     }
 
@@ -209,6 +213,7 @@ impl<'s> ApeReader<'s> {
         };
         part.write(out);
         self.coming.clear();
+        self.stopped = false;
         self.unsent += 1;
     }
 }
@@ -367,10 +372,13 @@ impl FormatReader for ApeReader<'_> {
         }
         // Not all at once, which would hold the player up on a slow disk.
         let next = self.info.frame(self.unsent).filter(|span| span.len > 0);
-        if let Some(next) = next.filter(|_| self.unsent == frame + 1) {
+        if let Some(next) = next.filter(|_| self.unsent == frame + 1 && !self.stopped) {
             let pace = u64::from(PACE * SLICE);
-            self.read_on(&next, (next.len * pace).div_ceil(next.blocks.into()))?;
-            if self.coming.len() as u64 == next.len {
+            let share = (next.len * pace).div_ceil(next.blocks.into());
+            if let Err(e) = self.read_on(&next, share) {
+                log::debug!("ape: reading frame {} ahead: {e}", self.unsent);
+                self.stopped = true;
+            } else if self.coming.len() as u64 == next.len {
                 self.send(&next, &mut data);
             }
         }
@@ -409,6 +417,7 @@ impl FormatReader for ApeReader<'_> {
         let (frame, at) = self.place(block);
         let unsent = std::mem::replace(&mut self.unsent, frame);
         self.coming.clear();
+        self.stopped = false;
         if let Some(span) = self.info.frame(frame).filter(|span| span.len > 0)
             && let Err(e) = self.read_on(&span, u64::MAX)
         {

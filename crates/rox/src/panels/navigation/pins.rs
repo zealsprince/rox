@@ -964,7 +964,12 @@ mod tests {
             track("/m/3.flac", "Debussy", "Images"),
         ];
         store::insert_batch(&mut conn, &rows).unwrap();
-        let library = cx.new(|cx| Library::at(db.clone(), Settings::default(), cx));
+
+        // With the watch on, a library that opens with tracks scans their folder and writes the
+        // time of it to the settings in the data home.
+        let mut settings = Settings::default();
+        settings.watch_library = false;
+        let library = cx.new(|cx| Library::at(db.clone(), settings, cx));
         cx.run_until_parked();
 
         library.read_with(cx, |library, _| {

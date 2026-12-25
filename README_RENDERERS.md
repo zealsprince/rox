@@ -2051,7 +2051,7 @@ fails with `EACCES` or `EPERM`.
 | Its package folder | Read and run | Its own code. Never written: a write would change its hash |
 | Its cache folder | Read and write, nothing in it runs | See [The cache folder](#the-cache-folder) |
 | The interpreter its entry resolves to | Read and run its install | Only when it's outside the system's folders and the package: see [The interpreter](#the-interpreter) |
-| `/nix/store`, `/run/opengl-driver`, `/usr`, `/lib`, `/lib64`, `/lib32`, `/libx32`, `/bin`, `/sbin`, `/opt`, `/app` | Read and run | The system's libraries and programs, wherever the distro keeps them. NixOS keeps them in the store and names the GPU driver at `/run/opengl-driver`; a Flatpak runtime under `/usr` and `/app` |
+| `/nix/store`, `/run/opengl-driver`, `/usr`, `/lib`, `/lib64`, `/lib32`, `/libx32`, `/bin`, `/sbin`, `/opt`, `/app` | Read and run | The system's libraries and programs, wherever the distro keeps them. NixOS keeps them in the store and names the GPU driver at `/run/opengl-driver`. Of the store it's only what installed programs, the driver and the renderer's own programs are made of, never the whole of it or the dotfiles Home Manager generates, as [the plugins README](README_PLUGINS.md#the-sandbox) describes. A Flatpak keeps its runtime under `/usr` and `/app` |
 | `/etc/ld.so.cache`, `ld.so.preload`, `ld.so.conf` and `ld.so.conf.d`, `localtime`, `vulkan`, `glvnd`, `egl`, `drirc`, `OpenCL`, `fonts` | Read | What the loader, the Vulkan loader, Mesa and fontconfig read. Not `passwd`, `machine-id` or `hostname` |
 | `/sys/devices/system/cpu`, `/dev/urandom`, `/dev/random` | Read | Core counts for thread pools, and randomness |
 | `/dev/null`, `/dev/zero`, `/dev/full` | Read, write, ioctl | A shell redirect and most runtimes open them |
@@ -2086,7 +2086,7 @@ them anyway, and a library that sees them tries and logs a failure.
 A renderer's log line says what it got:
 
 ```
-renderer pulse: sandboxed at Landlock ABI 7: Run /…/renderers/pulse, Run /nix/store, …
+renderer pulse: sandboxed at Landlock ABI 7: Run /…/renderers/pulse, …, Run 4804 paths in /nix/store
 renderer pulse: started at 1280x720, lent a texture, sandboxed
 ```
 
@@ -2391,13 +2391,13 @@ does (`files.rs`, `rox-plugins/src/files.rs` and `rox/src/canvas/target/files.rs
 
 ### Testing it confined
 
-Run it in rox on Linux or Windows. On Linux its `sandboxed at Landlock ABI` line lists every rule it got,
+Run it in rox on Linux or Windows. On Linux its `sandboxed at Landlock ABI` line lists every rule it got, with the Nix store's as a count,
 and what it was refused comes back to it as `EACCES` or `EPERM` and usually reaches its
 stderr in rox's log. `tests/fixtures/sandbox-probe` in `rox-plugins` is a renderer that
 tries every way out and logs what stopped it, and `tests/sandbox.rs` runs it confined.
 A debug build of rox reads `ROX_SANDBOX_SIMULATE`: `no-landlock`, `landlock-off`,
-`no-seccomp` and `abi=N` show the card and the gate a lesser system gets, and
-`apply-fails` fails the apply for real in the child. A release build never reads it.
+`no-seccomp` and `abi=N` show the card and the gate a lesser system gets, `no-nix` the ones
+where Nix doesn't answer, and `apply-fails` fails the apply for real in the child. A release build never reads it.
 
 ### What breaks
 
@@ -2759,10 +2759,10 @@ when rox hasn't opened a loader, when its folder is under `/usr`, `/lib`, `/lib6
 already holds it. That one folder is all it adds: no other library of rox's and no other
 variable. A script renderer gets none, and its interpreter finds its loader as above.
 
-The sandbox's rules don't change for it. A sandboxed renderer can map libraries only
-under the system folders [the sandbox](#the-sandbox) lets it run from, `/nix/store`
-among them, so a loader there opens. One rox opened from anywhere else is named on the
-path and still can't be read. macOS has no loader to hand on, since a renderer draws with
+A sandboxed renderer can map libraries only under the system folders
+[the sandbox](#the-sandbox) lets it run from. A loader in `/nix/store` is one of the
+programs it's given the store paths of, so it opens. One rox opened from anywhere else is
+named on the path and still can't be read. macOS has no loader to hand on, since a renderer draws with
 Metal. On Windows the loader is `vulkan-1.dll` in the system folder, which every process
 finds.
 

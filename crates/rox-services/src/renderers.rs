@@ -252,6 +252,7 @@ pub(crate) fn plugin_confinement(
 
     let profile =
         sandbox::Profile::plugin(&folder.dir, interpreter, &home, &data, &reads, *network);
+    let profile = profile.with_store(store_of(folder, gaps));
     let profile = match hosts.is_empty() || gaps.hosts {
         true => profile,
         false => profile.through_proxy(
@@ -371,15 +372,31 @@ fn interpreter_install(folder: &Loaded, data: Option<&std::path::Path>) -> Vec<s
     if let Ok(command) = manifest::entry_for(manifest, &folder.dir) {
         programs.push(std::path::PathBuf::from(command.get_program()));
     }
-    programs.extend(
-        manifest
-            .programs
-            .iter()
-            .filter_map(|program| manifest::find_program(program, Some(&folder.dir))),
-    );
+    programs.extend(declared_programs(folder));
 
     let home = dirs::home_dir().and_then(|home| home.canonicalize().ok());
     sandbox::program_installs(&programs, &folder.dir, home.as_deref(), data)
+}
+
+#[cfg(any(target_os = "linux", windows))]
+fn declared_programs(folder: &Loaded) -> Vec<std::path::PathBuf> {
+    let programs = folder
+        .manifest
+        .iter()
+        .flat_map(|manifest| &manifest.programs);
+
+    programs
+        .filter_map(|program| manifest::find_program(program, Some(&folder.dir)))
+        .collect()
+}
+
+/// `gaps` is the approved tier's, so the whole Nix store is open only where the card said it is.
+#[cfg(target_os = "linux")]
+fn store_of(folder: &Loaded, gaps: &sandbox::Gaps) -> sandbox::Store {
+    match gaps.store {
+        true => sandbox::Store::Whole,
+        false => sandbox::Store::Programs(declared_programs(folder)),
+    }
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
@@ -397,7 +414,7 @@ fn sandbox_holds(
     support: &Support,
     data: Option<&std::path::Path>,
 ) -> bool {
-    record.sandbox.is_empty() || record.sandbox == tier_in(folder, cap, support, data).key()
+    holds(record, &tier_in(folder, cap, support, data))
 }
 
 pub fn sandbox_approved(folder: &Loaded, record: Option<&PluginRecord>) -> bool {
@@ -409,7 +426,7 @@ pub fn sandbox_approved(folder: &Loaded, record: Option<&PluginRecord>) -> bool 
         return record.is_none_or(|record| {
             plugin_holds(
                 record,
-                plugin_tier_in(folder, &sandbox::support(), data_folder().as_deref()),
+                plugin_tier_in(folder, &sandbox::support(), data_folder().as_deref()).as_ref(),
             )
         });
     };
@@ -425,8 +442,22 @@ pub fn sandbox_approved(folder: &Loaded, record: Option<&PluginRecord>) -> bool 
     })
 }
 
-fn plugin_holds(record: &PluginRecord, tier: Option<Tier>) -> bool {
-    record.sandbox.is_empty() || tier.is_some_and(|tier| tier.key() == record.sandbox)
+pub(crate) fn plugin_holds(record: &PluginRecord, tier: Option<&Tier>) -> bool {
+    match tier {
+        Some(tier) => holds(record, tier),
+        None => record.sandbox.is_empty(),
+    }
+}
+
+/// An approval from before it kept a tier holds for any, except one with the whole Nix store open:
+/// nobody was told of that.
+fn holds(record: &PluginRecord, tier: &Tier) -> bool {
+    let whole_store = matches!(tier, Tier::Sandboxed { gaps, .. } if gaps.store);
+
+    match record.sandbox.is_empty() {
+        true => !whole_store,
+        false => tier.covered_by(&record.sandbox),
+    }
 }
 
 /// Every start passes through it, and so does every running session when the
@@ -840,6 +871,7 @@ fn spawn(
         network,
         folders,
         interpreter,
+        gaps,
         ..
     } = tier
     else {
@@ -853,7 +885,8 @@ fn spawn(
     // The interpreter's install is the one the approval named, so a program
     // that resolved elsewhere since fails to start rather than gaining a grant.
     let reads = read_folders(folders);
-    let profile = sandbox::Profile::renderer(&folder.dir, interpreter, cache, &reads, *network);
+    let profile = sandbox::Profile::renderer(&folder.dir, interpreter, cache, &reads, *network)
+        .with_store(store_of(folder, gaps));
 
     process::spawn_confined(
         "renderer",
@@ -1574,16 +1607,16 @@ mod tests {
             "a plugin as it always was"
         );
         assert!(
-            plugin_holds(&approved_as(""), closed.clone()),
+            plugin_holds(&approved_as(""), closed.as_ref()),
             "approved before it asked"
         );
-        assert!(plugin_holds(&approved_as("sandboxed"), closed.clone()));
+        assert!(plugin_holds(&approved_as("sandboxed"), closed.as_ref()));
         assert!(
-            !plugin_holds(&approved_as("sandboxed"), open),
+            !plugin_holds(&approved_as("sandboxed"), open.as_ref()),
             "asks for more"
         );
         assert!(
-            !plugin_holds(&approved_as("sandboxed"), without),
+            !plugin_holds(&approved_as("sandboxed"), without.as_ref()),
             "the sandbox went"
         );
         assert!(!plugin_holds(&approved_as("sandboxed"), None));
@@ -1621,6 +1654,40 @@ mod tests {
         for support in [full(), lost, older] {
             assert_eq!(gate(approved_as(""), &support), Ok(()));
         }
+    }
+
+    #[test]
+    fn the_whole_nix_store_is_open_only_to_an_approval_that_says_so() {
+        let folders = [renderer("bars")];
+        let approved_as = |sandbox: &str| PluginRecord {
+            sandbox: sandbox.into(),
+            ..record("bars", true)
+        };
+        let gate = |sandbox: &str, support: &Support| {
+            let record = approved_as(sandbox);
+            check("bars", &folders, &[record], &all_approved, support, None).map(|_| ())
+        };
+        let unasked = Support::Sandbox {
+            abi: 7,
+            gaps: Gaps {
+                store: true,
+                ..Gaps::default()
+            },
+        };
+
+        assert_eq!(gate("sandboxed", &unasked), Err(Refused::Tier));
+        assert_eq!(gate("", &unasked), Err(Refused::Tier), "before any tier");
+        assert_eq!(gate("sandboxed gap:store", &unasked), Ok(()));
+
+        assert_eq!(
+            gate("sandboxed gap:store", &full()),
+            Ok(()),
+            "Nix answers again, and the sandbox is only tighter"
+        );
+        assert_eq!(
+            gate("sandboxed network gap:store", &full()),
+            Err(Refused::Tier)
+        );
     }
 
     /// What Windows gives: the registry and FAT drives are always gaps.

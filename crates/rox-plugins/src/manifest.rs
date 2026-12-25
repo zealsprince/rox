@@ -459,6 +459,7 @@ pub(crate) fn parse_in(text: &str, file: &str) -> Result<Manifest, LoadError> {
     }
 
     let rule = |detail| LoadError::Rule { detail };
+    check_entry(&manifest).map_err(rule)?;
     check_args(&manifest).map_err(rule)?;
     check_renderer(&manifest).map_err(rule)?;
     check_confinement(&manifest).map_err(rule)?;
@@ -468,6 +469,22 @@ pub(crate) fn parse_in(text: &str, file: &str) -> Result<Manifest, LoadError> {
     crate::translations::spread(&mut manifest);
 
     Ok(manifest)
+}
+
+/// The hash leaves these files out, so an entry can't be one.
+fn check_entry(manifest: &Manifest) -> Result<(), String> {
+    let mut named: Vec<&String> = match &manifest.entry {
+        Entry::Script(script) => vec![&script.path, &script.interpreter],
+        Entry::Native(builds) => builds.values().collect(),
+    };
+    named.retain(|name| crate::hash::names_skipped(name));
+
+    match named.first() {
+        Some(name) => Err(format!(
+            "entry names {name:?}, a file the system writes and the hash leaves out"
+        )),
+        None => Ok(()),
+    }
 }
 
 /// The card shows every argument whole, so one it would have to cut or clean is refused here.
@@ -1704,6 +1721,19 @@ mod tests {
 
         let native = parse(&with_entry(r#"{ "native": { "linux-x86_64": "bin/a" } }"#)).unwrap();
         assert!(matches!(native.entry, Entry::Native(_)));
+    }
+
+    #[test]
+    fn an_entry_the_hash_leaves_out_is_refused() {
+        for entry in [
+            r#"{ "script": { "path": "lib/.DS_Store", "interpreter": "sh" } }"#,
+            r#"{ "script": { "path": "a.py", "interpreter": "Thumbs.db" } }"#,
+            r#"{ "native": { "windows-x86_64": "bin/THUMBS.DB" } }"#,
+            r#"{ "native": { "linux-x86_64": "bin/a", "windows-x86_64": "desktop.ini." } }"#,
+        ] {
+            let err = parse(&with_entry(entry)).unwrap_err().to_string();
+            assert!(err.contains("the hash leaves out"), "{entry}: {err}");
+        }
     }
 
     #[test]

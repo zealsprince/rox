@@ -124,7 +124,28 @@ pub fn spawn_confined(
 ) -> Result<(Process, Pipes), String> {
     env::prepare(&mut command, Some(dir));
     profile.environment(&mut command)?;
-    start(kind, id, command, dir, extra, Some((profile, abi)))
+
+    let (profile, short) = profile.narrow(&command, dir).map_err(|why| {
+        format!(
+            "rox couldn't ask Nix which store paths your programs are made of, so it needs your \
+             approval again: {why}"
+        )
+    })?;
+    if let Some(short) = &short {
+        log::warn!("{kind} {id}: {short}");
+    }
+
+    let (process, pipes) = start(kind, id, command, dir, extra, Some((&profile, abi))).map_err(
+        |why| match &short {
+            Some(short) => format!("{why}. {short}"),
+            None => why,
+        },
+    )?;
+    if let Some(short) = &short {
+        process.tail.push(short);
+    }
+
+    Ok((process, pipes))
 }
 
 /// The proxy is served before the start, since the launcher is told where its pipe is.
@@ -378,11 +399,16 @@ fn start(
 
     let tag = format!("{kind} {id}");
     let tail = std::sync::Arc::new(Tail::default());
+    #[cfg(target_os = "linux")]
+    let narrowed =
+        confine.is_some_and(|(profile, _)| !matches!(profile.store, sandbox::Store::Whole));
+    #[cfg(not(target_os = "linux"))]
+    let narrowed = false;
     let drained = std::thread::Builder::new()
         .name(format!("{kind}-{id}-stderr"))
         .spawn({
             let tail = tail.clone();
-            move || drain_stderr(&tag, stderr, &tail)
+            move || drain_stderr(&tag, stderr, &tail, narrowed)
         });
     if let Err(e) = drained {
         log::warn!("{kind} {id}: stderr goes unread: {e}");
@@ -537,7 +563,21 @@ pub fn never_block(_stdin: &ChildStdin) -> io::Result<()> {
     Ok(())
 }
 
-fn drain_stderr(tag: &str, stderr: impl Read, tail: &Tail) {
+const STORE_HINT: &str = "The sandbox gives it only the store paths installed programs are made \
+     of. Install what it needs, or name the program in its manifest.";
+
+fn refused_store_path(line: &str) -> bool {
+    line.contains("/nix/store/")
+        && [
+            "Permission denied",
+            "PermissionError",
+            "cannot open shared object file",
+        ]
+        .iter()
+        .any(|sign| line.contains(sign))
+}
+
+fn drain_stderr(tag: &str, stderr: impl Read, tail: &Tail, mut narrowed: bool) {
     let mut reader = BufReader::new(stderr);
     let mut line = Vec::new();
 
@@ -555,6 +595,13 @@ fn drain_stderr(tag: &str, stderr: impl Read, tail: &Tail) {
                 if !text.is_empty() {
                     log::info!("{tag}: {text}");
                     tail.push(&text);
+                }
+
+                // Once is enough to say why, and a loop of refusals would fill the log.
+                if narrowed && refused_store_path(&text) {
+                    narrowed = false;
+                    log::warn!("{tag}: {STORE_HINT}");
+                    tail.push(STORE_HINT);
                 }
             }
         }
@@ -959,6 +1006,7 @@ mod tests {
             "renderer test",
             "first\nsecond\n\u{202E}third\n".as_bytes(),
             &tail,
+            false,
         );
         tail.push(&"x".repeat(LAST_LINE_MAX * 2));
 

@@ -1,5 +1,3 @@
-mod rules;
-
 use gpui::{
     App, Bounds, Context, Div, Entity, FocusHandle, Focusable, KeyBinding, Pixels, ScrollHandle,
     SharedString, Subscription, UniformListScrollHandle, Window, actions, div, prelude::*, px,
@@ -26,7 +24,7 @@ use rox_panel_kit::ui::{self as settings_ui, Seg, kbd_line, section, small_butto
 use rox_panel_kit::{PlaceholderKey as _, choices_shared};
 use rox_services::backdrop::WindowBackdrop;
 
-use rules::{Face, RuleRow, note};
+use crate::query_rules::{RuleEditor, RulesEvent, note};
 
 const CONTROLS_W: Pixels = px(340.);
 
@@ -83,7 +81,7 @@ pub fn bindings() -> Vec<KeyBinding> {
 }
 
 /// What's wrong with the query, when it says something the language doesn't take.
-fn query_note(query: &str) -> Option<SharedString> {
+pub(crate) fn query_note(query: &str) -> Option<SharedString> {
     Some(match slip(query)? {
         Slip::Unknown(field) => rox_i18n::t!("smart-playlist-unknown-field", field = field),
         Slip::Days(term) => rox_i18n::t!("smart-playlist-slip-days", term = term),
@@ -147,6 +145,21 @@ fn code_block(raw: &str) -> String {
 
 /// `folder` is where a new playlist goes, the top level when it's none.
 pub fn open(state: AppState, id: Option<i64>, folder: Option<i64>, cx: &mut App) {
+    open_window(state, id, folder, None, cx);
+}
+
+/// A new smart playlist, filled in with `def`.
+pub(crate) fn open_with(state: AppState, def: SmartDef, cx: &mut App) {
+    open_window(state, None, None, Some(def), cx);
+}
+
+fn open_window(
+    state: AppState,
+    id: Option<i64>,
+    folder: Option<i64>,
+    draft: Option<SmartDef>,
+    cx: &mut App,
+) {
     let verb = if id.is_some() {
         "smart-playlist-edit-title"
     } else {
@@ -164,8 +177,16 @@ pub fn open(state: AppState, id: Option<i64>, folder: Option<i64>, cx: &mut App)
         title,
         bounds,
         Some(settings_ui::MIN_SIZE),
-        move |window, cx| cx.new(|cx| SmartPlaylistWindow::new(state, id, folder, window, cx)),
+        move |window, cx| {
+            cx.new(|cx| SmartPlaylistWindow::new(state, id, folder, draft, window, cx))
+        },
     );
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Face {
+    Rules,
+    Text,
 }
 
 struct SmartPlaylistWindow {
@@ -176,8 +197,7 @@ struct SmartPlaylistWindow {
     query: Entity<SearchBox>,
     limit: Entity<InputState>,
     face: Face,
-    rows: Vec<RuleRow>,
-    next_row: usize,
+    rules: Entity<RuleEditor>,
     /// The term that keeps the query from showing as rules, from the last try until an edit.
     stuck: Option<SharedString>,
     show_syntax: bool,
@@ -198,6 +218,7 @@ struct SmartPlaylistWindow {
     fields_scroll: ScrollHandle,
     backdrop: WindowBackdrop,
     _query_events: Subscription,
+    _rules_events: Subscription,
     _name_events: Subscription,
     _limit_events: Subscription,
     _backdrop_changed: Subscription,
@@ -208,6 +229,7 @@ impl SmartPlaylistWindow {
         state: AppState,
         id: Option<i64>,
         folder: Option<i64>,
+        draft: Option<SmartDef>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -231,7 +253,7 @@ impl SmartPlaylistWindow {
                 raw: SharedString::from(raw.to_string()),
                 note,
             });
-        let def = stored.readable().unwrap_or_default();
+        let def = draft.or_else(|| stored.readable()).unwrap_or_default();
 
         let name = cx.new(|cx| {
             InputState::new(window, cx)
@@ -259,6 +281,14 @@ impl SmartPlaylistWindow {
                 }
                 SearchEvent::Submitted => this.commit(window, cx),
                 _ => {}
+            },
+        );
+        let rules = cx.new(|_| RuleEditor::new(state.library.clone(), query.clone()));
+        let _rules_events = cx.subscribe_in(
+            &rules,
+            window,
+            |this: &mut Self, _, event: &RulesEvent, window, cx| match event {
+                RulesEvent::Submitted => this.commit(window, cx),
             },
         );
         let _name_events = cx.subscribe_in(
@@ -290,8 +320,7 @@ impl SmartPlaylistWindow {
             query,
             limit,
             face: Face::Text,
-            rows: Vec::new(),
-            next_row: 0,
+            rules,
             stuck: None,
             show_syntax: false,
             sorts: def.sort.sorts().to_vec(),
@@ -306,6 +335,7 @@ impl SmartPlaylistWindow {
             fields_scroll: ScrollHandle::new(),
             backdrop: WindowBackdrop::default(),
             _query_events,
+            _rules_events,
             _name_events,
             _limit_events,
             _backdrop_changed,
@@ -317,6 +347,23 @@ impl SmartPlaylistWindow {
         this.opened = this.draft(cx);
         unsaved::guard(window, cx);
         this
+    }
+
+    /// Shows the query as rules, or as text with the reason when no rules say the same.
+    fn show_rules(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.rules.update(cx, |rules, cx| rules.load(window, cx)) {
+            Ok(()) => {
+                self.face = Face::Rules;
+                self.stuck = None;
+            }
+
+            Err(term) => {
+                self.face = Face::Text;
+                self.stuck = Some(term);
+            }
+        }
+
+        cx.notify();
     }
 
     fn definition(&self, cx: &App) -> SmartDef {
@@ -476,7 +523,7 @@ impl SmartPlaylistWindow {
         });
 
         let body = match self.face {
-            Face::Rules => self.rules_block(cx),
+            Face::Rules => div().child(self.rules.clone()),
             Face::Text => self.text_block(cx),
         };
 

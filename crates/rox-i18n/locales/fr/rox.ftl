@@ -3149,6 +3149,8 @@ health-window-title = rox - Santé de la bibliothèque
 
 ## Power search window
 
+power-search-open = Ouvrir dans la recherche avancée
+power-search-save = Enregistrer sous
 search-seed-caption = { $source }: { $count }
 search-window-title = rox - Recherche avancée
 

@@ -517,12 +517,13 @@ impl AlbumPage {
         self.turn(None, window, cx);
     }
 
-    /// What Back returns to: the page before this one, or the search.
+    /// What Back returns to: the page before this one, or the search it opened over.
     pub(crate) fn back_label(&self) -> SharedString {
         match self.trail.last() {
             Some((subject, _)) if !subject.name().is_empty() => subject.name().to_string().into(),
             Some(_) => rox_i18n::t!("album-page-no-album"),
-            None => rox_i18n::t!("menu-quick-play"),
+            None if self.modal => rox_i18n::t!("menu-quick-play"),
+            None => rox_i18n::t!("menu-power-search"),
         }
     }
 

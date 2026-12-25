@@ -3010,6 +3010,8 @@ health-window-title = rox - 媒体库健康
 
 ## Power search window
 
+power-search-open = 在高级搜索中打开
+power-search-save = 另存为
 search-seed-caption = { $source }: { $count }
 search-window-title = rox - 高级搜索
 

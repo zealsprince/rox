@@ -3166,6 +3166,8 @@ health-window-title = rox - Library Health
 
 ## Power search window
 
+power-search-open = Open in Power Search
+power-search-save = Save As
 search-seed-caption = { $source }: { $count }
 search-window-title = rox - Power Search
 

@@ -3106,6 +3106,8 @@ health-window-title = rox - Stato della libreria
 
 ## Power search window
 
+power-search-open = Apri in Ricerca avanzata
+power-search-save = Salva come
 search-seed-caption = { $source }: { $count }
 search-window-title = rox - Ricerca avanzata
 

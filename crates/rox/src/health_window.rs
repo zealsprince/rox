@@ -27,7 +27,7 @@ use rox_services::catalog::{Coverage, LibraryEvent, count_coverage};
 use rox_services::library_io;
 
 use crate::pass_prompt;
-use crate::quick_play;
+use crate::power_search;
 
 const DRILL_ALL: usize = i64::MAX as usize;
 
@@ -499,7 +499,7 @@ impl HealthWindow {
     fn show(&mut self, door: &Door, ids: &[i64], caption: SharedString, cx: &mut Context<Self>) {
         match door {
             Door::Ids => {
-                let seed = quick_play::Seed {
+                let seed = power_search::Seed {
                     ids: ids.to_vec(),
                     label: caption,
                 };

@@ -1686,11 +1686,17 @@ pub struct HealthWindowState {
     pub height: f32,
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize, Default)]
+#[derive(Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct SearchWindowState {
     pub width: f32,
     pub height: f32,
+    pub hide_rules: bool,
+    /// The table's columns and sorts, in the forms the table reads and writes.
+    #[serde(skip_serializing_if = "serde_json::Value::is_null")]
+    pub columns: serde_json::Value,
+    #[serde(skip_serializing_if = "serde_json::Value::is_null")]
+    pub sort: serde_json::Value,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]

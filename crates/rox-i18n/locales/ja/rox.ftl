@@ -3011,6 +3011,8 @@ health-window-title = rox - ライブラリの健全性
 
 ## Power search window
 
+power-search-open = パワーサーチで開く
+power-search-save = 名前を付けて保存
 search-seed-caption = { $source }: { $count }
 search-window-title = rox - パワーサーチ
 

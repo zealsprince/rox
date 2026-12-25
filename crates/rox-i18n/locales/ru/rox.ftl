@@ -3163,6 +3163,8 @@ health-window-title = rox - Состояние библиотеки
 
 ## Power search window
 
+power-search-open = Открыть в расширенном поиске
+power-search-save = Сохранить как
 search-seed-caption = { $source }: { $count }
 search-window-title = rox - Расширенный поиск
 

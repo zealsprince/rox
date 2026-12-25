@@ -1,12 +1,12 @@
-//! The editor's rules: a row per term of the query, each a field, an operator and a value.
-//! The query's own text stays what is saved. A row writes it only when the row is changed, so
-//! opening a playlist and saving it untouched keeps the text as it was typed.
+//! A query as rules: a row per term, each a field, an operator and a value. The query's text
+//! stays what is saved. A row writes it only when the row is changed, so opening a smart
+//! playlist and saving it untouched keeps the text as it was typed.
 
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, Div, Entity, PathPromptOptions, SharedString, Subscription, Window,
-    div, prelude::*, px,
+    AnyElement, App, Context, Div, Entity, EventEmitter, PathPromptOptions, SharedString,
+    Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::input::CompletionProvider;
 use gpui_component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
@@ -21,8 +21,7 @@ use rox_panel_api::query::search::{SearchBox, SearchEvent};
 use rox_panel_api::query::syntax::{empty_label, field_label};
 use rox_panel_api::suggest;
 use rox_panel_kit::ui::{self as settings_ui, small_button};
-
-use super::SmartPlaylistWindow;
+use rox_services::catalog::Library;
 
 const FIELD_W: gpui::Pixels = px(120.);
 
@@ -56,13 +55,7 @@ fn more_fields() -> impl Iterator<Item = QueryField> {
         .filter(|field| !COMMON.iter().any(|group| group.contains(field)))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Face {
-    Rules,
-    Text,
-}
-
-pub(super) struct RuleRow {
+struct RuleRow {
     /// Names the row's controls, so a row keeps its own menus when one above it goes.
     id: usize,
     field: Option<QueryField>,
@@ -194,34 +187,68 @@ fn blank() -> Rule {
     }
 }
 
-pub(super) fn note(text: SharedString, color: gpui::Rgba) -> Div {
+pub(crate) fn note(text: SharedString, color: gpui::Rgba) -> Div {
     div().text_xs().text_color(color).child(text)
 }
 
-impl SmartPlaylistWindow {
-    /// Shows the query as rules, or as text with the reason when no rules say the same.
-    pub(super) fn show_rules(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match rules_of(self.query.read(cx).query()) {
-            Ok(mut rules) => {
-                if rules.is_empty() {
-                    rules.push(blank());
-                }
+pub(crate) enum RulesEvent {
+    /// Enter in a value, which its own menu didn't take.
+    Submitted,
+}
 
-                self.rows = rules
-                    .into_iter()
-                    .map(|rule| self.new_row(rule, window, cx))
-                    .collect();
-                self.face = Face::Rules;
-                self.stuck = None;
-            }
+/// The rules of `query`, which the rows and whoever types in the box both write.
+pub(crate) struct RuleEditor {
+    library: Entity<Library>,
+    query: Entity<SearchBox>,
+    rows: Vec<RuleRow>,
+    next_row: usize,
+}
 
-            Err(raw) => {
-                self.face = Face::Text;
-                self.stuck = Some(raw.into());
-            }
+impl EventEmitter<RulesEvent> for RuleEditor {}
+
+impl Render for RuleEditor {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.rules_block(cx)
+    }
+}
+
+impl RuleEditor {
+    pub(crate) fn new(library: Entity<Library>, query: Entity<SearchBox>) -> Self {
+        RuleEditor {
+            library,
+            query,
+            rows: Vec::new(),
+            next_row: 0,
+        }
+    }
+
+    fn rules(&self, cx: &App) -> Vec<Rule> {
+        self.rows.iter().map(|row| row.rule(cx)).collect()
+    }
+
+    /// Whether the rows already say `text`, as they do when they're what wrote it.
+    pub(crate) fn says(&self, text: &str, cx: &App) -> bool {
+        !self.rows.is_empty() && print_rules(&self.rules(cx)) == text
+    }
+
+    /// Builds the rows from the query's text, or returns the term no rule can show.
+    pub(crate) fn load(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), SharedString> {
+        let mut rules = rules_of(self.query.read(cx).query())?;
+        if rules.is_empty() {
+            rules.push(blank());
         }
 
+        self.rows = rules
+            .into_iter()
+            .map(|rule| self.new_row(rule, window, cx))
+            .collect();
         cx.notify();
+
+        Ok(())
     }
 
     fn new_row(&mut self, rule: Rule, window: &mut Window, cx: &mut Context<Self>) -> RuleRow {
@@ -241,7 +268,7 @@ impl SmartPlaylistWindow {
             window,
             |this: &mut Self, _, event: &SearchEvent, window, cx| match event {
                 SearchEvent::Changed => this.write_rules(window, cx),
-                SearchEvent::Submitted => this.commit(window, cx),
+                SearchEvent::Submitted => cx.emit(RulesEvent::Submitted),
                 SearchEvent::FocusChanged | SearchEvent::Dismissed => {}
             },
         );
@@ -263,10 +290,10 @@ impl SmartPlaylistWindow {
         cx: &App,
     ) -> Option<Rc<dyn CompletionProvider>> {
         if matches!(op, RuleOp::Within | RuleOp::NotWithin) {
-            return Some(suggest::folder_provider(&self.state.library));
+            return Some(suggest::folder_provider(&self.library));
         }
 
-        suggest::value_provider(&self.state.library, field?, cx)
+        suggest::value_provider(&self.library, field?, cx)
     }
 
     /// Gives a row another operator, and its value the completions that go with it.
@@ -281,7 +308,7 @@ impl SmartPlaylistWindow {
 
     /// Puts what the rows say into the query, which searches again when its text changed.
     fn write_rules(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let rules: Vec<Rule> = self.rows.iter().map(|row| row.rule(cx)).collect();
+        let rules = self.rules(cx);
         let text = print_rules(&rules);
 
         if self.query.read(cx).query() != text {
@@ -347,7 +374,7 @@ impl SmartPlaylistWindow {
     fn choose_folder(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
         let rx = rox_core::desktop::prompt_for_paths(
             cx,
-            "smart playlist: folder rule",
+            "query rules: folder",
             PathPromptOptions {
                 files: false,
                 directories: true,
@@ -385,8 +412,8 @@ impl SmartPlaylistWindow {
         .detach();
     }
 
-    pub(super) fn rules_block(&self, cx: &mut Context<Self>) -> Div {
-        let rules: Vec<Rule> = self.rows.iter().map(|row| row.rule(cx)).collect();
+    fn rules_block(&self, cx: &mut Context<Self>) -> Div {
+        let rules = self.rules(cx);
 
         let add = small_button(
             rox_i18n::t!("smart-playlist-rule-add"),

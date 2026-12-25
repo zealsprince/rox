@@ -639,6 +639,14 @@ pub fn local_files(conn: &Connection) -> rusqlite::Result<HashMap<String, (i64, 
     Ok(out)
 }
 
+/// The length in bytes of each local track's file. The tracks of one CUE sheet each have the
+/// whole file's.
+pub fn file_sizes(conn: &Connection) -> rusqlite::Result<HashMap<i64, u64>> {
+    conn.prepare("SELECT id, size FROM tracks WHERE source = 'local'")?
+        .query_map([], |row| Ok((row.get(0)?, row.get::<_, i64>(1)? as u64)))?
+        .collect()
+}
+
 /// Local files stored without a length, which is how one whose tags didn't read is kept.
 pub fn unread_files(conn: &Connection) -> rusqlite::Result<HashSet<String>> {
     conn.prepare("SELECT path FROM tracks WHERE source = 'local' AND sub = 0 AND duration_ms = 0")?

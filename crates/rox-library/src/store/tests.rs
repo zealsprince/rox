@@ -234,6 +234,25 @@ fn a_cue_images_bytes_count_once_however_many_tracks_it_holds() {
 }
 
 #[test]
+fn file_sizes_gives_every_cue_track_the_whole_file() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    init_schema(&conn).unwrap();
+    let sheet = |sub| TrackRow {
+        size: 900,
+        ..cue_row("/m/b/sheet.flac", sub, 0, None)
+    };
+    insert_batch(
+        &mut conn,
+        &[row("/m/a/1.mp3", "X", "Album", 100), sheet(1), sheet(2)],
+    )
+    .unwrap();
+
+    let mut sizes: Vec<u64> = file_sizes(&conn).unwrap().into_values().collect();
+    sizes.sort();
+    assert_eq!(sizes, [100, 900, 900]);
+}
+
+#[test]
 fn ratings_survive_a_rescan() {
     let mut conn = Connection::open_in_memory().unwrap();
     init_schema(&conn).unwrap();

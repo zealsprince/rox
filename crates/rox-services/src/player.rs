@@ -481,6 +481,18 @@ impl Prefetched {
     }
 }
 
+/// Where each album in a queue begins. A track outside any album is one of its own.
+fn album_starts(groups: &[Option<u64>]) -> Vec<usize> {
+    let mut seen = HashSet::new();
+
+    groups
+        .iter()
+        .enumerate()
+        .filter(|(_, group)| group.is_none_or(|group| seen.insert(group)))
+        .map(|(ix, _)| ix)
+        .collect()
+}
+
 fn resolve_queue_meta(
     conn: Option<&rox_library::rusqlite::Connection>,
     keys: &[TrackKey],
@@ -1184,24 +1196,46 @@ impl Player {
     /// For one track picked out of its list.
     pub fn play_at(&mut self, queue: Vec<TrackKey>, start: usize, cx: &mut Context<Self>) {
         let queued = self.queued_unheard();
-        self.play_carrying(queue, start, queued, cx);
+        self.play_carrying(queue, start, false, None, queued, cx);
     }
 
     /// Plays `queue` in place of what's queued by hand, for a whole folder, album or playlist.
     /// A queue undo brings the old order back.
     pub fn play_whole(&mut self, queue: Vec<TrackKey>, cx: &mut Context<Self>) {
-        self.play_whole_from(queue, 0, cx);
+        if !self.shuffle() || queue.is_empty() {
+            self.play_carrying(queue, 0, false, None, Vec::new(), cx);
+            return;
+        }
+
+        // Only an album has to start at its first track, so only then is the queue read here.
+        let albums = self.shuffle_mode() == ShuffleMode::Albums;
+        let read = albums.then(|| Prefetched {
+            meta: self.queue_meta_for(&queue),
+            locators: self.locators_for(&queue),
+        });
+
+        let mut starts = match &read {
+            Some(read) => album_starts(&read.meta.groups),
+            None => (0..queue.len()).collect(),
+        };
+        shuffle_slice(&mut starts);
+        let start = starts.first().copied().unwrap_or(0);
+
+        self.play_carrying(queue, start, true, read, Vec::new(), cx);
     }
 
-    /// As [`Self::play_whole`], with the tracks before `start` already behind it.
+    /// As [`Self::play_whole`], from `start` even with shuffle on, and with the tracks before it
+    /// already behind it.
     pub fn play_whole_from(&mut self, queue: Vec<TrackKey>, start: usize, cx: &mut Context<Self>) {
-        self.play_carrying(queue, start, Vec::new(), cx);
+        self.play_carrying(queue, start, false, None, Vec::new(), cx);
     }
 
     fn play_carrying(
         &mut self,
         queue: Vec<TrackKey>,
         start: usize,
+        leads: bool,
+        prefetched: Option<Prefetched>,
         queued: Vec<TrackKey>,
         cx: &mut Context<Self>,
     ) {
@@ -1217,7 +1251,7 @@ impl Player {
             Some(order) => order.rebuild_back(heard),
             None => self.pending.as_mut().and_then(PendingPlay::take_replaced),
         };
-        self.start_session(queue, start, None, Vec::new(), false, cx);
+        self.start_session_with(queue, start, leads, None, Vec::new(), false, prefetched, cx);
 
         if self.session.is_some() {
             self.finish_play_at(start, queued, replaced, cx);
@@ -1386,6 +1420,7 @@ impl Player {
         self.start_session_with(
             queue,
             cursor,
+            false,
             Some(position_secs.max(0.0)),
             explicit,
             true,
@@ -2148,7 +2183,16 @@ impl Player {
         preserve_order: bool,
         cx: &mut Context<Self>,
     ) {
-        self.start_session_with(queue, start, paused_at, explicit, preserve_order, None, cx);
+        self.start_session_with(
+            queue,
+            start,
+            false,
+            paused_at,
+            explicit,
+            preserve_order,
+            None,
+            cx,
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2156,6 +2200,7 @@ impl Player {
         &mut self,
         queue: Vec<TrackKey>,
         start: usize,
+        leads: bool,
         paused_at: Option<f64>,
         explicit: Vec<bool>,
         preserve_order: bool,
@@ -2191,6 +2236,7 @@ impl Player {
         // The newest play wins. An open still running for an older one is dropped when it lands.
         let id = self.next_open_id();
         let mut pending = PendingPlay::new(id, queue, start, explicit, preserve_order, paused_at);
+        pending.leads = leads;
         pending.prefetched = prefetched;
         self.pending = Some(pending);
         self.open_pending(cx);
@@ -2444,6 +2490,7 @@ impl Player {
         let PendingPlay {
             queue,
             start,
+            leads,
             explicit,
             preserve_order,
             then,
@@ -2481,6 +2528,7 @@ impl Player {
             StartQueue {
                 locators,
                 start,
+                leads,
                 explicit,
                 groups,
                 gains,
@@ -4967,10 +5015,18 @@ impl<P> ProcessWide<P> {
     }
 }
 
+/// The stock settings in a test, which must not touch the data folder.
+fn saved_settings() -> Settings {
+    match cfg!(test) {
+        true => Settings::default(),
+        false => Settings::load(),
+    }
+}
+
 fn shared_eq() -> &'static ProcessWide<EqParams> {
     static EQ: OnceLock<ProcessWide<EqParams>> = OnceLock::new();
     EQ.get_or_init(|| {
-        let settings = Settings::load();
+        let settings = saved_settings();
         let saved = &settings.eq;
         let params = EqParams::new(saved.enabled, &saved.gains, &saved.freqs, &saved.qs);
         ProcessWide::new(params, player_file::EQ, &settings)
@@ -5137,7 +5193,7 @@ fn saved_ir(saved: &ConvolverSettings) -> Option<WavIr> {
 
 static CONVOLVER: std::sync::LazyLock<ProcessWide<ConvolverParams>> =
     std::sync::LazyLock::new(|| {
-        let settings = Settings::load();
+        let settings = saved_settings();
         let saved = &settings.eq.convolver;
         let params = ConvolverParams::new(
             saved.enabled,
@@ -5514,15 +5570,19 @@ mod tests {
 
         /// Waits for the engine to have done everything asked of it.
         fn settles_on(&mut self, order: &str) {
+            self.settles(|now| now == order);
+        }
+
+        fn settles(&mut self, wanted: impl Fn(&str) -> bool) -> String {
             let until = Instant::now() + Duration::from_secs(10);
             loop {
                 self.cx.run_until_parked();
                 let now = self.order();
-                if now == order {
-                    return;
+                if wanted(&now) {
+                    return now;
                 }
 
-                assert!(Instant::now() < until, "wanted {order:?}, got {now:?}");
+                assert!(Instant::now() < until, "still {now:?}");
                 std::thread::sleep(Duration::from_millis(5));
             }
         }
@@ -5582,6 +5642,37 @@ mod tests {
 
         assert!(deck.update(|player, cx| player.redo_queue(cx)));
         deck.settles_on(">a1 a2 a3");
+    }
+
+    #[test]
+    fn a_shuffled_album_play_can_begin_at_any_album() {
+        let groups = [Some(1), Some(1), None, Some(2), Some(2), None, Some(1)];
+        assert_eq!(album_starts(&groups), [0, 2, 3, 5]);
+    }
+
+    #[gpui::test]
+    fn a_whole_play_with_shuffle_on_begins_anywhere_and_plays_it_all(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let mut deck = Deck::new(cx);
+        deck.update(|player, _| player.settings.session.shuffle = true);
+        let names = ["a1", "a2", "a3", "a4", "a5", "a6"];
+
+        let mut first = HashSet::new();
+        for _ in 0..40 {
+            deck.whole(&names);
+            let order = deck.settles(|order| order.starts_with('>'));
+            let mut played: Vec<&str> = order.split(' ').collect();
+
+            // Nothing counts as heard before the track it began on.
+            assert!(played[0].starts_with('>'), "{order}");
+            first.insert(played[0].to_string());
+
+            played.sort_by_key(|name| name.trim_start_matches('>').to_string());
+            let all: Vec<&str> = played.iter().map(|n| n.trim_start_matches('>')).collect();
+            assert_eq!(all, names);
+        }
+        assert!(first.len() > 1, "always began on {first:?}");
     }
 
     #[gpui::test]

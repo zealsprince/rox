@@ -1384,6 +1384,9 @@ mod tests {
         settings
             .keymap
             .insert("toggle_playback".into(), vec!["space".into()]);
+        settings
+            .global_keys
+            .insert("toggle_playback".into(), "ctrl-alt-p".into());
 
         serde_json::to_value(&settings).unwrap()
     }

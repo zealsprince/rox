@@ -1,6 +1,7 @@
 pub mod broadcast;
 pub mod drive;
 pub(crate) mod frames;
+pub(crate) mod global_keys;
 pub mod ipc;
 #[cfg(debug_assertions)]
 mod ipc_addons;

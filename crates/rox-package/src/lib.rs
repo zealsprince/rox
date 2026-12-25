@@ -13,6 +13,7 @@ pub mod fresh;
 pub mod hosts;
 pub mod kind;
 pub mod preview;
+pub mod share;
 pub mod svg;
 pub mod text;
 

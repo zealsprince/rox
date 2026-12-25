@@ -1217,6 +1217,11 @@ fn ask(program: &Path, args: &[&str], within: Duration, cap: u64) -> Option<(Str
 }
 
 fn on_path(program: &str, path_var: &OsStr) -> Option<PathBuf> {
+    // Looked up for every package found, approved or not.
+    if cfg!(windows) && on_a_server(program) {
+        return None;
+    }
+
     let exts: Vec<OsString> = match cfg!(windows) {
         true => std::env::var_os("PATHEXT")
             .unwrap_or_else(|| ".EXE;.CMD;.BAT;.COM".into())
@@ -1231,6 +1236,11 @@ fn on_path(program: &str, path_var: &OsStr) -> Option<PathBuf> {
     std::env::split_paths(path_var)
         .flat_map(|dir| names_tried(program, &exts).map(move |name| dir.join(name)))
         .find(|path| path.is_file())
+}
+
+/// Joined to a search folder, such a name replaces it.
+fn on_a_server(program: &str) -> bool {
+    rox_package::share::place(program) != rox_package::share::Place::Local
 }
 
 /// The endings come first: Windows can't run a file without one, and a package made for every
@@ -1793,6 +1803,27 @@ mod tests {
                 ),
                 "{rel}: {err}"
             );
+        }
+    }
+
+    #[test]
+    fn a_program_on_a_server_is_told_from_one_here() {
+        for there in [
+            r"\\attacker.example\share\python3",
+            "//attacker.example/share/python3",
+            r"\\?\UNC\attacker.example\share\python3",
+            r"\\.\UNC\attacker.example\share\python3",
+        ] {
+            assert!(on_a_server(there), "{there}");
+        }
+
+        for here in [
+            "python3",
+            "bin/run",
+            r"C:\Tools\ffmpeg.exe",
+            "/usr/bin/ffmpeg",
+        ] {
+            assert!(!on_a_server(here), "{here}");
         }
     }
 

@@ -2,7 +2,8 @@
 
 use super::*;
 
-use crate::keymap::{self, Command, Group};
+use crate::integrations::global_keys::{self, Held};
+use crate::keymap::{self, Command, Group, Reach};
 
 impl SettingsWindow {
     pub(super) fn keymap_page(&self, q: &Query, cx: &mut Context<Self>) -> PageBody {
@@ -85,6 +86,13 @@ impl SettingsWindow {
         keywords.push("shortcut".into());
         keywords.push("chord".into());
         keywords.push("binding".into());
+        keywords.push("global".into());
+
+        let global = self.global_keys.get(command.id);
+        if let Some(chord) = global {
+            keywords.push(chord.clone());
+            keywords.push(keymap::display(chord));
+        }
         let keywords: Vec<&str> = keywords.iter().map(String::as_str).collect();
 
         let recording = self.recording == Some(command.id);
@@ -98,6 +106,18 @@ impl SettingsWindow {
             })
             .collect();
 
+        let mut notes: Vec<SharedString> = clashes
+            .into_iter()
+            .map(|(chord, other)| {
+                rox_i18n::t!(
+                    "settings-keymap-clash",
+                    chord = chord,
+                    other = other.to_string()
+                )
+            })
+            .collect();
+        notes.extend(global.and_then(|chord| self.global_note(command, chord, cx)));
+
         let control = self.chord_control(command, &chords, recording, is_default, cx);
         rows.custom(&keywords, move || {
             let mut row = div()
@@ -105,16 +125,42 @@ impl SettingsWindow {
                 .flex_col()
                 .gap(tokens::SPACE_XS)
                 .child(panel::setting_row(label, Some(description), control));
-            for (chord, other) in clashes {
-                row = row.child(div().text_xs().text_color(palette::text_muted()).child(
-                    rox_i18n::t!(
-                        "settings-keymap-clash",
-                        chord = chord,
-                        other = other.to_string()
-                    ),
-                ));
+            for note in notes {
+                row = row.child(
+                    div()
+                        .text_xs()
+                        .text_color(palette::text_muted())
+                        .child(note),
+                );
             }
             row.into_any_element()
+        })
+    }
+
+    /// What's wrong with a command's global key, if anything.
+    fn global_note(&self, command: &Command, chord: &str, cx: &App) -> Option<SharedString> {
+        let other = self
+            .global_keys
+            .iter()
+            .find(|(id, held)| *id != command.id && *held == chord);
+        if let Some((other, _)) = other {
+            return Some(rox_i18n::t!(
+                "settings-keymap-clash",
+                chord = keymap::display(chord),
+                other = keymap::action_label(other).to_string()
+            ));
+        }
+
+        if global_keys::unavailable(cx) {
+            return Some(rox_i18n::t!("settings-keymap-global-unavailable"));
+        }
+
+        let refused = global_keys::held(command.id, cx) == Some(Held::No);
+        refused.then(|| {
+            rox_i18n::t!(
+                "settings-keymap-global-refused",
+                chord = keymap::display(chord)
+            )
         })
     }
 
@@ -145,14 +191,16 @@ impl SettingsWindow {
         for chord in chords {
             control = control.child(self.chord_chip(command, chord, cx));
         }
+        if let Some(chord) = self.global_keys.get(command.id) {
+            control = control.child(self.global_chip(command, chord, cx));
+        }
         if recording {
+            let ask = match self.recording_global {
+                true => rox_i18n::t!("settings-keymap-global-recording"),
+                false => rox_i18n::t!("settings-keymap-recording"),
+            };
             return control
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(palette::text())
-                        .child(rox_i18n::t!("settings-keymap-recording")),
-                )
+                .child(div().text_xs().text_color(palette::text()).child(ask))
                 .child(small_button(
                     rox_i18n::t!("workspace-dialog-cancel"),
                     icons::CLOSE,
@@ -170,9 +218,34 @@ impl SettingsWindow {
                 false,
                 cx.listener(move |this, _, _, cx| {
                     this.recording = Some(command.id);
+                    this.recording_global = false;
                     cx.notify();
                 }),
             ))
+            .when(
+                global_keys::supported() && command.reach == Reach::Global,
+                |control| {
+                    control.child(
+                        div()
+                            .id(SharedString::from(format!("keymap-global-{}", command.id)))
+                            .child(icon_button(
+                                icons::GLOBE,
+                                false,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.recording = Some(command.id);
+                                    this.recording_global = true;
+                                    cx.notify();
+                                }),
+                            ))
+                            .tooltip(|window, cx| {
+                                gpui_component::tooltip::Tooltip::new(rox_i18n::t!(
+                                    "settings-keymap-global"
+                                ))
+                                .build(window, cx)
+                            }),
+                    )
+                },
+            )
             .child(icon_button(
                 icons::REFRESH_CW,
                 is_default,
@@ -190,36 +263,50 @@ impl SettingsWindow {
 
     fn chord_chip(&self, command: &'static Command, chord: &str, cx: &mut Context<Self>) -> Div {
         let held = chord.to_string();
+        let drop = cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+            this.keymap_undo = None;
+            keymap::remove(command.id, &held, cx);
+            this.keymap_changed(cx);
+        });
+
         kbd(keymap::display(chord).into())
             .flex()
             .flex_row()
             .items_center()
             .gap(px(4.))
-            .child(
-                div()
-                    .flex_none()
-                    .cursor_pointer()
-                    .text_color(palette::text_faint())
-                    .hover(|d| d.text_color(palette::text()))
-                    .child(
-                        svg()
-                            .path(icons::CLOSE)
-                            .size(px(9.))
-                            .text_color(palette::text_faint()),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            this.keymap_undo = None;
-                            keymap::remove(command.id, &held, cx);
-                            this.keymap_changed(cx);
-                        }),
-                    ),
-            )
+            .child(chip_close(drop))
+    }
+
+    /// The global key, worded by the desktop where the desktop chose it.
+    fn global_chip(&self, command: &'static Command, chord: &str, cx: &mut Context<Self>) -> Div {
+        let shown = match global_keys::held(command.id, cx) {
+            Some(Held::Yes(Some(key))) => key,
+            _ => keymap::display(chord),
+        };
+        let drop = cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+            global_keys::set(command.id, None, cx);
+            this.keymap_changed(cx);
+        });
+
+        let globe = svg()
+            .path(icons::GLOBE)
+            .flex_none()
+            .size(px(10.))
+            .text_color(palette::text_muted());
+
+        kbd(shown.into())
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(4.))
+            .child(globe)
+            .child(chip_close(drop))
     }
 
     pub(super) fn keymap_changed(&mut self, cx: &mut Context<Self>) {
-        self.keymap = Settings::load().keymap;
+        let settings = Settings::load();
+        self.keymap = settings.keymap.clone();
+        self.global_keys = settings.global_keys.clone();
         cx.notify();
     }
 
@@ -254,12 +341,40 @@ impl SettingsWindow {
                     cx.notify();
                     return;
                 }
+
+                if this.recording_global {
+                    let chord = keystroke.unparse();
+                    match global_keys::usable(&chord) {
+                        true => {
+                            global_keys::set(id, Some(chord), cx);
+                            this.keymap_changed(cx);
+                        }
+                        // The row still says what it takes.
+                        false => this.recording = Some(id),
+                    }
+                    return;
+                }
                 this.keymap_undo = None;
                 keymap::add(id, keystroke.unparse(), cx);
                 this.keymap_changed(cx);
             });
         })
     }
+}
+
+fn chip_close(drop: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static) -> Div {
+    div()
+        .flex_none()
+        .cursor_pointer()
+        .text_color(palette::text_faint())
+        .hover(|d| d.text_color(palette::text()))
+        .child(
+            svg()
+                .path(icons::CLOSE)
+                .size(px(9.))
+                .text_color(palette::text_faint()),
+        )
+        .on_mouse_down(MouseButton::Left, drop)
 }
 
 /// The dock's drags sit on fixed buttons, so these rows only show them.

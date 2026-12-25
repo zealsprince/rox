@@ -610,6 +610,7 @@ fn main() {
         set_gain_mode(settings.replay_gain.mode, cx);
         set_acoustic_model(&settings.acoustic_model, cx);
         integrations::tray::sync(cx);
+        integrations::global_keys::sync(cx);
         if settings.track_notifications {
             integrations::notifications::sync(cx);
         }

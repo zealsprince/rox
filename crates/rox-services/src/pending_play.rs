@@ -28,6 +28,8 @@ pub(crate) struct PendingPlay {
     pub(crate) id: u64,
     pub(crate) queue: Vec<TrackKey>,
     pub(crate) start: usize,
+    /// Everything else plays after `start`, for a shuffled play that began anywhere.
+    pub(crate) leads: bool,
     pub(crate) explicit: Vec<bool>,
     pub(crate) preserve_order: bool,
     /// Where a paused start sits. None starts playing from the top of `start`.
@@ -92,6 +94,7 @@ impl PendingPlay {
             id,
             queue,
             start,
+            leads: false,
             explicit,
             preserve_order,
             paused_at: Cell::new(paused_at),

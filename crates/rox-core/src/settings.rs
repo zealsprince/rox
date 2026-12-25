@@ -257,6 +257,9 @@ pub struct Settings {
     /// An empty list means unbound, so never remove the key to unbind.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub keymap: BTreeMap<String, Vec<String>>,
+    /// The key that runs a command while another program has the focus, by command.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub global_keys: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -1853,6 +1856,7 @@ impl Default for Settings {
             milkdrop: MilkdropSettings::default(),
             convert: ConvertSettings::default(),
             keymap: BTreeMap::new(),
+            global_keys: BTreeMap::new(),
         }
     }
 }

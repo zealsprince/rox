@@ -3,13 +3,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{
-    Action, App, Context, DismissEvent, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, ScrollStrategy, SharedString,
+    Action, App, ClickEvent, Context, DismissEvent, Div, Entity, EventEmitter, FocusHandle,
+    Focusable, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, ScrollStrategy, SharedString,
     Subscription, UniformListScrollHandle, Window, div, prelude::*, px, relative, svg,
     uniform_list,
 };
 use gpui_component::input::{MoveDown, MovePageDown, MovePageUp, MoveUp, SelectAll};
 use gpui_component::menu::ContextMenuExt;
+use gpui_component::tooltip::Tooltip;
 use rox_core::QUEUE_CAP;
 use rox_core::fmt::fmt_ms;
 use rox_library::cue::{Origin, TrackKey};
@@ -180,6 +181,8 @@ fn nearest_selected(selected: &HashSet<usize>, from: usize) -> Option<usize> {
         .copied()
         .min_by_key(|&ix| (ix.abs_diff(from), ix))
 }
+
+const HIT_ROW: &str = "quick-play-row";
 
 fn station_cell() -> Div {
     let side = palette::scaled_px(track_columns::ROW_HEIGHT_STOCK - 6.);
@@ -606,6 +609,47 @@ impl QuickPlay {
         }
     }
 
+    /// Queues the row alone: an artist's or album's tracks, or the one track.
+    fn enqueue(&self, ix: usize, cx: &mut Context<Self>) {
+        let mut ids = self.play_ids(ix, cx);
+        if ix >= self.heads.len() {
+            ids.truncate(1);
+        }
+
+        panel::queue_tracks(&self.state, &ids, false, cx);
+    }
+
+    fn row_button(
+        &self,
+        ix: usize,
+        name: &'static str,
+        icon: &'static str,
+        tip: SharedString,
+        act: fn(&mut Self, usize, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        div()
+            .id((name, ix))
+            .flex_none()
+            .size(px(24.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(tokens::RADIUS)
+            .cursor_pointer()
+            .opacity(0.)
+            .group_hover(HIT_ROW, |button| button.opacity(1.))
+            .hover(|button| button.bg(palette::bg_control_hover()))
+            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| act(this, ix, cx)))
+            .child(
+                svg()
+                    .path(icon)
+                    .size(px(14.))
+                    .text_color(palette::text_muted()),
+            )
+    }
+
     fn hit_rows(&mut self, range: std::ops::Range<usize>, cx: &mut Context<Self>) -> Vec<Div> {
         let show_cover = self.config.show_cover;
         let hosted = self.hosted;
@@ -728,6 +772,7 @@ impl QuickPlay {
                     is_station,
                 } = info;
                 div()
+                    .group(HIT_ROW)
                     .w_full()
                     .h(px(row_h))
                     .px(tokens::SPACE_SM)
@@ -794,6 +839,29 @@ impl QuickPlay {
                                         .child(sub),
                                 )
                             }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            // The row plays or selects on a press.
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .child(self.row_button(
+                                ix,
+                                "quick-play-play",
+                                icons::PLAY,
+                                rox_i18n::t!("library-play"),
+                                Self::play,
+                                cx,
+                            ))
+                            .child(self.row_button(
+                                ix,
+                                "quick-play-queue",
+                                icons::LIST_MUSIC,
+                                rox_i18n::t!("panel-add-to-queue"),
+                                |this, ix, cx| this.enqueue(ix, cx),
+                                cx,
+                            )),
                     )
                     .when(
                         is_head || (self.config.show_duration && !trailing.is_empty()),

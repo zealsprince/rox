@@ -239,6 +239,10 @@ fn failed(label: &str, error: String, origin: AnyWindowHandle, cx: &mut App) {
 /// The plugin's path; the wire made sure it's absolute. Only shown in the file manager.
 fn reveal(path: &str, cx: &mut App) {
     let path = Path::new(path);
+    if !rox_library::open_files::may_look_at(path) {
+        log::warn!("show in folder: a plugin named another computer, nothing opened");
+        return;
+    }
 
     match path.exists() {
         true => rox_core::desktop::reveal_path(cx, "plugin action: reveal folder", path),

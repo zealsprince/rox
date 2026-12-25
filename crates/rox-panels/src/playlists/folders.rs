@@ -140,7 +140,7 @@ impl PlaylistsPanel {
         folded.retain(|&id| folders.get(id).is_some());
 
         self.request_layout_save(cx);
-        self.refresh(cx);
+        self.refold(cx);
     }
 
     /// Unfolds the folder and every one it's in.
@@ -155,7 +155,7 @@ impl PlaylistsPanel {
         }
 
         self.request_layout_save(cx);
-        self.refresh(cx);
+        self.refold(cx);
     }
 
     /// Unfolds `folder` when run, so what's about to be made in it is seen.

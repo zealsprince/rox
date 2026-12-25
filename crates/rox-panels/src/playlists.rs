@@ -328,6 +328,62 @@ fn play_order(config: &PlaylistsConfig, playlist_id: i64, mut ids: Vec<i64>) -> 
     ids
 }
 
+/// Plays the playlist `id` in its own order, for where no Playlists panel lists it.
+pub fn play_playlist(state: &AppState, id: i64, cx: &mut App) {
+    let ids = state.library.read(cx).playlist_ids(id);
+    play_lists(state, vec![(id, ids)], None, None, cx);
+}
+
+/// Plays playlists one after another, each as its id and tracks, or on from `start_track`.
+fn play_lists(
+    state: &AppState,
+    lists: Vec<(i64, Vec<i64>)>,
+    start_track: Option<i64>,
+    folder: Option<String>,
+    cx: &mut App,
+) {
+    let library = state.library.read(cx);
+    let mut ids = Vec::new();
+    let mut keys = Vec::new();
+    let mut heard = Vec::new();
+    for (playlist_id, tracks) in lists {
+        let context = library.playlist_context(playlist_id);
+
+        for id in tracks {
+            let key = library.queue_keys_for(&[id]).ok();
+            let Some(key) = key.and_then(|mut keys| keys.pop()) else {
+                continue;
+            };
+
+            ids.push(id);
+            keys.push(key);
+            heard.push(context.clone());
+        }
+    }
+    if keys.is_empty() {
+        return;
+    }
+
+    let start = start_track
+        .and_then(|t| ids.iter().position(|&x| x == t))
+        .unwrap_or(0);
+    let source = unknown_play::session_source();
+    state.player.update(cx, |player, cx| {
+        match start_track {
+            Some(_) => player.play_at(keys, start, cx),
+            None => player.play_whole(keys, cx),
+        }
+
+        // After the play, never before: starting a session clears the scope and the pick.
+        player.set_scope(continuation::Scope::View(ids.into()));
+        player.set_unknown_source(source);
+        player.set_contexts(heard);
+        if let Some(folder) = folder {
+            player.set_played_from(folder);
+        }
+    });
+}
+
 fn play_index(ids: &[i64], reversed: bool, pos: u32, track_id: i64) -> Option<usize> {
     let stored = (pos as usize).checked_sub(1);
     let at = match reversed {
@@ -790,6 +846,21 @@ impl PlaylistsPanel {
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.rebuild(cx);
+
+        if self.follow_playing && self.playing_row() != self.followed_row {
+            self.follow_playing(cx);
+        }
+    }
+
+    /// For opening and folding. The playing track's row moves and the track doesn't, so the
+    /// list stays where the user has it.
+    fn refold(&mut self, cx: &mut Context<Self>) {
+        self.rebuild(cx);
+        self.followed_row = self.playing_row();
+    }
+
+    fn rebuild(&mut self, cx: &mut Context<Self>) {
         self.refresh_query(cx);
         let cursor_row = self.cursor_row();
         let terms = parse_query(&self.applied_query);
@@ -992,9 +1063,6 @@ impl PlaylistsPanel {
             self.scroll.scroll_to_item_strict(row, ScrollStrategy::Top);
         }
 
-        if self.follow_playing && self.playing_row() != self.followed_row {
-            self.follow_playing(cx);
-        }
         cx.notify();
     }
 
@@ -1277,7 +1345,7 @@ impl PlaylistsPanel {
         }
         self.config.expanded = self.expanded.iter().copied().collect();
         self.request_layout_save(cx);
-        self.refresh(cx);
+        self.refold(cx);
     }
 
     /// Opens the playlist `id` and scrolls its head to the top, as a click on a closed head
@@ -1344,55 +1412,31 @@ impl PlaylistsPanel {
         }
     }
 
-    fn play(&self, item: Item, start_track: Option<i64>, cx: &mut Context<Self>) {
-        let library = self.state.library.read(cx);
-        let mut ids = Vec::new();
-        let mut keys = Vec::new();
-        let mut heard = Vec::new();
-        for playlist_id in self.lists_in(item, cx) {
-            let context = library.playlist_context(playlist_id);
+    /// Plays the playlist `id` in the order this panel lists it.
+    pub fn play_playlist(&self, id: i64, cx: &mut App) {
+        self.play(Item::Playlist(id), None, cx);
+    }
 
-            for id in self.ordered_ids(playlist_id, cx) {
-                let key = library.queue_keys_for(&[id]).ok();
-                let Some(key) = key.and_then(|mut keys| keys.pop()) else {
-                    continue;
-                };
-
-                ids.push(id);
-                keys.push(key);
-                heard.push(context.clone());
-            }
-        }
-        if keys.is_empty() {
-            return;
-        }
-
-        let start = start_track
-            .and_then(|t| ids.iter().position(|&x| x == t))
-            .unwrap_or(0);
-        let source = unknown_play::session_source();
+    fn play(&self, item: Item, start_track: Option<i64>, cx: &mut App) {
+        let lists = self
+            .lists_in(item, cx)
+            .into_iter()
+            .map(|id| (id, self.ordered_ids(id, cx)))
+            .collect();
         // A playlist's own name comes with its context.
         let folder = match item {
             Item::Playlist(_) => None,
 
-            Item::Folder(id) => library
+            Item::Folder(id) => self
+                .state
+                .library
+                .read(cx)
                 .playlist_folders()
                 .get(id)
                 .map(|folder| folder.name.clone()),
         };
-        self.state.player.update(cx, |player, cx| {
-            match start_track {
-                Some(_) => player.play_at(keys, start, cx),
-                None => player.play_whole(keys, cx),
-            }
-            // After the play, never before: starting a session clears the scope and the pick.
-            player.set_scope(continuation::Scope::View(ids.into()));
-            player.set_unknown_source(source);
-            player.set_contexts(heard);
-            if let Some(folder) = folder {
-                player.set_played_from(folder);
-            }
-        });
+
+        play_lists(&self.state, lists, start_track, folder, cx);
     }
 
     fn queue(&self, item: Item, next: bool, cx: &mut Context<Self>) {

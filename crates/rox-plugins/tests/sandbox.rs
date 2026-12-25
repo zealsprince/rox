@@ -527,6 +527,8 @@ fn a_confined_python_still_starts_the_systems_programs() {
         print(run('git', '-C', repo, 'status', '--porcelain') == '')\n";
     let mut command = Command::new(manifest::find_program("python3", None).unwrap());
     command.args(["-c", script]);
+    // Git quits over an /etc/gitconfig it can't read, and the sandbox gives it none.
+    command.env("GIT_CONFIG_NOSYSTEM", "1");
 
     let (out, said) = says(&scene, command, sandbox::Store::default());
     assert_eq!(out, ".git\nTrue\n", "{said:?}");

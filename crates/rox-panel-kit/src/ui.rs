@@ -1874,6 +1874,12 @@ impl Span {
         self
     }
 
+    /// How high a typed value goes, where that isn't a few times the slider's own end.
+    pub fn typed_to(mut self, most: f32) -> Self {
+        self.over = (most - self.min) / (self.max - self.min);
+        self
+    }
+
     pub fn log(mut self) -> Self {
         self.log = true;
         self.over = 1.0;

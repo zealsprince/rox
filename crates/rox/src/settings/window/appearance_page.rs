@@ -894,10 +894,16 @@ impl SettingsWindow {
                                 rows.keyed(
                                     declared::WINDOW_ROUNDING.label,
                                     declared::WINDOW_ROUNDING.search,
-                                    self.frame_row(
+                                    settings_ui::scalar(
                                         &self.window_rounding_scrub,
+                                        &self.value_edit,
                                         tokens::window_rounding(),
-                                        tokens::WINDOW_ROUNDING_MAX,
+                                        settings_ui::span(
+                                            0.,
+                                            tokens::WINDOW_ROUNDING_SLIDER,
+                                            " px",
+                                        )
+                                        .typed_to(tokens::WINDOW_ROUNDING_MAX),
                                         Self::set_window_rounding,
                                         cx,
                                     ),

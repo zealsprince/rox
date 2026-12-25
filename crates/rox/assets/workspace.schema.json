@@ -1032,7 +1032,7 @@
           "default": true
         },
         "window_rounding": {
-          "description": "How far the corners of every window round where rox draws the frame,\nin px, up to 24. Linux only, while `os_decorations` is off.",
+          "description": "How far the corners of every window round where rox draws the frame,\nin px, held to half the window. Linux only, while `os_decorations` is\noff.",
           "type": "number",
           "format": "float",
           "default": 0.0

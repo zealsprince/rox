@@ -1964,11 +1964,12 @@ fn the_window_background_rides_the_look_and_an_unknown_one_is_solid() {
 }
 
 #[test]
-fn window_rounding_is_held_to_its_ceiling() {
-    for (written, held) in [(80.0, 24.0), (-3.0, 0.0), (f32::NAN, 0.0)] {
+fn window_rounding_goes_past_the_slider_and_stays_a_number() {
+    for (written, held) in [(80.0, 80.0), (1e9, 4096.0), (-3.0, 0.0), (f32::NAN, 0.0)] {
         let mut settings = Settings::default();
         declared::WINDOW_ROUNDING.write(&mut settings, written);
-        assert!(declared::bound_all(&mut settings, &Settings::default()));
+        let corrected = declared::bound_all(&mut settings, &Settings::default());
+        assert_eq!(corrected, written != held, "{written}");
         assert_eq!(declared::WINDOW_ROUNDING.read(&settings), held);
     }
 }

@@ -28,8 +28,10 @@ pub const PLAYHEAD_W: f32 = 2.0;
 pub const BAR_W: f32 = 3.0;
 pub const BAR_GAP: f32 = 2.0;
 
-/// How far the corners of a window that draws its own frame round, in px.
-pub const WINDOW_ROUNDING_MAX: f32 = 24.0;
+/// Where the slider for the window rounding ends, in px. A typed value or a workspace goes past it.
+pub const WINDOW_ROUNDING_SLIDER: f32 = 24.0;
+/// Past any window's half: the frame holds its corners to half its short side as it draws.
+pub const WINDOW_ROUNDING_MAX: f32 = 4096.0;
 
 static WINDOW_ROUNDING: AtomicU32 = AtomicU32::new(0);
 

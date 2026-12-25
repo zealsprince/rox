@@ -387,7 +387,8 @@ pub struct AppearanceBundle {
     /// Whether the main windows get the OS's own titlebar and borders.
     pub os_decorations: bool,
     /// How far the corners of every window round where rox draws the frame,
-    /// in px, up to 24. Linux only, while `os_decorations` is off.
+    /// in px, held to half the window. Linux only, while `os_decorations` is
+    /// off.
     pub window_rounding: f32,
     /// Where a window shows rox's own messages.
     #[serde(deserialize_with = "lenient::or_default")]

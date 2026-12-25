@@ -617,6 +617,36 @@ fn a_first_ape_tag_leaves_out_what_itunes_noted_and_keeps_every_name() {
     assert_eq!(track.value(&Field::Comment).as_deref(), Some("Real"));
 }
 
+#[test]
+fn a_first_ape_tag_takes_over_a_rating_and_the_fields_a_listener_named() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "ape-custom");
+    let front = id3v2(&[
+        ("TIT2", b"\0Old"),
+        ("POPM", b"Windows Media Player 9 Series\0\xC4\0\0\0\x05"),
+        ("TXXX", b"\0Mood\0Calm"),
+        ("TXXX", b"\0replaygain_track_gain\0-3.20 dB"),
+        // An APE tag can't have a key this short.
+        ("TXXX", b"\0X\0lost"),
+    ]);
+    let track = Track::monkeys(&dir, "triangles-16.ape", &front, &[]);
+    let shown = || {
+        let row = crate::scanner::read_one(&track.path).unwrap();
+        let unknown = read_unknown(&track.path).unwrap();
+        (row.rating, row.replay_gain.track_db, unknown)
+    };
+    let before = shown();
+    let mood = ("Mood".to_string(), UnknownValue::Text("Calm".into()));
+    assert_eq!(before, (80, Some(-3.2), vec![mood]));
+
+    track.commit(&[set(Field::Title, "New")]);
+    assert_eq!(shown(), before);
+    let tail = Tail::read(&track.path).unwrap();
+    let text = |key| text_of(&tail.items, key);
+    assert_eq!(text("Rating").as_deref(), Some("4"));
+    assert_eq!(text("Mood").as_deref(), Some("Calm"));
+}
+
 /// The title behind it would come back if the tag went with its last field.
 #[test]
 fn a_cleared_field_stays_cleared_over_a_tag_of_another_kind() {

@@ -9,11 +9,12 @@ use std::path::Path;
 use lofty::ape::{APE_PICTURE_TYPES, ApeFile, ApeItem, ApeTag};
 use lofty::config::ParseOptions;
 use lofty::file::{AudioFile, FileType, TaggedFile, TaggedFileExt};
+use lofty::id3::v2::{Frame, Id3v2Tag};
 use lofty::picture::{MimeType, Picture, PictureType};
 use lofty::tag::{ItemKey, ItemValue, Tag, TagItem, TagType};
 use lofty::wavpack::WavPackFile;
 
-use crate::{art, cue};
+use crate::{art, cue, rating};
 
 const PREAMBLE: &[u8] = b"APETAGEX";
 /// The header and the footer are one layout.
@@ -135,15 +136,16 @@ pub(crate) fn read_file<R: Read + Seek>(
         Ok(match kind {
             FileType::Ape => {
                 let file = ApeFile::read_from(&mut view, opts)?;
-                (file.ape().cloned(), TaggedFile::from(file))
+                let custom = file.id3v2().map(custom).unwrap_or_default();
+                (file.ape().cloned(), custom, TaggedFile::from(file))
             }
             _ => {
                 let file = WavPackFile::read_from(&mut view, opts)?;
-                (file.ape().cloned(), TaggedFile::from(file))
+                (file.ape().cloned(), Vec::new(), TaggedFile::from(file))
             }
         })
     };
-    let (theirs, mut file) = match read(opts, 0) {
+    let (theirs, custom, mut file) = match read(opts, 0) {
         // lofty gives the whole file up over one text that isn't UTF-8.
         Err(_) if tag.is_some() => read(opts.read_tags(false), 0)?,
         // Or over a damaged tag, which nobody would look for without its footer.
@@ -160,23 +162,56 @@ pub(crate) fn read_file<R: Read + Seek>(
         if file.contains_tag_type(TagType::Id3v2) {
             file.remove(TagType::Id3v1);
         }
-        tag = file.first_tag().map(converted);
+        tag = file.first_tag().map(|tag| converted(tag, custom));
     }
     Ok((file, tag))
 }
 
+/// The fields of an ID3v2 tag that lofty's generic one leaves out, or that an APE tag has no key
+/// for: those a listener named.
+fn custom(tag: &Id3v2Tag) -> Vec<ApeItem> {
+    let fields = tag.into_iter().filter_map(|frame| match frame {
+        Frame::UserText(field) => Some((&*field.description, &*field.content)),
+        _ => None,
+    });
+    let unnamed = |key: &str| {
+        let known = ItemKey::from_key(TagType::Id3v2, key);
+        known.and_then(key_for).is_none() && valid_key(key)
+    };
+    fields
+        .filter(|(key, _)| unnamed(key))
+        .filter_map(|(key, value)| {
+            ApeItem::new(key.to_string(), ItemValue::Text(value.to_string())).ok()
+        })
+        .collect()
+}
+
 /// What a tag of another kind says, as an APE one.
-fn converted(other: &Tag) -> ApeTag {
+fn converted(other: &Tag, custom: Vec<ApeItem>) -> ApeTag {
     let mut other = other.clone();
     // iTunes keeps numbers of its own in comments, and tells them apart by a description.
     other.retain(|item| item.key() != ItemKey::Comment || item.description().is_empty());
     let mut tag = ApeTag::from(other.clone());
     for item in other.items() {
         let extra = EXTRA_KEYS.iter().find(|(_, key)| *key == item.key());
-        if let (Some((key, _)), ItemValue::Text(_)) = (extra, item.value())
-            && let Ok(item) = ApeItem::new(key.to_string(), item.value().clone())
-        {
+        let (Some((key, _)), ItemValue::Text(text)) = (extra, item.value()) else {
+            continue;
+        };
+        let value = match item.key() {
+            // An ID3v2 one also names the program and counts the plays.
+            ItemKey::Popularimeter => match rating::parse_popm_text(text).map(rating::stars) {
+                Some(stars @ 1..) => stars.to_string(),
+                _ => continue,
+            },
+            _ => text.clone(),
+        };
+        if let Ok(item) = ApeItem::new(key.to_string(), ItemValue::Text(value)) {
             tag.push(item);
+        }
+    }
+    for item in custom {
+        if tag.get(item.key()).is_none() {
+            tag.insert(item);
         }
     }
     tag

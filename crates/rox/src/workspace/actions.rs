@@ -518,7 +518,7 @@ pub(crate) fn panel_menu_item(def: &'static PanelDef) -> MenuItem {
     }
 }
 
-pub(super) const VOLUME_STEP: f32 = 0.05;
+pub(crate) const VOLUME_STEP: f32 = 0.05;
 
 pub(super) fn nudge_volume(delta: f32, cx: &mut App) {
     with_front_workspace(cx, move |ws, _, cx| {

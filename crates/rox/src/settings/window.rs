@@ -483,6 +483,9 @@ struct SettingsWindow {
     keymap: BTreeMap<String, Vec<String>>,
     keymap_undo: Option<BTreeMap<String, Vec<String>>>,
     recording: Option<&'static str>,
+    /// Whether the key being recorded is the command's global one.
+    recording_global: bool,
+    global_keys: BTreeMap<String, String>,
     check_updates: bool,
     prerelease_updates: bool,
     download_updates: bool,
@@ -1227,6 +1230,8 @@ impl SettingsWindow {
             keymap: settings.keymap.clone(),
             keymap_undo: None,
             recording: None,
+            recording_global: false,
+            global_keys: settings.global_keys.clone(),
             _picker_changes,
             _lastfm_changes,
             typed,

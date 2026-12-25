@@ -658,8 +658,12 @@ impl Workspace {
             |(entries, cursor, position_secs)| {
                 let mut tracks = Vec::with_capacity(entries.len());
                 let mut new_cursor = 0;
-                for (i, (key, explicit, source)) in entries.iter().enumerate() {
-                    if let Some(id) = library.id_for_key(key) {
+                for (i, (key, explicit, source, queued_id)) in entries.iter().enumerate() {
+                    // A lookup per track is too slow for a queue that holds the whole library.
+                    let id = queued_id
+                        .filter(|&id| library.has_row(id))
+                        .or_else(|| library.id_for_key(key));
+                    if let Some(id) = id {
                         if i <= cursor {
                             new_cursor = tracks.len();
                         }

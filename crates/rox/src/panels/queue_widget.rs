@@ -108,11 +108,10 @@ impl QueueWidgetPanel {
 
     fn next_up(&self, cx: &App) -> Vec<(SharedString, SharedString)> {
         let player = self.state.player.read(cx);
-        let queued = player.queued();
+        let queued = player.queued_up_to(TOOLTIP_ROWS);
         let library = self.state.library.read(cx);
         queued
             .iter()
-            .take(TOOLTIP_ROWS)
             .map(|entry| {
                 let key = player.key_for(entry);
                 let meta = library.meta_for_key(&key);

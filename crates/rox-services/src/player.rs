@@ -114,16 +114,18 @@ fn random_pool<'a>(scope: &'a continuation::Scope, library: &'a [i64]) -> &'a [i
 
 const HEARD_CAP: usize = QUEUE_CAP;
 
-fn remember_held(heard: &mut VecDeque<i64>, pool: impl Iterator<Item = i64>) {
-    for id in pool {
-        if let Some(at) = heard.iter().position(|&held| held == id) {
-            heard.remove(at);
-        }
-        heard.push_back(id);
-    }
-    while heard.len() > HEARD_CAP {
-        heard.pop_front();
-    }
+/// Adds `pool` behind what's remembered, each id at its latest place. Read from the newest end,
+/// since a pool can hold the whole library and only the last few stay.
+fn remember_held(heard: &mut VecDeque<i64>, pool: impl DoubleEndedIterator<Item = i64>) {
+    let mut seen = HashSet::new();
+    let newest: VecDeque<i64> = pool
+        .rev()
+        .chain(heard.iter().rev().copied())
+        .filter(|&id| seen.insert(id))
+        .take(HEARD_CAP)
+        .collect();
+
+    *heard = newest.into_iter().rev().collect();
 }
 
 fn draw_at(pool: &[i64], seen: &HashSet<i64>) -> Option<usize> {
@@ -902,8 +904,9 @@ impl OutputStatus {
     }
 }
 
-/// Each entry's key, whether it was queued by hand, and what it was queued from.
-pub type QueueStatePersist = (Vec<(TrackKey, bool, EntryFrom)>, usize, f64);
+/// Each entry's key, whether it was queued by hand, what it was queued from, and the id the
+/// library had for it then.
+pub type QueueStatePersist = (Vec<(TrackKey, bool, EntryFrom, Option<i64>)>, usize, f64);
 
 /// What follows the last track of the queue.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1297,10 +1300,7 @@ impl Player {
             return None;
         }
 
-        snap.entries
-            .into_iter()
-            .next()
-            .filter(|entry| entry.explicit)
+        snap.entries.first().filter(|entry| entry.explicit).cloned()
     }
 
     fn finish_play_at(
@@ -1493,22 +1493,35 @@ impl Player {
 
     /// Everything after the playing entry, in the order it will play.
     pub fn upcoming(&self) -> Vec<QueueEntry> {
+        self.with_upcoming(|entries| entries.to_vec())
+    }
+
+    pub fn queued(&self) -> Vec<QueueEntry> {
+        self.queued_up_to(usize::MAX)
+    }
+
+    /// The first `n` of the hand-queued tracks.
+    pub fn queued_up_to(&self, n: usize) -> Vec<QueueEntry> {
+        self.with_upcoming(|entries| {
+            entries
+                .iter()
+                .filter(|entry| entry.explicit)
+                .take(n)
+                .cloned()
+                .collect()
+        })
+    }
+
+    fn with_upcoming<R: Default>(&self, read: impl FnOnce(&[QueueEntry]) -> R) -> R {
         let Some(session) = self.session.as_ref() else {
-            return Vec::new();
+            return R::default();
         };
-        let mut snap = session.shared.queue_snapshot();
+        let snap = session.shared.queue_snapshot();
 
         // Until the first track opens nothing is audible, and the cursor names it.
         let current = self.audible_index(&snap).unwrap_or(snap.cursor);
 
-        snap.entries
-            .split_off((current + 1).min(snap.entries.len()))
-    }
-
-    pub fn queued(&self) -> Vec<QueueEntry> {
-        let mut entries = self.upcoming();
-        entries.retain(|entry| entry.explicit);
-        entries
+        read(snap.entries.get(current + 1..).unwrap_or_default())
     }
 
     pub fn opening(&self) -> Option<TrackKey> {
@@ -1561,7 +1574,7 @@ impl Player {
     }
 
     pub fn queued_count(&self) -> usize {
-        self.queued().len()
+        self.with_upcoming(|entries| entries.iter().filter(|entry| entry.explicit).count())
     }
 
     pub fn key_for(&self, entry: &QueueEntry) -> TrackKey {
@@ -1593,6 +1606,16 @@ impl Player {
         self.session.as_ref()?.queue.get(idx).cloned()
     }
 
+    /// `key_at` without the copy, for reading a whole queue.
+    pub fn pool_key(&self, idx: usize) -> Option<&TrackKey> {
+        self.session.as_ref()?.queue.get(idx)
+    }
+
+    /// The id the library had for a pool track when it was queued.
+    pub fn pool_id(&self, idx: usize) -> Option<i64> {
+        self.pool_ids.get(idx).copied().flatten()
+    }
+
     pub fn queue_state(&self) -> Option<QueueStatePersist> {
         // A play still waiting on its output, or parked, is the queue: saving nothing here
         // would wipe the saved queue on the next persist.
@@ -1608,7 +1631,10 @@ impl Player {
         let entries = snap
             .entries
             .iter()
-            .map(|e| (self.key_for(e), e.explicit, self.entry_from(e.idx)))
+            .map(|e| {
+                let id = self.pool_id(e.idx);
+                (self.key_for(e), e.explicit, self.entry_from(e.idx), id)
+            })
             .collect();
         Some((entries, cursor, position_secs))
     }
@@ -1663,13 +1689,13 @@ impl Player {
 
     fn audible_index(&self, snap: &QueueSnapshot) -> Option<usize> {
         let now = self.now_playing()?;
-        snap.entries.iter().position(|e| e.idx == now.audible_idx)
+        snap.place_of(now.audible_idx)
     }
 
     fn adopted_index(&self, snap: &QueueSnapshot) -> Option<usize> {
         let session = self.session.as_ref()?;
         let adopted = session.shared.segments.lock().unwrap().last()?.track;
-        snap.entries.iter().position(|e| e.idx == adopted)
+        snap.place_of(adopted)
     }
 
     fn decode_index(&self, snap: &QueueSnapshot) -> Option<usize> {
@@ -1678,7 +1704,7 @@ impl Player {
         session
             .shared
             .opening()
-            .and_then(|idx| snap.entries.iter().position(|e| e.idx == idx))
+            .and_then(|idx| snap.place_of(idx))
             .or_else(|| self.adopted_index(snap))
             .or_else(|| self.audible_index(snap))
     }
@@ -1854,14 +1880,14 @@ impl Player {
 
         let snap = session.shared.queue_snapshot();
         let mut swaps = Vec::new();
-        for entry in snap.entries {
+        for entry in &snap.entries {
             if !rekeyed.contains(&entry.idx) {
                 continue;
             }
 
             match Some(entry.idx) == audible {
                 true => session.moved_audible = Some(entry.id),
-                false => swaps.push(entry),
+                false => swaps.push(entry.clone()),
             }
         }
 
@@ -1888,8 +1914,9 @@ impl Player {
             .shared
             .queue_snapshot()
             .entries
-            .into_iter()
-            .find(|e| e.id == id);
+            .iter()
+            .find(|e| e.id == id)
+            .cloned();
         if let Some(entry) = entry {
             self.swap_entry(&entry, cx);
         }
@@ -3186,7 +3213,7 @@ impl Player {
         let mut keys = Vec::with_capacity(entries.len());
         let mut explicit = Vec::with_capacity(entries.len());
         let mut contexts = Vec::with_capacity(entries.len());
-        for (key, by_hand, context) in entries {
+        for (key, by_hand, context, _) in entries {
             keys.push(key);
             explicit.push(by_hand);
             contexts.push(context);
@@ -4008,11 +4035,11 @@ impl Player {
             return false;
         };
         let snap = session.shared.queue_snapshot();
-        let order = slots(&snap);
-        if !order.iter().any(|slot| slot.placeholder) {
+        if !snap.placeholders {
             self.placeholders.waiting = None;
             return false;
         }
+        let order = slots(&snap);
 
         let cursor = self.decode_index(&snap).unwrap_or(snap.cursor);
         for id in unknown_resolver::passed(&order, cursor, &self.placeholders.gone) {
@@ -4067,10 +4094,10 @@ impl Player {
             return Vec::new();
         };
         let snap = session.shared.queue_snapshot();
-        let order = slots(&snap);
-        if !order.iter().any(|slot| slot.placeholder) {
+        if !snap.placeholders {
             return Vec::new();
         }
+        let order = slots(&snap);
 
         let cursor = self.decode_index(&snap).unwrap_or(snap.cursor);
         for id in unknown_resolver::passed(&order, cursor, &self.placeholders.gone) {
@@ -6176,6 +6203,16 @@ mod tests {
         assert_eq!(heard.len(), HEARD_CAP, "the ring never grows past the cap");
         assert!(!heard.contains(&1), "the oldest aged out first");
         assert_eq!(heard.back(), Some(&(100 + HEARD_CAP as i64 - 1)));
+
+        // Two passes over a library: only the end of the last one is worth keeping.
+        let library = HEARD_CAP as i64 * 60;
+        remember_held(&mut heard, (0..library).chain(0..library));
+        assert!(
+            heard
+                .iter()
+                .copied()
+                .eq(library - HEARD_CAP as i64..library)
+        );
     }
 
     #[test]

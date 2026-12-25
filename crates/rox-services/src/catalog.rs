@@ -1991,6 +1991,15 @@ impl Library {
         self.resolve_key(key).map(|(_, meta)| meta)
     }
 
+    /// Whether the library still holds `id`, browsable or not.
+    pub fn has_row(&self, id: i64) -> bool {
+        self.projection.as_ref().is_some_and(|projection| {
+            self.row_by_id
+                .get(&id)
+                .is_some_and(|&row| projection.db_id.get(row as usize) == Some(&id))
+        })
+    }
+
     pub fn in_library(&self, id: i64) -> bool {
         let (Some(projection), Some(&row)) = (&self.projection, self.row_by_id.get(&id)) else {
             return false;
@@ -2041,6 +2050,22 @@ impl Library {
                     .flatten()
             })
             .flatten()
+    }
+
+    /// `resolve_key` for a track whose id was known when it was queued, without a read of the
+    /// database while the library still holds it.
+    pub fn resolve_queued(
+        &self,
+        id: Option<i64>,
+        key: &TrackKey,
+    ) -> Option<(i64, store::TrackMeta)> {
+        let Some(id) = id.filter(|&id| self.has_row(id)) else {
+            return self.resolve_key(key);
+        };
+
+        let row = self.row_of(id)?;
+        let projection = self.projection.as_ref()?;
+        Some((id, meta_from_row(&projection.resolve(row))))
     }
 
     pub fn stored_row(&self, key: &TrackKey) -> Option<track_row::StoredTrack> {
@@ -3283,6 +3308,15 @@ impl Library {
             projection.last_played[row as usize].store(last, Ordering::Relaxed);
         }
         cx.emit(LibraryEvent::PlaysReloaded);
+    }
+
+    pub fn plays_of(&self, id: i64) -> u32 {
+        match (&self.projection, self.row_by_id.get(&id)) {
+            (Some(projection), Some(&row)) => {
+                projection.plays[row as usize].load(Ordering::Relaxed)
+            }
+            _ => 0,
+        }
     }
 
     pub fn plays_for(&self, ids: &[i64]) -> HashMap<i64, u32> {

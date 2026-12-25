@@ -239,6 +239,23 @@ struct TrackRow {
     source: SourceId,
 }
 
+/// What a queued track's row is made from.
+enum Resolved {
+    Held(TrackRow),
+    Read(i64, TrackMeta),
+    Missing,
+}
+
+impl Resolved {
+    fn track_id(&self) -> Option<i64> {
+        match self {
+            Resolved::Held(row) => row.track_id,
+            Resolved::Read(id, _) => Some(*id),
+            Resolved::Missing => None,
+        }
+    }
+}
+
 impl Filterable for TrackRow {
     fn fields(&self) -> TrackFields<'_> {
         TrackFields {
@@ -358,6 +375,8 @@ pub struct QueuePanel {
     config: QueueConfig,
     persist: Persist,
     tracks: Vec<TrackRow>,
+    /// The key of each of `tracks`.
+    keys: Vec<TrackKey>,
     search: Entity<SearchBox>,
     resync_box: bool,
     selection_ids: Vec<i64>,
@@ -450,6 +469,7 @@ impl QueuePanel {
             config,
             persist: Persist::Layout,
             tracks: Vec::new(),
+            keys: Vec::new(),
             search,
             resync_box: false,
             selection_ids,
@@ -531,6 +551,22 @@ impl QueuePanel {
         if rev == self.rev && live_rev == self.live_rev && playing_key == self.playing_key {
             return;
         }
+
+        // The library's rows by entry id, which stay good until it changes. A queue can hold all
+        // of it, too many to look up again each time a track starts.
+        let keys = std::mem::take(&mut self.keys);
+        let tracks = std::mem::take(&mut self.tracks);
+        let mut held: Vec<Option<(TrackKey, TrackRow)>> = Vec::new();
+        if self.rev.is_some() {
+            let last = tracks.iter().map(|row| row.entry_id).max();
+            held.resize_with(last.map_or(0, |id| id as usize + 1), || None);
+            for (key, row) in keys.into_iter().zip(tracks) {
+                if row.track_id.is_some() {
+                    let id = row.entry_id as usize;
+                    held[id] = Some((key, row));
+                }
+            }
+        }
         self.rev = rev;
         self.live_rev = live_rev;
         self.playing_key = playing_key;
@@ -549,9 +585,29 @@ impl QueuePanel {
 
         // Through the pool mirror: the engine's entries hold a bare path, so two cue tracks of one
         // image would resolve to the same row.
-        let keys: Vec<TrackKey> = {
+        let library = self.state.library.read(cx);
+        let (keys, resolved): (Vec<TrackKey>, Vec<Resolved>) = {
             let player = self.state.player.read(cx);
-            queued.iter().map(|(_, e)| player.key_for(e)).collect()
+            queued
+                .iter()
+                .map(|(_, entry)| {
+                    // A new session numbers its entries from the start again, so the key has to
+                    // match too.
+                    let row = held
+                        .get_mut(entry.id as usize)
+                        .and_then(Option::take)
+                        .filter(|(was, _)| player.pool_key(entry.idx) == Some(was));
+                    if let Some((key, row)) = row {
+                        return (key, Resolved::Held(row));
+                    }
+
+                    let key = player.key_for(entry);
+                    let row = library
+                        .resolve_queued(player.pool_id(entry.idx), &key)
+                        .map_or(Resolved::Missing, |(id, meta)| Resolved::Read(id, meta));
+                    (key, row)
+                })
+                .unzip()
         };
         let names: Vec<Option<Shown>> = {
             let player = self.state.player.read(cx);
@@ -561,41 +617,25 @@ impl QueuePanel {
                 .collect()
         };
 
-        let library = self.state.library.read(cx);
-
-        let resolved: Vec<Option<(i64, TrackMeta)>> =
-            keys.iter().map(|key| library.resolve_key(key)).collect();
-
         let playing_resolved: Option<(i64, TrackMeta)> = self
             .playing_key
             .as_ref()
             .and_then(|key| library.resolve_key(key))
             .and_then(|(id, meta)| Some((id, self.state.player.read(cx).live_over(Some(meta))?)));
 
-        let plays = {
-            let mut ids: Vec<i64> = resolved
-                .iter()
-                .filter_map(|r| r.as_ref().map(|(id, _)| *id))
-                .collect();
-            if let Some((id, _)) = &playing_resolved {
-                ids.push(*id);
-            }
-            library.plays_for(&ids)
-        };
-
         let mut loose = Vec::new();
-        for (key, meta, wait) in keys
+        for (key, known, wait) in keys
             .iter()
             .zip(&resolved)
             .zip(&queued)
-            .map(|((key, meta), (_, entry))| (key, meta, !entry.explicit))
+            .map(|((key, row), (_, entry))| (key, row.track_id().is_some(), !entry.explicit))
             .chain(
                 self.playing_key
                     .as_ref()
-                    .map(|key| (key, &playing_resolved, false)),
+                    .map(|key| (key, playing_resolved.is_some(), false)),
             )
         {
-            if meta.is_some() || self.loose_tags.contains_key(&key.path) {
+            if known || self.loose_tags.contains_key(&key.path) {
                 continue;
             }
 
@@ -615,7 +655,7 @@ impl QueuePanel {
         self.playing = self.playing_key.as_ref().map(|key| {
             let path = &key.path;
             let track_id = playing_resolved.as_ref().map(|(id, _)| *id);
-            let count = track_id.and_then(|id| plays.get(&id).copied()).unwrap_or(0);
+            let count = track_id.map_or(0, |id| library.plays_of(id));
             match playing_resolved {
                 Some((_, m)) => Playing {
                     track_id,
@@ -675,101 +715,112 @@ impl QueuePanel {
             .map(|((((at, entry), key), from), resolved)| {
                 let pos = (at + 1) as u32;
                 let explicit = entry.explicit;
-                let track_id = resolved.as_ref().map(|(id, _)| *id);
+                let track_id = resolved.track_id();
                 let origin = key.origin();
-                let count = track_id.and_then(|id| plays.get(&id).copied()).unwrap_or(0);
-                let sort = track_id
-                    .map(|id| library.sort_names_for_id(id))
-                    .unwrap_or_default();
+                let count = track_id.map_or(0, |id| library.plays_of(id));
                 match resolved {
-                    Some((_, m)) => TrackRow {
+                    Resolved::Held(row) => TrackRow {
                         entry_id: entry.id,
                         explicit,
                         from,
-                        track_id,
                         pos,
-                        origin,
-                        title: m.title,
-                        artist: m.artist,
-                        album: m.album,
-                        title_reading: sort.title,
-                        artist_reading: sort.artist,
-                        album_reading: sort.album,
-                        album_artist: m.album_artist,
-                        year: m.year,
-                        genre: m.genre,
-                        codec: m.codec,
-                        bitrate_kbps: m.bitrate_kbps,
-                        sample_rate_hz: m.sample_rate_hz,
-                        bit_depth: m.bit_depth,
-                        duration_ms: m.duration_ms,
-                        rating: m.rating,
                         plays: count,
-                        path: key.path.clone(),
-                        source: key.source.clone(),
+                        ..row
                     },
-                    None => match self.loose_tags.get(&key.path).and_then(Option::as_ref) {
-                        Some(r) => TrackRow {
+                    Resolved::Read(id, m) => {
+                        let sort = library.sort_names_for_id(id);
+                        TrackRow {
                             entry_id: entry.id,
                             explicit,
                             from,
                             track_id,
                             pos,
                             origin,
-                            title: r.title.clone(),
-                            artist: r.artist.clone(),
-                            album: r.album.clone(),
-                            title_reading: String::new(),
-                            artist_reading: String::new(),
-                            album_reading: String::new(),
-                            album_artist: r.album_artist.clone(),
-                            year: r.year,
-                            genre: r.genre.clone(),
-                            codec: r.codec.clone(),
-                            bitrate_kbps: r.bitrate_kbps,
-                            sample_rate_hz: r.sample_rate_hz,
-                            bit_depth: r.bit_depth,
-                            duration_ms: r.duration_ms,
-                            rating: 0,
+                            title: m.title,
+                            artist: m.artist,
+                            album: m.album,
+                            title_reading: sort.title,
+                            artist_reading: sort.artist,
+                            album_reading: sort.album,
+                            album_artist: m.album_artist,
+                            year: m.year,
+                            genre: m.genre,
+                            codec: m.codec,
+                            bitrate_kbps: m.bitrate_kbps,
+                            sample_rate_hz: m.sample_rate_hz,
+                            bit_depth: m.bit_depth,
+                            duration_ms: m.duration_ms,
+                            rating: m.rating,
                             plays: count,
                             path: key.path.clone(),
                             source: key.source.clone(),
-                        },
-                        None => TrackRow {
-                            entry_id: entry.id,
-                            explicit,
-                            from,
-                            track_id,
-                            pos,
-                            origin,
-                            title: file_label(&key.path),
-                            artist: String::new(),
-                            album: String::new(),
-                            title_reading: String::new(),
-                            artist_reading: String::new(),
-                            album_reading: String::new(),
-                            album_artist: String::new(),
-                            year: 0,
-                            genre: String::new(),
-                            codec: String::new(),
-                            bitrate_kbps: 0,
-                            sample_rate_hz: 0,
-                            bit_depth: 0,
-                            duration_ms: 0,
-                            rating: 0,
-                            plays: count,
-                            path: key.path.clone(),
-                            source: key.source.clone(),
-                        },
-                    },
+                        }
+                    }
+                    Resolved::Missing => {
+                        match self.loose_tags.get(&key.path).and_then(Option::as_ref) {
+                            Some(r) => TrackRow {
+                                entry_id: entry.id,
+                                explicit,
+                                from,
+                                track_id,
+                                pos,
+                                origin,
+                                title: r.title.clone(),
+                                artist: r.artist.clone(),
+                                album: r.album.clone(),
+                                title_reading: String::new(),
+                                artist_reading: String::new(),
+                                album_reading: String::new(),
+                                album_artist: r.album_artist.clone(),
+                                year: r.year,
+                                genre: r.genre.clone(),
+                                codec: r.codec.clone(),
+                                bitrate_kbps: r.bitrate_kbps,
+                                sample_rate_hz: r.sample_rate_hz,
+                                bit_depth: r.bit_depth,
+                                duration_ms: r.duration_ms,
+                                rating: 0,
+                                plays: count,
+                                path: key.path.clone(),
+                                source: key.source.clone(),
+                            },
+                            None => TrackRow {
+                                entry_id: entry.id,
+                                explicit,
+                                from,
+                                track_id,
+                                pos,
+                                origin,
+                                title: file_label(&key.path),
+                                artist: String::new(),
+                                album: String::new(),
+                                title_reading: String::new(),
+                                artist_reading: String::new(),
+                                album_reading: String::new(),
+                                album_artist: String::new(),
+                                year: 0,
+                                genre: String::new(),
+                                codec: String::new(),
+                                bitrate_kbps: 0,
+                                sample_rate_hz: 0,
+                                bit_depth: 0,
+                                duration_ms: 0,
+                                rating: 0,
+                                plays: count,
+                                path: key.path.clone(),
+                                source: key.source.clone(),
+                            },
+                        }
+                    }
                 }
             })
             .collect();
+        self.keys = keys;
 
-        let live: HashSet<u64> = self.tracks.iter().map(|t| t.entry_id).collect();
-        self.selected.retain(|id| live.contains(id));
-        if self.anchor.is_some_and(|id| !live.contains(&id)) {
-            self.anchor = None;
+        if !self.selected.is_empty() || self.anchor.is_some() {
+            let live: HashSet<u64> = self.tracks.iter().map(|t| t.entry_id).collect();
+            self.selected.retain(|id| live.contains(id));
+            self.anchor = self.anchor.filter(|id| live.contains(id));
         }
         self.menu_row = None;
         self.refresh_query(cx);

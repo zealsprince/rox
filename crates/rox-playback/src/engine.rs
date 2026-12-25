@@ -1842,10 +1842,11 @@ impl Engine {
                 group: self.groups[e.idx],
             })
             .collect();
-        *self.shared.queue.lock().unwrap() = QueueSnapshot {
-            entries,
-            cursor: self.pos,
-        };
+        let snapshot = Arc::new(QueueSnapshot::new(entries, self.pos));
+
+        // Freed outside the lock, since the old one can be a library long.
+        let old = std::mem::replace(&mut *self.shared.queue.lock().unwrap(), snapshot);
+        drop(old);
         self.shared.queue_rev.fetch_add(1, Ordering::Release);
     }
 

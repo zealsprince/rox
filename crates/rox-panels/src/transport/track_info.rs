@@ -1020,8 +1020,8 @@ impl TrackInfoPanel {
         let player = self.state.player.read(cx);
         let rev = player.queue_version().unwrap_or_default();
         if self.queue_info.as_ref().map(|(r, ..)| *r) != Some(rev) {
-            let queued = player.queued();
-            let next = queued.first().map(|entry| {
+            let count = player.queued_count();
+            let next = player.queued_up_to(1).first().map(|entry| {
                 let key = player.key_for(entry);
                 let meta = self.state.library.read(cx).meta_for_key(&key);
                 match meta {
@@ -1037,7 +1037,7 @@ impl TrackInfoPanel {
                         .unwrap_or_else(|| key.path.display().to_string()),
                 }
             });
-            self.queue_info = Some((rev, queued.len(), next));
+            self.queue_info = Some((rev, count, next));
         }
         let (_, count, next) = self.queue_info.as_ref().unwrap();
         (*count, next.clone())

@@ -213,12 +213,13 @@ impl PendingPlay {
                 key.clone(),
                 self.explicit.get(i).copied().unwrap_or(false),
                 self.contexts.get(i).cloned().unwrap_or_default(),
+                None,
             )
         });
         let added = self
             .added
             .iter()
-            .map(|key| (key.clone(), true, EntryFrom::default()));
+            .map(|key| (key.clone(), true, EntryFrom::default(), None));
         let entries = queued.chain(added).collect();
 
         (entries, self.start, self.paused_at.get().unwrap_or(0.0))
@@ -356,7 +357,7 @@ mod tests {
 
         let (entries, cursor, at) = pending.persisted();
         assert_eq!(entries.len(), 4);
-        assert_eq!(entries[3], (key("d"), true, EntryFrom::default()));
+        assert_eq!(entries[3], (key("d"), true, EntryFrom::default(), None));
         assert_eq!((cursor, at), (1, 0.0));
 
         pending.fold_added();
@@ -382,7 +383,7 @@ mod tests {
                 .persisted()
                 .0
                 .into_iter()
-                .map(|(_, _, context)| context)
+                .map(|(_, _, context, _)| context)
                 .collect()
         };
         let opened_with = [mix.clone(), mix.clone(), mix.clone(), EntryFrom::default()];

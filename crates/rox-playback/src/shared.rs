@@ -95,10 +95,42 @@ pub struct QueueEntry {
     pub group: Option<u64>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub struct QueueSnapshot {
     pub entries: Vec<QueueEntry>,
     pub cursor: usize,
+    /// Whether any entry still waits for its track to be found.
+    pub placeholders: bool,
+    /// Where each pool index plays, since the pump asks several times a tick.
+    places: Vec<Option<u32>>,
+}
+
+impl QueueSnapshot {
+    pub fn new(entries: Vec<QueueEntry>, cursor: usize) -> Self {
+        let pool = entries.iter().map(|e| e.idx + 1).max().unwrap_or(0);
+        let mut places = vec![None; pool];
+        for (at, entry) in entries.iter().enumerate() {
+            places[entry.idx].get_or_insert(at as u32);
+        }
+
+        QueueSnapshot {
+            placeholders: entries
+                .iter()
+                .any(|e| matches!(e.locator, Locator::Placeholder)),
+            entries,
+            cursor,
+            places,
+        }
+    }
+
+    /// The first entry that plays the pool's track `idx`.
+    pub fn place_of(&self, idx: usize) -> Option<usize> {
+        self.places
+            .get(idx)
+            .copied()
+            .flatten()
+            .map(|at| at as usize)
+    }
 }
 
 #[derive(Clone)]
@@ -141,7 +173,7 @@ pub struct Shared {
     pub titles: Mutex<Vec<Option<IcyTitle>>>,
     pub station: Mutex<Vec<Option<StationInfo>>>,
     pub stream: Mutex<Vec<Option<StreamState>>>,
-    pub queue: Mutex<QueueSnapshot>,
+    pub queue: Mutex<Arc<QueueSnapshot>>,
     pub queue_rev: AtomicU64,
     pub title_rev: AtomicU64,
     pub shift_idx: AtomicU64,
@@ -189,7 +221,7 @@ impl Shared {
             titles: Mutex::new(vec![None; queue_len]),
             station: Mutex::new(vec![None; queue_len]),
             stream: Mutex::new(vec![None; queue_len]),
-            queue: Mutex::new(QueueSnapshot::default()),
+            queue: Mutex::default(),
             queue_rev: AtomicU64::new(0),
             title_rev: AtomicU64::new(0),
             shift_idx: AtomicU64::new(NO_SHIFT),
@@ -424,7 +456,8 @@ impl Shared {
         })
     }
 
-    pub fn queue_snapshot(&self) -> QueueSnapshot {
+    /// Shared, not copied: a queue can hold a whole library, and this is read on every tick.
+    pub fn queue_snapshot(&self) -> Arc<QueueSnapshot> {
         self.queue.lock().unwrap().clone()
     }
 
@@ -433,20 +466,20 @@ impl Shared {
     }
 
     pub fn upcoming_from(&self, audible: Option<usize>) -> Option<(usize, usize)> {
-        let queue = self.queue.lock().unwrap();
+        let queue = self.queue_snapshot();
         if queue.entries.is_empty() {
             return None;
         }
         let at = audible
-            .and_then(|idx| queue.entries.iter().position(|e| e.idx == idx))
+            .and_then(|idx| queue.place_of(idx))
             .unwrap_or(queue.cursor);
         Some((at, queue.entries.len().saturating_sub(at + 1)))
     }
 
     pub fn entry_id_at(&self, audible: Option<usize>) -> Option<u64> {
-        let queue = self.queue.lock().unwrap();
+        let queue = self.queue_snapshot();
         let at = audible
-            .and_then(|idx| queue.entries.iter().position(|e| e.idx == idx))
+            .and_then(|idx| queue.place_of(idx))
             .unwrap_or(queue.cursor);
         queue.entries.get(at).map(|e| e.id)
     }
@@ -589,10 +622,39 @@ mod tests {
     }
 
     #[test]
+    fn a_snapshot_places_each_pool_track_at_its_first_entry() {
+        let entry = |id, idx, locator| QueueEntry {
+            id,
+            locator,
+            explicit: false,
+            idx,
+            group: None,
+        };
+        let local = || Locator::Local(PathBuf::from("t"));
+
+        let queue = QueueSnapshot::new(
+            vec![
+                entry(0, 3, local()),
+                entry(1, 0, local()),
+                entry(2, 3, local()),
+            ],
+            0,
+        );
+        assert_eq!(queue.place_of(3), Some(0));
+        assert_eq!(queue.place_of(0), Some(1));
+        assert_eq!(queue.place_of(1), None);
+        assert_eq!(queue.place_of(9), None);
+        assert!(!queue.placeholders);
+
+        let waiting = QueueSnapshot::new(vec![entry(0, 0, Locator::Placeholder)], 0);
+        assert!(waiting.placeholders);
+    }
+
+    #[test]
     fn upcoming_counts_from_the_audible_entry() {
         let shared = Shared::new(5);
-        *shared.queue.lock().unwrap() = QueueSnapshot {
-            entries: (0..5)
+        *shared.queue.lock().unwrap() = Arc::new(QueueSnapshot::new(
+            (0..5)
                 .map(|i| QueueEntry {
                     id: i as u64,
                     locator: Locator::Local(PathBuf::from(if i == 3 {
@@ -605,8 +667,8 @@ mod tests {
                     group: None,
                 })
                 .collect(),
-            cursor: 1,
-        };
+            1,
+        ));
         assert_eq!(shared.upcoming_from(Some(0)), Some((0, 4)));
         assert_eq!(shared.upcoming_from(Some(3)), Some((3, 1)));
         assert_eq!(shared.upcoming_from(Some(4)), Some((4, 0)));

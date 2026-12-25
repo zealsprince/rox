@@ -6322,6 +6322,12 @@ canvas-distribute-y = 垂直方向に等間隔で分布
 
 ## Reduce Motion
 
+settings-appearance-high-contrast = ハイコントラスト
+    .description = 「コントロール」はボタン、スイッチ、スライダーに縁を付ける。「色」はテーマの文字、枠線、アクセントを背景からはっきり離す
+settings-appearance-high-contrast-off = オフ
+settings-appearance-high-contrast-controls = コントロール
+settings-appearance-high-contrast-colors = 色
+settings-appearance-high-contrast-both = 両方
 settings-appearance-reduce-motion = 視差効果を減らす
     .description = 装飾的な動きを止める。時間ルートで漂うキャンバスの項目は始まりの位置で静止し、ポインターを重ねたときの見た目はイージングなしで切り替わる。システムに従うと、デスクトップの視差効果を減らす設定を使う
     .keywords = アニメーション 動き うごき ugoki アクセシビリティ 静止 animation motion

@@ -561,6 +561,7 @@ impl TransportPanel {
                 .relative()
                 .p(tokens::ICON_PAD)
                 .rounded(tokens::RADIUS)
+                .children(rox_panel_kit::ui::control_edge(tokens::RADIUS))
                 .hover(|d| d.bg(palette::bg_control()))
                 .cursor_pointer()
                 .on_mouse_down(
@@ -830,6 +831,7 @@ impl TransportPanel {
                 .flex_none()
                 .p(tokens::ICON_PAD)
                 .rounded(tokens::RADIUS)
+                .children(rox_panel_kit::ui::control_edge(tokens::RADIUS))
                 .hover(|d| d.bg(palette::bg_control()))
                 .cursor_pointer()
                 .on_mouse_down(
@@ -1344,6 +1346,7 @@ impl TransportPanel {
                                 .hover(|d| d.bg(palette::accent_hover())),
                             PlayHighlight::None => d
                                 .rounded(tokens::RADIUS)
+                                .children(rox_panel_kit::ui::control_edge(tokens::RADIUS))
                                 .hover(|d| d.bg(palette::bg_control())),
                         })
                         .cursor_pointer()
@@ -1498,6 +1501,7 @@ impl TransportPanel {
                                 .flex_none()
                                 .p(tokens::ICON_PAD)
                                 .rounded(tokens::RADIUS)
+                                .children(rox_panel_kit::ui::control_edge(tokens::RADIUS))
                                 .child(svg().path(glyph).size(px(16.)).text_color(if lit {
                                     palette::accent()
                                 } else {

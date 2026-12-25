@@ -2,7 +2,7 @@ use super::*;
 use crate::canvas::{target, target_settings};
 use crate::enable_card::EnableCard;
 use rox_core::settings::visuals;
-use rox_design::palette::{ArtTint, WindowBackground};
+use rox_design::palette::{ArtTint, HighContrast, WindowBackground};
 use rox_panel_api::pace::{self, VisualRows as _};
 
 /// What this page's sliders and swatches write once they settle, as it runs.
@@ -779,6 +779,35 @@ impl SettingsWindow {
         ("settings-appearance-reduce-motion-plain", control)
     }
 
+    fn high_contrast_control(&self, cx: &mut Context<Self>) -> Div {
+        panel::choices_shared(
+            &[
+                (
+                    rox_i18n::t!("settings-appearance-high-contrast-off"),
+                    HighContrast::Off,
+                ),
+                (
+                    rox_i18n::t!("settings-appearance-high-contrast-controls"),
+                    HighContrast::Controls,
+                ),
+                (
+                    rox_i18n::t!("settings-appearance-high-contrast-colors"),
+                    HighContrast::Colors,
+                ),
+                (
+                    rox_i18n::t!("settings-appearance-high-contrast-both"),
+                    HighContrast::Both,
+                ),
+            ],
+            declared::HIGH_CONTRAST.now(),
+            |_: &mut Self, choice, cx| {
+                declared::HIGH_CONTRAST.set(choice, cx);
+                cx.notify();
+            },
+            cx,
+        )
+    }
+
     pub(super) fn appearance_page(
         &self,
         q: &Query,
@@ -810,6 +839,11 @@ impl SettingsWindow {
                         motion_key,
                         &["animation", "motion", "accessibility", "still"],
                         motion,
+                    )
+                    .keyed(
+                        declared::HIGH_CONTRAST.label,
+                        declared::HIGH_CONTRAST.search,
+                        self.high_contrast_control(cx),
                     )
                 },
             ))

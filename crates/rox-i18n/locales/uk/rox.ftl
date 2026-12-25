@@ -6713,6 +6713,12 @@ canvas-distribute-y = Розподілити по вертикалі, з рів�
 
 ## Reduce Motion
 
+settings-appearance-high-contrast = Високий контраст
+    .description = «Елементи» обводить кнопки, перемикачі й повзунки. «Кольори» сильніше відділяє текст, рамки й акцент теми від тла
+settings-appearance-high-contrast-off = Вимк.
+settings-appearance-high-contrast-controls = Елементи
+settings-appearance-high-contrast-colors = Кольори
+settings-appearance-high-contrast-both = Усе
 settings-appearance-reduce-motion = Зменшити рух
     .description = Зупинити декоративний рух: елементи полотна, що пливуть за маршрутом за часом, завмирають там, де починають, а вигляд при наведенні змінюється без плавного переходу. «Як у системі» бере налаштування зменшення руху з робочого столу
     .keywords = анімація рух доступність нерухомо

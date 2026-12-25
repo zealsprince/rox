@@ -142,7 +142,8 @@ pub fn icon_control_sized<V: 'static>(
                 MouseButton::Left,
                 cx.listener(move |this, _, _, cx| on_click(this, cx)),
             )
-            .child(svg().path(icon).size(size).text_color(color)),
+            .child(svg().path(icon).size(size).text_color(color))
+            .children(ui::control_edge(tokens::RADIUS)),
     )
 }
 
@@ -1340,15 +1341,26 @@ fn toggle_track(on: bool) -> Div {
         .h(px(18.))
         .flex_none()
         .rounded_full()
-        .bg(palette::bg_control())
+        .relative()
+        .bg(match on && palette::high_contrast().controls() {
+            true => palette::alpha(palette::accent(), 0x40),
+            false => palette::bg_control(),
+        })
         .flex()
         .items_center()
         .when(on, |d| d.justify_end())
         .p(px(2.))
-        .child(div().size(px(14.)).rounded_full().bg(if on {
-            palette::accent()
-        } else {
-            palette::text_faint()
+        .child(div().size(px(14.)).rounded_full().bg(
+            match (on, palette::high_contrast().controls()) {
+                (true, _) => palette::accent(),
+                (false, true) => palette::text_muted(),
+                (false, false) => palette::text_faint(),
+            },
+        ))
+        .children(ui::control_edge(px(9.)).map(|edge| {
+            edge.when(on, |d| {
+                d.border_color(palette::alpha(palette::accent(), 0xb0))
+            })
         }))
 }
 
@@ -1772,7 +1784,13 @@ struct SegmentFace {
 
 fn segment_row(faces: Vec<SegmentFace>, pick: PickAt) -> Div {
     let last = faces.len().saturating_sub(1);
-    let mut group = div().flex().flex_row().flex_none().items_center();
+    let edge = palette::control_edge();
+    let mut group = div()
+        .relative()
+        .flex()
+        .flex_row()
+        .flex_none()
+        .items_center();
     for (i, face) in faces.into_iter().enumerate() {
         let SegmentFace {
             picked,
@@ -1785,6 +1803,7 @@ fn segment_row(faces: Vec<SegmentFace>, pick: PickAt) -> Div {
                 .px(tokens::SPACE_SM)
                 .py(tokens::SPACE_XS)
                 .when(i > 0, |d| d.ml(px(1.)))
+                .relative()
                 .when(i == 0, |d| d.rounded_l(tokens::RADIUS))
                 .when(i == last, |d| d.rounded_r(tokens::RADIUS))
                 .bg(if picked {
@@ -1798,10 +1817,20 @@ fn segment_row(faces: Vec<SegmentFace>, pick: PickAt) -> Div {
                         .cursor_pointer()
                         .on_mouse_down(MouseButton::Left, move |_, _, cx| pick(i, cx))
                 })
-                .child(face),
+                .child(face)
+                // The line between two segments, in the gap ahead of this one.
+                .children(edge.filter(|_| i > 0).map(|edge| {
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left(px(-1.))
+                        .w(px(1.))
+                        .bg(edge)
+                })),
         );
     }
-    group
+    group.children(ui::control_edge(tokens::RADIUS))
 }
 
 pub fn choices<P: 'static, V: PartialEq + Copy + 'static>(

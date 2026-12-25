@@ -6652,6 +6652,12 @@ canvas-distribute-y = Répartir verticalement, à espaces égaux
 
 ## Reduce Motion
 
+settings-appearance-high-contrast = Contraste élevé
+    .description = Contrôles entoure les boutons, interrupteurs et curseurs. Couleurs détache davantage du fond le texte, les bordures et l'accent du thème
+settings-appearance-high-contrast-off = Désactivé
+settings-appearance-high-contrast-controls = Contrôles
+settings-appearance-high-contrast-colors = Couleurs
+settings-appearance-high-contrast-both = Les deux
 settings-appearance-reduce-motion = Réduire les animations
     .description = Figer le mouvement décoratif : les éléments du canevas qui dérivent sur une route temporelle restent là où ils commencent, et les apparences au survol changent sans transition. Suivre le système reprend la préférence du bureau pour les animations réduites
     .keywords = animation mouvement accessibilite immobile

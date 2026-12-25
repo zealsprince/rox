@@ -6616,6 +6616,12 @@ canvas-distribute-y = Distribuisci in verticale, con spazi uguali
 
 ## Reduce Motion
 
+settings-appearance-high-contrast = Contrasto elevato
+    .description = Controlli traccia un contorno intorno a pulsanti, interruttori e cursori. Colori stacca di più dallo sfondo il testo, i bordi e l'accento del tema
+settings-appearance-high-contrast-off = Spento
+settings-appearance-high-contrast-controls = Controlli
+settings-appearance-high-contrast-colors = Colori
+settings-appearance-high-contrast-both = Entrambi
 settings-appearance-reduce-motion = Riduci il movimento
     .description = Ferma il movimento decorativo: gli elementi della tela che si spostano su un percorso a tempo restano dove cominciano, e gli aspetti al passaggio cambiano senza transizione. Segui il sistema usa la preferenza del desktop per il movimento ridotto
     .keywords = animazione movimento accessibilita fermo

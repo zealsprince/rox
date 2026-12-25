@@ -573,6 +573,7 @@ impl VolumePanel {
         let icon = div()
             .p(tokens::ICON_PAD)
             .rounded(tokens::RADIUS)
+            .children(rox_panel_kit::ui::control_edge(tokens::RADIUS))
             .hover(|d| d.bg(palette::bg_control()))
             .cursor_pointer()
             .on_mouse_down(

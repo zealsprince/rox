@@ -1305,3 +1305,35 @@ fn a_held_palette_paints_later_in_the_colours_it_was_built_under() {
         to_hex(teal.bg_root)
     );
 }
+
+#[test]
+fn high_contrast_lifts_a_colour_only_as_far_as_its_floor() {
+    let dark = rgb(0x181818);
+    let light = rgb(0xf6f6f6);
+
+    for (color, ground) in [(rgb(0x707070), dark), (rgb(0x9a9a9a), light)] {
+        let lifted = lift(color, ground, 7.0);
+        let held = contrast(lifted, ground);
+        assert!((7.0..7.2).contains(&held), "{held}");
+    }
+
+    // One that's clear enough already keeps its colour.
+    assert_eq!(lift(rgb(0xffb300), dark, 4.5), rgb(0xffb300));
+
+    // A see-through colour is measured as it shows on the ground.
+    let faint = Rgba {
+        a: 0.3,
+        ..rgb(0xffffff)
+    };
+    let lifted = lift(faint, dark, 7.0);
+    assert!(contrast(lifted, dark) >= 7.0 && lifted.a == 1.0);
+}
+
+#[test]
+fn off_leaves_a_whole_palette_as_it_was() {
+    let plain = Palette::default();
+    let read = contrasted_palette(plain);
+    for role in ROLES {
+        assert_eq!((role.get)(&read), (role.get)(&plain), "{}", role.name);
+    }
+}

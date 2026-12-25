@@ -805,6 +805,18 @@ pub fn focus_ring(focused: bool, radius: Pixels, cx: &App) -> Option<Div> {
     })
 }
 
+/// The line high contrast draws around a control, laid over it so the control keeps its size.
+pub fn control_edge(radius: Pixels) -> Option<Div> {
+    palette::control_edge().map(|edge| {
+        div()
+            .absolute()
+            .inset_0()
+            .border_1()
+            .rounded(radius)
+            .border_color(edge)
+    })
+}
+
 const RING: Pixels = px(1.5);
 
 pub fn small_button(
@@ -901,6 +913,7 @@ impl RenderOnce for SmallButton {
                     .text_color(palette::text()),
             )
             .child(self.label)
+            .children(control_edge(tokens::RADIUS))
             .children(focus_ring(focused, tokens::RADIUS, cx))
     }
 }
@@ -991,6 +1004,7 @@ impl RenderOnce for DialogButton {
         };
 
         base.child(self.label)
+            .children(control_edge(tokens::RADIUS).filter(|_| !primary))
             .children(focus_ring(focused, tokens::RADIUS, cx))
     }
 }
@@ -1320,6 +1334,7 @@ impl RenderOnce for DialogIconButton {
                     .text_color(palette::text()),
             )
             .child(self.label)
+            .children(control_edge(tokens::RADIUS))
             .children(focus_ring(focused, tokens::RADIUS, cx))
     }
 }
@@ -1410,7 +1425,7 @@ impl RenderOnce for SelectField {
         base.border_color(if open {
             palette::accent()
         } else {
-            palette::border()
+            palette::control_edge().unwrap_or_else(palette::border)
         })
         .hover(|d| d.bg(palette::bg_control_hover()))
         .when_some(glyph, |d, path| {
@@ -1523,6 +1538,7 @@ impl RenderOnce for MenuButton {
 
         base.hover(|d| d.bg(palette::bg_control_hover()))
             .when(open, |d| d.bg(palette::bg_control_active()))
+            .children(control_edge(tokens::RADIUS))
             .when_some(icon, |d, icon| {
                 d.child(
                     svg()
@@ -1641,6 +1657,7 @@ impl RenderOnce for IconButton {
                     .flex_none()
                     .text_color(palette::text()),
             )
+            .children(control_edge(tokens::RADIUS))
             .children(focus_ring(focused, tokens::RADIUS, cx))
     }
 }

@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use gpui::App;
-use rox_design::palette::{ArtTint, WindowBackground};
+use rox_design::palette::{ArtTint, HighContrast, WindowBackground};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -247,6 +247,15 @@ impl Pick for ReduceMotion {
         (ReduceMotion::System, "system"),
         (ReduceMotion::On, "on"),
         (ReduceMotion::Off, "off"),
+    ];
+}
+
+impl Pick for HighContrast {
+    const NAMES: &'static [(Self, &'static str)] = &[
+        (HighContrast::Off, "off"),
+        (HighContrast::Controls, "controls"),
+        (HighContrast::Colors, "colors"),
+        (HighContrast::Both, "both"),
     ];
 }
 

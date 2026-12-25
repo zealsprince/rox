@@ -5,8 +5,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Along, App, Axis, Bounds, Context, MouseButton, MouseMoveEvent, MouseUpEvent, PathBuilder,
-    Pixels, Point, ScrollHandle, UniformListScrollHandle, Window, fill, point, px, size,
+    Along, App, Axis, BorderStyle, Bounds, Context, MouseButton, MouseMoveEvent, MouseUpEvent,
+    PathBuilder, Pixels, Point, ScrollHandle, UniformListScrollHandle, Window, fill, outline,
+    point, px, size,
 };
 use rox_design::{palette, tokens};
 
@@ -263,6 +264,17 @@ fn paint_slider_marked(
             .corner_radii(track_r.min(px(knob_x / 2.0))),
     );
 
+    if let Some(edge) = palette::control_edge() {
+        window.paint_quad(
+            outline(
+                rect(0.0, track_y - 1.0, w, track_h + 2.0),
+                edge,
+                BorderStyle::Solid,
+            )
+            .corner_radii(track_r + px(1.)),
+        );
+    }
+
     if let Some(unity) = unity {
         let unity_x = at(unity);
 
@@ -299,7 +311,12 @@ fn paint_slider_marked(
                 palette::highlight()
             },
         )
-        .corner_radii(px(look.rounding.min(knob / 2.0))),
+        .corner_radii(px(look.rounding.min(knob / 2.0)))
+        .border_widths(px(match palette::control_edge().is_some() {
+            true => 1.,
+            false => 0.,
+        }))
+        .border_color(palette::bg_root_opaque()),
     );
 }
 
@@ -332,7 +349,7 @@ pub fn paint_dial(fraction: f32, bounds: Bounds<Pixels>, window: &mut Window) {
         fill(face, palette::bg_control())
             .corner_radii(px(radius))
             .border_widths(px(1.))
-            .border_color(palette::border_light()),
+            .border_color(palette::control_edge().unwrap_or_else(palette::border_light)),
     );
 
     let degrees = fraction.clamp(0.0, 1.0) * 360.0 - 180.0;

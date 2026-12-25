@@ -337,7 +337,8 @@ impl WindowControlsPanel {
                         });
                     }),
                 )
-                .child(svg().path(icon).size(px(14.)).text_color(color)),
+                .child(svg().path(icon).size(px(14.)).text_color(color))
+                .children(rox_panel_kit::ui::control_edge(tokens::RADIUS)),
         )
     }
 

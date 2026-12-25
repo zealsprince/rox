@@ -211,7 +211,8 @@ pub fn icon_button(
                     .path(icon)
                     .size(px(14.))
                     .text_color(palette::text_muted()),
-            ),
+            )
+            .children(crate::ui::control_edge(tokens::RADIUS)),
     )
 }
 

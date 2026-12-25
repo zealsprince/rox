@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, RwLock};
 use std::time::{Duration, Instant};
 
@@ -292,8 +292,9 @@ macro_rules! tokens {
             $(#[$doc])*
             #[allow(dead_code)]
             pub fn $role() -> Rgba {
-                scope_color(stringify!($role))
-                    .unwrap_or_else(|| active_role(|p| p.$role))
+                let color = scope_color(stringify!($role))
+                    .unwrap_or_else(|| active_role(|p| p.$role));
+                contrasted(stringify!($role), color)
             }
         )*
 
@@ -328,7 +329,7 @@ macro_rules! tokens {
                 let bright = scope_color("text_bright")
                     .unwrap_or_else(|| active_role(|p| p.text_bright));
                 let opacity = ink_opacity();
-                mix(color, bright, 1.0 - opacity)
+                contrasted(stringify!($irole), mix(color, bright, 1.0 - opacity))
             }
         )*
 
@@ -1368,10 +1369,11 @@ fn active_role(pick: impl Fn(&Palette) -> Rgba) -> Rgba {
 }
 
 pub fn eased() -> Palette {
-    TINT_STACK.with(|stack| match stack.borrow().last() {
+    let palette = TINT_STACK.with(|stack| match stack.borrow().last() {
         Some(tint) => tint.snapshot(),
         None => base_tint().snapshot(),
-    })
+    });
+    contrasted_palette(palette)
 }
 
 fn base_surface_opacity() -> f32 {
@@ -1796,6 +1798,163 @@ pub fn bg_control_hover_opaque() -> Rgba {
     active_role(|p| p.bg_control_hover)
 }
 
+/// What high contrast changes. The user's own setting: no look or workspace has a say in it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HighContrast {
+    #[default]
+    Off,
+    /// Buttons, switches and sliders draw an edge.
+    Controls,
+    /// The theme's text, borders and accent stand further off its panels.
+    Colors,
+    Both,
+}
+
+impl HighContrast {
+    pub fn controls(self) -> bool {
+        matches!(self, HighContrast::Controls | HighContrast::Both)
+    }
+
+    pub fn colors(self) -> bool {
+        matches!(self, HighContrast::Colors | HighContrast::Both)
+    }
+}
+
+static HIGH_CONTRAST: AtomicU8 = AtomicU8::new(0);
+
+pub fn high_contrast() -> HighContrast {
+    match HIGH_CONTRAST.load(Ordering::Relaxed) {
+        1 => HighContrast::Controls,
+        2 => HighContrast::Colors,
+        3 => HighContrast::Both,
+        _ => HighContrast::Off,
+    }
+}
+
+pub fn set_high_contrast(choice: HighContrast, cx: &mut App) {
+    HIGH_CONTRAST.store(choice as u8, Ordering::Relaxed);
+    apply(cx);
+    cx.refresh_windows();
+}
+
+/// The line drawn around a control, none unless high contrast covers controls.
+pub fn control_edge() -> Option<Rgba> {
+    high_contrast()
+        .controls()
+        .then(|| alpha(text_muted(), CONTROL_EDGE))
+}
+
+const CONTROL_EDGE: u8 = 0xb0;
+
+/// The contrast each role keeps with the panel under it, or for the ink on the accent with the
+/// accent. The steps between them keep quiet text quieter than the rest.
+fn contrast_floor(role: &str) -> Option<f32> {
+    Some(match role {
+        "text_bright" => 13.0,
+        "text" => 11.0,
+        "text_secondary" => 9.0,
+        "text_dim" => 8.0,
+        "text_muted" | "text_on_accent" => 7.0,
+        "text_faint" => 5.5,
+        "accent" | "accent_hover" | "highlight" => 4.5,
+        "border" | "border_light" | "gridline" => 3.0,
+        _ => return None,
+    })
+}
+
+type Lift = (&'static str, [u32; 2]);
+
+thread_local! {
+    // Every colour on screen asks each frame, and the answer only moves while a theme eases.
+    static LIFTED: RefCell<HashMap<Lift, Rgba>> = RefCell::new(HashMap::new());
+}
+
+const LIFTED_MAX: usize = 1024;
+
+/// A role's colour as high contrast has it. Only what's drawn goes through here: a theme that's
+/// read to be edited or exported stays as it was written.
+fn contrasted(role: &'static str, color: Rgba) -> Rgba {
+    // A colour that's fully clear is one a theme took out.
+    if !high_contrast().colors() || color.a <= 0.0 {
+        return color;
+    }
+    let Some(floor) = contrast_floor(role) else {
+        return color;
+    };
+
+    let ground = match role {
+        "text_on_accent" => accent(),
+        _ => scope_color("bg_panel").unwrap_or_else(|| active_role(|p| p.bg_panel)),
+    };
+    let key = (role, [u32::from(color), u32::from(ground)]);
+    if let Some(lifted) = LIFTED.with(|held| held.borrow().get(&key).copied()) {
+        return lifted;
+    }
+
+    let lifted = lift(color, ground, floor);
+    LIFTED.with(|held| {
+        let mut held = held.borrow_mut();
+        if held.len() >= LIFTED_MAX {
+            held.clear();
+        }
+        held.insert(key, lifted);
+    });
+    lifted
+}
+
+/// The whole of a palette as high contrast has it, for what reads one at once.
+fn contrasted_palette(plain: Palette) -> Palette {
+    if !high_contrast().colors() {
+        return plain;
+    }
+
+    let on = |role: &str, color: Rgba, ground: Rgba| match contrast_floor(role) {
+        Some(floor) if color.a > 0.0 => lift(color, ground, floor),
+        _ => color,
+    };
+    let accent = on("accent", plain.accent, plain.bg_panel);
+
+    let mut palette = plain;
+    for role in ROLES {
+        let ground = match role.name {
+            "text_on_accent" => accent,
+            _ => plain.bg_panel,
+        };
+        (role.set)(&mut palette, on(role.name, (role.get)(&plain), ground));
+    }
+    palette
+}
+
+/// `color` moved toward white or black, whichever the ground is further from, only as far as it
+/// takes to reach `floor` against it.
+fn lift(color: Rgba, ground: Rgba, floor: f32) -> Rgba {
+    let ground = Rgba { a: 1.0, ..ground };
+    let shown = Rgba {
+        a: 1.0,
+        ..mix(ground, Rgba { a: 1.0, ..color }, color.a)
+    };
+    if contrast(shown, ground) >= floor {
+        return color;
+    }
+
+    let (white, black) = (rgb(0xffffff), rgb(0x000000));
+    let pole = match contrast(white, ground) >= contrast(black, ground) {
+        true => white,
+        false => black,
+    };
+
+    let (mut near, mut far) = (0.0f32, 1.0f32);
+    for _ in 0..12 {
+        let mid = (near + far) / 2.0;
+        match contrast(mix(shown, pole, mid), ground) >= floor {
+            true => far = mid,
+            false => near = mid,
+        }
+    }
+    mix(shown, pole, far)
+}
+
 // Ink lifts to text_bright as the surface clears, so a contrast against bright text needs this.
 pub fn text_muted_opaque() -> Rgba {
     scope_color("text_muted").unwrap_or_else(|| active_role(|p| p.text_muted))
@@ -2141,7 +2300,7 @@ fn apply(cx: &mut App) {
             .and_then(|id| tints.get(&id).copied())
     };
     let tint = focused_tint.unwrap_or_else(base_tint);
-    let (palette, opacity) = (tint.snapshot(), base.surface_opacity);
+    let (palette, opacity) = (contrasted_palette(tint.snapshot()), base.surface_opacity);
 
     let light = tint.stock_light();
     let mode = if light {
@@ -2165,7 +2324,10 @@ fn apply(cx: &mut App) {
     theme.table_row_border = palette.border.into();
     theme.scrollbar_thumb = alpha(palette.text_faint, 0xe6).into();
     theme.scrollbar_thumb_hover = palette.text_faint.into();
-    theme.input = palette.border.into();
+    theme.input = match high_contrast().controls() {
+        true => alpha(palette.text_muted, CONTROL_EDGE).into(),
+        false => palette.border.into(),
+    };
     theme.ring = palette.accent.into();
 
     let colors: &mut ThemeColor = theme;

@@ -176,6 +176,8 @@ pub struct Settings {
     pub language: Option<String>,
     #[serde(deserialize_with = "lenient::or_default")]
     pub reduce_motion: ReduceMotion,
+    #[serde(deserialize_with = "lenient::or_default")]
+    pub high_contrast: palette::HighContrast,
     pub app_font_size: f32,
     pub limit_frame_rate: bool,
     pub max_fps: u32,
@@ -1787,6 +1789,7 @@ impl Default for Settings {
             workspace_icons: true,
             language: None,
             reduce_motion: ReduceMotion::default(),
+            high_contrast: palette::HighContrast::Off,
             app_font_size: palette::FONT_SIZE_DEFAULT,
             limit_frame_rate: false,
             max_fps: visuals::MAX_FPS,

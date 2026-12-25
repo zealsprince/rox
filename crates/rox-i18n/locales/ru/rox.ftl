@@ -6691,6 +6691,12 @@ canvas-distribute-y = Распределить по вертикали, с ра�
 
 ## Reduce Motion
 
+settings-appearance-high-contrast = Высокий контраст
+    .description = «Элементы» обводит кнопки, переключатели и ползунки. «Цвета» сильнее отделяет текст, рамки и акцент темы от фона
+settings-appearance-high-contrast-off = Выкл
+settings-appearance-high-contrast-controls = Элементы
+settings-appearance-high-contrast-colors = Цвета
+settings-appearance-high-contrast-both = Всё
 settings-appearance-reduce-motion = Уменьшить движение
     .description = Остановить декоративное движение: элементы холста, которые плывут по маршруту по времени, замирают там, где начинают, а вид при наведении меняется без плавного перехода. «Как в системе» берёт настройку уменьшения движения из рабочего стола
     .keywords = анимация движение доступность неподвижно

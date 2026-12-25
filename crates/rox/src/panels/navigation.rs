@@ -1748,6 +1748,9 @@ impl NavigationPanel {
                 .icon(Icon::default().path(icon))
                 .small()
                 .ghost()
+                .when_some(palette::control_edge(), |button, edge| {
+                    button.border_1().border_color(edge)
+                })
                 .tooltip(tip)
                 .on_click(move |_, _, cx| {
                     if let Some(this) = weak.upgrade() {
@@ -2040,6 +2043,9 @@ impl NavigationPanel {
                 .icon(Icon::default().path(icons::CHEVRON_DOWN))
                 .small()
                 .ghost()
+                .when_some(palette::control_edge(), |button, edge| {
+                    button.border_1().border_color(edge)
+                })
                 .tooltip(rox_i18n::t!("navigation-more"))
                 .dropdown_menu(move |mut menu, _, _| {
                     for ((row, name), command) in overflow.iter().cloned().zip(commands.clone()) {
@@ -2318,6 +2324,9 @@ impl NavigationPanel {
                     .icon(Icon::default().path(icon))
                     .small()
                     .ghost()
+                    .when_some(palette::control_edge(), |button, edge| {
+                        button.border_1().border_color(edge)
+                    })
                     .tooltip(tip)
                     .disabled(!open)
                     .on_click(move |_, window, cx| {

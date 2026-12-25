@@ -1145,6 +1145,7 @@ impl MenuPanel {
                         .relative()
                         .size(px(24.))
                         .rounded(tokens::RADIUS)
+                        .children(rox_panel_kit::ui::control_edge(tokens::RADIUS))
                         .flex()
                         .items_center()
                         .justify_center()

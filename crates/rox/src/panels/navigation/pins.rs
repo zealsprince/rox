@@ -788,6 +788,7 @@ impl NavigationPanel {
             .items_center()
             .justify_center()
             .rounded(tokens::RADIUS)
+            .children(rox_panel_kit::ui::control_edge(tokens::RADIUS))
             .cursor_pointer()
             .hover(|d| d.bg(palette::bg_control_hover()))
             .tooltip(move |window, cx| Tooltip::new(add_tip(action)).build(window, cx))

@@ -6551,6 +6551,12 @@ canvas-distribute-y = Vertikal verteilen, mit gleichen Abständen
 
 ## Reduce Motion
 
+settings-appearance-high-contrast = Hoher Kontrast
+    .description = Bedienelemente umrandet Knöpfe, Schalter und Regler. Farben hebt Text, Rahmen und Akzent des Themes stärker vom Hintergrund ab
+settings-appearance-high-contrast-off = Aus
+settings-appearance-high-contrast-controls = Bedienelemente
+settings-appearance-high-contrast-colors = Farben
+settings-appearance-high-contrast-both = Beides
 settings-appearance-reduce-motion = Bewegung reduzieren
     .description = Dekorative Bewegung anhalten: Leinwand-Elemente, die einer Zeit-Route folgen, bleiben dort stehen, wo sie beginnen, und Looks beim Überfahren wechseln ohne Übergang. Dem System folgen übernimmt die Einstellung des Desktops für reduzierte Bewegung
     .keywords = animation bewegung barrierefreiheit ruhig stillstand

@@ -2,7 +2,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32};
 
 use gpui::App;
-use rox_design::palette::{self, ArtTint, WindowBackground};
+use rox_design::palette::{self, ArtTint, HighContrast, WindowBackground};
 use rox_design::tokens;
 
 use super::{Bounds, Choice, Count, Live, Range, Seed, Toggle};
@@ -264,8 +264,31 @@ pub static REDUCE_MOTION: Choice<Settings, ReduceMotion> = Choice {
     app: OnceLock::new(),
 };
 
+pub static HIGH_CONTRAST: Choice<Settings, HighContrast> = Choice {
+    name: "high_contrast",
+    label: "settings-appearance-high-contrast",
+    search: &[
+        "contrast",
+        "accessibility",
+        "outline",
+        "border",
+        "buttons",
+        "sliders",
+    ],
+    shape: (),
+    get: |s| s.high_contrast,
+    put: |s, choice| s.high_contrast = choice,
+    live: Live::Elsewhere {
+        load: palette::high_contrast,
+        store: palette::set_high_contrast,
+    },
+    after: nothing,
+    socket: true,
+    app: OnceLock::new(),
+};
+
 /// In seed order. Theme's switch ease reads reduce_motion, which it always ran ahead of.
-pub static EARLY: &[&dyn Seed<Settings>] = &[&THEME, &REDUCE_MOTION];
+pub static EARLY: &[&dyn Seed<Settings>] = &[&THEME, &REDUCE_MOTION, &HIGH_CONTRAST];
 
 // ── Core: the settings file ──
 

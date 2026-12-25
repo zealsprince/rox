@@ -6321,6 +6321,12 @@ canvas-distribute-y = 垂直等距分布
 
 ## Reduce Motion
 
+settings-appearance-high-contrast = 高对比度
+    .description = “控件”为按钮、开关和滑块加上边框。“颜色”让主题的文字、边框和强调色与背景拉开更大差距
+settings-appearance-high-contrast-off = 关
+settings-appearance-high-contrast-controls = 控件
+settings-appearance-high-contrast-colors = 颜色
+settings-appearance-high-contrast-both = 两者
 settings-appearance-reduce-motion = 减弱动态效果
     .description = 让装饰性的动作静止：随时间路由漂移的画布项目停在起始处，指针悬停时的外观直接切换，不做缓动。“跟随系统”采用桌面的减弱动态效果设置
     .keywords = 动画 动态 无障碍 静止 donghua animation motion

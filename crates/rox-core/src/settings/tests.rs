@@ -3386,3 +3386,17 @@ fn an_update_cache_stays_readable_to_shipped_builds() {
             .unwrap();
     assert_eq!(old.bridge_from, None);
 }
+
+#[test]
+fn a_contrast_choice_that_doesnt_read_is_off() {
+    use rox_design::palette::HighContrast;
+
+    let read = |value: &str| {
+        serde_json::from_str::<Settings>(&format!(r#"{{"high_contrast": {value}}}"#))
+            .unwrap()
+            .high_contrast
+    };
+
+    assert_eq!(read("true"), HighContrast::Off);
+    assert_eq!(read(r#""both""#), HighContrast::Both);
+}

@@ -914,6 +914,7 @@ fn dialog_button(
                     .hover(|d| d.opacity(0.9))
             } else {
                 d.bg(palette::bg_control())
+                    .children(rox_panel_kit::ui::control_edge(tokens::RADIUS))
                     .hover(|d| d.bg(palette::bg_control_hover()))
             }
         })

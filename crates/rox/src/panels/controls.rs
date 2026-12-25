@@ -564,6 +564,7 @@ fn button_element(
     let body = div()
         .p(tokens::ICON_PAD)
         .rounded(tokens::RADIUS)
+        .children(rox_panel_kit::ui::control_edge(tokens::RADIUS))
         .map(|d| {
             if locked {
                 return d;

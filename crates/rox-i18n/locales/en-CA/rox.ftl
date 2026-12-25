@@ -6681,6 +6681,12 @@ canvas-distribute-y = Distribute Vertically, with equal gaps
 
 ## Reduce Motion
 
+settings-appearance-high-contrast = High Contrast
+    .description = Controls outlines buttons, switches and sliders. Colors sets the theme's text, borders and accent further apart from its background
+settings-appearance-high-contrast-off = Off
+settings-appearance-high-contrast-controls = Controls
+settings-appearance-high-contrast-colors = Colors
+settings-appearance-high-contrast-both = Both
 settings-appearance-reduce-motion = Reduce Motion
     .description = Hold decorative motion still: canvas items that drift on a time route rest where they start, and hover looks switch without easing. Follow the System takes the desktop's reduced-motion preference
     .keywords = animation motion accessibility still drift

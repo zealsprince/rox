@@ -178,6 +178,7 @@ mod tests {
             include_str!("../../assets/fonts/OFL-MartianGrotesk.txt"),
             include_str!("../../assets/fonts/OFL-MartianMono.txt"),
             include_str!("../../assets/icons/LICENSE"),
+            include_str!("../../../rox-ape/LICENSE"),
             include_str!("../../../rox-dock/LICENSE-APACHE"),
             include_str!("../../../rox-playback/hrir/LICENSE"),
         ];

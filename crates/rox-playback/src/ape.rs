@@ -135,16 +135,19 @@ pub struct ApeReader<'s> {
 
 impl<'s> ApeReader<'s> {
     pub fn try_new(mut reader: MediaSourceStream<'s>, opts: FormatOptions) -> Result<Self> {
-        let (start, info) = match (reader.is_seekable(), reader.byte_len()) {
-            (true, _) => (0, Info::read(&mut reader)),
-            (false, Some(len)) => {
-                let start = reader.pos();
-                let len = len.saturating_sub(start);
-                let stream = &mut reader;
-                (start, Info::read(&mut Forward { stream, start, len }))
-            }
-            (false, None) => return unsupported_error("ape: a stream without a length"),
+        let start = if reader.is_seekable() {
+            0
+        } else {
+            reader.pos()
         };
+        let Some(len) = reader.byte_len() else {
+            return unsupported_error("ape: a stream without a length");
+        };
+        let info = Info::read(&mut Forward {
+            stream: &mut reader,
+            start,
+            len: len.saturating_sub(start),
+        });
         let info = info.map_err(refused)?;
         let total = info.total_blocks();
         if total == 0 {
@@ -210,7 +213,8 @@ impl<'s> ApeReader<'s> {
     }
 }
 
-/// A stream that can't seek, for a header that only takes small steps back.
+/// Reads a header, which only takes small steps back, from a stream that can't seek. Nor does it
+/// go to the end of one that can to find the length: some servers refuse to send nothing.
 struct Forward<'r, 's> {
     stream: &'r mut MediaSourceStream<'s>,
     start: u64,

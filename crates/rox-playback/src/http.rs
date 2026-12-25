@@ -1123,8 +1123,15 @@ pub(crate) mod testing {
                 });
             }
 
+            // Real servers have nothing to send there.
+            let status = match (self.ranged, at as u64 >= total) {
+                (true, true) => 416,
+                (true, false) => 206,
+                (false, _) => 200,
+            };
+
             Ok(Resp {
-                status: if self.ranged { 206 } else { 200 },
+                status,
                 content_type: Some(self.content_type.clone()),
                 content_range_total: self.ranged.then_some(total),
                 content_length: Some(total - at as u64),
@@ -1151,6 +1158,7 @@ mod tests {
     use crate::shared::no_stream;
     use std::sync::Mutex;
     use std::sync::atomic::AtomicUsize;
+    use symphonia::core::io::MediaSourceStream;
 
     fn uninterrupted() -> Arc<AtomicBool> {
         Arc::new(AtomicBool::new(false))
@@ -1187,6 +1195,27 @@ mod tests {
             open_file(fake, remote, resp, no_titles(), Instant::now()),
             station,
         )
+    }
+
+    /// Over `download::CAP`, each step to another place is another request.
+    #[test]
+    fn a_monkeys_audio_file_plays_from_a_server_that_refuses_an_empty_range() {
+        let file = include_bytes!("../tests/fixtures/triangles-16.ape");
+        let fake = Fake::serving(file.to_vec(), "audio/x-ape");
+        assert_eq!(
+            fake.get("", &[], Some(file.len() as u64)).unwrap().status,
+            416
+        );
+
+        let (source, _) = file_open(Arc::clone(&fake), &remote(false));
+        assert!(source.is_seekable());
+        let source = MediaSourceStream::new(Box::new(source), Default::default());
+        let mut format = crate::codecs::open("ape", source).unwrap();
+        let mut blocks = 0;
+        while let Some(packet) = format.next_packet().unwrap() {
+            blocks += packet.dur.get();
+        }
+        assert_eq!(blocks, 80_000);
     }
 
     fn live_open(

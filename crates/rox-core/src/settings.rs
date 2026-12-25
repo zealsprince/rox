@@ -615,8 +615,8 @@ pub enum ShowIn {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SearchWhole {
-    #[default]
     Play,
+    #[default]
     Show,
 }
 

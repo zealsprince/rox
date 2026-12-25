@@ -4967,10 +4967,18 @@ impl<P> ProcessWide<P> {
     }
 }
 
+/// The stock settings in a test, which must not touch the data folder.
+fn saved_settings() -> Settings {
+    match cfg!(test) {
+        true => Settings::default(),
+        false => Settings::load(),
+    }
+}
+
 fn shared_eq() -> &'static ProcessWide<EqParams> {
     static EQ: OnceLock<ProcessWide<EqParams>> = OnceLock::new();
     EQ.get_or_init(|| {
-        let settings = Settings::load();
+        let settings = saved_settings();
         let saved = &settings.eq;
         let params = EqParams::new(saved.enabled, &saved.gains, &saved.freqs, &saved.qs);
         ProcessWide::new(params, player_file::EQ, &settings)
@@ -5137,7 +5145,7 @@ fn saved_ir(saved: &ConvolverSettings) -> Option<WavIr> {
 
 static CONVOLVER: std::sync::LazyLock<ProcessWide<ConvolverParams>> =
     std::sync::LazyLock::new(|| {
-        let settings = Settings::load();
+        let settings = saved_settings();
         let saved = &settings.eq.convolver;
         let params = ConvolverParams::new(
             saved.enabled,

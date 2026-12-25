@@ -2021,7 +2021,7 @@ fn a_look_with_ejected_shaders_exports_and_comes_back_whole() {
         assets: Vec::new(),
     }];
 
-    let saved = snapshot("My Look", &s);
+    let saved = snapshot_in(&dir, "My Look", &s);
     let archive = source.join("My Look.roxw");
     roxw::write(&archive, &saved, &source).unwrap();
 

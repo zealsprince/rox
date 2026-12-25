@@ -1,10 +1,12 @@
 use super::*;
 
 impl TagEditor {
-    pub(super) fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(baselines), false, false) = (&self.baselines, self.saving, self.saved) else {
-            return;
+    /// What a save would write, each with its track's cue number.
+    pub(super) fn edits(&self, cx: &App) -> Vec<(Edit, u16)> {
+        let Some(baselines) = &self.baselines else {
+            return Vec::new();
         };
+
         let single = self.tracks.len() == 1;
         let values: Vec<String> = self
             .inputs
@@ -75,6 +77,18 @@ impl TagEditor {
                 ));
             }
         }
+
+        edits
+    }
+
+    pub(super) fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leaving.stop(window);
+
+        if self.baselines.is_none() || self.saving || self.saved {
+            return;
+        }
+
+        let edits = self.edits(cx);
         if edits.is_empty() {
             self.saved = true;
             self.remember_tags(cx);

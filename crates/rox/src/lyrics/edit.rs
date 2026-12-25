@@ -19,6 +19,7 @@ use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_panel_api::actions::StampWord;
 use rox_panel_api::panel::AppState;
+use rox_panel_api::unsaved::{self, Leaving};
 use rox_panel_kit::ui::{
     self as settings_ui, Seg, footer_buttons, icon_button, kbd_line, section, window_footer,
 };
@@ -98,6 +99,7 @@ struct LyricsEdit {
     baseline: Option<String>,
     error: Option<SharedString>,
     saving: bool,
+    leaving: Leaving,
     rows: Vec<(usize, f64)>,
     read: Read,
     cursor_row: usize,
@@ -184,6 +186,7 @@ impl LyricsEdit {
             baseline: None,
             error: None,
             saving: false,
+            leaving: Leaving::new(cx),
             rows: Vec::new(),
             read: Read::default(),
             cursor_row: 0,
@@ -203,6 +206,7 @@ impl LyricsEdit {
             _draft_dropped,
         };
         this.load(window, cx);
+        unsaved::guard(window, cx);
         this
     }
 
@@ -422,6 +426,8 @@ impl LyricsEdit {
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leaving.stop(window);
+
         let (Some(baseline), false) = (&self.baseline, self.saving) else {
             return;
         };
@@ -617,6 +623,20 @@ fn utf16_to_byte(text: &str, utf16: usize) -> usize {
     text.len()
 }
 
+impl unsaved::Draft for LyricsEdit {
+    fn unsaved(&self, cx: &App) -> bool {
+        !self.saving && self.dirty(cx)
+    }
+
+    fn leaving(&mut self) -> &mut Leaving {
+        &mut self.leaving
+    }
+
+    fn save_and_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.save(window, cx);
+    }
+}
+
 impl Render for LyricsEdit {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ready = self.ready();
@@ -637,12 +657,11 @@ impl Render for LyricsEdit {
                 this.stamp_word(window, cx);
             }))
             .on_action(cx.listener(|this, _: &Save, window, cx| this.save(window, cx)))
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key != "escape" || this.dirty(cx) {
-                    return;
+            .on_key_down(|event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" {
+                    unsaved::close(window, cx);
                 }
-                window.remove_window();
-            }))
+            })
             .children(self.backdrop.layer(&self.now_art, window, cx))
             .child(
                 div()
@@ -701,5 +720,6 @@ impl Render for LyricsEdit {
                     }),
             )
             .child(self.footer(ready, cx))
+            .children(unsaved::prompt(self, window, cx))
     }
 }

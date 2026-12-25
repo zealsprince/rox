@@ -17,6 +17,7 @@ use rox_panel_api::panel::AppState;
 use rox_panel_api::panel::shader::edit::{EditKey, ShaderEditTarget};
 use rox_panel_api::panel::shader::{self as surface};
 use rox_panel_api::signal_ui;
+use rox_panel_api::unsaved::{self, Leaving};
 use rox_panel_kit::ui::{self as settings_ui, Seg, kbd_line, section};
 use rox_services::backdrop::{NowPlayingArt, WindowBackdrop};
 use rox_viz::signal::SignalHub;
@@ -136,6 +137,7 @@ struct ShaderEditor {
     vouched: bool,
     no_pipeline: bool,
     warning: Option<SharedString>,
+    leaving: Leaving,
     hub: Arc<SignalHub>,
     now_art: Entity<NowPlayingArt>,
     backdrop: WindowBackdrop,
@@ -181,6 +183,7 @@ impl ShaderEditor {
             vouched: false,
             no_pipeline: false,
             warning: None,
+            leaving: Leaving::new(cx),
             hub,
             now_art,
             backdrop: WindowBackdrop::default(),
@@ -192,6 +195,7 @@ impl ShaderEditor {
         } else {
             this.check = Check::Pending;
         }
+        unsaved::guard(window, cx);
         this
     }
 
@@ -255,6 +259,8 @@ impl ShaderEditor {
     }
 
     fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leaving.stop(window);
+
         let text = self.text(cx);
         if text.trim().is_empty() {
             return;
@@ -550,7 +556,7 @@ impl ShaderEditor {
                         rox_i18n::t!("shader-editor-close"),
                         icons::CLOSE,
                         false,
-                        cx.listener(|_, _, window, _| window.remove_window()),
+                        |_, window, cx| unsaved::close(window, cx),
                     )),
             )
     }
@@ -593,6 +599,29 @@ impl ShaderEditor {
     }
 }
 
+impl unsaved::Draft for ShaderEditor {
+    fn unsaved(&self, cx: &App) -> bool {
+        self.dirty(cx)
+    }
+
+    fn leaving(&mut self) -> &mut Leaving {
+        &mut self.leaving
+    }
+
+    fn save_and_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.apply(window, cx);
+
+        let broken = matches!(self.check, Check::Err(_)) || self.warning.is_some();
+        if !broken && !self.dirty(cx) {
+            window.remove_window();
+        }
+    }
+
+    fn save_label(&self) -> SharedString {
+        rox_i18n::t!("shader-editor-apply")
+    }
+}
+
 impl Render for ShaderEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let dirty = self.dirty(cx);
@@ -605,12 +634,11 @@ impl Render for ShaderEditor {
             .text_sm()
             .key_context("SearchInput ShaderEditor")
             .on_action(cx.listener(|this, _: &Apply, window, cx| this.apply(window, cx)))
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key != "escape" || this.dirty(cx) {
-                    return;
+            .on_key_down(|event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" {
+                    unsaved::close(window, cx);
                 }
-                window.remove_window();
-            }))
+            })
             .children(self.backdrop.layer(&self.now_art, window, cx))
             .child(
                 div()
@@ -647,5 +675,6 @@ impl Render for ShaderEditor {
                     ),
             )
             .child(self.footer(dirty, cx))
+            .children(unsaved::prompt(self, window, cx))
     }
 }

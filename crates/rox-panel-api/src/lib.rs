@@ -27,4 +27,5 @@ pub mod spin;
 pub mod suggest;
 pub mod toast;
 pub mod track_ui;
+pub mod unsaved;
 pub mod windows;

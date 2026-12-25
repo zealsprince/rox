@@ -315,6 +315,11 @@ dialog-apply = 应用
 dialog-scan = 扫描
 dialog-rescan = 重新扫描
 
+# Asked when a window with unsaved changes closes.
+unsaved-title = 未保存的更改
+unsaved-body = 现在关闭此窗口将丢失你在其中所做的更改。
+unsaved-discard = 放弃
+
 ## Settings: language
 settings-language = 语言
     .description = 界面语言。“系统”会与操作系统的语言列表匹配，没有匹配项时回退到英语

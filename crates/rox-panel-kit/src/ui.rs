@@ -1140,16 +1140,86 @@ pub fn destructive_confirm(
         ))
         .child(dialog_button(text.yes, false, on_yes));
 
+    confirm_overlay(focus, text.title, text.body, footer).on_key_down(on_key)
+}
+
+pub struct UnsavedText {
+    pub title: SharedString,
+    pub body: SharedString,
+    pub save: SharedString,
+    pub discard: SharedString,
+}
+
+/// Enter saves and Escape goes back, unless one of the buttons has the focus.
+pub fn unsaved_confirm(
+    focus: &FocusHandle,
+    text: UnsavedText,
+    on_stay: impl Fn(&mut Window, &mut App) + 'static,
+    on_save: impl Fn(&mut Window, &mut App) + 'static,
+    on_discard: impl Fn(&mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
+    if !focus.contains_focused(window, cx) {
+        window.focus(focus);
+    }
+
+    let stay = Rc::new(on_stay);
+    let save = Rc::new(on_save);
+    let on_key = {
+        let (stay, save) = (stay.clone(), save.clone());
+        let focus = focus.clone();
+        move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
+            if event.keystroke.modifiers.modified() {
+                return;
+            }
+
+            match event.keystroke.key.as_str() {
+                "escape" => stay(window, cx),
+                "enter" if focus.is_focused(window) => save(window, cx),
+                _ => return,
+            }
+            cx.stop_propagation();
+        }
+    };
+
+    let footer = div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .justify_end()
+        .gap(tokens::SPACE_SM)
+        .child(dialog_button(
+            rox_i18n::t!("workspace-dialog-cancel"),
+            false,
+            move |_, window, cx| stay(window, cx),
+        ))
+        .child(dialog_button(text.discard, false, move |_, window, cx| {
+            on_discard(window, cx)
+        }))
+        .child(dialog_button(text.save, true, move |_, window, cx| {
+            save(window, cx)
+        }));
+
+    confirm_overlay(focus, text.title, text.body, footer).on_key_down(on_key)
+}
+
+fn confirm_overlay(
+    focus: &FocusHandle,
+    title: SharedString,
+    body: SharedString,
+    footer: Div,
+) -> Div {
     let body = div()
         .flex()
         .flex_col()
         .gap(tokens::SPACE_MD)
-        .child(div().child(text.title))
+        .child(div().child(title))
         .child(
             div()
                 .text_xs()
                 .text_color(palette::text_muted())
-                .child(text.body),
+                .child(body),
         );
 
     div()
@@ -1160,7 +1230,6 @@ pub fn destructive_confirm(
         .items_center()
         .justify_center()
         .track_focus(focus)
-        .on_key_down(on_key)
         .p(tokens::SPACE_MD)
         .bg(gpui::rgba(0x00000066))
         .text_sm()

@@ -21,6 +21,7 @@ use rox_panel_api::panel::{AppState, Captions, arrange_editor_captioned};
 use rox_panel_api::query::search::{SearchBox, SearchEvent};
 use rox_panel_api::query::syntax::{syntax_button, syntax_sheet};
 use rox_panel_api::suggest;
+use rox_panel_api::unsaved::{self, Leaving};
 use rox_panel_kit::ui::{self as settings_ui, Seg, kbd_line, section, small_button};
 use rox_panel_kit::{PlaceholderKey as _, choices_shared};
 use rox_services::backdrop::WindowBackdrop;
@@ -190,6 +191,9 @@ struct SmartPlaylistWindow {
     matched: Vec<u32>,
     /// One Enter can reach [`Self::commit`] twice, and a second save files a second playlist.
     saved: bool,
+    /// The name and definition the window opened with.
+    opened: (String, SmartDef),
+    leaving: Leaving,
     scroll: UniformListScrollHandle,
     fields_scroll: ScrollHandle,
     backdrop: WindowBackdrop,
@@ -296,6 +300,8 @@ impl SmartPlaylistWindow {
             locked,
             matched: Vec::new(),
             saved: false,
+            opened: Default::default(),
+            leaving: Leaving::new(cx),
             scroll: UniformListScrollHandle::new(),
             fields_scroll: ScrollHandle::new(),
             backdrop: WindowBackdrop::default(),
@@ -308,6 +314,8 @@ impl SmartPlaylistWindow {
             this.show_rules(window, cx);
         }
         this.requery(cx);
+        this.opened = this.draft(cx);
+        unsaved::guard(window, cx);
         this
     }
 
@@ -320,6 +328,11 @@ impl SmartPlaylistWindow {
             limit: limit.filter(|&n| n > 0),
             extra: self.extra.clone(),
         }
+    }
+
+    fn draft(&self, cx: &App) -> (String, SmartDef) {
+        let name = self.name.read(cx).value().trim().to_string();
+        (name, self.definition(cx))
     }
 
     fn requery(&mut self, cx: &mut Context<Self>) {
@@ -342,6 +355,8 @@ impl SmartPlaylistWindow {
     }
 
     fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leaving.stop(window);
+
         let name = self.name.read(cx).value().trim().to_string();
         if self.saved || name.is_empty() {
             return;
@@ -853,6 +868,20 @@ impl Focusable for SmartPlaylistWindow {
     }
 }
 
+impl unsaved::Draft for SmartPlaylistWindow {
+    fn unsaved(&self, cx: &App) -> bool {
+        !self.saved && self.draft(cx) != self.opened
+    }
+
+    fn leaving(&mut self) -> &mut Leaving {
+        &mut self.leaving
+    }
+
+    fn save_and_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit(window, cx);
+    }
+}
+
 impl Render for SmartPlaylistWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let savable = self.savable(cx);
@@ -877,6 +906,7 @@ impl Render for SmartPlaylistWindow {
                     .child(self.preview(cx)),
             )
             .child(self.footer(savable, cx))
+            .children(unsaved::prompt(self, window, cx))
     }
 }
 

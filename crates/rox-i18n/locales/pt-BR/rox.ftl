@@ -317,6 +317,11 @@ dialog-apply = Aplicar
 dialog-scan = Varrer
 dialog-rescan = Reescanear
 
+# Asked when a window with unsaved changes closes.
+unsaved-title = Alterações não salvas
+unsaved-body = Se você fechar esta janela agora, as alterações feitas nela serão perdidas.
+unsaved-discard = Descartar
+
 ## Settings: language
 settings-language = Idioma
     .description = O idioma da interface. Sistema compara com a lista do sistema operacional e cai no inglês quando nada bate

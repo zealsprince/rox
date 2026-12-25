@@ -16,6 +16,7 @@ use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_net::providers;
 use rox_panel_api::panel::AppState;
+use rox_panel_api::unsaved::{self, Leaving};
 use rox_panel_kit::ui::{
     self as settings_ui, SECTION_GAP, Seg, footer_buttons, kbd_line, section, window_footer,
 };
@@ -47,8 +48,11 @@ actions!(cover_editor, [Save]);
 
 const CONTEXT: &str = "CoverEditor";
 
+/// Enter on a focused button presses the button.
+const SAVE_CONTEXT: &str = "CoverEditor && !FocusedControl";
+
 pub fn bindings() -> Vec<KeyBinding> {
-    vec![KeyBinding::new("enter", Save, Some(CONTEXT))]
+    vec![KeyBinding::new("enter", Save, Some(SAVE_CONTEXT))]
 }
 
 rox_panel_kit::window_registry!(OpenCoverEditors, Vec<i64>);
@@ -117,6 +121,7 @@ pub struct CoverEditor {
     saving: bool,
     save_done: usize,
     save_total: usize,
+    leaving: Leaving,
     focus: FocusHandle,
     now_art: Entity<NowPlayingArt>,
     backdrop: WindowBackdrop,
@@ -199,12 +204,14 @@ impl CoverEditor {
             saving: false,
             save_done: 0,
             save_total: 0,
+            leaving: Leaving::new(cx),
             focus,
             now_art: state.now_art,
             backdrop: WindowBackdrop::default(),
             _backdrop_changed,
         };
         this.read_baselines(window, cx);
+        unsaved::guard(window, cx);
         this
     }
 
@@ -386,10 +393,12 @@ impl CoverEditor {
                 && !matches!(self.slots[slot].current, Current::None))
     }
 
-    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(baselines), false) = (&self.baselines, self.saving) else {
-            return;
+    /// What a save would write.
+    fn edits(&self) -> Vec<Edit> {
+        let Some(baselines) = &self.baselines else {
+            return Vec::new();
         };
+
         let mut edits = Vec::new();
         for (track, baseline) in self.tracks.iter().zip(baselines) {
             let mut pictures = Vec::new();
@@ -427,6 +436,17 @@ impl CoverEditor {
             }
         }
 
+        edits
+    }
+
+    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leaving.stop(window);
+
+        if self.baselines.is_none() || self.saving {
+            return;
+        }
+
+        let mut edits = self.edits();
         let picked: Vec<(PathBuf, u16)> = self
             .tracks
             .iter()
@@ -792,6 +812,20 @@ impl CoverEditor {
     }
 }
 
+impl unsaved::Draft for CoverEditor {
+    fn unsaved(&self, _cx: &App) -> bool {
+        !self.saving && !self.edits().is_empty()
+    }
+
+    fn leaving(&mut self) -> &mut Leaving {
+        &mut self.leaving
+    }
+
+    fn save_and_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.save(window, cx);
+    }
+}
+
 impl Render for CoverEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
@@ -823,5 +857,6 @@ impl Render for CoverEditor {
                     ),
             )
             .child(self.footer(cx))
+            .children(unsaved::prompt(self, window, cx))
     }
 }

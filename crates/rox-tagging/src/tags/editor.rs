@@ -30,6 +30,7 @@ use rox_net::providers;
 use rox_panel_api::panel::{self, AppState};
 use rox_panel_api::suggest;
 use rox_panel_api::track_ui::track_columns::{self, Choice, ColumnGroup};
+use rox_panel_api::unsaved::{self, Leaving};
 use rox_panel_kit::PlaceholderKey as _;
 use rox_panel_kit::ui::{
     self as settings_ui, SECTION_GAP, Seg, kbd_line, section, section_with_control,
@@ -735,11 +736,14 @@ actions!(tag_editor, [FieldTab, FieldTabPrev, Save]);
 
 const CONTEXT: &str = "TagEditor";
 
+/// Enter on a focused button presses the button.
+const SAVE_CONTEXT: &str = "TagEditor && !FocusedControl";
+
 pub fn bindings() -> Vec<KeyBinding> {
     vec![
         KeyBinding::new("tab", FieldTab, Some("TagField")),
         KeyBinding::new("shift-tab", FieldTabPrev, Some("TagField")),
-        KeyBinding::new("enter", Save, Some(CONTEXT)),
+        KeyBinding::new("enter", Save, Some(SAVE_CONTEXT)),
     ]
 }
 
@@ -904,6 +908,7 @@ pub struct TagEditor {
     lookup: bool,
     lookup_online: bool,
     saved: bool,
+    leaving: Leaving,
     save_done: usize,
     save_total: usize,
     scroll: ScrollHandle,
@@ -1012,13 +1017,7 @@ impl TagEditor {
         ));
         window.focus(&inputs[0].read(cx).focus_handle(cx));
         let _backdrop_changed = cx.observe(&state.now_art, |_, _, cx| cx.notify());
-        let this = cx.entity().downgrade();
-        rox_panel_api::windows::on_close(window, cx, move |window, cx| {
-            if let Some(this) = this.upgrade() {
-                this.update(cx, |this, cx| this.persist_frame(window, cx));
-            }
-            true
-        });
+        unsaved::guard(window, cx);
         let table = tracks.len() > 1;
 
         let saved = Settings::load().windows.tag_editor;
@@ -1086,6 +1085,7 @@ impl TagEditor {
             lookup: rox_services::enrichment::metadata_available(),
             lookup_online: providers::metadata_online(),
             saved: false,
+            leaving: Leaving::new(cx),
             save_done: 0,
             save_total: 0,
             scroll: ScrollHandle::new(),
@@ -1907,6 +1907,24 @@ fn leading_number(value: &str) -> u32 {
     digits.parse().unwrap_or(0)
 }
 
+impl unsaved::Draft for TagEditor {
+    fn unsaved(&self, cx: &App) -> bool {
+        !self.saving && !self.saved && !self.edits(cx).is_empty()
+    }
+
+    fn leaving(&mut self) -> &mut Leaving {
+        &mut self.leaving
+    }
+
+    fn save_and_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.save(window, cx);
+    }
+
+    fn before_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.persist_frame(window, cx);
+    }
+}
+
 impl Render for TagEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh_lookup(cx);
@@ -1970,6 +1988,7 @@ impl Render for TagEditor {
                 ),
             )
             .child(self.footer(cx))
+            .children(unsaved::prompt(self, window, cx))
     }
 }
 

@@ -327,6 +327,11 @@ dialog-apply = Apply
 dialog-scan = Scan
 dialog-rescan = Rescan
 
+# Asked when a window with unsaved changes closes.
+unsaved-title = Unsaved changes
+unsaved-body = Closing this window now loses the changes you made in it.
+unsaved-discard = Discard
+
 ## Settings: language
 
 settings-language = Language

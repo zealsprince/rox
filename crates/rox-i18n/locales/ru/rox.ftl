@@ -318,6 +318,11 @@ dialog-apply = Применить
 dialog-scan = Сканировать
 dialog-rescan = Пересканировать
 
+# Asked when a window with unsaved changes closes.
+unsaved-title = Несохранённые изменения
+unsaved-body = Если закрыть это окно сейчас, внесённые в нём изменения будут потеряны.
+unsaved-discard = Не сохранять
+
 ## Settings: language
 settings-language = Язык
     .description = Язык интерфейса. Системный сверяется со списком ОС и откатывается к английскому, когда ничего не совпало

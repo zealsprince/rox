@@ -83,6 +83,34 @@ pub(crate) fn open(path: &Path) -> io::Result<TagSource> {
     Ok(TagSource::Patched(Cursor::new(buf)))
 }
 
+/// Whether a WAV file holds MP3. lofty reads one as a WAV without tags, though it's an MP3 behind a
+/// short envelope: the frames, the length and an ID3v1 tag are where the MP3 reader looks.
+pub(crate) fn wave_holds_mp3(path: &Path) -> bool {
+    const WAVE_FORMAT_MPEGLAYER3: [u8; 2] = [0x55, 0x00];
+
+    let read = || -> io::Result<bool> {
+        let mut file = File::open(path)?;
+        let mut head = [0u8; 12];
+        file.read_exact(&mut head)?;
+        if !head.starts_with(b"RIFF") || !head.ends_with(b"WAVE") {
+            return Ok(false);
+        }
+
+        loop {
+            let mut chunk = [0u8; 10];
+            file.read_exact(&mut chunk)?;
+            if chunk.starts_with(b"fmt ") {
+                return Ok(chunk.ends_with(&WAVE_FORMAT_MPEGLAYER3));
+            }
+
+            // Chunks start on even offsets. Two of this one's bytes are read already.
+            let len = i64::from(u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]));
+            file.seek(SeekFrom::Current(len + len % 2 - 2))?;
+        }
+    };
+    read().unwrap_or(false)
+}
+
 /// The file type lofty guessed, put right for an MP3 it took for AAC. It decides on the first two
 /// bytes that look like a frame sync, and audio cut mid-frame can hold a pair that says AAC.
 pub(crate) fn settled(path: &Path, guess: FileType) -> FileType {

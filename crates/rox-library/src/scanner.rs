@@ -812,9 +812,13 @@ fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
         let probe = probe.options(crate::parse_opts());
         let opts = crate::parse_opts();
 
-        let kind = probe
+        let mut kind = probe
             .file_type()
             .map(|kind| crate::tag_source::settled(path, kind));
+        // Only read: a write would have to go around the envelope.
+        if kind == Some(lofty::file::FileType::Wav) && crate::tag_source::wave_holds_mp3(path) {
+            kind = Some(lofty::file::FileType::Mpeg);
+        }
 
         match kind {
             Some(lofty::file::FileType::Mpeg) => {
@@ -1970,6 +1974,52 @@ mod tests {
                 row.duration_ms
             );
         }
+    }
+
+    #[test]
+    fn an_mp3_in_a_wav_envelope_reads_as_the_mp3_it_is() {
+        let audio = [&[0xFF, 0xFB, 0x90, 0x00][..], &[0x55; 413]]
+            .concat()
+            .repeat(40);
+        let mut id3v1 = b"TAGLa paloma".to_vec();
+        id3v1.resize(33, 0);
+        id3v1.extend(b"Serrat");
+        id3v1.resize(128, 0);
+
+        // The format chunk MP3 has in a WAV file: code 0x55, stereo, 44.1 kHz, 128 kbit/s.
+        let mut format = vec![0x55, 0, 2, 0];
+        format.extend(44_100u32.to_le_bytes());
+        format.extend(16_000u32.to_le_bytes());
+        format.extend([1, 0, 0, 0]);
+        let wave = |format: &[u8]| {
+            let mut out = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
+            out.extend((format.len() as u32).to_le_bytes());
+            out.extend(format);
+            out.extend(b"data");
+            out.extend((audio.len() as u32).to_le_bytes());
+            [out, audio.clone(), id3v1.clone()].concat()
+        };
+
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("track.mp3");
+        std::fs::write(&path, wave(&format)).unwrap();
+        let row = read_one(&path).unwrap();
+        assert_eq!(
+            (row.title.as_str(), row.artist.as_str()),
+            ("La paloma", "Serrat")
+        );
+        assert_eq!((row.codec.as_str(), row.sample_rate_hz), ("mp3", 44_100));
+        assert!(
+            (1_000..1_100).contains(&row.duration_ms),
+            "{}",
+            row.duration_ms
+        );
+
+        // Plain samples stay a WAV, whatever the name says.
+        format[0] = 1;
+        format[12..].copy_from_slice(&[4, 0, 16, 0]);
+        std::fs::write(&path, wave(&format)).unwrap();
+        assert_eq!(read_one(&path).unwrap().codec, "wav");
     }
 
     #[test]

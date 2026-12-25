@@ -22,6 +22,7 @@ use symphonia::core::support_format;
 use symphonia::default::meta::Id3v2Reader;
 
 use crate::ape::ApeReader;
+use crate::wave_mp3::WaveMp3Reader;
 use crate::wavpack::WavPackReader;
 
 /// Every open goes through this, so a container rox adds is read by playback, the analysis and
@@ -67,6 +68,8 @@ fn every_format() -> Probe {
     symphonia::default::register_enabled_formats(&mut probe);
     probe.register_format::<ApeReader<'_>>();
     probe.register_format::<WavPackReader<'_>>();
+    // Ahead of the WAV reader, which takes every WAV file and then turns these down.
+    probe.register_format_at_tier::<WaveMp3Reader<'_>>(Tier::Preferred);
     probe
 }
 

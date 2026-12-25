@@ -55,6 +55,44 @@ fn write_raw(text: &str) {
     std::process::exit(1);
 }
 
+const HELP: &str = "\
+rox - a music player
+
+usage: rox [options] [files or folders]
+       rox ctl <command> [args]
+       rox help
+
+With no arguments rox opens its window. Files and folders play right away,
+in the rox that's already running if there is one. A .roxw, .roxo, .roxp or
+.roxr file opens as a workspace, an object, a plugin or a renderer.
+
+options:
+  -e, --enqueue     add the files to the queue instead of playing them
+  --new-instance    start a second rox on the same data folder
+  --portable        keep all data in a rox-data folder beside the program
+  -V, --version     print the version
+  -h, --help        print this help
+
+control a running rox:
+  rox ctl status               what's playing
+  rox ctl toggle | next | prev
+  rox ctl add <file>           add a file to the queue
+  rox ctl search <query>       search the library
+  rox ctl help                 every command
+
+rox ctl works once \"Enable rox ctl\" is on in the running rox, under
+Settings > Application.
+
+check a package before sharing it:
+  rox --check <file>           read a .roxw, .roxo, .roxp or .roxr file the
+                               way an import does and print the result as JSON
+";
+
+/// `rox --help`.
+pub fn help() {
+    out!("{HELP}");
+}
+
 const USAGE: &str = "\
 rox ctl - control a running rox
 

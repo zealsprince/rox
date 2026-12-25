@@ -419,6 +419,16 @@ fn main() {
         return;
     }
 
+    // Only as the first argument, so a file called help still plays as ./help.
+    if matches!(
+        std::env::args().nth(1).as_deref(),
+        Some("--help" | "-h" | "help")
+    ) {
+        rox_cli::console::attach();
+        rox_cli::help();
+        return;
+    }
+
     // A socket client only: no window, audio, instance claim, log or data folder of its own.
     if std::env::args().nth(1).as_deref() == Some("ctl") {
         std::process::exit(rox_cli::ctl(std::env::args().skip(2).collect()));

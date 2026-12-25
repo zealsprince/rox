@@ -188,6 +188,7 @@ fallback, so add `noto-fonts-cjk-sans-static` or `google-noto-sans-cjk-fonts`.
   workspace, an object, a plugin or a renderer, as [File types](#file-types) describes. Double-clicking the file, or dropping
   it on the window, does the same.
 - `--enqueue` / `-e` - append the given files to the up-next queue instead of playing.
+- `--help` / `-h` / `help` - list what rox takes on the command line and exit.
 - `--version` / `-V` - print the version and exit, without starting rox.
 - `--new-instance` - start a second rox against the same data directory. Without it a
   launch hands its files to the rox already running, which raises its window and takes
@@ -195,6 +196,9 @@ fallback, so add `noto-fonts-cjk-sans-static` or `google-noto-sans-cjk-fonts`.
 - `--portable` - keep all data (library, settings, caches) in a `rox-data` folder beside
   the executable for this run. To stay portable across launches, drop an empty file named
   `portable` next to the executable, or flip the toggle under Settings > Application.
+- `rox ctl <command>` - control the rox that's running: playback, the queue, library
+  search. `rox ctl help` lists the commands. It works once Enable rox ctl is on under
+  Settings > Application.
 
 ## File types
 

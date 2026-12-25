@@ -835,6 +835,9 @@ fn plugin_preset_for(plugin: &str, panel: &DeclaredPanel) -> Option<PanelPreset>
     }
 
     let mut dump = panel.preset.clone();
+    // A shader panel reloads its file as the user's own pick, past the approval gate.
+    rox_core::settings::scrub_dump_paths(&mut dump);
+
     let state = dump.as_object_mut()?;
     state.insert("children".into(), serde_json::json!([]));
     let config = state.get_mut("info")?.get_mut("panel")?.as_object_mut()?;
@@ -996,6 +999,22 @@ mod tests {
         let state: rox_dock::PanelState =
             serde_json::from_value(preset.panel).expect("a dock panel state");
         assert!(matches!(state.info, rox_dock::PanelInfo::Panel(_)));
+    }
+
+    #[test]
+    fn a_declared_shader_panel_comes_without_a_file_to_reload() {
+        let panel = DeclaredPanel {
+            name: "Glow".into(),
+            preset: serde_json::json!({
+                "panel_name": "shader",
+                "info": { "panel": { "source": "// kept", "path": "/plugins/glow/glow.wgsl" } },
+            }),
+        };
+        let preset = plugin_preset_for("example-tones", &panel).expect("a kind this rox has");
+
+        let config = &preset.panel["info"]["panel"];
+        assert_eq!(config["source"], "// kept");
+        assert!(config.get("path").is_none());
     }
 
     #[test]

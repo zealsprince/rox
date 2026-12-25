@@ -4239,6 +4239,7 @@ lyrics-matcher-search-failed = 検索に失敗しました: { $error }
 lyrics-matcher-searching = 検索中
 lyrics-matcher-no-matches = 候補が見つかりません
 lyrics-matcher-synced-tag = { $provider }  同期あり
+lyrics-matcher-word-synced-tag = { $provider }  単語ごとに同期
 lyrics-matcher-window-title = rox - 歌詞を探す
 lyrics-no-lyrics-notice = 歌詞なし
 lyrics-no-lyrics-track = この曲には歌詞がありません

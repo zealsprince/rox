@@ -4456,6 +4456,7 @@ lyrics-matcher-search-failed = Поиск не удался: { $error }
 lyrics-matcher-searching = Поиск
 lyrics-matcher-no-matches = Совпадений не найдено
 lyrics-matcher-synced-tag = { $provider }  синхронизировано
+lyrics-matcher-word-synced-tag = { $provider }  синхронизировано по словам
 lyrics-matcher-window-title = rox - Поиск текстов
 lyrics-no-lyrics-notice = Нет текста
 lyrics-no-lyrics-track = Для этого трека нет текста

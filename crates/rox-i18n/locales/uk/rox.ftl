@@ -4466,6 +4466,7 @@ lyrics-matcher-search-failed = Пошук не вдався: { $error }
 lyrics-matcher-searching = Шукаємо
 lyrics-matcher-no-matches = Збігів не знайдено
 lyrics-matcher-synced-tag = { $provider }  синхронізовано
+lyrics-matcher-word-synced-tag = { $provider }  синхронізовано за словами
 lyrics-matcher-window-title = rox - Пошук тексту
 lyrics-no-lyrics-notice = Немає тексту
 lyrics-no-lyrics-track = Для цього треку немає тексту

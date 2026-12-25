@@ -4238,6 +4238,7 @@ lyrics-matcher-search-failed = 搜索失败：{ $error }
 lyrics-matcher-searching = 正在搜索
 lyrics-matcher-no-matches = 没找到匹配
 lyrics-matcher-synced-tag = { $provider }  已同步
+lyrics-matcher-word-synced-tag = { $provider }  逐字同步
 lyrics-matcher-window-title = rox - 查找歌词
 lyrics-no-lyrics-notice = 没有歌词
 lyrics-no-lyrics-track = 这首曲目没有歌词

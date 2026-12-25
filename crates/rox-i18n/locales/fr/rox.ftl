@@ -4456,6 +4456,7 @@ lyrics-matcher-search-failed = Recherche échouée : { $error }
 lyrics-matcher-searching = Recherche
 lyrics-matcher-no-matches = Aucune correspondance trouvée
 lyrics-matcher-synced-tag = { $provider }  synchronisé
+lyrics-matcher-word-synced-tag = { $provider }  synchronisé mot à mot
 lyrics-matcher-window-title = rox - Trouver des paroles
 lyrics-no-lyrics-notice = Pas de paroles
 lyrics-no-lyrics-track = Pas de paroles pour cette piste

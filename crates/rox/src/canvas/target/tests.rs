@@ -2885,7 +2885,8 @@ fn frames_past_the_limit_are_taken_no_more_often_than_it() {
     std::thread::sleep(Duration::from_millis(40));
     assert_eq!(rig.copies(), 1, "the next frame waits out the limit");
 
-    until("the held frame", || rig.copies() == 2);
-    assert_eq!(rig.peek().map(|f| f.seq), Some(2));
+    // The copy is counted before its frame is out, so this waits on the frame.
+    until("the held frame", || rig.peek().map(|f| f.seq) == Some(2));
+    assert_eq!(rig.copies(), 2);
     rig.finish();
 }

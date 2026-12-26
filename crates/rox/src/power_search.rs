@@ -12,7 +12,7 @@ use gpui::{
     App, ClickEvent, Context, Div, Entity, FocusHandle, Focusable, KeyDownEvent, MouseButton,
     ScrollHandle, SharedString, Stateful, Subscription, Window, div, prelude::*, px, svg,
 };
-use gpui_component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
+use gpui_component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_component::scroll::Scrollbar;
 use gpui_component::table::{Column, ColumnSort, Table, TableDelegate, TableEvent, TableState};
 use gpui_component::{Icon, IconName, Sizable, Size};
@@ -369,7 +369,10 @@ impl TableDelegate for Matches {
             .iter()
             .position(|sort| Some(sort.key) == key)
             .filter(|_| self.order.sorts().len() > 1);
-        let view = self.view.clone();
+        let (view, menu_view) = (self.view.clone(), self.view.clone());
+        let key_text = column.key.clone();
+        let fills = self.fill.contains_key(column.key.as_ref());
+        let alone = self.columns.len() == 1;
 
         div()
             .id(("power-th", ix))
@@ -399,6 +402,54 @@ impl TableDelegate for Matches {
                         view.update(cx, |view, cx| view.sort_by(key, add, cx)).ok();
                     })
             })
+            .context_menu(move |menu, window, cx| {
+                let Some(view) = menu_view.upgrade() else {
+                    return menu;
+                };
+                let (filling, hiding) = (view.clone(), view.clone());
+                let (fill_key, hide_key) = (key_text.clone(), key_text.clone());
+
+                menu.item(
+                    PopupMenuItem::new(rox_i18n::t!("library-column-fill"))
+                        .checked(fills)
+                        .on_click(move |_, _, cx| {
+                            filling.update(cx, |view, cx| view.toggle_fill(&fill_key, cx));
+                        }),
+                )
+                .item(
+                    PopupMenuItem::new(rox_i18n::t!("power-search-hide-column"))
+                        .disabled(alone)
+                        .on_click(move |_, _, cx| {
+                            hiding.update(cx, |view, cx| view.toggle_column(&hide_key, cx));
+                        }),
+                )
+                .separator()
+                .submenu(
+                    rox_i18n::t!("library-columns"),
+                    window,
+                    cx,
+                    move |menu, window, cx| {
+                        let choices = view.read(cx).column_choices(cx);
+                        track_columns::group_submenus(menu, choices, &view, window, cx)
+                    },
+                )
+            })
+    }
+
+    /// The table calls this before it reorders its own columns.
+    fn move_column(
+        &mut self,
+        from: usize,
+        to: usize,
+        _: &mut Window,
+        _: &mut Context<TableState<Self>>,
+    ) {
+        if from >= self.columns.len() || to >= self.columns.len() {
+            return;
+        }
+
+        let column = self.columns.remove(from);
+        self.columns.insert(to, column);
     }
 
     fn render_tr(
@@ -624,7 +675,6 @@ impl PowerSearch {
         matches.set_layout(&layout);
         let table = cx.new(|cx| {
             TableState::new(matches, window, cx)
-                .col_movable(false)
                 .sortable(false)
                 .col_selectable(false)
         });
@@ -1107,6 +1157,22 @@ impl PowerSearch {
         cx.notify();
     }
 
+    fn toggle_fill(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.table.update(cx, |table, cx| {
+            let matches = table.delegate_mut();
+            let mut layout = matches.layout();
+            if let Some(spec) = layout.iter_mut().find(|spec| spec.key == key) {
+                spec.fill = !spec.fill;
+            }
+
+            matches.set_layout(&layout);
+            table.refresh(cx);
+        });
+
+        self.room = 0.;
+        cx.notify();
+    }
+
     fn column_choices(&self, cx: &App) -> Vec<Choice<Self>> {
         let library = self.state.library.read(cx);
         let extra = library
@@ -1394,6 +1460,7 @@ impl PowerSearch {
             }),
         )
         .keyed("power-rules-toggle")
+        .text_sm()
         .when(self.show_rules, |button| {
             button.bg(palette::bg_control_active())
         });
@@ -1412,7 +1479,6 @@ impl PowerSearch {
                 div()
                     .flex()
                     .flex_row()
-                    .items_center()
                     .gap(tokens::SPACE_SM)
                     .child(toggle)
                     .child(

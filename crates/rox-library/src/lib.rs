@@ -1,4 +1,5 @@
 pub mod album_meta;
+mod alphabet;
 mod ape;
 pub mod art;
 pub mod artist_meta;

@@ -63,6 +63,12 @@ pub(super) const MIGRATIONS: &[crate::migrate::Migration] = &[
         up: |conn| conn.execute_batch(crate::extra_tags::SCHEMA),
         rescan: true,
     },
+    // The text of old APE tags was read as if it was all Western.
+    crate::migrate::Migration {
+        name: "ape-tag-alphabets",
+        up: |_| Ok(()),
+        rescan: true,
+    },
 ];
 
 /// Spelled out, never built from `text_tags::TextTag`: a step runs once, so a tag added to the

@@ -908,6 +908,97 @@ fn the_first_version_of_the_tag_reads_and_becomes_the_second() {
     assert_eq!((after.title, after.artist), (found.title, found.artist));
 }
 
+/// The bytes of one alphabet read as another make words of neither.
+#[test]
+fn a_tag_reads_in_the_alphabet_it_was_written_in_before_and_after_an_edit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "ape-alphabet");
+    let russian: [RawItem<'_>; 3] = [
+        ("Title", TEXT, b"\xCF\xE5\xF1\xED\xFF"),
+        ("Artist", TEXT, b"\xCA\xE8\xED\xEE"),
+        (
+            "Album",
+            TEXT,
+            b"\xC3\xF0\xF3\xEF\xEF\xE0 \xEA\xF0\xEE\xE2\xE8",
+        ),
+    ];
+    let czech: [RawItem<'_>; 3] = [
+        ("Title", TEXT, b"P\xF8\xEDhody li\x9Aky Bystrou\x9Aky"),
+        ("Artist", TEXT, b"Leo\x9A Jan\xE1\xE8ek"),
+        ("Album", TEXT, b"M\xECs\xED\xE8ku na nebi"),
+    ];
+    for (items, read) in [
+        (russian, ["Песня", "Кино", "Группа крови"]),
+        (
+            czech,
+            [
+                "Příhody lišky Bystroušky",
+                "Leoš Janáček",
+                "Měsíčku na nebi",
+            ],
+        ),
+    ] {
+        let track = Track::new(&dir, "track.wv", &[&tag(&items, true)]);
+        let shown = || {
+            let row = crate::scanner::read_one(&track.path).unwrap();
+            [row.title, row.artist, row.album]
+        };
+        assert_eq!(shown(), read);
+        track.commit(&[set(Field::Title, "Новая")]);
+        assert_eq!(shown(), ["Новая", read[1], read[2]]);
+        let mut expected = items;
+        expected[0].2 = "Новая".as_bytes();
+        assert_eq!(track.behind(), tag(&expected, true));
+    }
+}
+
+/// The one text left in the old encoding is too short to tell by itself.
+#[test]
+fn a_title_reads_the_same_once_the_artist_beside_it_is_edited() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "ape-alphabet-artist");
+    let titles: [(&[u8], &str); 3] = [
+        (
+            b"M\xECs\xED\xE8ku na nebi hlubok\xE9m",
+            "Měsíčku na nebi hlubokém",
+        ),
+        (b"V\xE8elka M\xE1ja", "Včelka Mája"),
+        (b"T\xF8i sestry", "Tři sestry"),
+    ];
+    for (stored, title) in titles {
+        let items: [RawItem<'_>; 2] = [
+            ("Title", TEXT, stored),
+            ("Artist", TEXT, b"Leo\x9A Jan\xE1\xE8ek"),
+        ];
+        let track = Track::new(&dir, "track.wv", &[&tag(&items, true)]);
+        assert_eq!(track.value(&Field::Title).as_deref(), Some(title));
+        assert_eq!(track.value(&Field::Artist).as_deref(), Some("Leoš Janáček"));
+
+        for artist in ["Leoš Janáček", "Antonín Dvořák"] {
+            track.commit(&[set(Field::Artist, artist)]);
+            assert_eq!(track.value(&Field::Title).as_deref(), Some(title));
+            assert_eq!(track.value(&Field::Artist).as_deref(), Some(artist));
+        }
+    }
+}
+
+#[test]
+fn a_byte_order_mark_is_not_part_of_a_text() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "ape-mark");
+    let items: [RawItem<'_>; 3] = [
+        ("Title", TEXT, b"\xEF\xBB\xBFPlain"),
+        ("Artist", TEXT, "\u{feff}Élan".as_bytes()),
+        ("Album", TEXT, b"\xFF\xFEO\0n\0e\0"),
+    ];
+    let track = Track::new(&dir, "track.wv", &[&tag(&items, true)]);
+    let row = crate::scanner::read_one(&track.path).unwrap();
+    assert_eq!([row.title, row.artist, row.album], ["Plain", "Élan", "One"]);
+    track.commit(&[set(Field::Genre, "Rock")]);
+    let expected = [&items[..], &[("Genre", TEXT, b"Rock")]].concat();
+    assert_eq!(track.behind(), tag(&expected, true));
+}
+
 /// Taggers did write it into version 2, which is UTF-8 by its own rules.
 #[test]
 fn text_that_is_not_utf_8_reads_and_keeps_its_bytes() {

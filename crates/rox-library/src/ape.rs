@@ -6,6 +6,7 @@ use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
+use encoding_rs::{Encoding, UTF_8};
 use lofty::ape::{APE_PICTURE_TYPES, ApeFile, ApeItem, ApeTag};
 use lofty::config::ParseOptions;
 use lofty::file::{AudioFile, FileType, TaggedFile, TaggedFileExt};
@@ -14,7 +15,7 @@ use lofty::picture::{MimeType, Picture, PictureType};
 use lofty::tag::{ItemKey, ItemValue, Tag, TagItem, TagType};
 use lofty::wavpack::WavPackFile;
 
-use crate::{art, cue, rating};
+use crate::{alphabet, art, rating};
 
 const PREAMBLE: &[u8] = b"APETAGEX";
 /// The header and the footer are one layout.
@@ -295,11 +296,20 @@ impl<R: Seek> Seek for View<'_, R> {
 }
 
 /// One item as stored.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(crate) struct Item {
     pub key: String,
     pub value: Vec<u8>,
     flags: u32,
+    /// What its text is in, if it isn't UTF-8.
+    encoding: &'static Encoding,
+}
+
+/// Whether they're stored the same, whatever the encoding was taken for.
+impl PartialEq for Item {
+    fn eq(&self, other: &Item) -> bool {
+        (&self.key, &self.value, self.flags) == (&other.key, &other.value, other.flags)
+    }
 }
 
 impl Item {
@@ -308,6 +318,7 @@ impl Item {
             key: key.to_string(),
             value: value.as_bytes().to_vec(),
             flags: 0,
+            encoding: UTF_8,
         }
     }
 
@@ -324,6 +335,7 @@ impl Item {
             key: key.to_string(),
             value,
             flags: BINARY,
+            encoding: UTF_8,
         }
     }
 
@@ -338,6 +350,7 @@ impl Item {
             key: item.key().to_string(),
             value: value.to_vec(),
             flags,
+            encoding: UTF_8,
         }
     }
 
@@ -345,10 +358,20 @@ impl Item {
         (self.flags & ITEM_TYPE == 0).then(|| self.decoded())
     }
 
-    /// The value as text, whose encoding is guessed like a CUE sheet's. Version 1 of the tag never
-    /// asked for UTF-8 and ended each text with a NUL, and taggers got version 2 wrong.
+    /// The value as text. Version 1 of the tag never asked for UTF-8 and ended each text with a
+    /// NUL, and taggers got version 2 wrong.
     fn decoded(&self) -> String {
-        cue::decode(&self.value).trim_end_matches('\0').to_string()
+        let (text, _) = match self.unicode() {
+            Some((encoding, at)) => encoding.decode_without_bom_handling(&self.value[at..]),
+            None => self.encoding.decode_without_bom_handling(&self.value),
+        };
+        text.trim_end_matches('\0').to_string()
+    }
+
+    /// The encoding of a text that is Unicode, and where it starts, behind a byte order mark.
+    fn unicode(&self) -> Option<(&'static Encoding, usize)> {
+        let plain = std::str::from_utf8(&self.value).is_ok();
+        Encoding::for_bom(&self.value).or(plain.then_some((UTF_8, 0)))
     }
 }
 
@@ -418,6 +441,18 @@ impl Tail {
                     item.value.truncate(text);
                 }
             }
+        }
+
+        let texts = tail.items.iter_mut();
+        let texts = texts.filter(|item| item.flags & BINARY == 0 && !item.value.is_ascii());
+        let (known, mut foreign): (Vec<_>, Vec<_>) =
+            texts.partition(|item| item.unicode().is_some());
+        let known: Vec<String> = known.iter().map(|item| item.decoded()).collect();
+        let known: Vec<&str> = known.iter().map(String::as_str).collect();
+        let texts: Vec<&[u8]> = foreign.iter().map(|item| &item.value[..]).collect();
+        let encodings = alphabet::guess(&texts, &known);
+        for (item, encoding) in foreign.iter_mut().zip(encodings) {
+            item.encoding = encoding;
         }
 
         tail.start = match first.checked_sub(FRAME_LEN as u64) {
@@ -503,6 +538,7 @@ fn parse_items(body: &[u8], count: u32) -> io::Result<Vec<Item>> {
             key: key.to_string(),
             value: value.to_vec(),
             flags: word(head, 4),
+            encoding: UTF_8,
         });
         rest = next;
     }

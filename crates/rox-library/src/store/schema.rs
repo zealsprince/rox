@@ -63,6 +63,12 @@ pub(super) const MIGRATIONS: &[crate::migrate::Migration] = &[
         up: |conn| conn.execute_batch(crate::extra_tags::SCHEMA),
         rescan: true,
     },
+    // They were listed as WAV files without tags.
+    crate::migrate::Migration {
+        name: "mp3-in-wav",
+        up: |_| Ok(()),
+        rescan: true,
+    },
 ];
 
 /// Spelled out, never built from `text_tags::TextTag`: a step runs once, so a tag added to the

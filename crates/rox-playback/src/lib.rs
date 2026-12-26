@@ -31,6 +31,7 @@ mod stretch;
 mod rt;
 pub mod shared;
 pub mod tape;
+pub mod wave_mp3;
 pub mod wavpack;
 
 pub use icy::IcyTitle;

@@ -952,6 +952,53 @@ fn a_tag_reads_in_the_alphabet_it_was_written_in_before_and_after_an_edit() {
     }
 }
 
+/// The one text left in the old encoding is too short to tell by itself.
+#[test]
+fn a_title_reads_the_same_once_the_artist_beside_it_is_edited() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "ape-alphabet-artist");
+    let titles: [(&[u8], &str); 3] = [
+        (
+            b"M\xECs\xED\xE8ku na nebi hlubok\xE9m",
+            "Měsíčku na nebi hlubokém",
+        ),
+        (b"V\xE8elka M\xE1ja", "Včelka Mája"),
+        (b"T\xF8i sestry", "Tři sestry"),
+    ];
+    for (stored, title) in titles {
+        let items: [RawItem<'_>; 2] = [
+            ("Title", TEXT, stored),
+            ("Artist", TEXT, b"Leo\x9A Jan\xE1\xE8ek"),
+        ];
+        let track = Track::new(&dir, "track.wv", &[&tag(&items, true)]);
+        assert_eq!(track.value(&Field::Title).as_deref(), Some(title));
+        assert_eq!(track.value(&Field::Artist).as_deref(), Some("Leoš Janáček"));
+
+        for artist in ["Leoš Janáček", "Antonín Dvořák"] {
+            track.commit(&[set(Field::Artist, artist)]);
+            assert_eq!(track.value(&Field::Title).as_deref(), Some(title));
+            assert_eq!(track.value(&Field::Artist).as_deref(), Some(artist));
+        }
+    }
+}
+
+#[test]
+fn a_byte_order_mark_is_not_part_of_a_text() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "ape-mark");
+    let items: [RawItem<'_>; 3] = [
+        ("Title", TEXT, b"\xEF\xBB\xBFPlain"),
+        ("Artist", TEXT, "\u{feff}Élan".as_bytes()),
+        ("Album", TEXT, b"\xFF\xFEO\0n\0e\0"),
+    ];
+    let track = Track::new(&dir, "track.wv", &[&tag(&items, true)]);
+    let row = crate::scanner::read_one(&track.path).unwrap();
+    assert_eq!([row.title, row.artist, row.album], ["Plain", "Élan", "One"]);
+    track.commit(&[set(Field::Genre, "Rock")]);
+    let expected = [&items[..], &[("Genre", TEXT, b"Rock")]].concat();
+    assert_eq!(track.behind(), tag(&expected, true));
+}
+
 /// Taggers did write it into version 2, which is UTF-8 by its own rules.
 #[test]
 fn text_that_is_not_utf_8_reads_and_keeps_its_bytes() {

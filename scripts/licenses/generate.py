@@ -452,6 +452,27 @@ def parts(packages, texts):
             "rox rewrote it. The source is crates/rox-ape in rox's source, " + ROX,
         ),
         part(
+            "wordfreq",
+            "3.1.1",
+            "CC-BY-SA-4.0",
+            "https://github.com/rspeer/wordfreq",
+            [read(ROOT / "scripts/licenses/wordfreq.txt")],
+            "How often words are used in each language. scripts/tag-alphabets.py in rox's source counts "
+            "their letters.",
+            "rox keeps only the order of the letters, in crates/rox-library/src/alphabet.rs, under the "
+            "same license.",
+        ),
+        part(
+            "Unicode CLDR",
+            "49.1",
+            "Unicode-3.0",
+            "https://github.com/unicode-org/cldr-json",
+            [read(ROOT / "scripts/licenses/cldr.txt")],
+            "The names of languages and countries. scripts/tag-alphabets.py in rox's source counts the "
+            "letters of those in Estonian and Thai.",
+            "rox keeps only the order of the letters, in crates/rox-library/src/alphabet.rs.",
+        ),
+        part(
             "Inter",
             "4.1",
             "OFL-1.1",

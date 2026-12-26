@@ -5,55 +5,58 @@
 //! language uses some letters far more than others. The guess is the reading that takes the fewest
 //! bits to write down that way. It only shows text, and is never saved.
 
+use std::borrow::Cow;
+
 use encoding_rs::*;
 
-/// The letters of a language from the most used on, and how old systems stored them. The order is
-/// that of the wordfreq lists.
+/// How old systems stored a language, and its letters from the most used on.
+/// `scripts/tag-alphabets.py` makes these rows from wordfreq's word lists, and says how.
 type Language = (&'static Encoding, &'static str);
 
 /// Written with ASCII letters and a few others.
 #[rustfmt::skip]
 const LATIN: [Language; 24] = [
-    // Names from all over the West.
-    (WINDOWS_1252, "eaiortnslducmpghbvfkyzjwqxéèáóíñüöäçàêãåøæôîâúõùòìëïûßœðþýÿ"),
-    (WINDOWS_1252, "eirasntoulcémpdvgfbhqxyèjzkêwçôâîàûïœÿæüñ"),
-    (WINDOWS_1252, "aeoirsnctdlumpbgvfóhjízáyqéxñkúwç¡¿"),
-    (WINDOWS_1252, "aeorisntdcmlupvgbfhçãáqzjxíéóyêkõwúâôàü"),
-    (WINDOWS_1252, "iaeotrnsclmpdugvfbzhqàykwòjxèéìùî"),
-    (WINDOWS_1252, "enrtisahlgucodmbfkpwzväüöyjxq"),
-    (WINDOWS_1252, "aerntsildkogmvpäufböhåcyjxwzéqü"),
-    (WINDOWS_1252, "aitenslkuoämrvphyjdögbcfwxzéš"),
-    (WINDOWS_1252, "erntsialdogkmvfubphæyøjcåwxzéqó"),
-    (WINDOWS_1252, "erntsialkodgmpvufbhjyøåcæwxzéó"),
-    (WINDOWS_1252, "anristleugmkfðdhovjbáópyæöíþúécýwxz"),
-    (WINDOWS_1252, "aeirstnoclumpdgbvfxóàhqjèíyòzéçkúwïüá·"),
-    (WINDOWS_1252, "enaritosldgkmuhvcpbjwfzyxëéqïê"),
-    (WINDOWS_1250, "oenatlisrvkdpumícházybjěřéčýšžůgfúxwňťóď"),
-    (WINDOWS_1250, "oeanirtvslkdpmucházyjbíýčšéúžťgfľóôňxwäďĺŕř"),
-    (WINDOWS_1250, "aieonzrcwsytkpdmuljłbghąęóśżćfńźvx"),
-    (WINDOWS_1250, "etalsnkriozámégdbvyhjupföcóőíüúűwx"),
-    (WINDOWS_1250, "ieartnluocsmpădgvbţfzhşîâjxykw"),
-    (WINDOWS_1250, "aioenrtsjluvkmpdzgbcčšhžćfđywx"),
-    (WINDOWS_1250, "aeoinrltsjvpkdmuzbgčhcšžfywx"),
-    (WINDOWS_1254, "aeinrlıkmdtsyuobüşzghcğpçvöfjwâxîû"),
-    (WINDOWS_1257, "iastoenrukmlpdvgjėybšųžącįūčfzęhwx"),
-    (WINDOWS_1257, "aisetrunāmokldpvjīzēbgcšūņļfžhķģčywx"),
-    (WINDOWS_1257, "aiestlnukmrdoõvägjhüpöbfšžyczwxq"),
+    (WINDOWS_1252, "eainrtsoldumcgpkvhfbjyäzéwöðóxåæqíáøçúàèüãþêòýñõâôïëîûìùœ"), // The West
+    (WINDOWS_1252, "eirasntoulcémpdvgfbhqxyèjzkêwçôâîàûïœ"), // French
+    (WINDOWS_1252, "aeoirsnctdlumpbgvfóhjízáyqéxñkúw¡¿"), // Spanish
+    (WINDOWS_1252, "aeorisntdcmlupvgbfhçãáqzjxíéóyêkõwúâôà"), // Portuguese
+    (WINDOWS_1252, "iaeotrnsclmpdugvfbzhqàykwòjxèéìù"), // Italian
+    (WINDOWS_1252, "enrtisahlgucodmbfkpwzväüöyjxq"), // German
+    (WINDOWS_1252, "aerntsildkogmvpäufböhåcyjxwzéq"), // Swedish
+    (WINDOWS_1252, "aitenslkuoämrvphyjdögbcfwxz"), // Finnish
+    (WINDOWS_1252, "erntsialdogkmvfubphæyøjcåwxzéq"), // Danish
+    (WINDOWS_1252, "erntsialkodgmpvufbhjyøåcæwxzéq"), // Norwegian
+    (WINDOWS_1252, "anristleugmkfðdhovjbáópyæöíþúécýwxz"), // Icelandic
+    (WINDOWS_1252, "aeirstnoclumpdgbvfxóàhqjèíyòzéçkúwïüá"), // Catalan
+    (WINDOWS_1252, "enaritosldgkmuhvcpbjwfzyxëéqï"), // Dutch
+    (WINDOWS_1250, "oenatlisrvkdpumícházybjěřéčýšžůgfúxwňťóď"), // Czech
+    (WINDOWS_1250, "oeanirtvslkdpmucházyjbíýčšéúžťgfľóôňxwäďĺŕ"), // Slovak
+    (WINDOWS_1250, "aieonzrcwsytkpdmuljłbghąęóśżćfńźvx"), // Polish
+    (WINDOWS_1250, "etalsnkriozámégdbvyhjupföcóőíüúűwx"), // Hungarian
+    (WINDOWS_1250, "ieartnluocsmpădgvbţfzhşîâjxykwq"), // Romanian
+    (WINDOWS_1250, "aioenrtsjluvkmpdzgbcčšhžćfđywx"), // Croatian
+    (WINDOWS_1250, "aeoinrltsjvpkdmuzbgčhcšžfywx"), // Slovenian
+    (WINDOWS_1254, "aeinrlıkmdtsyuobüşzghcğpçvöfjwâx"), // Turkish
+    (WINDOWS_1257, "iastoenrukmlpdvgjėybšųžącįūčfzęhwx"), // Lithuanian
+    (WINDOWS_1257, "aisetrunāmokldpvjīzēbgcšūņļfžhķģčywx"), // Latvian
+    (WINDOWS_1257, "ainersoukltmdgbhpvjšfõžäcüzywöéqå"), // Estonian
 ];
 
 /// Written with letters of their own.
 #[rustfmt::skip]
-const OTHER: [Language; 10] = [
-    (WINDOWS_1251, "оаеинтрслвкпмдуяыьзгбйчхжюшцфщэёъ"),
-    (KOI8_R, "оаеинтрслвкпмдуяыьзгбйчхжюшцфщэёъ"),
-    (IBM866, "оаеинтрслвкпмдуяыьзгбйчхжюшцфщэёъ"),
-    (WINDOWS_1251, "оаниіртвесклудпмзяьгбчйхюцжшїєфщыґў"),
-    (WINDOWS_1251, "аиоетнрсвклпдмузбјгчшцжњфхќѓџљѕћђ"),
-    (WINDOWS_1253, "ασεοιτνρκπμλυηάίγέδόήωχύθφβώξζψϊΐΰς"),
-    (WINDOWS_1255, "יוהתרלמבשנאםעחדקפכסגטצןזךףץ"),
-    (WINDOWS_1256, "اليموترنبةدعسهقفكحأجصشطخزضإثغئذىءظؤآ"),
-    (WINDOWS_1256, "ایرنمودهتبسلشکزفگخعقجپحيآصطچغضذظثئكژأىءؤ"),
-    (WINDOWS_874, "านรอกเง่ม้ยลวดทสัีตะิปบคห์ุูแจพชืขใไ็โผธำศณซภฉฝฟถฐษ๊๋ญฎฏฌฒฬฮฆ"),
+const OTHER: [Language; 12] = [
+    (WINDOWS_1251, "оаеинтрслвкпмдуяыьзгбйчхжюшцфщэёъ"), // Russian
+    (KOI8_R, "оаеинтрслвкпмдуяыьзгбйчхжюшцфщэёъ"), // Russian
+    (IBM866, "оаеинтрслвкпмдуяыьзгбйчхжюшцфщэёъ"), // Russian
+    (WINDOWS_1251, "оаниіртвесклудпмзяьгбчйхюцжшїєфщы"), // Ukrainian
+    (WINDOWS_1251, "аиеотнрсвлкпдмзяъбугчжцхшйщфюь"), // Bulgarian
+    (WINDOWS_1251, "аиоетнрсвклпдмузбјгчшцжњфхќѓџљѕ"), // Macedonian
+    (WINDOWS_1251, "аиоенртсувкмлпдјзгбцчшхњљжћфђџ"), // Serbian
+    (WINDOWS_1253, "αεοιτνρσκπμλςυηάίγέδόήωχύθφβώξζψϊ"), // Greek
+    (WINDOWS_1255, "יוהתרלמבשנאםעחדקפכסגטצןזךףץ"), // Hebrew
+    (WINDOWS_1256, "اليموترنبةدعسهقفكحأجصشطخزضإثغئذىءظؤآ"), // Arabic
+    (WINDOWS_1256, "ايرنمودهتبسلشکزفگخعقجپحآصطچغضذظثئكژأىءؤ"), // Persian
+    (WINDOWS_874, "าเนรอกีิลมตยโ์ัซวบสดคูงแชปะหจุทฟไ่ฮ้พืใณ็ษฐธฤศญถภขฝฉฑฏฯำึ๊๋ฬ"), // Thai
 ];
 
 /// Written with thousands, two bytes each.
@@ -104,86 +107,128 @@ const WIDE: [Wide; 5] = [
     wide(BIG5, (0xa4, 0xc6), 12.5, OLD_HANZI),
 ];
 
-/// What a guess has to make up for by reading better, in bits, when it isn't Western: most files
-/// are, and some of their names are in no language of the list.
-const RARER_LATIN: f32 = 10.0;
-const RARER: f32 = 8.0;
-/// Signs every one of these alphabets has.
-const SIGNS: &str = "’‘“”„–—…«»°·©®™´¨\u{a0}";
-const SIGN: f32 = 5.0;
+// The costs below are in bits. They're set by trial, on the names of countries and languages in 40
+// languages, stored as their old systems did, and on 1,800 texts of real tags, nearly all Western.
+// A lower one for what is rarer reads more of the other alphabets right and more of the West wrong.
+
+/// What a guess that isn't Western has to make up for by reading better: most files are Western,
+/// and some of their names are in no language of the list.
+const RARER_LATIN: f32 = 9.0;
+const RARER: f32 = 10.0;
+
+/// Signs most of these alphabets have in the same place.
+const SIGNS: &str = "’‘“”„‹›–—…«»°·•©®™´¨†‡‰€±×÷µ\u{a0}";
+/// Signs with a letter in their place in some: `£` is the Polish `Ł`, and `º` the Romanian `ş`.
+const RARER_SIGNS: &str = "£¥¢§¶¬¦¼½¾¹²³ªº";
+const SIGN: f32 = 7.0;
 /// Something no such text would have.
 const ODD: f32 = 14.0;
+/// Bytes that are nothing in an encoding.
 const BROKEN: f32 = 30.0;
 
 /// How much better a text has to read in another encoding than in its tag's to be in that one.
 const APART: f32 = 18.0;
+/// The most a text that is UTF-8 can say against a language.
+const VOTE: f32 = 14.0;
+/// How many bytes of a long text are enough to tell.
+const ENOUGH: usize = 400;
 
-/// A text as one language would have it.
-struct Reading {
-    encoding: &'static Encoding,
-    rarer: f32,
-    bits: f32,
-}
-
-/// The encoding of each of a tag's texts, which aren't UTF-8.
-pub(crate) fn guess(texts: &[&[u8]]) -> Vec<&'static Encoding> {
-    let readings: Vec<Vec<Reading>> = texts.iter().map(|text| readings(text)).collect();
-    let languages = readings.first().map_or(0, Vec::len);
+/// The encoding of each of a tag's texts that aren't UTF-8. `known` are its other ones, which tell
+/// the language too: an edit writes UTF-8 beside what it leaves alone.
+pub(crate) fn guess(texts: &[&[u8]], known: &[&str]) -> Vec<&'static Encoding> {
+    let languages: Vec<(&'static Encoding, f32)> = languages().collect();
+    let texts = texts.iter().map(|text| {
+        let text = start(text);
+        let read = |encoding: &'static Encoding| encoding.decode_without_bom_handling(text).0;
+        costs(read, |_| text.into())
+    });
+    let texts: Vec<Vec<f32>> = texts.collect();
+    let known: Vec<Vec<f32>> = known.iter().map(|text| votes(text)).collect();
     let whole = |language: &usize| {
-        let bits = readings.iter().map(|text| text[*language].bits);
-        bits.sum::<f32>() + readings[0][*language].rarer
+        let bits = texts.iter().chain(&known).map(|text| text[*language]);
+        bits.sum::<f32>() + languages[*language].1
     };
-    let best = (0..languages).min_by(|a, b| whole(a).total_cmp(&whole(b)));
+    let shared = (0..languages.len()).min_by(|a, b| whole(a).total_cmp(&whole(b)));
 
-    let encoding = |text: &Vec<Reading>| {
-        let bits = |reading: &Reading| reading.bits + reading.rarer;
-        let shared = &text[best?];
-        let own = text.iter().min_by(|a, b| bits(a).total_cmp(&bits(b)))?;
-        Some(match bits(own) + APART < bits(shared) {
-            true => own.encoding,
-            false => shared.encoding,
-        })
+    let encoding = |text: &Vec<f32>| {
+        let bits = |language: &usize| text[*language] + languages[*language].1;
+        let own = (0..languages.len()).min_by(|a, b| bits(a).total_cmp(&bits(b)))?;
+        let found = match bits(&own) + APART < bits(&shared?) {
+            true => own,
+            false => shared?,
+        };
+        Some(languages[found].0)
     };
-    let encodings = readings.iter().map(encoding);
+    let encodings = texts.iter().map(encoding);
     encodings
         .map(|found| found.unwrap_or(WINDOWS_1252))
         .collect()
 }
 
-fn readings(text: &[u8]) -> Vec<Reading> {
-    let latin = LATIN.iter().map(|&(encoding, letters)| Reading {
-        encoding,
-        rarer: match encoding == WINDOWS_1252 {
-            true => 0.0,
-            false => RARER_LATIN,
-        },
-        bits: narrow(text, encoding, letters, true),
-    });
-    let other = OTHER.iter().map(|&(encoding, letters)| Reading {
-        encoding,
-        rarer: RARER,
-        bits: narrow(text, encoding, letters, false),
-    });
-    let wide = WIDE.iter().map(|wide| Reading {
-        encoding: wide.encoding,
-        rarer: RARER,
-        bits: wide.cost(text),
-    });
+/// Each language's encoding, and what it has to make up for.
+fn languages() -> impl Iterator<Item = (&'static Encoding, f32)> {
+    let latin = LATIN
+        .iter()
+        .map(|&(encoding, _)| match encoding == WINDOWS_1252 {
+            true => (encoding, 0.0),
+            false => (encoding, RARER_LATIN),
+        });
+    let other = OTHER.iter().map(|&(encoding, _)| (encoding, RARER));
+    let wide = WIDE.iter().map(|wide| (wide.encoding, RARER));
+    latin.chain(other).chain(wide)
+}
+
+/// As much of a text as it takes to tell. What is ahead of its first letter that isn't ASCII says
+/// little, and lyrics can have a lot of it.
+fn start(text: &[u8]) -> &[u8] {
+    let first = text.iter().position(|byte| !byte.is_ascii()).unwrap_or(0);
+    let text = &text[first.saturating_sub(ENOUGH / 4)..];
+    &text[..text.len().min(ENOUGH)]
+}
+
+/// How many more bits than its best language each one takes for a text that is UTF-8. An encoding
+/// that can't hold it is as good as broken, whatever its languages make of the rest.
+fn votes(text: &str) -> Vec<f32> {
+    let end = text.char_indices().nth(ENOUGH);
+    let text = &text[..end.map_or(text.len(), |(at, _)| at)];
+    let kept = |encoding: &'static Encoding| encoding.encode(text);
+    let mut bits = costs(|_| text.into(), |encoding| kept(encoding).0);
+    for (bits, (encoding, _)) in bits.iter_mut().zip(languages()) {
+        if kept(encoding).2 {
+            *bits += BROKEN;
+        }
+    }
+    let best = bits.iter().copied().fold(f32::INFINITY, f32::min);
+    bits.iter().map(|bits| (bits - best).min(VOTE)).collect()
+}
+
+/// How many bits each language takes for a text, as its encoding reads it and as that stored it.
+fn costs<'t>(
+    read: impl Fn(&'static Encoding) -> Cow<'t, str>,
+    stored: impl Fn(&'static Encoding) -> Cow<'t, [u8]>,
+) -> Vec<f32> {
+    let latin = LATIN.iter();
+    let latin = latin.map(|&(encoding, letters)| narrow(&read(encoding), letters, true));
+    let other = OTHER.iter();
+    let other = other.map(|&(encoding, letters)| narrow(&read(encoding), letters, false));
+    let wide = WIDE.iter().map(|wide| wide.cost(&stored(wide.encoding)));
     latin.chain(other).chain(wide).collect()
 }
 
 /// How many bits it takes to write the text down, with what is out of place.
-fn narrow(text: &[u8], encoding: &'static Encoding, letters: &str, latin: bool) -> f32 {
-    let (text, _) = encoding.decode_without_bom_handling(text);
+fn narrow(text: &str, letters: &str, latin: bool) -> f32 {
     let mut cost = 0.0;
     let mut before = ' ';
-    for letter in text.chars() {
+    let mut rest = text.chars();
+    while let Some(letter) = rest.next() {
         let small = letter.to_lowercase().next().unwrap_or(letter);
         cost += match letters.chars().position(|known| known == small) {
-            // About how often the letters of these languages are used, one after the other.
+            // How often the letters of these languages are used, one after the other, as
+            // `scripts/tag-alphabets.py` has it.
             Some(rank) => 3.0 + 0.17 * rank as f32 + 0.05 * rank.saturating_sub(22) as f32,
             None if letter.is_ascii() => ascii(letter),
             None if SIGNS.contains(letter) => SIGN,
+            None if RARER_SIGNS.contains(letter) && stands_alone(before, rest.as_str()) => SIGN,
             None if letter.is_control() || letter == '\u{fffd}' => BROKEN,
             None => ODD,
         };
@@ -203,6 +248,13 @@ fn narrow(text: &[u8], encoding: &'static Encoding, letters: &str, latin: bool) 
         before = letter;
     }
     cost
+}
+
+/// Whether no letter touches what is between the two. One does with nearly every letter, and only
+/// with the sign of `Nº 1`.
+fn stands_alone(before: char, after: &str) -> bool {
+    let free = |letter: char| !letter.is_alphabetic();
+    (free(before) || before == 'N' || before == 'n') && after.chars().next().is_none_or(free)
 }
 
 /// What an ASCII letter takes among those of another alphabet.
@@ -230,7 +282,8 @@ impl Wide {
                 continue;
             }
             let Some((&second, after)) = rest.split_first() else {
-                return cost + BROKEN;
+                // A long text is cut anywhere.
+                return cost + if text.len() < ENOUGH { BROKEN } else { 0.0 };
             };
             rest = after;
             // More likely an accent inside a word.
@@ -347,8 +400,73 @@ mod tests {
     fn a_text_that_makes_no_sense_among_the_others_is_read_by_itself() {
         let (title, ..) = WINDOWS_1252.encode("Mélodies");
         let (album, ..) = SHIFT_JIS.encode("メロディ");
-        assert_eq!(guess(&[&title, &album]), [WINDOWS_1252, SHIFT_JIS]);
-        assert!(guess(&[]).is_empty());
+        assert_eq!(guess(&[&title, &album], &[]), [WINDOWS_1252, SHIFT_JIS]);
+        assert!(guess(&[], &[]).is_empty());
+    }
+
+    #[test]
+    fn a_sign_among_ascii_letters_stays_a_sign() {
+        for text in [
+            "÷ (Deluxe)",
+            "µ-Ziq",
+            "††† (Crosses)",
+            "100€",
+            "•",
+            "×",
+            "2 × 4",
+            "±1",
+            "£100",
+            "The £1 Song",
+            "§",
+            "§ 5",
+            "½ Mensch",
+            "8½",
+            "Nº 1",
+            "2ª",
+            "3º",
+            "10²",
+        ] {
+            let (stored, _, lost) = WINDOWS_1252.encode(text);
+            assert!(!lost, "{text}");
+            let found = guess(&[&stored], &[])[0];
+            assert_eq!(found.decode(&stored).0, text);
+        }
+        // The same bytes in words.
+        for text in ["Łódź", "Są takie słowa", "Iubeşte-mă şi mâine"] {
+            let (stored, ..) = WINDOWS_1250.encode(text);
+            assert_eq!(guess(&[&stored], &[]), [WINDOWS_1250], "{text}");
+        }
+    }
+
+    /// An edit leaves such a text beside one in UTF-8.
+    #[test]
+    fn a_text_that_is_utf_8_tells_the_language_of_the_others() {
+        let (title, ..) = WINDOWS_1250.encode("Včelka Mája");
+        assert_eq!(guess(&[&title], &[]), [WINDOWS_1252], "too short by itself");
+        assert_eq!(guess(&[&title], &["Leoš Janáček"]), [WINDOWS_1250]);
+
+        // One in another language doesn't take the rest along.
+        let (title, ..) = WINDOWS_1252.encode("Désenchantée");
+        for other in ["Новая", "Leoš Janáček", "月亮代表我的心"] {
+            assert_eq!(guess(&[&title], &[other]), [WINDOWS_1252], "{other}");
+        }
+    }
+
+    #[test]
+    fn a_long_text_is_read_from_where_its_letters_start() {
+        let ascii = "[00:12.00] la la la\n".repeat(50_000);
+        for (encoding, text) in [
+            (WINDOWS_1250, "Příhody lišky Bystroušky "),
+            (WINDOWS_1251, "Группа крови на рукаве "),
+            (SHIFT_JIS, "戦場のメリークリスマス"),
+            (GBK, "月亮代表我的心"),
+        ] {
+            let (stored, ..) = encoding.encode(text);
+            for ahead in ["", "a", &ascii] {
+                let long = [ahead.as_bytes(), &stored.repeat(1_000)].concat();
+                assert_eq!(guess(&[&long], &[]), [encoding], "{text}");
+            }
+        }
     }
 
     #[test]
@@ -359,7 +477,7 @@ mod tests {
             // ASCII is the same in all of them.
             let texts = stored.iter().map(|(bytes, ..)| &**bytes);
             let texts: Vec<&[u8]> = texts.filter(|text| !text.is_ascii()).collect();
-            let read = texts.iter().zip(guess(&texts));
+            let read = texts.iter().zip(guess(&texts, &[]));
             let read: Vec<_> = read.map(|(text, found)| found.decode(text).0).collect();
             let tag: Vec<_> = tag
                 .iter()

@@ -358,14 +358,20 @@ impl Item {
         (self.flags & ITEM_TYPE == 0).then(|| self.decoded())
     }
 
-    /// The value as text. Version 1 of the tag never asked for UTF-8 and ended each text with a NUL,
-    /// and taggers got version 2 wrong.
+    /// The value as text. Version 1 of the tag never asked for UTF-8 and ended each text with a
+    /// NUL, and taggers got version 2 wrong.
     fn decoded(&self) -> String {
-        let text = std::str::from_utf8(&self.value).map_or_else(
-            |_| self.encoding.decode_without_bom_handling(&self.value).0,
-            Into::into,
-        );
+        let (text, _) = match self.unicode() {
+            Some((encoding, at)) => encoding.decode_without_bom_handling(&self.value[at..]),
+            None => self.encoding.decode_without_bom_handling(&self.value),
+        };
         text.trim_end_matches('\0').to_string()
+    }
+
+    /// The encoding of a text that is Unicode, and where it starts, behind a byte order mark.
+    fn unicode(&self) -> Option<(&'static Encoding, usize)> {
+        let plain = std::str::from_utf8(&self.value).is_ok();
+        Encoding::for_bom(&self.value).or(plain.then_some((UTF_8, 0)))
     }
 }
 
@@ -437,12 +443,14 @@ impl Tail {
             }
         }
 
-        let foreign = |item: &&mut Item| {
-            item.flags & BINARY == 0 && std::str::from_utf8(&item.value).is_err()
-        };
-        let mut foreign: Vec<&mut Item> = tail.items.iter_mut().filter(foreign).collect();
+        let texts = tail.items.iter_mut();
+        let texts = texts.filter(|item| item.flags & BINARY == 0 && !item.value.is_ascii());
+        let (known, mut foreign): (Vec<_>, Vec<_>) =
+            texts.partition(|item| item.unicode().is_some());
+        let known: Vec<String> = known.iter().map(|item| item.decoded()).collect();
+        let known: Vec<&str> = known.iter().map(String::as_str).collect();
         let texts: Vec<&[u8]> = foreign.iter().map(|item| &item.value[..]).collect();
-        let encodings = alphabet::guess(&texts);
+        let encodings = alphabet::guess(&texts, &known);
         for (item, encoding) in foreign.iter_mut().zip(encodings) {
             item.encoding = encoding;
         }

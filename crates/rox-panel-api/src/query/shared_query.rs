@@ -69,6 +69,12 @@ impl SharedQuery {
         cx.emit(SharedQueryEvent::Changed);
         cx.notify();
     }
+
+    /// Drops the typed text and the picks, for a workspace that may show neither.
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.set(String::new(), cx);
+        self.set_filter(FilterSet::default(), cx);
+    }
 }
 
 fn field_label(field: FilterField) -> gpui::SharedString {
@@ -578,6 +584,25 @@ pub trait QueryFilter: Sized + 'static {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn clearing_drops_the_text_and_the_picks(cx: &mut gpui::TestAppContext) {
+        let query = cx.new(|_| SharedQuery::default());
+        query.update(cx, |query, cx| {
+            let mut filter = FilterSet::default();
+            filter.toggle(FilterField::Artist, "Infected Mushroom");
+            query.set_filter(filter, cx);
+            query.set("mescaline".into(), cx);
+            query.register_box();
+
+            query.clear(cx);
+
+            assert_eq!(query.text(), "");
+            assert!(query.filter().is_empty());
+            // The boxes on screen are counted apart, and go as their panels do.
+            assert!(query.has_box());
+        });
+    }
 
     #[test]
     fn a_term_lands_on_the_end_of_whats_typed() {

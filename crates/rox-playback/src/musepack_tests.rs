@@ -53,9 +53,8 @@ fn seek(format: &mut Reader, decoder: &mut Decoder, frame: usize) -> Result<Seek
     format.seek(SeekMode::Accurate, SeekTo::Timestamp { ts, track_id: 0 })
 }
 
-/// The crate's own filterbank is slow, and written straight from the formula.
 #[test]
-fn a_file_decodes_as_the_plain_formulas_have_it() {
+fn a_file_decodes_as_the_crate_has_it_in_one_piece() {
     for (at, file) in FILES.iter().enumerate() {
         let want = match at {
             0 => decode_sv7_file(file).unwrap().pcm,
@@ -63,9 +62,8 @@ fn a_file_decodes_as_the_plain_formulas_have_it() {
         };
         let got = decode(file.clone());
         assert_eq!(got.len(), want.len());
-        let far = |(got, want): (&f32, &f64)| (f64::from(*got) * 32_768.0 - want).abs();
-        let worst = got.iter().zip(&want).map(far).fold(0.0, f64::max);
-        assert!(worst < 0.02, "{at}: {worst}");
+        let want = want.iter().map(|want| (want / 32_768.0) as f32);
+        assert!(got.into_iter().eq(want), "{at}");
     }
 }
 

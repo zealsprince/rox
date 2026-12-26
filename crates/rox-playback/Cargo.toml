@@ -33,9 +33,9 @@ opus-pure = "0.2"
 # WavPack blocks. No unsafe of its own, no C. Its output matches wvunpack sample for sample
 # on the files behind tests/fixtures/README.md. src/wavpack.rs finds the blocks.
 oxideav-wavpack = "0.0.6"
-# The coded values of a Musepack frame, from the same authors. Its output matches mpcdec to the
-# rounding, but its filterbank plays at 16 times the speed of sound. src/musepack.rs has its own.
-oxideav-musepack = "0.0.5"
+# Musepack frames, from the same authors. Its output matches mpcdec to the rounding. 0.0.5 is slow
+# and misreads some frames of version 8. src/musepack.rs finds the frames.
+oxideav-musepack = "0.0.6"
 # Byte transport for remote sources, the same client rox-net uses.
 # A layering exception: the decode loop pulls bytes
 # from it synchronously, like a File. See src/http.rs.

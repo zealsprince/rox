@@ -5957,9 +5957,9 @@ dependencies = [
 
 [[package]]
 name = "oxideav-musepack"
-version = "0.0.5"
+version = "0.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a71bac4a367b8458e89a65b434f7c33b0c572db981e7c914998e24a01943c5d0"
+checksum = "69daa528da9d929e6e6e1fedd5bd8308e4d3d41ac219c619233555b1687da947"
 dependencies = [
  "oxideav-core",
 ]

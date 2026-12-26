@@ -1,6 +1,5 @@
 //! Musepack for symphonia, which has neither a reader nor a decoder for it. `oxideav-musepack`
-//! reads the coded values of a frame; this finds the frames, seeks, and turns the subbands into
-//! samples, which that crate does too slowly to play and scan with.
+//! decodes a frame and has the filterbank; this finds the frames and seeks.
 //!
 //! Two layouts share the name. Up to version 7 a file is one run of bits, each frame with its
 //! length in front, and the scale of a band can be coded against the last frame that used it, however
@@ -10,7 +9,6 @@
 //! What a decoder gives starts with [`PRIME`] samples that are only the filterbank filling up.
 
 use std::io::{Seek, SeekFrom};
-use std::sync::OnceLock;
 
 use oxideav_musepack::cns::CnsPrng;
 use oxideav_musepack::frame_reconstruct::zero_subband_matrix;
@@ -22,15 +20,10 @@ use oxideav_musepack::sv7_header::Sv7HeaderFields;
 use oxideav_musepack::sv7_scf_decode::{decode_sv7_band_dscf, decode_sv7_scfi};
 use oxideav_musepack::sv7_stereo_frame::{Sv7ScfMemory, decode_sv7_stereo_frame};
 use oxideav_musepack::sv7_word_swap::word_swap_sv7_body;
-use oxideav_musepack::sv8_band_decode::decode_sv8_band_grounded;
-use oxideav_musepack::sv8_band_header::{
-    decode_band_resolutions_stereo_grounded, decode_keyframe_max_used_band, decode_log_code,
-    decode_nonkey_max_used_band, decode_sv8_ms_flags,
+use oxideav_musepack::sv8_stereo_frame::{
+    Sv8FrameState, decode_sv8_stereo_frame, reconstruct_sv8_stereo_frame,
 };
-use oxideav_musepack::sv8_dscf_loop::decode_sv8_band_scf;
-use oxideav_musepack::sv8_scf_header::decode_sv8_scfi;
-use oxideav_musepack::sv8_stereo_frame::{Sv8StereoFrameDecode, reconstruct_sv8_stereo_frame};
-use oxideav_musepack::synthesis::{SYNTHESIS_PRIME_SAMPLES, SYNTHESIS_WINDOW};
+use oxideav_musepack::synthesis::{SYNTHESIS_PRIME_SAMPLES, SynthesisFilter};
 use symphonia::core::audio::sample::SampleFormat;
 use symphonia::core::audio::{
     AsGenericAudioBufferRef, AudioBuffer, AudioMut, AudioSpec, GenericAudioBufferRef,
@@ -724,190 +717,14 @@ impl FormatReader for MusepackReader<'_> {
     }
 }
 
-/// The filterbank of one channel, that of MPEG-1 Audio: 32 bands in, 32 samples out.
-struct Synthesis {
-    /// The latest 16 rows of 64, each in front of the one before it, around `at`.
-    rows: Box<[f32; 1024]>,
-    at: usize,
-}
-
-/// The cosines a row is made of, less the half that mirrors the others.
-fn cosines() -> &'static [[f32; BANDS]; 32] {
-    static COSINES: OnceLock<Box<[[f32; BANDS]; 32]>> = OnceLock::new();
-    COSINES.get_or_init(|| {
-        Box::new(std::array::from_fn(|row| {
-            std::array::from_fn(|band| {
-                let turn = (33 + row) * (2 * band + 1);
-                (turn as f64 * std::f64::consts::PI / 64.0).cos() as f32
-            })
-        }))
-    })
-}
-
-fn window() -> &'static [f32; 512] {
-    static WINDOW: OnceLock<Box<[f32; 512]>> = OnceLock::new();
-    WINDOW.get_or_init(|| Box::new(SYNTHESIS_WINDOW.map(|weight| weight as f32)))
-}
-
-impl Synthesis {
-    fn new() -> Self {
-        Synthesis {
-            rows: Box::new([0.0; 1024]),
-            at: 0,
-        }
-    }
-
-    fn reset(&mut self) {
-        self.rows.fill(0.0);
-    }
-
-    fn run(&mut self, bands: &[f32; BANDS], out: &mut [f32]) {
-        self.at = (self.at + 1024 - 64) % 1024;
-        let row = &mut self.rows[self.at..self.at + 64];
-        // Those from 17 to 48. 16 is nil, 0 to 15 mirror 32 to 17 with the sign turned, and 49 to 63
-        // mirror 47 to 33.
-        for (value, cosines) in row[17..49].iter_mut().zip(cosines()) {
-            let products = bands
-                .as_chunks::<8>()
-                .0
-                .iter()
-                .zip(cosines.as_chunks::<8>().0);
-            let mut sums = [0.0; 8];
-            for (bands, cosines) in products {
-                for ((sum, band), cosine) in sums.iter_mut().zip(bands).zip(cosines) {
-                    *sum += band * cosine;
-                }
-            }
-            *value = sums.iter().sum();
-        }
-        row[16] = 0.0;
-        for back in 1..=16 {
-            row[16 - back] = -row[16 + back];
-        }
-        for back in 1..16 {
-            row[48 + back] = row[48 - back];
-        }
-
-        out.fill(0.0);
-        for (at, window) in window().as_chunks::<64>().0.iter().enumerate() {
-            let near = (self.at + at * 128) % 1024;
-            let far = (near + 96) % 1024;
-            let near = &self.rows[near..near + 32];
-            let far = &self.rows[far..far + 32];
-            for (at, out) in out.iter_mut().enumerate() {
-                *out += near[at] * window[at] + far[at] * window[32 + at];
-            }
-        }
-    }
-}
-
-/// What the frame before says that one of version 8 is coded against.
-#[derive(Default)]
-struct Before {
-    bands: u8,
-    scales: [[Option<i32>; BANDS]; 2],
-}
-
-/// A frame of version 8. The crate has this in one piece, but only with its own `mid_side_bands`.
-fn read_eight(
-    reader: &mut Sv7BitReader<'_>,
-    setup: Setup,
-    first: bool,
-    before: &mut Before,
-    noise: &mut CnsPrng,
-) -> oxideav_musepack::Result<Sv8StereoFrameDecode> {
-    let count = match first {
-        true => decode_keyframe_max_used_band(reader, setup.max_band)?,
-        false => decode_nonkey_max_used_band(reader, before.bands)?,
-    };
-    before.bands = count;
-    let bands = usize::from(count);
-    let res = decode_band_resolutions_stereo_grounded(reader, count)?;
-    let coded = |band: usize| {
-        let used = res[band].map(|res| res != 0);
-        (0..2).filter(move |channel| used[*channel])
-    };
-
-    let mut ms_flags = vec![false; bands];
-    if setup.mid_side {
-        let used = (0..bands).filter(|band| coded(*band).count() > 0);
-        let used: Vec<usize> = used.collect();
-        for (band, flag) in used.iter().zip(mid_side_bands(reader, used.len() as u8)?) {
-            ms_flags[*band] = flag;
-        }
-    }
-
-    let mut scfi = vec![[0; 2]; bands];
-    for (band, scfi) in scfi.iter_mut().enumerate() {
-        let channels = coded(band).count() as u8;
-        if channels > 0 {
-            let both = decode_sv8_scfi(reader, channels)?;
-            *scfi = match channels {
-                2 => [both.left, both.right],
-                _ => [both.left; 2],
-            };
-        }
-    }
-    let mut granule_scf = vec![[[0; 3]; 2]; bands];
-    for (band, scales) in granule_scf.iter_mut().enumerate() {
-        for channel in coded(band) {
-            let last = &mut before.scales[channel][band];
-            let (new, from) = (first || last.is_none(), last.unwrap_or(0));
-            scales[channel] = decode_sv8_band_scf(reader, scfi[band][channel], new, from)?;
-            *last = Some(scales[channel][2]);
-        }
-    }
-    let mut levels = vec![[[0; 36]; 2]; bands];
-    for (band, levels) in levels.iter_mut().enumerate() {
-        for channel in coded(band) {
-            decode_sv8_band_grounded(reader, res[band][channel], noise, &mut levels[channel])?;
-        }
-    }
-    Ok(Sv8StereoFrameDecode {
-        nbands: count,
-        ms_flags,
-        scfi,
-        granule_scf,
-        levels,
-        res,
-    })
-}
-
-/// Which of `count` bands are mid and side. That's how many, then their number among all the ways to
-/// pick as many. For 16 out of 32, the original encoder writes that number in 30 whole bits. The
-/// crate reads 29 and loses the packet (OxideAV/oxideav-musepack#7).
-fn mid_side_bands(reader: &mut Sv7BitReader<'_>, count: u8) -> oxideav_musepack::Result<Vec<bool>> {
-    let mut ahead = reader.clone();
-    if count < 32 || decode_log_code(&mut ahead, 33)? != 16 {
-        return decode_sv8_ms_flags(reader, count);
-    }
-    *reader = ahead;
-    let mut number = u64::from(reader.read_bits(15)?) << 15;
-    number |= u64::from(reader.read_bits(15)?);
-
-    let ways =
-        |of: u64, pick: u64| (0..pick).fold(1, |ways, at| ways * of.saturating_sub(at) / (at + 1));
-    let mut pick = 16;
-    let picked = (0..32).rev().map(|band| {
-        let without = ways(band, pick);
-        let picked = pick > 0 && number >= without;
-        if picked {
-            number -= without;
-            pick -= 1;
-        }
-        picked
-    });
-    Ok(picked.collect())
-}
-
 pub struct MusepackDecoder {
     params: AudioCodecParameters,
     setup: Setup,
     channels: usize,
     scales: Sv7ScfMemory,
-    before: Before,
+    before: Sv8FrameState,
     noise: CnsPrng,
-    filters: [Synthesis; 2],
+    filters: [SynthesisFilter; 2],
     out: AudioBuffer<f32>,
     spec: AudioSpec,
 }
@@ -929,9 +746,9 @@ impl MusepackDecoder {
             setup,
             channels: spec.channels().count(),
             scales: Sv7ScfMemory::new(),
-            before: Before::default(),
+            before: Sv8FrameState::new(),
             noise: CnsPrng::new(),
-            filters: [Synthesis::new(), Synthesis::new()],
+            filters: [SynthesisFilter::new(), SynthesisFilter::new()],
             out: AudioBuffer::new(spec.clone(), 0),
             spec,
         })
@@ -968,7 +785,7 @@ impl MusepackDecoder {
         if let Some(scales) = part.scales {
             self.scales = read_scales(scales);
         }
-        self.before = Before::default();
+        self.before.reset();
         // Version 8 looks 16 bits ahead too.
         let padded = [part.data, &[0; 2]].concat();
         let mut reader = reader_at(&padded, part.bit).ok();
@@ -985,11 +802,11 @@ impl MusepackDecoder {
             let mut samples = [0.0; FRAME as usize];
             for (channel, filter) in self.filters.iter_mut().enumerate().take(self.channels) {
                 for (slot, out) in samples.as_chunks_mut::<BANDS>().0.iter_mut().enumerate() {
+                    let bands = bands[channel].each_ref().map(|band| band[slot]);
                     // From the scale of 16-bit samples to that of floats.
-                    let bands = bands[channel]
-                        .each_ref()
-                        .map(|band| (band[slot] / 32_768.0) as f32);
-                    filter.run(&bands, out);
+                    *out = filter
+                        .synthesize(&bands)
+                        .map(|sample| (sample / 32_768.0) as f32);
                 }
                 if !part.silent
                     && let Some(plane) = self.out.plane_mut(channel)
@@ -1031,7 +848,14 @@ impl MusepackDecoder {
                 return None;
             }
             let first = left == 8 * part.data.len() as u64 + 16;
-            let frame = read_eight(reader, self.setup, first, &mut self.before, &mut self.noise);
+            let frame = decode_sv8_stereo_frame(
+                reader,
+                self.setup.max_band,
+                first,
+                self.setup.mid_side,
+                &mut self.before,
+                &mut self.noise,
+            );
             let bands = |frame| Some((reconstruct_sv8_stereo_frame(&frame).ok()?, frame.ms_flags));
             frame.ok().and_then(bands)
         };
@@ -1046,7 +870,7 @@ impl MusepackDecoder {
 
 impl AudioDecoder for MusepackDecoder {
     fn reset(&mut self) {
-        self.filters.iter_mut().for_each(Synthesis::reset);
+        self.filters.iter_mut().for_each(SynthesisFilter::reset);
         self.scales.reset();
         self.out.clear();
     }

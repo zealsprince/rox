@@ -1,6 +1,6 @@
 //! No group can have every copy checked, and files go to the OS trash, never an unlink.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use gpui::{
@@ -8,13 +8,13 @@ use gpui::{
     Subscription, UniformListScrollHandle, Window, WindowHandle, div, img, prelude::*, px, size,
     svg, uniform_list,
 };
-use gpui_component::button::Button;
+use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::scroll::Scrollbar;
-use gpui_component::{Disableable, Root, Sizable, Size};
+use gpui_component::{Disableable, Icon, Root, Selectable as _, Sizable, Size};
 use rox_core::fmt::fmt_ms;
-use rox_library::duplicates::match_duplicates;
+use rox_library::duplicates::{GroupSpec, match_duplicates};
 use rox_panel_api::spin::Spinner;
 
 use rox_design::assets::icons;
@@ -56,6 +56,7 @@ struct DupMember {
     codec: SharedString,
     bitrate_kbps: u16,
     added: i64,
+    apart: bool,
 }
 
 struct DupGroup {
@@ -107,6 +108,11 @@ pub struct Duplicates {
     scanning: bool,
     scanned: bool,
     groups: Vec<DupGroup>,
+    /// The groups a left-out track would be in. They're only looked at, never linked or trashed.
+    left_out: Vec<DupGroup>,
+    show_left_out: bool,
+    /// Matching again behind the list, which stays up meanwhile.
+    rematching: bool,
     checked: Vec<Vec<bool>>,
     policy: KeepPolicy,
     query_input: Entity<InputState>,
@@ -155,6 +161,9 @@ impl Duplicates {
             scanning: false,
             scanned: false,
             groups: Vec::new(),
+            left_out: Vec::new(),
+            show_left_out: false,
+            rematching: false,
             checked: Vec::new(),
             policy: KeepPolicy::Quality,
             query_input,
@@ -175,87 +184,100 @@ impl Duplicates {
         }
     }
 
-    fn rebuild_rows(&mut self) {
-        self.rows.clear();
-        for (g, group) in self.groups.iter().enumerate() {
-            if !self.query.is_empty() && !group_matches(group, &self.query) {
-                continue;
-            }
-            self.rows.push(RowKind::Header(g));
-            for m in 0..group.members.len() {
-                self.rows.push(RowKind::Member(g, m));
-            }
+    fn shown(&self) -> &[DupGroup] {
+        match self.show_left_out {
+            true => &self.left_out,
+            false => &self.groups,
         }
     }
 
-    fn scan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.scanning || self.trashing {
+    fn rebuild_rows(&mut self) {
+        let mut rows = Vec::new();
+        for (g, group) in self.shown().iter().enumerate() {
+            if !self.query.is_empty() && !group_matches(group, &self.query) {
+                continue;
+            }
+            rows.push(RowKind::Header(g));
+            for m in 0..group.members.len() {
+                rows.push(RowKind::Member(g, m));
+            }
+        }
+        self.rows = rows;
+    }
+
+    fn scan(&mut self, cx: &mut Context<Self>) {
+        if self.scanning || self.rematching || self.trashing {
             return;
         }
-        let Some(projection) = self.library.read(cx).projection().cloned() else {
+        if self.library.read(cx).projection().is_none() {
             self.error = Some(rox_i18n::t!("duplicates-library-loading"));
             cx.notify();
             return;
-        };
+        }
+
         self.scanning = true;
         self.scanned = false;
+        self.show_left_out = false;
         self.groups.clear();
+        self.left_out.clear();
         self.checked.clear();
         self.rows.clear();
         self.result = None;
         self.error = None;
         cx.notify();
-        cx.spawn_in(window, async move |this, cx| {
-            let specs = cx
+
+        self.rematch(cx);
+    }
+
+    /// Matches the library and swaps the groups in. The marks on a group that's still the same
+    /// or smaller are kept.
+    fn rematch(&mut self, cx: &mut Context<Self>) {
+        let library = self.library.read(cx);
+        let Some(projection) = library.projection().cloned() else {
+            return;
+        };
+        let apart = library.apart();
+        self.rematching = true;
+
+        cx.spawn(async move |this, cx| {
+            let (listed, left_out, apart) = cx
                 .background_executor()
-                .spawn(async move { match_duplicates(&projection) })
-                .await;
-            this.update(cx, |this, cx| {
-                let library = this.library.read(cx);
-                for spec in specs {
-                    let members: Vec<DupMember> = spec
-                        .members
-                        .into_iter()
-                        .filter_map(|m| {
-                            let path = library.paths_for(&[m.id]).ok().and_then(|mut p| p.pop())?;
-                            let name = path
-                                .file_name()
-                                .map(|n| n.to_string_lossy().into_owned())
-                                .unwrap_or_else(|| path.display().to_string());
-                            let folder = path
-                                .parent()
-                                .map(|p| p.display().to_string())
-                                .unwrap_or_default();
-                            Some(DupMember {
-                                id: m.id,
-                                path,
-                                name: name.into(),
-                                folder: folder.into(),
-                                codec: m.codec.into(),
-                                bitrate_kbps: m.bitrate_kbps,
-                                added: m.added,
-                            })
-                        })
-                        .collect();
-                    if members.len() < 2 {
-                        continue;
+                .spawn(async move {
+                    let listed = match_duplicates(&projection, &apart);
+                    let mut left_out = Vec::new();
+                    if !apart.is_empty() {
+                        left_out = match_duplicates(&projection, &HashSet::new());
+                        left_out.retain(|spec| spec.members.iter().any(|m| apart.contains(&m.id)));
                     }
 
-                    let ids: Vec<i64> = members.iter().map(|m| m.id).collect();
-                    if !spec.same_album && !library.can_link(&ids) {
-                        continue;
-                    }
-                    this.groups.push(DupGroup {
-                        title: spec.title.into(),
-                        artist: spec.artist.into(),
-                        duration_ms: spec.duration_ms,
-                        same_album: spec.same_album,
-                        members,
-                    });
-                }
+                    (listed, left_out, apart)
+                })
+                .await;
+
+            this.update(cx, |this, cx| {
+                let library = this.library.read(cx);
+                let resolve = |specs: Vec<GroupSpec>| -> Vec<DupGroup> {
+                    specs
+                        .into_iter()
+                        .filter_map(|spec| resolve_group(spec, library, &apart))
+                        .collect()
+                };
+                let mut groups = resolve(listed);
+                groups.retain(|group| {
+                    let ids: Vec<i64> = group.members.iter().map(|m| m.id).collect();
+                    group.same_album || library.can_link(&ids)
+                });
+                let left_out = resolve(left_out);
+
+                let marks = this.marks();
+                this.groups = groups;
+                this.left_out = left_out;
+                this.show_left_out &= !this.left_out.is_empty();
                 this.apply_policy();
+                this.restore_marks(&marks);
                 this.rebuild_rows();
                 this.scanning = false;
+                this.rematching = false;
                 this.scanned = true;
                 cx.notify();
             })
@@ -264,9 +286,48 @@ impl Duplicates {
         .detach();
     }
 
+    fn marks(&self) -> HashMap<i64, bool> {
+        self.groups
+            .iter()
+            .zip(&self.checked)
+            .flat_map(|(group, marks)| {
+                group
+                    .members
+                    .iter()
+                    .map(|m| m.id)
+                    .zip(marks.iter().copied())
+            })
+            .collect()
+    }
+
+    /// A group with a member that had no mark keeps the automatic ones, and so does one whose
+    /// every copy would be checked.
+    fn restore_marks(&mut self, marks: &HashMap<i64, bool>) {
+        for (group, checked) in self.groups.iter().zip(&mut self.checked) {
+            let kept: Option<Vec<bool>> = group
+                .members
+                .iter()
+                .map(|m| marks.get(&m.id).copied())
+                .collect();
+            if let Some(kept) = kept.filter(|kept| kept.contains(&false)) {
+                *checked = kept;
+            }
+        }
+    }
+
+    fn set_apart(&mut self, id: i64, on: bool, cx: &mut Context<Self>) {
+        if self.scanning || self.rematching || self.trashing {
+            return;
+        }
+
+        self.library
+            .update(cx, |library, cx| library.set_apart(id, on, cx));
+        self.rematch(cx);
+    }
+
     fn apply_policy(&mut self) {
         let policy = self.policy;
-        for group in &mut self.groups {
+        for group in self.groups.iter_mut().chain(&mut self.left_out) {
             group.members.sort_by(|a, b| match policy {
                 KeepPolicy::Quality => b
                     .bitrate_kbps
@@ -319,6 +380,9 @@ impl Duplicates {
     }
 
     fn link_group(&mut self, g: usize, cx: &mut Context<Self>) {
+        if self.rematching {
+            return;
+        }
         let Some(group) = self.groups.get(g) else {
             return;
         };
@@ -358,6 +422,10 @@ impl Duplicates {
     }
 
     fn visible_checked_count(&self) -> usize {
+        if self.show_left_out {
+            return 0;
+        }
+
         self.groups
             .iter()
             .enumerate()
@@ -372,7 +440,7 @@ impl Duplicates {
     }
 
     fn trash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.trashing || self.scanning {
+        if self.trashing || self.scanning || self.rematching || self.show_left_out {
             return;
         }
         let mut targets: Vec<(usize, usize, PathBuf)> = Vec::new();
@@ -439,9 +507,19 @@ impl Duplicates {
             }
             let n = trashed.len();
             if !trashed.is_empty() {
+                let gone: HashSet<PathBuf> = trashed.iter().cloned().collect();
                 library
                     .update(cx, |library, cx| library.remove_files(trashed, cx))
                     .ok();
+                this.update(cx, |this, _| {
+                    for group in &mut this.left_out {
+                        group.members.retain(|m| !gone.contains(&m.path));
+                    }
+                    this.left_out.retain(|group| {
+                        group.members.len() >= 2 && group.members.iter().any(|m| m.apart)
+                    });
+                })
+                .ok();
             }
             this.update(cx, |this, cx| {
                 let groups = std::mem::take(&mut this.groups);
@@ -513,7 +591,7 @@ impl Duplicates {
                 },
                 icons::SEARCH,
                 busy,
-                cx.listener(|this, _, window, cx| this.scan(window, cx)),
+                cx.listener(|this, _, _, cx| this.scan(cx)),
             ))
     }
 
@@ -530,7 +608,7 @@ impl Duplicates {
                 done = at as u64,
                 total = self.trash_total as u64
             ))
-        } else if count == 0 && !self.groups.is_empty() {
+        } else if count == 0 && !self.groups.is_empty() && !self.show_left_out {
             Some(rox_i18n::t!("duplicates-check-to-trash"))
         } else {
             None
@@ -618,6 +696,12 @@ impl Duplicates {
 
     fn toolbar(&self, cx: &mut Context<Self>) -> Div {
         let policy = self.policy;
+        let left_out = self
+            .left_out
+            .iter()
+            .flat_map(|group| &group.members)
+            .filter(|m| m.apart)
+            .count();
         let weak = cx.entity().downgrade();
         div()
             .flex()
@@ -625,6 +709,22 @@ impl Duplicates {
             .items_center()
             .gap(tokens::SPACE_SM)
             .child(div().flex_1().child(Input::new(&self.query_input).small()))
+            .when(!self.left_out.is_empty(), |d| {
+                d.child(
+                    Button::new("dup-left-out")
+                        .label(rox_i18n::t!("duplicates-left-out", count = left_out as u64))
+                        .tooltip(rox_i18n::t!("duplicates-left-out-tooltip"))
+                        .small()
+                        .outline()
+                        .selected(self.show_left_out)
+                        .disabled(self.trashing)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.show_left_out = !this.show_left_out;
+                            this.rebuild_rows();
+                            cx.notify();
+                        })),
+                )
+            })
             .child(
                 Button::new("dup-policy")
                     .label(policy.label())
@@ -653,7 +753,7 @@ impl Duplicates {
         if self.scanning {
             return region;
         }
-        if self.groups.is_empty() {
+        if self.shown().is_empty() {
             let message = if !self.scanned {
                 rox_i18n::t!("duplicates-scan-hint")
             } else {
@@ -675,33 +775,41 @@ impl Duplicates {
         let this = cx.entity().downgrade();
         region
             .gap(tokens::SPACE_SM)
-            .child(block_header(
-                div()
-                    .text_xs()
-                    .text_color(palette::text_muted())
-                    .child(rox_i18n::t!(
-                        "duplicates-groups-summary",
-                        groups = groups as u64,
-                        extras = extras as u64
-                    )),
-                small_button(
-                    if count > 0 {
-                        rox_i18n::t!("duplicates-select-none")
-                    } else {
-                        rox_i18n::t!("duplicates-auto-select")
-                    },
-                    icons::CHECK,
-                    self.trashing,
-                    cx.listener(move |this, _, _, cx| {
-                        if this.checked_count() > 0 {
-                            this.select_none();
-                        } else {
-                            this.auto_select();
-                        }
-                        cx.notify();
-                    }),
+            .map(|d| match self.show_left_out {
+                true => d.child(
+                    div()
+                        .text_xs()
+                        .text_color(palette::text_muted())
+                        .child(rox_i18n::t!("duplicates-left-out-hint")),
                 ),
-            ))
+                false => d.child(block_header(
+                    div()
+                        .text_xs()
+                        .text_color(palette::text_muted())
+                        .child(rox_i18n::t!(
+                            "duplicates-groups-summary",
+                            groups = groups as u64,
+                            extras = extras as u64
+                        )),
+                    small_button(
+                        if count > 0 {
+                            rox_i18n::t!("duplicates-select-none")
+                        } else {
+                            rox_i18n::t!("duplicates-auto-select")
+                        },
+                        icons::CHECK,
+                        self.trashing,
+                        cx.listener(move |this, _, _, cx| {
+                            if this.checked_count() > 0 {
+                                this.select_none();
+                            } else {
+                                this.auto_select();
+                            }
+                            cx.notify();
+                        }),
+                    ),
+                )),
+            })
             .child(
                 div()
                     .flex_1()
@@ -759,9 +867,9 @@ impl Duplicates {
             .filter_map(|i| {
                 let kind = *self.rows.get(i)?;
                 Some(match kind {
-                    RowKind::Header(g) => self.header_row(i, g, self.groups.get(g)?, cx),
+                    RowKind::Header(g) => self.header_row(i, g, self.shown().get(g)?, cx),
                     RowKind::Member(g, m) => {
-                        let group = self.groups.get(g)?;
+                        let group = self.shown().get(g)?;
                         self.member_row(i, g, m, group.members.get(m)?, cx)
                     }
                 })
@@ -806,7 +914,7 @@ impl Duplicates {
                             }),
                     ),
             )
-            .when(!group.same_album, |d| {
+            .when(!group.same_album && !self.show_left_out, |d| {
                 d.child(
                     div()
                         .flex_none()
@@ -841,6 +949,7 @@ impl Duplicates {
         member: &DupMember,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let id = member.id;
         let checked = self
             .checked
             .get(g)
@@ -872,10 +981,12 @@ impl Duplicates {
             .pl(px(24.))
             .pr(tokens::SPACE_XS)
             .rounded(tokens::RADIUS)
-            .cursor_pointer()
-            .hover(|d| d.bg(palette::bg_control_hover()))
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle(g, m, cx)))
-            .child(checkbox(checked))
+            .when(!self.show_left_out, |d| {
+                d.cursor_pointer()
+                    .hover(|d| d.bg(palette::bg_control_hover()))
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle(g, m, cx)))
+                    .child(checkbox(checked))
+            })
             .child(cover_tile(thumb))
             .child(
                 div()
@@ -892,6 +1003,15 @@ impl Duplicates {
                             .child(member.folder.clone()),
                     ),
             )
+            .when(self.show_left_out && member.apart, |d| {
+                d.child(
+                    Button::new(("dup-put-back", i))
+                        .label(rox_i18n::t!("duplicates-put-back"))
+                        .xsmall()
+                        .outline()
+                        .on_click(cx.listener(move |this, _, _, cx| this.set_apart(id, false, cx))),
+                )
+            })
             .child(
                 div()
                     .flex_none()
@@ -902,7 +1022,64 @@ impl Duplicates {
                     .text_color(palette::text_muted())
                     .child(quality),
             )
+            .when(!self.show_left_out, |d| {
+                d.child(
+                    Button::new(("dup-apart", i))
+                        .icon(
+                            Icon::default()
+                                .path(icons::EYE_OFF)
+                                .text_color(palette::text_muted()),
+                        )
+                        .tooltip(rox_i18n::t!("duplicates-leave-out"))
+                        .xsmall()
+                        .ghost()
+                        .disabled(self.trashing)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            // The row under the button checks the copy.
+                            cx.stop_propagation();
+                            this.set_apart(id, true, cx);
+                        })),
+                )
+            })
     }
+}
+
+/// None once fewer than two of the group's files are still in the library.
+fn resolve_group(spec: GroupSpec, library: &Library, apart: &HashSet<i64>) -> Option<DupGroup> {
+    let members: Vec<DupMember> = spec
+        .members
+        .into_iter()
+        .filter_map(|m| {
+            let path = library.paths_for(&[m.id]).ok().and_then(|mut p| p.pop())?;
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.display().to_string());
+            let folder = path
+                .parent()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default();
+
+            Some(DupMember {
+                id: m.id,
+                path,
+                name: name.into(),
+                folder: folder.into(),
+                codec: m.codec.into(),
+                bitrate_kbps: m.bitrate_kbps,
+                added: m.added,
+                apart: apart.contains(&m.id),
+            })
+        })
+        .collect();
+
+    (members.len() >= 2).then(|| DupGroup {
+        title: spec.title.into(),
+        artist: spec.artist.into(),
+        duration_ms: spec.duration_ms,
+        same_album: spec.same_album,
+        members,
+    })
 }
 
 pub(crate) fn to_trash(path: &Path) -> Result<(), String> {

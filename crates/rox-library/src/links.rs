@@ -1,8 +1,9 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-/// A track the user unlinked. `settle` leaves it alone, or the next scan links it straight back.
+/// A track the user unlinked or left out of the duplicates. `settle` leaves it alone, or the
+/// next scan links it straight back.
 const APART: i64 = 0;
 
 /// `store::insert_batch`'s upsert spells the same numbers out.
@@ -252,15 +253,21 @@ fn share_rating(conn: &Connection, members: &[i64]) -> rusqlite::Result<Vec<(i64
 
 pub fn unlink(conn: &mut Connection, ids: &[i64]) -> rusqlite::Result<Change> {
     let tx = crate::store::write_transaction(conn)?;
+    let change = unlink_in(&tx, ids)?;
+    tx.commit()?;
+    Ok(change)
+}
+
+fn unlink_in(conn: &Connection, ids: &[i64]) -> rusqlite::Result<Change> {
     let mut tracks = Vec::new();
 
     for &id in ids {
-        let group = members(&tx, id)?;
+        let group = members(conn, id)?;
         if group.len() < 2 {
             continue;
         }
 
-        tx.execute(
+        conn.execute(
             "UPDATE track_links SET group_id = ?2 WHERE track_id = ?1",
             params![id, APART],
         )?;
@@ -268,24 +275,55 @@ pub fn unlink(conn: &mut Connection, ids: &[i64]) -> rusqlite::Result<Change> {
 
         // Dead rows count: a pruned member may come back.
         let left: Vec<i64> = group.into_iter().filter(|&m| m != id).collect();
-        let rows: i64 = tx.query_row(
+        let rows: i64 = conn.query_row(
             "SELECT COUNT(*) FROM track_links WHERE group_id =
                  (SELECT group_id FROM track_links WHERE track_id = ?1)",
             [left[0]],
             |row| row.get(0),
         )?;
         if rows == 1 {
-            tx.execute("DELETE FROM track_links WHERE track_id = ?1", [left[0]])?;
+            conn.execute("DELETE FROM track_links WHERE track_id = ?1", [left[0]])?;
         }
     }
 
-    tx.commit()?;
     tracks.sort_unstable();
     tracks.dedup();
     Ok(Change {
         tracks,
         rated: Vec::new(),
     })
+}
+
+/// The tracks kept apart from their copies.
+pub fn apart(conn: &Connection) -> rusqlite::Result<HashSet<i64>> {
+    let mut stmt = conn.prepare_cached("SELECT track_id FROM track_links WHERE group_id = ?1")?;
+
+    stmt.query_map([APART], |row| row.get(0))?.collect()
+}
+
+/// Keeps a track apart from its copies, out of any group it was linked into, or lets it be
+/// matched and linked again.
+pub fn set_apart(conn: &mut Connection, id: i64, on: bool) -> rusqlite::Result<Change> {
+    if !on {
+        conn.execute(
+            "DELETE FROM track_links WHERE track_id = ?1 AND group_id = ?2",
+            params![id, APART],
+        )?;
+        return Ok(Change::default());
+    }
+
+    let tx = crate::store::write_transaction(conn)?;
+    let change = unlink_in(&tx, &[id])?;
+    tx.execute(
+        "INSERT INTO track_links (track_id, group_id, source, path)
+         SELECT id, ?2, source, CASE WHEN sub = 0 THEN path ELSE path || '#' || sub END
+           FROM tracks WHERE id = ?1
+         ON CONFLICT (track_id) DO UPDATE SET group_id = excluded.group_id",
+        params![id, APART],
+    )?;
+    tx.commit()?;
+
+    Ok(change)
 }
 
 const KEYS: [&str; 2] = ["recording_id", "isrc"];
@@ -596,6 +634,37 @@ mod tests {
 
         link(&mut conn, &[a, c]).unwrap();
         assert_eq!(members(&conn, c).unwrap(), vec![a, b, c]);
+    }
+
+    #[test]
+    fn a_track_left_out_stays_apart_until_its_put_back() {
+        let mut conn = library();
+        let studio = track(&conn, "/m/nimrod.flac", "Green Day", 1997);
+        let copy = track(&conn, "/m/hits.flac", "Green Day", 2001);
+        let live = track(&conn, "/m/bbc.flac", "Green Day", 2021);
+        for id in [studio, copy, live] {
+            tag(&conn, id, "recording_id", MBID);
+        }
+
+        assert_eq!(set_apart(&mut conn, live, true).unwrap(), Change::default());
+        settle(&mut conn).unwrap();
+        assert_eq!(members(&conn, studio).unwrap(), vec![studio, copy]);
+        assert_eq!(apart(&conn).unwrap(), HashSet::from([live]));
+
+        set_apart(&mut conn, live, false).unwrap();
+        assert!(apart(&conn).unwrap().is_empty());
+        settle(&mut conn).unwrap();
+        assert_eq!(members(&conn, live).unwrap(), vec![studio, copy, live]);
+
+        // Out of a group it was linked into, the rest stay linked.
+        let change = set_apart(&mut conn, live, true).unwrap();
+        assert_eq!(change.tracks, vec![studio, copy, live]);
+        assert_eq!(members(&conn, studio).unwrap(), vec![studio, copy]);
+        assert_eq!(members(&conn, live).unwrap(), vec![live]);
+
+        // Putting back a linked track leaves its link alone.
+        set_apart(&mut conn, copy, false).unwrap();
+        assert_eq!(members(&conn, studio).unwrap(), vec![studio, copy]);
     }
 
     #[test]

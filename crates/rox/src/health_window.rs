@@ -1477,7 +1477,13 @@ fn measure(projection: &Projection, db_path: &std::path::Path, cancel: &AtomicBo
         return out.stop();
     }
 
-    let groups = match_duplicates(projection);
+    let conn = store::open(db_path);
+    let apart = conn
+        .as_ref()
+        .ok()
+        .and_then(|conn| rox_library::links::apart(conn).ok())
+        .unwrap_or_default();
+    let groups = match_duplicates(projection, &apart);
     let dup_groups = groups.len() as u64;
     let dup_tracks = groups.iter().map(|g| g.members.len() as u64).sum();
     out.land(move |data| {
@@ -1488,7 +1494,7 @@ fn measure(projection: &Projection, db_path: &std::path::Path, cancel: &AtomicBo
         return out.stop();
     }
 
-    let Ok(conn) = store::open(db_path) else {
+    let Ok(conn) = conn else {
         log::warn!("health: could not open the library database to measure formats and art");
         return out.stop();
     };

@@ -1598,6 +1598,32 @@ impl Library {
         self.after_link_change(false, cx);
     }
 
+    /// The tracks kept apart from their copies.
+    pub fn apart(&self) -> HashSet<i64> {
+        self.conn
+            .as_ref()
+            .and_then(|conn| links::apart(conn).ok())
+            .unwrap_or_default()
+    }
+
+    /// Keeps a track out of the duplicates and unlinked, or lets it back in.
+    pub fn set_apart(&mut self, id: i64, on: bool, cx: &mut Context<Self>) {
+        let Some(conn) = self.conn.as_mut() else {
+            return;
+        };
+        let change = match links::set_apart(conn, id, on) {
+            Ok(change) => change,
+            Err(e) => {
+                self.write_failed(Failed::Apart, &e, cx);
+                return;
+            }
+        };
+
+        if !change.tracks.is_empty() {
+            self.after_link_change(false, cx);
+        }
+    }
+
     fn mirror_ratings(&mut self, rated: &[(i64, u8)], cx: &mut Context<Self>) {
         for &(id, rating) in rated {
             if let (Some(projection), Some(&row)) = (&self.projection, self.row_by_id.get(&id))
@@ -4285,6 +4311,7 @@ enum Failed<'a> {
     ClearListens,
     Link,
     Unlink,
+    Apart,
     RecordEdit,
     RecordRename,
     Rate,
@@ -4322,6 +4349,7 @@ impl Failed<'_> {
             Failed::ClearListens => "library-error-clear-listens",
             Failed::Link => "library-error-link",
             Failed::Unlink => "library-error-unlink",
+            Failed::Apart => "library-error-apart",
             Failed::RecordEdit => "library-error-record-edit",
             Failed::RecordRename => "library-error-record-rename",
             Failed::Rate => "library-error-rate",
@@ -4364,6 +4392,7 @@ impl Failed<'_> {
             Failed::ClearListens => "clearing the imported listens".into(),
             Failed::Link => "linking tracks".into(),
             Failed::Unlink => "unlinking tracks".into(),
+            Failed::Apart => "keeping a track apart from its copies".into(),
             Failed::RecordEdit => "recording a tag edit".into(),
             Failed::RecordRename => "recording a file rename".into(),
             Failed::Rate => "saving a rating".into(),
@@ -4797,6 +4826,7 @@ mod tests {
             Failed::ClearListens,
             Failed::Link,
             Failed::Unlink,
+            Failed::Apart,
             Failed::RecordEdit,
             Failed::RecordRename,
             Failed::Rate,

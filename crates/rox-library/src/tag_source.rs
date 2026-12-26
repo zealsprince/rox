@@ -5,7 +5,9 @@ use std::fs::File;
 use std::io::{self, Cursor, Read, Seek, SeekFrom};
 use std::path::Path;
 
-use lofty::file::FileType;
+use lofty::config::ParseOptions;
+use lofty::file::{AudioFile, FileType, TaggedFile};
+use lofty::mpeg::MpegFile;
 
 use crate::art::{synchsafe, synchsafe_encode};
 use crate::writer::CLONE_SUFFIX;
@@ -81,6 +83,86 @@ pub(crate) fn open(path: &Path) -> io::Result<TagSource> {
     buf.extend_from_slice(&tag);
     file.read_to_end(&mut buf)?;
     Ok(TagSource::Patched(Cursor::new(buf)))
+}
+
+/// Where the MP3 starts in a WAV file that holds one: an MP3 behind a short envelope. The player
+/// looks for the format in the first 16 kB, and so does this.
+fn mp3_in_wave(file: &mut (impl Read + Seek)) -> io::Result<Option<u64>> {
+    const WAVE_FORMAT_MPEGLAYER3: [u8; 2] = [0x55, 0x00];
+    const FORMAT_WITHIN: u64 = 16 * 1024;
+    const CHUNKS_MAX: usize = 64;
+
+    file.rewind()?;
+    let mut head = [0u8; 12];
+    file.read_exact(&mut head)?;
+    if !head.starts_with(b"RIFF") || !head.ends_with(b"WAVE") {
+        return Ok(None);
+    }
+
+    let mut mp3 = false;
+    for _ in 0..CHUNKS_MAX {
+        let mut chunk = [0u8; 8];
+        file.read_exact(&mut chunk)?;
+        let [id @ .., a, b, c, d] = chunk;
+        let len = u64::from(u32::from_le_bytes([a, b, c, d]));
+        let start = file.stream_position()?;
+        if !mp3 && start + 2 > FORMAT_WITHIN {
+            break;
+        }
+
+        match &id {
+            b"data" => return Ok(mp3.then_some(start)),
+            b"fmt " => {
+                let mut format = [0u8; 2];
+                file.read_exact(&mut format)?;
+                mp3 = format == WAVE_FORMAT_MPEGLAYER3;
+            }
+            _ => {}
+        }
+
+        // Chunks start on even offsets.
+        file.seek(SeekFrom::Start(start + len + len % 2))?;
+    }
+    Ok(None)
+}
+
+/// The MP3 in a WAV file that holds one, as if there was no envelope: with its own length, and the
+/// tags behind the audio. Leaves the file at its start.
+pub(crate) fn read_mp3_in_wave(
+    file: &mut (impl Read + Seek),
+    opts: ParseOptions,
+) -> Option<TaggedFile> {
+    let start = mp3_in_wave(file).ok().flatten();
+    let mp3 = start.and_then(|start| {
+        let mut inside = Behind { file, start };
+        inside.rewind().ok()?;
+        MpegFile::read_from(&mut inside, opts).ok()
+    });
+    file.rewind().ok()?;
+    mp3.map(TaggedFile::from)
+}
+
+/// A file from an offset on.
+struct Behind<'f, F> {
+    file: &'f mut F,
+    start: u64,
+}
+
+impl<F: Read> Read for Behind<'_, F> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        self.file.read(out)
+    }
+}
+
+impl<F: Seek> Seek for Behind<'_, F> {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        let at = self.file.seek(match to {
+            SeekFrom::Start(at) => SeekFrom::Start(self.start.saturating_add(at)),
+            by => by,
+        })?;
+        at.checked_sub(self.start)
+            .ok_or_else(|| io::ErrorKind::InvalidInput.into())
+    }
 }
 
 /// The file type lofty guessed, put right for an MP3 it took for AAC. It decides on the first two

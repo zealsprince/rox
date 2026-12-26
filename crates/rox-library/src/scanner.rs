@@ -788,6 +788,8 @@ struct FormatReads {
     raw: crate::text_tags::RawValues,
     /// The text tags rox keeps no field for, as the format's own tag holds them.
     custom: Vec<(String, String)>,
+    /// What an MP3 in a WAV envelope is, when the tags are the envelope's.
+    mp3: Option<lofty::properties::FileProperties>,
 }
 
 /// By content first, so a mislabelled file still reads. The guess settles for the first bytes that
@@ -902,13 +904,24 @@ fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
 
             Some(lofty::file::FileType::Wav) => {
                 let mut reader = probe.into_inner();
-                let wav = WavFile::read_from(&mut reader, opts).ok()?;
-                let reads = FormatReads {
-                    raw: wav.id3v2().map(raw_id3v2).unwrap_or_default(),
-                    custom: wav.id3v2().map(custom_id3v2).unwrap_or_default(),
-                    ..FormatReads::default()
-                };
-                Some((TaggedFile::from(wav), reads))
+                let mp3 = crate::tag_source::read_mp3_in_wave(&mut reader, opts);
+
+                // lofty refuses a compressed one it finds no length for, and the MP3 has its own.
+                let mut opts = opts;
+                opts.read_properties(mp3.is_none());
+                match (WavFile::read_from(&mut reader, opts), mp3) {
+                    // The envelope's tags go before those behind the MP3.
+                    (Ok(wav), mp3) if mp3.is_none() || wav.contains_tag() => {
+                        let reads = FormatReads {
+                            raw: wav.id3v2().map(raw_id3v2).unwrap_or_default(),
+                            custom: wav.id3v2().map(custom_id3v2).unwrap_or_default(),
+                            mp3: mp3.map(|mp3| mp3.properties().clone()),
+                            ..FormatReads::default()
+                        };
+                        Some((TaggedFile::from(wav), reads))
+                    }
+                    (_, mp3) => mp3.map(|mp3| (mp3, FormatReads::default())),
+                }
             }
 
             Some(lofty::file::FileType::Aiff) => {
@@ -927,7 +940,8 @@ fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
     }))
     .ok()??;
     let mut row = fallback_row(path);
-    row.duration_ms = file.properties().duration().as_millis() as u32;
+    let properties = reads.mp3.as_ref().unwrap_or_else(|| file.properties());
+    row.duration_ms = properties.duration().as_millis() as u32;
     // A fragmented MP4 has empty sample tables, so lofty says zero; read the movie header instead.
     if row.duration_ms == 0
         && let Some(secs) = crate::mp4::fragment_duration_secs(path)
@@ -935,6 +949,7 @@ fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
         row.duration_ms = (secs * 1000.0).round() as u32;
     }
     if let Some(codec) = match file.file_type() {
+        _ if reads.mp3.is_some() => Some("mp3"),
         lofty::file::FileType::Flac => Some("flac"),
         lofty::file::FileType::Mpeg => Some("mp3"),
         lofty::file::FileType::Wav => Some("wav"),
@@ -948,14 +963,13 @@ fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
     } {
         row.codec = codec.to_string();
     }
-    row.bitrate_kbps = file
-        .properties()
+    row.bitrate_kbps = properties
         .audio_bitrate()
-        .or_else(|| file.properties().overall_bitrate())
+        .or_else(|| properties.overall_bitrate())
         .unwrap_or(0) as u16;
-    row.sample_rate_hz = file.properties().sample_rate().unwrap_or(0);
+    row.sample_rate_hz = properties.sample_rate().unwrap_or(0);
 
-    row.bit_depth = file.properties().bit_depth().unwrap_or(0);
+    row.bit_depth = properties.bit_depth().unwrap_or(0);
     // Cloned only for an MP4 with a list atom, since a clone copies the cover art too.
     let primary = file.primary_tag().or_else(|| file.first_tag()).map(|tag| {
         if reads.lists.is_empty() {
@@ -1986,6 +2000,88 @@ mod tests {
                 row.duration_ms
             );
         }
+    }
+
+    /// The name of a WAV file's chunk and what it holds.
+    type Chunk<'a> = (&'a [u8], &'a [u8]);
+
+    /// A WAV file of those chunks, with something behind it.
+    fn wave(chunks: &[Chunk<'_>], behind: &[u8]) -> Vec<u8> {
+        let mut out = b"RIFF\0\0\0\0WAVE".to_vec();
+        for (id, body) in chunks {
+            out.extend(*id);
+            out.extend((body.len() as u32).to_le_bytes());
+            out.extend(*body);
+            out.resize(out.len().next_multiple_of(2), 0);
+        }
+        let len = out.len() as u32 - 8;
+        out[4..8].copy_from_slice(&len.to_le_bytes());
+        [&out, behind].concat()
+    }
+
+    #[test]
+    fn an_mp3_in_a_wav_envelope_reads_as_the_mp3_it_is() {
+        let audio = [&[0xFF, 0xFB, 0x90, 0x00][..], &[0x55; 413]]
+            .concat()
+            .repeat(40);
+        let mut id3v1 = b"TAGLa paloma".to_vec();
+        id3v1.resize(33, 0);
+        id3v1.extend(b"Serrat");
+        id3v1.resize(128, 0);
+
+        // The format chunk MP3 has in a WAV file: code 0x55, stereo, 44.1 kHz, 128 kbit/s.
+        let mut format = vec![0x55, 0, 2, 0];
+        format.extend(44_100u32.to_le_bytes());
+        format.extend(16_000u32.to_le_bytes());
+        format.extend([1, 0, 0, 0]);
+        // With the number of samples, lofty takes the file for a WAV.
+        let samples = 46_080u32.to_le_bytes();
+        let info = b"INFOINAM\x06\0\0\0Hello\0IART\x08\0\0\0Someone\0";
+        let text = |id: &[u8], text: &[u8]| {
+            let len = (text.len() as u32 + 1).to_be_bytes();
+            [id, &len, &[0; 3], text].concat()
+        };
+        let frames = [text(b"TIT2", b"Hello"), text(b"TPE1", b"Someone")].concat();
+        let id3v2 = [b"ID3\x03\0\0\0\0\0", &[frames.len() as u8][..], &frames].concat();
+
+        let tmp = tempfile::tempdir().unwrap();
+        let read = |name: &str, chunks: &[Chunk<'_>]| {
+            let path = tmp.path().join(name);
+            std::fs::write(&path, wave(chunks, &id3v1)).unwrap();
+            read_one(&path).unwrap()
+        };
+        let fmt: Chunk<'_> = (b"fmt ", &format);
+        let fact: Chunk<'_> = (b"fact", &samples);
+        let data: Chunk<'_> = (b"data", &audio);
+        for name in ["track.mp3", "track.wav"] {
+            for (own, chunks) in [
+                (false, &[fmt, fact, data][..]),
+                (false, &[fmt, data]),
+                (true, &[fmt, fact, (b"LIST", info), data]),
+                (true, &[fmt, (b"LIST", info), data]),
+                (true, &[fmt, fact, data, (b"id3 ", &id3v2)]),
+            ] {
+                let row = read(name, chunks);
+                let tags = match own {
+                    true => ("Hello", "Someone"),
+                    false => ("La paloma", "Serrat"),
+                };
+                assert_eq!((row.title.as_str(), row.artist.as_str()), tags);
+                assert_eq!((row.codec.as_str(), row.sample_rate_hz), ("mp3", 44_100));
+                assert!(
+                    (1_000..1_100).contains(&row.duration_ms),
+                    "{}",
+                    row.duration_ms
+                );
+            }
+        }
+
+        // Plain samples stay a WAV, whatever the name says.
+        let mut plain = format.clone();
+        plain[0] = 1;
+        plain[12..].copy_from_slice(&[4, 0, 16, 0]);
+        let row = read("plain.mp3", &[(b"fmt ", &plain), data]);
+        assert_eq!(row.codec, "wav");
     }
 
     #[test]

@@ -431,6 +431,9 @@ impl Workspace {
             return false;
         }
 
+        // Picks made in the outgoing panels would go on narrowing the incoming ones.
+        self.state.query.update(cx, |query, cx| query.clear(cx));
+
         let bundle = match shaders {
             ApplyShaders::Wear => bundle,
             ApplyShaders::Skip => crate::workspaces::without_shaders(&bundle),

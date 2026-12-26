@@ -278,10 +278,11 @@ fn decide(
     });
     let count = found.len();
 
-    // Ranked best first.
-    match found.into_iter().next() {
-        Some(best) if best.confidence >= SURE_CONFIDENCE => Found::Sure(best.text),
-        Some(_) => Found::Unsure(count),
+    // A word-timed sheet can be ranked ahead of a slightly better match, so the first one over
+    // the bar isn't always the first.
+    match found.into_iter().find(|c| c.confidence >= SURE_CONFIDENCE) {
+        Some(sure) => Found::Sure(sure.text),
+        None if count > 0 => Found::Unsure(count),
         None => Found::Nothing,
     }
 }

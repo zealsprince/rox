@@ -1601,60 +1601,20 @@ impl ArtPanel {
                         });
                         let ids: Vec<i64> = this.update(cx, |this, cx| this.ids_for(ix, cx));
                         let panel = weak.clone();
-                        let menu = menu.item(
-                            PopupMenuItem::new(rox_i18n::t!("library-play"))
-                                .icon(Icon::default().path(icons::PLAY))
-                                .on_click(move |_, _, cx| {
-                                    if let Some(this) = panel.upgrade() {
-                                        this.update(cx, |this, cx| this.play(ix, cx));
-                                    }
-                                }),
-                        );
-
                         let state = this.read(cx).state.clone();
-                        let copy_ids = ids.clone();
-                        let files = state.library.read(cx).local_ids(&ids);
-                        let has_files = !files.is_empty();
-                        let reveal = files.first().copied();
-                        let convert_state = state.clone();
-                        let convert_ids = files.clone();
-                        let menu = menu.when(has_files, |menu| {
-                            menu.item(
-                                PopupMenuItem::new(rox_i18n::t!("art-edit-tags"))
-                                    .icon(Icon::default().path(icons::PENCIL))
-                                    .on_click(move |_, _, cx| {
-                                        rox_panel_api::openers::tags_editor(
-                                            state.clone(),
-                                            files.clone(),
-                                            cx,
-                                        );
-                                    }),
-                            )
-                        });
-
-                        let menu = if has_files && rox_panel_api::openers::convert_available() {
-                            menu.item(
-                                PopupMenuItem::new(rox_i18n::t!("art-convert"))
-                                    .icon(Icon::default().path(icons::AUDIO_LINES))
-                                    .on_click(move |_, _, cx| {
-                                        rox_panel_api::openers::convert_dialog(
-                                            convert_state.clone(),
-                                            convert_ids.clone(),
-                                            cx,
-                                        );
-                                    }),
-                            )
-                        } else {
-                            menu
-                        };
-                        let menu = panel::copy_ids_submenu(
+                        let menu = panel::track_actions(
                             menu,
-                            this.read(cx).state.clone(),
-                            copy_ids,
+                            state,
+                            ids,
+                            rox_i18n::t!("library-play"),
                             window,
                             cx,
+                            move |_, cx| {
+                                if let Some(this) = panel.upgrade() {
+                                    this.update(cx, |this, cx| this.play(ix, cx));
+                                }
+                            },
                         );
-                        let menu = panel::reveal_item(menu, this.read(cx).state.clone(), reveal);
                         let menu = match this
                             .read(cx)
                             .cell_artist(ix, cx)

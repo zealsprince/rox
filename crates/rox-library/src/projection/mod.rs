@@ -7,6 +7,7 @@ use memchr::memmem;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::extra_tags::{ExtraTag, TagColumns};
 use crate::store;
 use crate::text_tags::{SHOWN, TextTag};
 
@@ -84,6 +85,7 @@ pub struct Projection {
     pub comments: SymTable,
     pub composers: SymTable,
     texts: [SymTable; SHOWN],
+    extras: TagColumns,
     artist_ranks: OnceLock<Vec<u32>>,
     album_artist_ranks: OnceLock<Vec<u32>>,
     album_ranks: OnceLock<Vec<u32>>,
@@ -274,6 +276,8 @@ pub enum SortKey {
     Lyricist,
     Arranger,
     Remixer,
+    /// A tag with no projection column of its own.
+    Extra(ExtraTag),
 }
 
 impl SortKey {
@@ -336,6 +340,7 @@ impl Projection {
         store::scan_range(conn, 0, max, |row| {
             b.push(row);
         })?;
+        b.lay_extras(conn, std::iter::once((0, max)))?;
         let mut projection = Self::merge(vec![b], fold);
         projection.fill_artist_sorts(conn)?;
         projection.fill_album_sorts(conn)?;
@@ -363,6 +368,7 @@ impl Projection {
                         store::scan_range(&conn, lo, hi, |row| {
                             b.push(row);
                         })?;
+                        b.lay_extras(&conn, std::iter::once((lo, hi)))?;
                         Ok(b)
                     })
                 })
@@ -484,6 +490,7 @@ impl Projection {
         let mut composers = Interner::folded(fold);
         let mut texts = builder::text_interners(fold);
         let mut text: [Option<Vec<u32>>; SHOWN] = Default::default();
+        let mut extras = TagColumns::default();
         let total: usize = shards.iter().map(|s| s.db_id.len()).sum();
 
         let mut out = Builder::default();
@@ -536,6 +543,8 @@ impl Projection {
             let map_s = sources.absorb(&shard.sources);
             let map_cm = comments.absorb(&shard.comments);
             let map_cp = composers.absorb(&shard.composers);
+
+            extras.absorb(shard.extras, out.db_id.len() as u32);
 
             // A shard with no value for a tag adds empty rows only once some shard had one.
             let before = out.db_id.len();
@@ -693,6 +702,7 @@ impl Projection {
             comments,
             composers,
             texts: text_tables,
+            extras,
             artist_ranks: OnceLock::new(),
             album_artist_ranks: OnceLock::new(),
             album_ranks: OnceLock::new(),
@@ -807,6 +817,14 @@ impl Projection {
 
     pub fn text(&self, tag: TextTag, row: usize) -> &str {
         &self.text_table(tag).strings[self.text_sym(tag, row) as usize]
+    }
+
+    pub fn extra(&self, tag: ExtraTag, row: u32) -> &str {
+        self.extras.get(tag).map_or("", |column| column.value(row))
+    }
+
+    pub fn extras(&self) -> &TagColumns {
+        &self.extras
     }
 
     /// Every value of `tag`, whole. A tag outside `TextTag::SHOWN` has only the empty one.
@@ -959,6 +977,8 @@ impl Projection {
         let (map_a, map_aa, map_b, map_g, map_c, map_f, map_s, map_cm, map_cp) = (
             a.map, aa.map, b.map, g.map, c.map, f.map, s.map, cm.map, cp.map,
         );
+
+        self.extras.absorb(shard.extras, self.db_id.len() as u32);
 
         let mut patch = Patch {
             reordered,
@@ -1183,6 +1203,7 @@ impl Projection {
             + self.comments.heap_bytes()
             + self.composers.heap_bytes()
             + self.texts.iter().map(SymTable::heap_bytes).sum::<usize>()
+            + self.extras.heap_bytes()
             + self.dead.capacity()
             + self.browsable.capacity()
             + self.hidden.capacity()

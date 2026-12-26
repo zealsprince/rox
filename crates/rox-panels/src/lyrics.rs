@@ -125,6 +125,55 @@ pub enum WordStyle {
     Build,
 }
 
+/// Which lines the read head runs through: none, those with a time for each word, or every one,
+/// estimated where a line has no word times.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum FollowWords {
+    Off,
+    #[default]
+    Synced,
+    Always,
+}
+
+/// Off and Always are the plain switch a saved panel may hold.
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum FollowWordsDump {
+    Switch(bool),
+    Named(String),
+}
+
+impl Serialize for FollowWords {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            FollowWords::Off => FollowWordsDump::Switch(false),
+            FollowWords::Synced => FollowWordsDump::Named("synced".into()),
+            FollowWords::Always => FollowWordsDump::Switch(true),
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for FollowWords {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match FollowWordsDump::deserialize(deserializer)? {
+            FollowWordsDump::Switch(false) => FollowWords::Off,
+            FollowWordsDump::Switch(true) => FollowWords::Always,
+            FollowWordsDump::Named(_) => FollowWords::Synced,
+        })
+    }
+}
+
+impl FollowWords {
+    fn follows(self, line: &lyrics::Line) -> bool {
+        match self {
+            FollowWords::Off => false,
+            FollowWords::Synced => !line.words.is_empty(),
+            FollowWords::Always => true,
+        }
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LyricsConfig {
@@ -141,7 +190,7 @@ pub struct LyricsConfig {
     pub follow: bool,
     pub pre_scroll: bool,
     pub fade_lines: bool,
-    pub word_by_word: bool,
+    pub word_by_word: FollowWords,
     pub word_style: WordStyle,
     pub word_dim: f32,
     pub hide_upcoming: bool,
@@ -183,7 +232,7 @@ impl Default for LyricsConfig {
             follow: true,
             pre_scroll: true,
             fade_lines: false,
-            word_by_word: false,
+            word_by_word: FollowWords::default(),
             word_style: WordStyle::default(),
             word_dim: 0.6,
             hide_upcoming: false,
@@ -218,7 +267,7 @@ pub fn builtin_presets() -> Vec<(&'static str, LyricsConfig)> {
         (
             "lyrics-preset-karaoke",
             LyricsConfig {
-                word_by_word: true,
+                word_by_word: FollowWords::Always,
                 word_style: WordStyle::Build,
                 hide_upcoming: true,
                 fade_lines: true,
@@ -232,7 +281,7 @@ pub fn builtin_presets() -> Vec<(&'static str, LyricsConfig)> {
         (
             "lyrics-preset-teleprompter",
             LyricsConfig {
-                word_by_word: true,
+                word_by_word: FollowWords::Always,
                 word_style: WordStyle::Fill,
                 dim: 0.5,
                 dim_edge: DimEdge::Top,
@@ -243,7 +292,7 @@ pub fn builtin_presets() -> Vec<(&'static str, LyricsConfig)> {
         (
             "lyrics-preset-quiet",
             LyricsConfig {
-                word_by_word: false,
+                word_by_word: FollowWords::Off,
                 dim: 0.0,
                 rest_mark: RestMark::None,
                 search_button: false,
@@ -667,16 +716,27 @@ impl LyricsPanel {
         let active = position.and_then(|secs| active_line(&lyrics, secs));
 
         // A paused sheet asks for no frames, so a resume or a seek inside the line wakes the head here.
-        let head = match (self.config.word_by_word, position, active) {
-            (true, Some(pos), Some(ix)) => {
-                let until = lyrics.lines[ix + 1..].iter().find_map(|line| line.at);
-                Some(lyrics::read_head(&lyrics.lines[ix], pos, until))
-            }
-            _ => None,
-        };
+        let head = self.head_at(&lyrics.lines, position, active);
         let behind = active != self.active_line || (head.is_some() && head != self.head);
 
         behind.then_some((Some(subject), active, head))
+    }
+
+    /// How far into the active line the singing is, for a line the head follows.
+    fn head_at(
+        &self,
+        lines: &[lyrics::Line],
+        position: Option<f64>,
+        active: Option<usize>,
+    ) -> Option<usize> {
+        let (pos, ix) = (position?, active?);
+        let line = &lines[ix];
+        if !self.config.word_by_word.follows(line) {
+            return None;
+        }
+
+        let until = lines[ix + 1..].iter().find_map(|line| line.at);
+        Some(lyrics::read_head(line, pos, until))
     }
 
     /// Nothing is written until the user confirms a pick.
@@ -873,11 +933,22 @@ impl PanelSettings for LyricsPanel {
             )
             .keyed(
                 "lyrics-build-word-by-word",
-                &["karaoke", "read head"],
-                panel::toggle(
+                &["karaoke", "read head", "synced"],
+                panel::choices_shared(
+                    &[
+                        (rox_i18n::t!("lyrics-follow-words-off"), FollowWords::Off),
+                        (
+                            rox_i18n::t!("lyrics-follow-words-synced"),
+                            FollowWords::Synced,
+                        ),
+                        (
+                            rox_i18n::t!("lyrics-follow-words-always"),
+                            FollowWords::Always,
+                        ),
+                    ],
                     self.config.word_by_word,
-                    |this: &mut Self, on, cx| {
-                        this.config.word_by_word = on;
+                    |this: &mut Self, follow, cx| {
+                        this.config.word_by_word = follow;
                         cx.notify();
                     },
                     cx,
@@ -1708,14 +1779,7 @@ impl LyricsPanel {
             self.active_fade = 1.0;
         }
 
-        self.head = None;
-        if self.config.word_by_word
-            && let (Some(pos), Some(ix)) = (position, active)
-        {
-            let line = &lyrics.lines[ix];
-            let until = lyrics.lines[ix + 1..].iter().find_map(|line| line.at);
-            self.head = Some(lyrics::read_head(line, pos, until));
-        }
+        self.head = self.head_at(&lyrics.lines, position, active);
 
         animating |= self.state.player.read(cx).is_playing()
             && match (self.head, active) {
@@ -2011,7 +2075,6 @@ impl LyricsPanel {
         let fade = if outgoing { 1.0 } else { self.active_fade };
         let fade_lines = self.config.fade_lines;
         let head = if outgoing { None } else { self.head };
-        let word_by_word = self.config.word_by_word;
         let word_style = self.config.word_style;
         let word_dim = self.config.word_dim;
         let wrap = self.config.wrap_lines;
@@ -2060,7 +2123,7 @@ impl LyricsPanel {
                 let at = line.at;
                 let is_active = Some(ix) == active;
                 let text = &line.text;
-                let running = is_active && word_by_word && !text.is_empty();
+                let running = is_active && !text.is_empty();
 
                 let tint = voice_tint(&voices, line.voice.as_deref());
                 let tinted =
@@ -2827,6 +2890,33 @@ mod tests {
 
         drawn = true;
         assert!(ask_once(&mut asked, &mut drawn, at(2, 1)));
+    }
+
+    #[test]
+    fn follow_words_reads_the_switch_a_saved_panel_has() {
+        for (dump, follow) in [
+            (serde_json::json!(false), FollowWords::Off),
+            (serde_json::json!("synced"), FollowWords::Synced),
+            (serde_json::json!(true), FollowWords::Always),
+        ] {
+            let read: FollowWords = serde_json::from_value(dump.clone()).unwrap();
+
+            assert_eq!(read, follow);
+            assert_eq!(serde_json::to_value(read).unwrap(), dump);
+        }
+
+        let bare: LyricsConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!(bare.word_by_word, FollowWords::Synced);
+    }
+
+    #[test]
+    fn synced_follows_only_a_line_with_word_times() {
+        let (lines, _) = lyrics::parse("[00:01.00]<00:01.00>one <00:02.00>two\n[00:03.00]plain\n");
+        let follows = |follow: FollowWords| [follow.follows(&lines[0]), follow.follows(&lines[1])];
+
+        assert_eq!(follows(FollowWords::Off), [false, false]);
+        assert_eq!(follows(FollowWords::Synced), [true, false]);
+        assert_eq!(follows(FollowWords::Always), [true, true]);
     }
 
     #[test]

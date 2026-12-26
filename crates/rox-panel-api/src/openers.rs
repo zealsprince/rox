@@ -99,6 +99,7 @@ pub struct Openers {
     pub pin_item: fn(PopupMenu, Pin, &mut Window, &mut App) -> PopupMenu,
     pub quick_play: fn(String, &mut Window, &mut App),
     pub show_page: fn(AppState, Pin, &mut Window, &mut App),
+    pub power_search: fn(AppState, &str, &mut App),
 }
 
 static OPENERS: OnceLock<Openers> = OnceLock::new();
@@ -240,6 +241,13 @@ pub fn bookmark_edit(state: AppState, id: i64, cx: &mut App) {
 }
 
 /// The smart playlist editor, on playlist `id` or on a new one that goes in `folder`.
+/// Opens Power Search with `query` in it.
+pub fn power_search(state: AppState, query: &str, cx: &mut App) {
+    if let Some(openers) = openers("the search window") {
+        (openers.power_search)(state, query, cx);
+    }
+}
+
 pub fn smart_playlist(state: AppState, id: Option<i64>, folder: Option<i64>, cx: &mut App) {
     if let Some(openers) = openers("the smart playlist editor") {
         (openers.smart_playlist)(state, id, folder, cx);

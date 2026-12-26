@@ -46,8 +46,10 @@ mod panels;
 mod pass_prompt;
 mod playlist_create;
 mod plugin_buttons;
+mod power_search;
 mod preset_sources;
 mod previews;
+mod query_rules;
 mod quick_play;
 mod recap_charts;
 mod recap_image;
@@ -297,6 +299,7 @@ fn install_openers() {
         pin_item: panels::navigation::pins::pin_item,
         quick_play: workspace::open_quick_play,
         show_page: album_page::show,
+        power_search: search_window::open_with_query,
     });
 }
 

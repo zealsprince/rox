@@ -254,7 +254,9 @@ pub fn track_matches(terms: &[Term], fields: &TrackFields) -> bool {
                     QueryField::Comment
                         | QueryField::Composer
                         | QueryField::OriginalYear
+                        | QueryField::FileName
                         | QueryField::Text(_)
+                        | QueryField::Custom(_)
                 )
         }) {
             return false;
@@ -298,7 +300,16 @@ pub fn track_matches(terms: &[Term], fields: &TrackFields) -> bool {
                 | QueryField::Comment
                 | QueryField::Composer
                 | QueryField::OriginalYear
-                | QueryField::Text(_),
+                | QueryField::TrackNo
+                | QueryField::DiscNo
+                | QueryField::Length
+                | QueryField::Bitrate
+                | QueryField::SampleRate
+                | QueryField::BitDepth
+                | QueryField::Bpm
+                | QueryField::FileName
+                | QueryField::Text(_)
+                | QueryField::Custom(_),
             ) => false,
         };
         hit != t.negated()

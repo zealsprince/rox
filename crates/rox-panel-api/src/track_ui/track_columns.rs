@@ -80,10 +80,12 @@ pub enum ColumnGroup {
     File,
     Stats,
     Online,
+    /// The tags rox keeps no field for.
+    Custom,
 }
 
 impl ColumnGroup {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Basics,
         Self::SortNames,
         Self::Release,
@@ -92,6 +94,7 @@ impl ColumnGroup {
         Self::File,
         Self::Stats,
         Self::Online,
+        Self::Custom,
     ];
 
     pub fn label(self) -> SharedString {
@@ -111,6 +114,8 @@ impl ColumnGroup {
             Self::Stats => rox_i18n::t!("column-group-stats"),
 
             Self::Online => rox_i18n::t!("column-group-online"),
+
+            Self::Custom => rox_i18n::t!("column-group-custom"),
         }
     }
 
@@ -186,6 +191,8 @@ pub fn group_submenus<P: 'static>(
         let choices = Rc::new(choices);
         let submenu = PopupMenu::build(window, cx, move |mut submenu, _, cx| {
             panel::follow_panel(&panel, cx);
+            // A library can have more of these than a window is tall.
+            submenu = submenu.scrollable(group == ColumnGroup::Custom);
             for choice in choices.iter() {
                 let (is_on, toggle) = (choice.is_on.clone(), choice.toggle.clone());
                 submenu = submenu.item(panel::check_row(

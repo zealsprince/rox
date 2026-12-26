@@ -801,7 +801,7 @@ pub static SEARCH_WHOLE: Choice<Settings, SearchWhole> = Choice {
     shape: (),
     get: |s| s.search_whole,
     put: |s, pick| s.search_whole = pick,
-    live: Live::Own(AtomicU8::new(0)),
+    live: Live::Own(AtomicU8::new(1)),
     after: refresh,
     socket: false,
     app: OnceLock::new(),

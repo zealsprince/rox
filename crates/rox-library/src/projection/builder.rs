@@ -47,6 +47,7 @@ pub struct Builder {
     /// Per shown text tag, absent until a row has a value. Symbol 0 is the empty value.
     pub(super) text: [Option<Vec<u32>>; SHOWN],
     pub(super) texts: [Interner; SHOWN],
+    pub(super) extras: crate::extra_tags::TagColumns,
     pub(super) overflowed: bool,
 }
 
@@ -62,6 +63,16 @@ impl Builder {
             texts: text_interners(fold),
             ..Default::default()
         }
+    }
+
+    /// Reads the extra tags of the rows pushed so far, all of them from `ranges`.
+    pub(super) fn lay_extras(
+        &mut self,
+        conn: &rusqlite::Connection,
+        ranges: impl Iterator<Item = (i64, i64)>,
+    ) -> rusqlite::Result<()> {
+        self.extras = crate::extra_tags::load(conn, &self.db_id, ranges)?;
+        Ok(())
     }
 
     fn lay_meta_sorts(&mut self, conn: &rusqlite::Connection) -> rusqlite::Result<()> {
@@ -327,6 +338,7 @@ pub fn shard_for_ids(
         shard.push(row);
     })?;
     shard.lay_meta_sorts(conn)?;
+    shard.lay_extras(conn, ids.iter().map(|&id| (id - 1, id)))?;
     Ok(shard)
 }
 

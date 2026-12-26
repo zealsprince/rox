@@ -1,20 +1,20 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{
     Action, App, ClickEvent, Context, DismissEvent, Div, Entity, EventEmitter, FocusHandle,
-    Focusable, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, ScrollStrategy, SharedString,
+    Focusable, KeyDownEvent, MouseButton, MouseDownEvent, ScrollStrategy, SharedString,
     Subscription, UniformListScrollHandle, Window, div, prelude::*, px, relative, svg,
     uniform_list,
 };
-use gpui_component::input::{MoveDown, MovePageDown, MovePageUp, MoveUp, SelectAll};
+use gpui_component::input::{MoveDown, MovePageDown, MovePageUp, MoveUp};
 use gpui_component::menu::ContextMenuExt;
 use gpui_component::tooltip::Tooltip;
 use rox_core::QUEUE_CAP;
 use rox_core::fmt::fmt_ms;
 use rox_library::cue::{Origin, TrackKey};
-use rox_library::projection::{FilterSet, Projection, QUERY_FIELDS};
+use rox_library::projection::{Projection, QUERY_FIELDS, QueryField};
 use rox_playback::engine::shuffle_slice;
 
 use rox_core::settings::declared::{self, Shard};
@@ -22,6 +22,7 @@ use rox_core::settings::{SearchTrack, SearchWhole};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_panel_api::library_wait::{self, Face, LibraryWait};
+use rox_panel_api::openers;
 use rox_panel_api::panel::{self, AppState};
 use rox_panel_api::query::search::{SearchBox, SearchEvent};
 use rox_panel_api::query::syntax::{syntax_button, syntax_sheet};
@@ -56,6 +57,12 @@ const MAX_ARTIST_HITS: usize = 6;
 const MAX_ALBUM_HITS: usize = 8;
 
 const PAGE_ROWS: isize = 10;
+
+/// Whether a field has a chip in the row of hints. The file's own numbers and the rarer tags
+/// complete as they're typed.
+fn hinted(field: QueryField) -> bool {
+    !field.measured() && field != QueryField::FileName && field.extra().is_none()
+}
 
 const ABSENCE_FIELDS: &[&str] = &[
     "year",
@@ -132,90 +139,6 @@ pub(crate) fn modal_inner_width(window: &Window) -> gpui::Pixels {
     modal_width(window) - px(2.)
 }
 
-#[derive(Clone)]
-pub struct Seed {
-    pub ids: Vec<i64>,
-    pub label: SharedString,
-}
-
-struct SeedRows {
-    mask: Vec<bool>,
-    artists: HashSet<u32>,
-    albums: HashSet<(u32, u32)>,
-}
-
-fn seed_rows(projection: &Projection, ids: &[i64]) -> SeedRows {
-    let mask = projection
-        .filter_mask(&FilterSet::with_ids(ids.to_vec()))
-        .unwrap_or_else(|| vec![false; projection.len()]);
-    let mut artists = HashSet::new();
-    let mut albums = HashSet::new();
-    for (row, ok) in mask.iter().enumerate() {
-        if !ok {
-            continue;
-        }
-        artists.insert(projection.album_artist[row]);
-        albums.insert((projection.album_artist[row], projection.album[row]));
-    }
-    SeedRows {
-        mask,
-        artists,
-        albums,
-    }
-}
-
-impl SeedRows {
-    fn keeps(&self, row: u32) -> bool {
-        self.mask.get(row as usize).copied().unwrap_or(false)
-    }
-
-    fn keeps_head(&self, head: Head) -> bool {
-        match head {
-            Head::Artist { album_artist, .. } => self.artists.contains(&album_artist),
-            Head::Album {
-                album_artist,
-                album,
-                ..
-            } => self.albums.contains(&(album_artist, album)),
-        }
-    }
-}
-
-fn click_selection(
-    selected: &HashSet<usize>,
-    anchor: Option<usize>,
-    ix: usize,
-    shift: bool,
-    toggle: bool,
-) -> (HashSet<usize>, Option<usize>) {
-    if shift {
-        let start = anchor.unwrap_or(ix);
-        let (lo, hi) = (start.min(ix), start.max(ix));
-        let range = lo..=hi;
-        let set = if toggle {
-            selected.iter().copied().chain(range).collect()
-        } else {
-            range.collect()
-        };
-        (set, Some(start))
-    } else if toggle {
-        let mut set = selected.clone();
-        if !set.remove(&ix) {
-            set.insert(ix);
-        }
-        (set, Some(ix))
-    } else {
-        (HashSet::from([ix]), Some(ix))
-    }
-}
-
-fn nearest_selected(selected: &HashSet<usize>, from: usize) -> Option<usize> {
-    selected
-        .iter()
-        .copied()
-        .min_by_key(|&ix| (ix.abs_diff(from), ix))
-}
-
 const HIT_ROW: &str = "quick-play-row";
 
 fn station_cell() -> Div {
@@ -245,20 +168,15 @@ pub struct QuickPlay {
     query: String,
     heads: Vec<Head>,
     hits: Arc<Vec<u32>>,
-    selected: HashSet<usize>,
     cursor: usize,
-    anchor: Option<usize>,
     menu_row: Option<usize>,
     cover_paths: HashMap<i64, Option<PathBuf>>,
     scroll: UniformListScrollHandle,
     error: Option<SharedString>,
     show_config: bool,
-    seed: Option<Seed>,
-    seed_rows: Option<SeedRows>,
     show_syntax: bool,
     /// The album or artist drawn in place of the results.
     page: Option<Page>,
-    hosted: bool,
     wait: Entity<LibraryWait>,
     _input_events: Subscription,
     _library_changed: Subscription,
@@ -301,19 +219,14 @@ impl QuickPlay {
             query: String::new(),
             heads: Vec::new(),
             hits: Arc::new(Vec::new()),
-            selected: HashSet::from([0]),
             cursor: 0,
-            anchor: Some(0),
             menu_row: None,
             cover_paths: HashMap::new(),
             scroll: UniformListScrollHandle::new(),
             error: None,
             show_config: false,
-            seed: None,
-            seed_rows: None,
             show_syntax: false,
             page: None,
-            hosted: false,
             wait,
             _input_events,
             _library_changed,
@@ -324,20 +237,10 @@ impl QuickPlay {
         this
     }
 
-    pub fn set_hosted(&mut self, hosted: bool) {
-        self.hosted = hosted;
-    }
-
     fn attach_suggestions(&self, cx: &mut Context<Self>) {
         let provider = suggest::query_provider(&self.state.library, cx);
         self.search
             .update(cx, |search, cx| search.set_completions(provider, cx));
-    }
-
-    pub fn set_seed(&mut self, seed: Option<Seed>, cx: &mut Context<Self>) {
-        self.seed = seed;
-        self.page = None;
-        self.refresh(cx);
     }
 
     pub fn set_query(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -382,14 +285,10 @@ impl QuickPlay {
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        let (heads, hits, seed_rows) = {
+        let (heads, hits) = {
             let library = self.state.library.read(cx);
             match library.projection() {
                 Some(projection) => {
-                    let seed = self
-                        .seed
-                        .as_ref()
-                        .map(|seed| seed_rows(projection, &seed.ids));
                     if !self.query.is_empty() {
                         let mut heads = Vec::new();
                         for hit in projection
@@ -414,36 +313,20 @@ impl QuickPlay {
                             });
                         }
 
-                        let mut hits = projection.search_all(&self.query);
-                        if let Some(rows) = &seed {
-                            heads.retain(|head| rows.keeps_head(*head));
-                            hits.retain(|&row| rows.keeps(row));
-                        }
-                        (heads, Arc::new(hits), seed)
-                    } else if let Some(rows) = &seed {
-                        let ordered: Vec<u32> = library
-                            .order()
-                            .iter()
-                            .copied()
-                            .filter(|&row| rows.keeps(row))
-                            .collect();
-                        (Vec::new(), Arc::new(ordered), seed)
+                        (heads, Arc::new(projection.search_all(&self.query)))
                     } else {
                         let mut rows = library.order().as_ref().clone();
                         shuffle_slice(&mut rows);
-                        (Vec::new(), Arc::new(rows), seed)
+                        (Vec::new(), Arc::new(rows))
                     }
                 }
-                None => (Vec::new(), Arc::new(Vec::new()), None),
+                None => (Vec::new(), Arc::new(Vec::new())),
             }
         };
         self.heads = heads;
         self.hits = hits;
-        self.seed_rows = seed_rows;
         self.cover_paths.clear();
-        self.selected = HashSet::from([0]);
         self.cursor = 0;
-        self.anchor = Some(0);
         self.menu_row = None;
         self.error = None;
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
@@ -465,7 +348,7 @@ impl QuickPlay {
             }
 
             SearchEvent::Submitted => {
-                if self.page.is_none() && !self.selected.is_empty() {
+                if self.page.is_none() && self.len() > 0 {
                     self.activate(self.cursor, window, cx);
                 }
             }
@@ -474,7 +357,7 @@ impl QuickPlay {
         }
     }
 
-    fn move_selected(&mut self, delta: isize, cx: &mut Context<Self>) {
+    fn move_cursor(&mut self, delta: isize, cx: &mut Context<Self>) {
         if self.page.is_some() {
             return;
         }
@@ -484,53 +367,19 @@ impl QuickPlay {
             return;
         }
         let ix = (self.cursor as isize + delta).clamp(0, len as isize - 1) as usize;
-        if ix == self.cursor && self.selected.len() == 1 {
+        if ix == self.cursor {
             return;
         }
         self.cursor = ix;
-        self.selected = HashSet::from([ix]);
-        self.anchor = Some(ix);
         self.scroll.scroll_to_item(ix, ScrollStrategy::Top);
         cx.notify();
     }
 
-    fn select_all(&mut self, cx: &mut Context<Self>) {
-        let len = self.len();
-        if len == 0 {
-            return;
-        }
-        self.selected = (0..len).collect();
-        self.anchor = Some(0);
-        cx.notify();
-    }
-
-    fn select(
-        &mut self,
-        ix: usize,
-        modifiers: Modifiers,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if ix >= self.len() {
-            return;
-        }
-        let (selected, anchor) = click_selection(
-            &self.selected,
-            self.anchor,
-            ix,
-            modifiers.shift,
-            modifiers.secondary(),
-        );
-
-        self.cursor = if selected.contains(&ix) {
-            ix
-        } else {
-            nearest_selected(&selected, ix).unwrap_or(self.cursor)
-        };
-        self.selected = selected;
-        self.anchor = anchor;
-        let handle = self.search.read(cx).focus_handle(cx);
-        window.focus(&handle);
+    /// Puts the cursor on the row a menu opens for.
+    fn point_at(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu_row = Some(ix);
+        self.cursor = ix;
+        window.focus(&self.search.read(cx).focus_handle(cx));
         cx.notify();
     }
 
@@ -544,13 +393,11 @@ impl QuickPlay {
         };
         if ix < self.heads.len() {
             let head = self.heads[ix];
-            let seed = self.seed_rows.as_ref();
             library
                 .order()
                 .iter()
                 .copied()
                 .filter(|&row| head.contains(projection, row))
-                .filter(|&row| seed.is_none_or(|seed| seed.keeps(row)))
                 .take(QUEUE_CAP)
                 .map(|row| projection.db_id[row as usize])
                 .collect()
@@ -564,34 +411,13 @@ impl QuickPlay {
         }
     }
 
-    fn selection_ids(&self, cx: &App) -> Vec<i64> {
-        let mut rows: Vec<usize> = self.selected.iter().copied().collect();
-        rows.sort_unstable();
-        let library = self.state.library.read(cx);
-        let Some(projection) = library.projection() else {
-            return Vec::new();
-        };
-        let seed = self.seed_rows.as_ref();
-        let mut seen = HashSet::new();
-        let mut ids = Vec::new();
-        for ix in rows {
-            if ix < self.heads.len() {
-                let head = self.heads[ix];
-                ids.extend(
-                    library
-                        .order()
-                        .iter()
-                        .copied()
-                        .filter(|&row| head.contains(projection, row))
-                        .filter(|&row| seed.is_none_or(|seed| seed.keeps(row)))
-                        .map(|row| projection.db_id[row as usize]),
-                );
-            } else if let Some(&row) = self.hits.get(ix - self.heads.len()) {
-                ids.push(projection.db_id[row as usize]);
-            }
+    /// The row alone: an artist's or album's tracks, or the one track.
+    fn row_ids(&self, ix: usize, cx: &App) -> Vec<i64> {
+        let mut ids = self.play_ids(ix, cx);
+        if ix >= self.heads.len() {
+            ids.truncate(1);
         }
-        ids.retain(|id| seen.insert(*id));
-        ids.truncate(QUEUE_CAP);
+
         ids
     }
 
@@ -664,8 +490,7 @@ impl QuickPlay {
         }
 
         let state = self.state.clone();
-        let modal = !self.hosted;
-        let view = cx.new(|cx| AlbumPage::new(state, subject, modal, window, cx));
+        let view = cx.new(|cx| AlbumPage::new(state, subject, true, window, cx));
         let _events = cx.subscribe_in(&view, window, |this, _, event, window, cx| match event {
             PageEvent::Left => this.leave_page(window, cx),
             PageEvent::Picked => this.picked(cx),
@@ -702,7 +527,7 @@ impl QuickPlay {
 
     /// The search over the main window closes behind a pick.
     fn picked(&self, cx: &mut Context<Self>) {
-        if !self.hosted && !declared::SEARCH_KEEP_OPEN.now() {
+        if !declared::SEARCH_KEEP_OPEN.now() {
             cx.emit(DismissEvent);
         }
     }
@@ -734,12 +559,8 @@ impl QuickPlay {
         }
     }
 
-    /// Queues the row alone: an artist's or album's tracks, or the one track.
     fn enqueue(&self, ix: usize, next: bool, cx: &mut Context<Self>) {
-        let mut ids = self.play_ids(ix, cx);
-        if ix >= self.heads.len() {
-            ids.truncate(1);
-        }
+        let ids = self.row_ids(ix, cx);
 
         panel::queue_tracks(&self.state, &ids, next, cx);
     }
@@ -777,7 +598,6 @@ impl QuickPlay {
 
     fn hit_rows(&mut self, range: std::ops::Range<usize>, cx: &mut Context<Self>) -> Vec<Div> {
         let show_cover = declared::SEARCH_COVER.now();
-        let hosted = self.hosted;
         let head_count = self.heads.len();
         let rows: Vec<RowInfo> = {
             let QuickPlay {
@@ -906,35 +726,22 @@ impl QuickPlay {
                     .items_center()
                     .gap(tokens::SPACE_SM)
                     .cursor_pointer()
-                    .when(self.selected.contains(&ix), |d| {
+                    .when(self.cursor == ix, |d| {
                         d.bg(palette::alpha(palette::accent(), 0x26))
                     })
-                    .when(
-                        hosted && self.cursor == ix && self.selected.len() > 1,
-                        |d| d.bg(palette::alpha(palette::accent(), 0x3d)),
-                    )
                     .hover(|d| d.bg(palette::bg_control_hover_opaque()))
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                            if !this.hosted || event.click_count > 1 {
-                                this.activate(ix, window, cx);
-                            } else {
-                                this.select(ix, event.modifiers, window, cx);
-                            }
+                        cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                            this.activate(ix, window, cx)
                         }),
                     )
-                    .when(hosted, |d| {
-                        d.on_mouse_down(
-                            MouseButton::Right,
-                            cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                                this.menu_row = Some(ix);
-                                if !this.selected.contains(&ix) {
-                                    this.select(ix, Modifiers::default(), window, cx);
-                                }
-                            }),
-                        )
-                    })
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                            this.point_at(ix, window, cx)
+                        }),
+                    )
                     .when(is_station, |d| d.child(station_cell()))
                     .when(show_cover && !is_station, |d| {
                         d.child(track_columns::cover_cell(
@@ -969,7 +776,7 @@ impl QuickPlay {
                         div()
                             .flex()
                             .flex_none()
-                            // The row plays or selects on a press.
+                            // The row acts on a press.
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .child(self.row_button(
                                 ix,
@@ -1046,6 +853,7 @@ impl QuickPlay {
             .children(
                 QUERY_FIELDS
                     .iter()
+                    .filter(|(_, field)| hinted(*field))
                     .map(|(name, _)| self.hint_chip(SharedString::from(format!("{name}:")), cx)),
             )
             .children(
@@ -1055,41 +863,25 @@ impl QuickPlay {
             )
     }
 
-    fn seed_chip(&self, label: SharedString, cx: &mut Context<Self>) -> Div {
+    /// Takes the query to Power Search, where more can be done with everything it finds.
+    fn power_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         div()
-            .pt(tokens::SPACE_SM)
-            .flex()
-            .flex_row()
-            .items_center()
+            .id("quick-play-power")
+            .flex_none()
+            .p(tokens::SPACE_XS)
+            .rounded(tokens::RADIUS)
+            .cursor_pointer()
+            .hover(|d| d.bg(palette::bg_control()))
+            .tooltip(|window, cx| Tooltip::new(rox_i18n::t!("power-search-open")).build(window, cx))
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                openers::power_search(this.state.clone(), &this.query, cx);
+                cx.emit(DismissEvent);
+            }))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(tokens::SPACE_XS)
-                    .pl(tokens::SPACE_XS)
-                    .pr(px(3.))
-                    .py(px(1.))
-                    .rounded(tokens::RADIUS)
-                    .bg(palette::bg_control())
-                    .text_xs()
-                    .text_color(palette::text())
-                    .child(label)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .cursor_pointer()
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _, cx| this.set_seed(None, cx)),
-                            )
-                            .child(
-                                svg()
-                                    .path(icons::CLOSE)
-                                    .size(px(10.))
-                                    .text_color(palette::text_muted()),
-                            ),
-                    ),
+                svg()
+                    .path(icons::EXTERNAL_LINK)
+                    .size(px(16.))
+                    .text_color(palette::text_muted()),
             )
     }
 
@@ -1134,17 +926,15 @@ impl QuickPlay {
                 None,
                 track_choices(cx),
             ))
-            .when(!self.hosted, |d| {
-                d.child(panel::setting_row(
-                    rox_i18n::t!(declared::SEARCH_KEEP_OPEN.label),
-                    None,
-                    panel::toggle(
-                        declared::SEARCH_KEEP_OPEN.now(),
-                        |_: &mut Self, on, cx| declared::SEARCH_KEEP_OPEN.set(on, cx),
-                        cx,
-                    ),
-                ))
-            })
+            .child(panel::setting_row(
+                rox_i18n::t!(declared::SEARCH_KEEP_OPEN.label),
+                None,
+                panel::toggle(
+                    declared::SEARCH_KEEP_OPEN.now(),
+                    |_: &mut Self, on, cx| declared::SEARCH_KEEP_OPEN.set(on, cx),
+                    cx,
+                ),
+            ))
             .child(panel::setting_row_wrap(
                 rox_i18n::t!("quick-play-display"),
                 None,
@@ -1165,9 +955,7 @@ impl QuickPlay {
                         cx,
                     ))
                     .child(display_toggle(icons::TAG, &declared::SEARCH_TERMS, cx))
-                    .when(!self.hosted, |d| {
-                        d.child(display_toggle(icons::CONTRAST, &declared::SEARCH_DIM, cx))
-                    }),
+                    .child(display_toggle(icons::CONTRAST, &declared::SEARCH_DIM, cx)),
             ))
     }
 
@@ -1192,25 +980,21 @@ impl QuickPlay {
             return row.flex().px(px(16.)).py(tokens::SPACE_SM).child(back);
         }
 
-        row.p(tokens::SPACE_SM)
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(tokens::SPACE_SM)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(self.search.update(cx, |search, cx| search.element(cx))),
-                    )
-                    .child(self.config_button(cx)),
-            )
-            .when_some(
-                self.seed.as_ref().map(|seed| seed.label.clone()),
-                |d, label| d.child(self.seed_chip(label, cx)),
-            )
+        row.p(tokens::SPACE_SM).child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(tokens::SPACE_SM)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(self.search.update(cx, |search, cx| search.element(cx))),
+                )
+                .child(self.power_button(cx))
+                .child(self.config_button(cx)),
+        )
     }
 }
 
@@ -1289,21 +1073,17 @@ impl Render for QuickPlay {
         } else {
             len.clamp(1, VISIBLE_ROWS)
         };
-        let list_h: gpui::Length = if self.hosted {
-            relative(1.).into()
-        } else {
-            px(self.row_h() * shown_rows as f32).into()
-        };
+        let list_h = px(self.row_h() * shown_rows as f32);
         let this = cx.entity().downgrade();
         let list = if face == Face::Wait {
             div()
-                .h(list_h)
+                .h(relative(1.))
                 .flex()
                 .child(library_wait::wait(&self.wait))
                 .into_any_element()
         } else if face != Face::Rows {
             div()
-                .h(list_h)
+                .h(relative(1.))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -1321,16 +1101,16 @@ impl Render for QuickPlay {
                     .unwrap_or_default()
             })
             .track_scroll(self.scroll.clone())
-            .h(list_h)
+            .h(relative(1.))
             .w_full()
             .into_any_element()
         };
 
-        let list = if self.hosted {
+        let list = {
             let weak = cx.entity().downgrade();
             div()
-                .flex_1()
                 .min_h_0()
+                .h(list_h)
                 .child(list)
                 .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, _| {
                     if event.button == MouseButton::Right {
@@ -1348,20 +1128,11 @@ impl Render for QuickPlay {
                         return menu;
                     };
                     let view = this.read(cx);
-                    let ids = view.selection_ids(cx);
-                    let rows = view.selected.len();
-                    let label = if rows > 1 {
-                        rox_i18n::t!("library-play-tracks", count = rows as u64).to_string()
-                    } else {
-                        match view.heads.get(ix) {
-                            Some(Head::Album { .. }) => {
-                                rox_i18n::t!("library-play-album").to_string()
-                            }
-                            Some(Head::Artist { .. }) => {
-                                rox_i18n::t!("library-play-group").to_string()
-                            }
-                            None => rox_i18n::t!("library-play").to_string(),
-                        }
+                    let ids = view.row_ids(ix, cx);
+                    let label = match view.heads.get(ix) {
+                        Some(Head::Album { .. }) => rox_i18n::t!("library-play-album"),
+                        Some(Head::Artist { .. }) => rox_i18n::t!("library-play-group"),
+                        None => rox_i18n::t!("library-play"),
                     };
                     let state = view.state.clone();
                     let play = this.downgrade();
@@ -1370,23 +1141,11 @@ impl Render for QuickPlay {
                         ..panel::Extras::default()
                     };
                     let on_play = move |_: &mut Window, cx: &mut App| {
-                        let Some(this) = play.upgrade() else {
-                            return;
-                        };
-                        this.update(cx, |this, cx| {
-                            if this.selected.len() > 1 {
-                                let ids = this.selection_ids(cx);
-                                this.play_whole(ids, None, cx);
-                            } else {
-                                this.play(ix, cx);
-                            }
-                        });
+                        play.update(cx, |this, cx| this.play(ix, cx)).ok();
                     };
                     panel::track_actions_with(menu, state, ids, label, extras, window, cx, on_play)
                 })
                 .into_any_element()
-        } else {
-            list
         };
 
         let terms = declared::SEARCH_TERMS.now();
@@ -1394,15 +1153,11 @@ impl Render for QuickPlay {
             Some(page) => div()
                 .min_h_0()
                 .bg(palette::bg_elevated_opaque())
-                .map(|d| match self.hosted {
-                    true => d.flex_1(),
-                    false => {
-                        let room = frame_size(window).height * PAGE_SHARE;
-                        let room = room.max(px(PAGE_MIN.1));
-                        d.flex()
-                            .flex_col()
-                            .max_h(palette::scaled_px(PAGE_H).min(room))
-                    }
+                .flex()
+                .flex_col()
+                .max_h({
+                    let room = frame_size(window).height * PAGE_SHARE;
+                    palette::scaled_px(PAGE_H).min(room.max(px(PAGE_MIN.1)))
                 })
                 .child(page.view.clone())
                 .into_any_element(),
@@ -1411,47 +1166,34 @@ impl Render for QuickPlay {
         };
 
         div()
-            .when(self.hosted, |d| d.size_full())
-            .when(!self.hosted, |d| {
-                let room = frame_size(window).height - modal_top(window);
-                d.w(modal_width(window)).max_h(room - px(MODAL_GAP))
-            })
+            .w(modal_width(window))
+            .max_h(frame_size(window).height - modal_top(window) - px(MODAL_GAP))
             .flex()
             .flex_col()
             .bg(palette::bg_menu_opaque())
-            .when(!self.hosted, |d| {
-                d.rounded(tokens::RADIUS)
-                    .border_1()
-                    .border_color(palette::border_light())
-                    .shadow_md()
-                    .occlude()
-                    .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
-            })
+            .rounded(tokens::RADIUS)
+            .border_1()
+            .border_color(palette::border_light())
+            .shadow_md()
+            .occlude()
             .key_context("SearchInput")
             // The single-line input swallows up, down and the page keys, so the list goes first.
             .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
                 if !this.menu_action(Box::new(MoveUp), window, cx) {
-                    this.move_selected(-1, cx);
+                    this.move_cursor(-1, cx);
                 }
             }))
             .capture_action(cx.listener(|this, _: &MoveDown, window, cx| {
                 if !this.menu_action(Box::new(MoveDown), window, cx) {
-                    this.move_selected(1, cx);
+                    this.move_cursor(1, cx);
                 }
             }))
             .capture_action(
-                cx.listener(|this, _: &MovePageUp, _, cx| this.move_selected(-PAGE_ROWS, cx)),
+                cx.listener(|this, _: &MovePageUp, _, cx| this.move_cursor(-PAGE_ROWS, cx)),
             )
             .capture_action(
-                cx.listener(|this, _: &MovePageDown, _, cx| this.move_selected(PAGE_ROWS, cx)),
+                cx.listener(|this, _: &MovePageDown, _, cx| this.move_cursor(PAGE_ROWS, cx)),
             )
-            .capture_action(cx.listener(|this, _: &SelectAll, _, cx| {
-                if this.hosted && this.page.is_none() {
-                    this.select_all(cx);
-                } else {
-                    cx.propagate();
-                }
-            }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key != "escape" {
                     return;
@@ -1489,141 +1231,5 @@ impl Render for QuickPlay {
                         .child(error),
                 )
             })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use rox_library::rusqlite::Connection;
-    use rox_library::{TrackRow, store};
-
-    fn track(path: &str, album_artist: &str, album: &str) -> TrackRow {
-        TrackRow {
-            remote_url: String::new(),
-            remote_live: false,
-            path: path.into(),
-            sub: 0,
-            cue: None,
-            title: "Song".into(),
-            artist: album_artist.into(),
-            album_artist: album_artist.into(),
-            album: album.into(),
-            title_sort: String::new(),
-            artist_sort: String::new(),
-            album_artist_sort: String::new(),
-            album_sort: String::new(),
-            genre: String::new(),
-            comment: String::new(),
-            composer: String::new(),
-            recording_id: String::new(),
-            isrc: String::new(),
-            month: 0,
-            day: 0,
-            year: 0,
-            disc_no: 1,
-            track_no: 1,
-            duration_ms: 200_000,
-            codec: "mp3".into(),
-            bitrate_kbps: 320,
-            sample_rate_hz: 44100,
-            bit_depth: 0,
-            rating: 0,
-            replay_gain: Default::default(),
-            bpm: None,
-            size: 0,
-            mtime: 0,
-            ..Default::default()
-        }
-    }
-
-    fn projection(rows: &[TrackRow]) -> Projection {
-        let mut conn = Connection::open_in_memory().unwrap();
-        store::init_schema(&conn).unwrap();
-        store::insert_batch(&mut conn, rows).unwrap();
-        Projection::load_serial(&conn, false).unwrap()
-    }
-
-    #[test]
-    fn a_seed_keeps_its_own_rows_and_the_groups_they_sit_in() {
-        let p = projection(&[
-            track("/m/a/1.mp3", "In", "First"),
-            track("/m/a/2.mp3", "In", "Second"),
-            track("/m/b/1.mp3", "Out", "Third"),
-            track("/m/b/2.mp3", "Out", "Fourth"),
-        ]);
-        let row_of = |album: &str| {
-            (0..p.len() as u32)
-                .find(|&row| p.albums.strings[p.album[row as usize] as usize] == album)
-                .expect("row present")
-        };
-        let (kept, dropped) = (row_of("First"), row_of("Third"));
-        let seed = seed_rows(&p, &[p.db_id[kept as usize]]);
-
-        assert!(seed.keeps(kept));
-        assert!(!seed.keeps(dropped));
-        assert!(!seed.keeps(p.len() as u32 + 10));
-
-        let head = |row: u32| Head::Album {
-            album_artist: p.album_artist[row as usize],
-            album: p.album[row as usize],
-            row,
-        };
-        assert!(seed.keeps_head(head(kept)));
-        assert!(!seed.keeps_head(head(dropped)));
-        assert!(seed.keeps_head(Head::Artist {
-            album_artist: p.album_artist[kept as usize],
-            row: kept,
-        }));
-        assert!(!seed.keeps_head(Head::Artist {
-            album_artist: p.album_artist[dropped as usize],
-            row: dropped,
-        }));
-    }
-
-    #[test]
-    fn a_click_takes_a_row_a_toggle_or_a_range() {
-        let (set, anchor) = click_selection(&HashSet::new(), None, 3, false, false);
-        assert_eq!(set, HashSet::from([3]));
-        assert_eq!(anchor, Some(3));
-
-        let (set, anchor) = click_selection(&set, anchor, 5, false, true);
-        assert_eq!(set, HashSet::from([3, 5]));
-        assert_eq!(anchor, Some(5));
-        let (off, _) = click_selection(&set, anchor, 5, false, true);
-        assert_eq!(off, HashSet::from([3]));
-
-        let (set, anchor) = click_selection(&set, Some(2), 4, true, false);
-        assert_eq!(set, HashSet::from([2, 3, 4]));
-        assert_eq!(anchor, Some(2));
-        let (set, anchor) = click_selection(&set, anchor, 0, true, false);
-        assert_eq!(set, HashSet::from([0, 1, 2]));
-        assert_eq!(anchor, Some(2));
-
-        let (set, anchor) = click_selection(&HashSet::new(), None, 7, true, false);
-        assert_eq!(set, HashSet::from([7]));
-        assert_eq!(anchor, Some(7));
-
-        let (set, anchor) = click_selection(&HashSet::from([0, 1]), Some(5), 7, true, true);
-        assert_eq!(set, HashSet::from([0, 1, 5, 6, 7]));
-        assert_eq!(anchor, Some(5));
-    }
-
-    #[test]
-    fn the_cursor_follows_a_toggle_off_to_a_lit_row() {
-        let set = HashSet::from([1, 4, 9]);
-        assert_eq!(nearest_selected(&set, 5), Some(4));
-        assert_eq!(nearest_selected(&set, 7), Some(9));
-        assert_eq!(nearest_selected(&HashSet::from([2, 4]), 3), Some(2));
-        assert_eq!(nearest_selected(&HashSet::new(), 3), None);
-    }
-
-    #[test]
-    fn an_empty_seed_keeps_nothing() {
-        let p = projection(&[track("/m/a/1.mp3", "In", "First")]);
-        let seed = seed_rows(&p, &[]);
-        assert!(!seed.keeps(0));
-        assert!(seed.artists.is_empty());
-        assert!(seed.albums.is_empty());
     }
 }

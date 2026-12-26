@@ -12,7 +12,7 @@ use crate::matching::{Phase, confidence_badge, confidence_bar, note, open_or_foc
 use rox_core::settings::lyrics_dir;
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
-use rox_net::providers::{LyricsCandidate, TrackQuery};
+use rox_net::providers::{LyricsCandidate, LyricsTiming, TrackQuery};
 use rox_panel_api::panel::AppState;
 use rox_panel_kit::PlaceholderKey as _;
 use rox_panel_kit::ui::{self as settings_ui, SECTION_GAP, footer_buttons, section, window_footer};
@@ -323,13 +323,20 @@ impl LyricsMatch {
                                     .flex_none()
                                     .text_xs()
                                     .text_color(palette::text_muted())
-                                    .child(if candidate.synced {
-                                        rox_i18n::t!(
+                                    .child(match candidate.timing() {
+                                        LyricsTiming::Word => rox_i18n::t!(
+                                            "lyrics-matcher-word-synced-tag",
+                                            provider = candidate.provider.as_ref()
+                                        ),
+
+                                        LyricsTiming::Line => rox_i18n::t!(
                                             "lyrics-matcher-synced-tag",
                                             provider = candidate.provider.as_ref()
-                                        )
-                                    } else {
-                                        SharedString::from(candidate.provider.to_string())
+                                        ),
+
+                                        LyricsTiming::Plain => {
+                                            SharedString::from(candidate.provider.to_string())
+                                        }
                                     }),
                             )
                             .child(confidence_badge(candidate.confidence)),

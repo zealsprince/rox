@@ -428,8 +428,7 @@ pub(crate) enum PageEvent {
 
 pub(crate) struct AlbumPage {
     state: AppState,
-    /// In the modal over the main window. A press on a menu reaching past its edge would dismiss
-    /// it, so it has none.
+    /// In the modal over the main window.
     modal: bool,
     subject: Subject,
     /// `None` when the library has nothing by the subject's name.
@@ -518,12 +517,13 @@ impl AlbumPage {
         self.turn(None, window, cx);
     }
 
-    /// What Back returns to: the page before this one, or the search.
+    /// What Back returns to: the page before this one, or the search it opened over.
     pub(crate) fn back_label(&self) -> SharedString {
         match self.trail.last() {
             Some((subject, _)) if !subject.name().is_empty() => subject.name().to_string().into(),
             Some(_) => rox_i18n::t!("album-page-no-album"),
-            None => rox_i18n::t!("menu-quick-play"),
+            None if self.modal => rox_i18n::t!("menu-quick-play"),
+            None => rox_i18n::t!("menu-power-search"),
         }
     }
 
@@ -851,6 +851,27 @@ impl AlbumPage {
             Subject::Album { .. } => framed(image, side, tokens::RADIUS, icons::MUSIC),
             Subject::Artist(_) => framed(image, side, side / 2., icons::USER),
         }
+    }
+
+    fn header_with_menu(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let header = self.header(window, cx);
+        let weak = cx.entity().downgrade();
+
+        div()
+            .id("album-page-header")
+            .flex_none()
+            .child(header.context_menu(move |menu, window, cx| {
+                let Some(this) = weak.upgrade() else {
+                    return menu;
+                };
+                let ids = this.read(cx).all_ids();
+
+                Self::menu(&this, menu, ids, window, cx, |this, cx| this.play_all(cx))
+            }))
     }
 
     fn header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -1214,10 +1235,6 @@ impl AlbumPage {
             ));
 
         let slot = div().id(("album-page-track", ix)).size_full();
-        if self.modal {
-            return slot.child(row);
-        }
-
         let weak = cx.entity().downgrade();
         slot.child(row.context_menu(move |menu, window, cx| {
             let Some(this) = weak.upgrade() else {
@@ -1327,10 +1344,6 @@ impl AlbumPage {
             );
 
         let slot = div().id(("album-page-album", ix)).flex_none();
-        if self.modal {
-            return Some(slot.child(body).into_any_element());
-        }
-
         let weak = cx.entity().downgrade();
         let name = title.text;
         let tile = slot.child(body.context_menu(move |menu, window, cx| {
@@ -1430,7 +1443,7 @@ impl AlbumPage {
         match library_wait::face(phase, self.page.is_some(), false) {
             Face::Rows => room
                 .flex_col()
-                .child(self.header(window, cx))
+                .child(self.header_with_menu(window, cx))
                 .child(self.list(window, cx)),
 
             // With no list to hold the focus, the body does, or Escape and Back reach nothing.

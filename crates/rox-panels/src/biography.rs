@@ -225,7 +225,7 @@ pub struct BiographyPanel {
     finding: Option<(String, String, Finding)>,
     finding_gen: u64,
     picker: Picker,
-    menu_row: Option<Unheld>,
+    menu_row: Option<Result<i64, Unheld>>,
     scroll: ScrollHandle,
     focus: FocusHandle,
     opacity_scrub: ScrubState,
@@ -1304,10 +1304,29 @@ impl BiographyPanel {
 
                 let wanted = this.read(cx).menu_row.clone();
                 this.update(cx, |this, cx| match wanted {
-                    Some(wanted) => {
+                    Some(Ok(id)) => {
+                        let panel = cx.entity().downgrade();
+                        let menu = panel::track_actions(
+                            menu,
+                            this.state.clone(),
+                            vec![id],
+                            rox_i18n::t!("library-play"),
+                            window,
+                            cx,
+                            move |_, cx| {
+                                if let Some(this) = panel.upgrade() {
+                                    this.update(cx, |this, cx| this.play(id, false, cx));
+                                }
+                            },
+                        );
+                        this.dropdown_menu(menu.separator(), window, cx)
+                    }
+
+                    Some(Err(wanted)) => {
                         let menu = this.play_from_menu(menu, wanted, window, cx);
                         this.dropdown_menu(menu.separator(), window, cx)
                     }
+
                     None => this.dropdown_menu(menu, window, cx),
                 })
             }))
@@ -1898,6 +1917,13 @@ impl BiographyPanel {
                             this.select(id, cx);
                         }
                     }),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                        this.menu_row = Some(Ok(id));
+                        this.select(id, cx);
+                    }),
                 );
         } else if let Err(wanted) = held {
             let (play, queue, open) = (wanted.clone(), wanted.clone(), wanted.clone());
@@ -1967,7 +1993,7 @@ impl BiographyPanel {
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |this, _: &MouseDownEvent, _, _| {
-                        this.menu_row = Some(wanted.clone());
+                        this.menu_row = Some(Err(wanted.clone()));
                     }),
                 );
         }

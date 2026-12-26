@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -410,6 +411,15 @@ fn menu_tracks(rows: &[Row], selected: &HashSet<i64>, member_id: i64, track_id: 
         .collect()
 }
 
+/// The rows of the tracks under the album heading at `ix`.
+fn heading_run(rows: &[Row], ix: usize) -> Option<Range<usize>> {
+    let is_track = |row: &Row| matches!(row, Row::Track(_));
+    let start = ix + rows.get(ix..)?.iter().position(is_track)?;
+    let len = rows[start..].iter().take_while(|row| is_track(row)).count();
+
+    Some(start..start + len)
+}
+
 /// What a playlist's head shows where its track count sits.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Tally {
@@ -443,8 +453,8 @@ enum Row {
         name: String,
         depth: usize,
         open: bool,
-        /// The playlists in it and in every folder under it.
-        holds: usize,
+        /// The tracks of the playlists in it and in every folder under it.
+        tracks: u64,
     },
     Head {
         id: i64,
@@ -883,21 +893,17 @@ impl PlaylistsPanel {
         };
         let outline = folders::outline(&playlists, &folders, folded);
         let mut unproven: Vec<(usize, Row)> = Vec::new();
+        let mut counts: HashMap<i64, u64> = HashMap::new();
 
         for line in outline {
             let (at, place) = match line {
-                folders::Line::Folder {
-                    id,
-                    name,
-                    depth,
-                    holds,
-                } => {
+                folders::Line::Folder { id, name, depth } => {
                     let row = Row::Folder {
                         id,
                         name,
                         depth,
                         open: !folded.contains(&id),
-                        holds,
+                        tracks: 0,
                     };
                     if searching {
                         unproven.retain(|(above, _)| *above < depth);
@@ -932,6 +938,7 @@ impl PlaylistsPanel {
                 (None, true) => (playlist.tracks, library.playlist_tracks(playlist.id)),
                 (None, false) => (playlist.tracks, Vec::new()),
             };
+            counts.insert(playlist.id, count);
 
             let mut visible: Vec<usize> = if searching {
                 (0..all.len())
@@ -1031,6 +1038,27 @@ impl PlaylistsPanel {
             }
             settle(&mut rows[first_track..], place, fixed);
         }
+        // What's left is in a folded folder, whose own count still takes it in.
+        for playlist in playlists.iter().flatten() {
+            let count = match playlist.kind {
+                PlaylistKind::Smart => {
+                    let def = library.playlist_stored(playlist.id).readable();
+                    reads_listens |= def.as_ref().is_some_and(|def| def.reads_listens());
+                    def.map_or(0, |def| library.smart_ids(&def).len() as u64)
+                }
+
+                PlaylistKind::Static => playlist.tracks,
+            };
+            counts.insert(playlist.id, count);
+        }
+
+        let totals = folders::track_totals(&folders, counts);
+        for row in &mut rows {
+            if let Row::Folder { id, tracks, .. } = row {
+                *tracks = totals.get(id).copied().unwrap_or(0);
+            }
+        }
+
         self.rows = rows;
         self.drag_gen += 1;
         self.albums = albums;
@@ -2415,7 +2443,8 @@ mod tests {
     use rox_library::playlists::{SmartDef, Stored};
 
     use super::{
-        PlaylistsConfig, Row, Tally, TrackRow, fold_head_lines, menu_tracks, play_index, play_order,
+        PlaylistsConfig, Row, Tally, TrackRow, fold_head_lines, heading_run, menu_tracks,
+        play_index, play_order,
     };
     use crate::group_head::{self, HeadPiece};
     use crate::panel::{DividerStyle, GapLength};
@@ -2502,6 +2531,24 @@ mod tests {
         assert!(menu_tracks(&rows, &selected, 12, 102) == vec![100, 102]);
         assert!(menu_tracks(&rows, &selected, 11, 101) == vec![101]);
         assert!(menu_tracks(&rows, &HashSet::new(), 10, 100) == vec![100]);
+    }
+
+    #[test]
+    fn a_heading_covers_the_tracks_up_to_the_next_one() {
+        let place = super::Place::default();
+        let rows = vec![
+            Row::Album { group: 0, place },
+            Row::AlbumMeta { group: 0, place },
+            track(10, 100),
+            track(11, 101),
+            Row::Album { group: 1, place },
+            track(12, 102),
+        ];
+
+        assert_eq!(heading_run(&rows, 0), Some(2..4));
+        assert_eq!(heading_run(&rows, 1), Some(2..4), "the meta line too");
+        assert_eq!(heading_run(&rows, 4), Some(5..6));
+        assert_eq!(heading_run(&rows, 6), None);
     }
 
     #[test]

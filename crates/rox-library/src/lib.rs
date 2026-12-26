@@ -10,6 +10,7 @@ pub mod duplicates;
 pub mod embed_tag;
 pub mod embeddings;
 pub mod exclude;
+pub mod extra_tags;
 pub mod fold;
 pub mod folders;
 pub mod genre;
@@ -132,6 +133,8 @@ pub struct TrackRow {
     pub compilation: Option<bool>,
     pub movement_no: u16,
     pub text_tags: text_tags::TextTags,
+    /// Every other text tag of the file, a name and its value.
+    pub custom_tags: Vec<(String, String)>,
     pub size: u64,
     pub mtime: i64,
 }

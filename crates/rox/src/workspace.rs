@@ -591,6 +591,7 @@ pub struct Workspace {
     titled_track: Option<TrackKey>,
     titled_live_rev: Option<u64>,
     _layout_changed: Subscription,
+    _focus_lost: Subscription,
     _player_changed: Subscription,
     _clock_ticked: Subscription,
     _library_changed: Subscription,
@@ -878,6 +879,10 @@ impl Workspace {
                 }
             });
 
+        // Another view or workspace takes the focused panel off screen with its handle still
+        // set, and then no workspace key lands.
+        let _focus_lost = cx.on_focus_lost(window, |this, window, _| window.focus(&this.focus));
+
         let _library_changed = cx.observe(&state.library, |this, _, cx| {
             this.titled_track = None;
 
@@ -1031,6 +1036,7 @@ impl Workspace {
             titled_track: None,
             titled_live_rev: None,
             _layout_changed,
+            _focus_lost,
             _player_changed,
             _clock_ticked,
             _library_changed,
@@ -1627,8 +1633,13 @@ impl Render for Workspace {
                 // Not deferred: gpui panics on a defer_draw inside a deferred draw.
                 // `overlay_phase` keeps a panel's end-of-frame shader pass from swallowing it.
                 .when_some(self.quick_play.clone(), |d, modal| {
+                    // A press outside closes it from here: the modal's own `on_mouse_down_out`
+                    // would take one on a menu that reaches past its edge as well.
                     let float = float_modal(modal, window)
-                        .when(declared::SEARCH_DIM.now(), |d| dimmed(d, window));
+                        .when(declared::SEARCH_DIM.now(), |d| dimmed(d, window))
+                        .on_any_mouse_down(
+                            cx.listener(|this, _, window, cx| this.toggle_quick_play(window, cx)),
+                        );
                     d.child(overlay_phase(float))
                 })
                 .when_some(self.goto.clone(), |d, modal| {

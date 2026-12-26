@@ -16,9 +16,11 @@ const EXAMPLES: &[&str] = &[
     "quick-play-syntax-folder",
     "quick-play-syntax-folder-whole",
     "quick-play-syntax-numeric",
+    "quick-play-syntax-length",
     "quick-play-syntax-recent",
     "quick-play-syntax-stale",
     "quick-play-syntax-year",
+    "quick-play-syntax-custom",
     "quick-play-syntax-absent",
     "quick-play-syntax-exclude",
 ];
@@ -41,7 +43,16 @@ pub fn field_label(field: QueryField) -> SharedString {
         QueryField::Plays => rox_i18n::t!("order-key-plays"),
         QueryField::LastPlayed => rox_i18n::t!("order-key-last-played"),
         QueryField::Added => rox_i18n::t!("order-key-added"),
+        QueryField::TrackNo => rox_i18n::t!("order-key-track-number"),
+        QueryField::DiscNo => rox_i18n::t!("tags-field-disc"),
+        QueryField::Length => rox_i18n::t!("order-key-length"),
+        QueryField::Bitrate => rox_i18n::t!("metadata-field-bitrate"),
+        QueryField::SampleRate => rox_i18n::t!("metadata-field-sample-rate"),
+        QueryField::BitDepth => rox_i18n::t!("metadata-field-bit-depth"),
+        QueryField::Bpm => rox_i18n::t!("columns-bpm"),
+        QueryField::FileName => rox_i18n::t!("order-key-file-name"),
         QueryField::Text(tag) => crate::order::text_label(tag),
+        QueryField::Custom(tag) => tag.label().into(),
     }
 }
 

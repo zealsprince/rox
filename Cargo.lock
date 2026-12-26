@@ -124,6 +124,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4b46cbb362ab8752921c97e041f5e366ee6297bd428a31275b9fcf1e380f7299"
 
 [[package]]
+name = "annotate-snippets"
+version = "0.12.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0258346f92c78dbc5b336b9a5b27c64447aa10643bc64e651db2edb145361564"
+dependencies = [
+ "anstyle",
+ "memchr",
+ "unicode-width",
+]
+
+[[package]]
 name = "anstyle"
 version = "1.0.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3632,6 +3643,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "granit-parser"
+version = "3.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0c0c9c8d86604ffb2ea33fd74af1c56902afeabd6570996f27088cd56cbcdaec"
+dependencies = [
+ "smallvec",
+]
+
+[[package]]
 name = "grid"
 version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6948,7 +6968,7 @@ dependencies = [
 
 [[package]]
 name = "rox"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "anyhow",
  "async-channel 2.5.0",
@@ -7014,7 +7034,7 @@ dependencies = [
 
 [[package]]
 name = "rox-acoustic"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "candle-core",
  "candle-nn",
@@ -7033,11 +7053,11 @@ dependencies = [
 
 [[package]]
 name = "rox-ape"
-version = "2.2.0"
+version = "2.3.0"
 
 [[package]]
 name = "rox-canvas"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "log",
  "serde",
@@ -7046,7 +7066,7 @@ dependencies = [
 
 [[package]]
 name = "rox-cli"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "base64 0.22.1",
  "dirs 5.0.1",
@@ -7057,7 +7077,7 @@ dependencies = [
 
 [[package]]
 name = "rox-core"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "async-task",
  "base64 0.22.1",
@@ -7084,7 +7104,7 @@ dependencies = [
 
 [[package]]
 name = "rox-design"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "gpui",
  "gpui-component",
@@ -7098,7 +7118,7 @@ dependencies = [
 
 [[package]]
 name = "rox-dock"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "anyhow",
  "gpui",
@@ -7113,7 +7133,7 @@ dependencies = [
 
 [[package]]
 name = "rox-frames"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "libc",
  "tempfile",
@@ -7122,11 +7142,11 @@ dependencies = [
 
 [[package]]
 name = "rox-genre"
-version = "2.2.0"
+version = "2.3.0"
 
 [[package]]
 name = "rox-i18n"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "fixed_decimal",
  "fluent-bundle",
@@ -7150,7 +7170,7 @@ dependencies = [
 
 [[package]]
 name = "rox-ipc"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "async-channel 2.5.0",
  "dirs 5.0.1",
@@ -7161,7 +7181,7 @@ dependencies = [
 
 [[package]]
 name = "rox-library"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "async-channel 2.5.0",
  "base64 0.22.1",
@@ -7191,7 +7211,7 @@ dependencies = [
 
 [[package]]
 name = "rox-mcp"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "dirs 5.0.1",
  "rox-ipc",
@@ -7200,7 +7220,7 @@ dependencies = [
 
 [[package]]
 name = "rox-milkdrop"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "crossbeam-channel",
  "glutin",
@@ -7217,20 +7237,21 @@ dependencies = [
 
 [[package]]
 name = "rox-milkdrop-sys"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "cmake",
 ]
 
 [[package]]
 name = "rox-net"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "dotenvy",
  "md5",
  "rox-core",
  "rox-package",
  "serde",
+ "serde-saphyr",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
@@ -7239,7 +7260,7 @@ dependencies = [
 
 [[package]]
 name = "rox-package"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "flate2",
  "image",
@@ -7255,7 +7276,7 @@ dependencies = [
 
 [[package]]
 name = "rox-panel-api"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "anyhow",
  "getrandom 0.3.4",
@@ -7283,7 +7304,7 @@ dependencies = [
 
 [[package]]
 name = "rox-panel-kit"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "gpui",
  "gpui-component",
@@ -7294,7 +7315,7 @@ dependencies = [
 
 [[package]]
 name = "rox-panels"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "dirs 5.0.1",
  "gpui",
@@ -7322,7 +7343,7 @@ dependencies = [
 
 [[package]]
 name = "rox-playback"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "alsa",
  "async-io 2.6.0",
@@ -7355,7 +7376,7 @@ dependencies = [
 
 [[package]]
 name = "rox-plugins"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "base64 0.22.1",
  "libc",
@@ -7372,7 +7393,7 @@ dependencies = [
 
 [[package]]
 name = "rox-romanize"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "lindera",
  "log",
@@ -7387,7 +7408,7 @@ dependencies = [
 
 [[package]]
 name = "rox-services"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "async-channel 2.5.0",
  "chrono",
@@ -7415,7 +7436,7 @@ dependencies = [
 
 [[package]]
 name = "rox-share"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "log",
  "objc2",
@@ -7424,7 +7445,7 @@ dependencies = [
 
 [[package]]
 name = "rox-tagging"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "async-channel 2.5.0",
  "gpui",
@@ -7446,7 +7467,7 @@ dependencies = [
 
 [[package]]
 name = "rox-viz"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "libm",
  "schemars",
@@ -7939,6 +7960,20 @@ checksum = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
 dependencies = [
  "serde_core",
  "serde_derive",
+]
+
+[[package]]
+name = "serde-saphyr"
+version = "3.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "34d6267b8456f3b735f8b11b9ac358f269f18fddcc948ec588f0fa64cfc230fe"
+dependencies = [
+ "annotate-snippets",
+ "encoding_rs_io",
+ "granit-parser",
+ "num-traits",
+ "serde_core",
+ "smallvec",
 ]
 
 [[package]]

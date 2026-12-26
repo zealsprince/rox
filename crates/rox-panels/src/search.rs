@@ -4,11 +4,13 @@ use gpui::{
     App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, MouseButton, MouseDownEvent,
     Subscription, WeakEntity, Window, div, prelude::*,
 };
+use gpui_component::Icon;
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::LibraryEvent;
+use crate::design::assets::icons;
 use crate::design::{palette, tokens};
 use crate::panel::{self, AppState, PanelChrome, PanelSettings};
 use crate::panel_settings;
@@ -16,6 +18,7 @@ use crate::query::search::{SearchBox, SearchEvent};
 use crate::query::shared_query::SharedQueryEvent;
 use rox_core::settings::{ShowIn, declared};
 use rox_panel_api::actions::FocusSearch;
+use rox_panel_api::openers;
 use rox_panel_api::suggest;
 
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
@@ -331,6 +334,7 @@ impl Panel for SearchPanel {
         } else {
             menu
         };
+        let menu = menu.item(self.power_item(cx)).separator();
         let menu = self.chips_menu(menu, window, cx);
         let menu = panel_settings::rename_item(
             menu,
@@ -371,6 +375,16 @@ impl Render for SearchPanel {
 }
 
 impl SearchPanel {
+    /// Opens Power Search on what the box filters by. A box that opens Search holds no text.
+    fn power_item(&self, cx: &App) -> PopupMenuItem {
+        let state = self.state.clone();
+        let query = self.search.read(cx).query().to_string();
+
+        PopupMenuItem::new(rox_i18n::t!("power-search-open"))
+            .icon(Icon::default().path(icons::EXTERNAL_LINK))
+            .on_click(move |_, _, cx| openers::power_search(state.clone(), &query, cx))
+    }
+
     /// The box fills the panel and its own right-click menu wins over the panel's, so in design
     /// mode a right press opens the panel's menu, with the box's rows on top.
     fn on_press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {

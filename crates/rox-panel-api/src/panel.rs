@@ -1226,6 +1226,16 @@ fn track_actions_erased(
         }
         false => (false, false),
     };
+    // The one linked track clicked, and whether it's the original by choice. None where it's
+    // already the original by date, with nothing to change.
+    let original = match ids.as_slice() {
+        &[id] if linked => {
+            let library = state.library.read(cx);
+            let chosen = library.original_chosen(id);
+            (chosen || library.linked(id).first() != Some(&id)).then_some((id, chosen))
+        }
+        _ => None,
+    };
     let (link_state, link_ids) = (state.clone(), ids.clone());
     let (unlink_state, unlink_ids) = (state.clone(), ids.clone());
     let menu = menu
@@ -1250,6 +1260,20 @@ fn track_actions_erased(
                         unlink_state
                             .library
                             .update(cx, |library, cx| library.unlink_tracks(&ids, cx));
+                    }),
+            )
+        })
+        .when_some(original, |menu, (id, chosen)| {
+            let label = match chosen {
+                true => rox_i18n::t!("panel-auto-original"),
+                false => rox_i18n::t!("panel-set-original"),
+            };
+            let library = state.library.clone();
+            menu.item(
+                PopupMenuItem::new(label)
+                    .icon(Icon::default().path(icons::DISC))
+                    .on_click(move |_, _, cx| {
+                        library.update(cx, |library, cx| library.choose_original(id, !chosen, cx));
                     }),
             )
         });

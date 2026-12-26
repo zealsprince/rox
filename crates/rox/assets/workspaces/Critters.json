@@ -55,7 +55,7 @@
                           "follow": true,
                           "pre_scroll": true,
                           "fade_lines": true,
-                          "word_by_word": false,
+                          "word_by_word": "synced",
                           "intro_rest": true,
                           "gap_rest": false,
                           "gap_secs": 5.0,

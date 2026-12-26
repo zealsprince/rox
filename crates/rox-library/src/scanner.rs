@@ -766,6 +766,7 @@ fn cue_rows(
                 compilation: image_tags.compilation,
                 movement_no: image_tags.movement_no,
                 text_tags: image_tags.text_tags.clone(),
+                custom_tags: image_tags.custom_tags.clone(),
                 cue: Some(crate::CueSlice {
                     cue_path: cue_path.clone(),
                     span: track.span,
@@ -785,6 +786,8 @@ struct FormatReads {
     /// MP4 atoms holding several values, which lofty's tag cuts to the first.
     lists: Vec<(lofty::tag::ItemKey, Vec<String>)>,
     raw: crate::text_tags::RawValues,
+    /// The text tags rox keeps no field for, as the format's own tag holds them.
+    custom: Vec<(String, String)>,
 }
 
 /// By content first, so a mislabelled file still reads. The guess settles for the first bytes that
@@ -797,6 +800,7 @@ pub(crate) fn read_tags(path: &Path) -> Option<TrackRow> {
 /// Isolated per file: a parser error or panic costs that file its tags, never the scan.
 fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
     use crate::text_tags::{raw_ape, raw_id3v2, raw_ilst, raw_vorbis};
+    use crate::writer::{custom_ape, custom_id3v2, custom_ilst, custom_vorbis};
 
     let source = crate::tag_source::open(path).ok()?;
     let (file, reads) = catch_unwind(AssertUnwindSafe(move || {
@@ -827,6 +831,7 @@ fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
                 let reads = FormatReads {
                     rating: mpeg.id3v2().and_then(crate::rating::from_id3v2),
                     raw: mpeg.id3v2().map(raw_id3v2).unwrap_or_default(),
+                    custom: mpeg.id3v2().map(custom_id3v2).unwrap_or_default(),
                     ..FormatReads::default()
                 };
                 Some((TaggedFile::from(mpeg), reads))
@@ -838,6 +843,10 @@ fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
                 let reads = FormatReads {
                     rating: flac.vorbis_comments().and_then(crate::rating::from_vorbis),
                     raw: flac.vorbis_comments().map(raw_vorbis).unwrap_or_default(),
+                    custom: flac
+                        .vorbis_comments()
+                        .map(custom_vorbis)
+                        .unwrap_or_default(),
                     ..FormatReads::default()
                 };
                 Some((TaggedFile::from(flac), reads))
@@ -851,6 +860,7 @@ fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
                     rating: crate::rating::from_vorbis(comments),
                     r128: crate::replaygain::read_r128(comments),
                     raw: raw_vorbis(comments),
+                    custom: custom_vorbis(comments),
                     ..FormatReads::default()
                 };
                 Some((TaggedFile::from(opus), reads))
@@ -861,6 +871,7 @@ fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
                 let vorbis = VorbisFile::read_from(&mut reader, opts).ok()?;
                 let reads = FormatReads {
                     raw: raw_vorbis(vorbis.vorbis_comments()),
+                    custom: custom_vorbis(vorbis.vorbis_comments()),
                     ..FormatReads::default()
                 };
                 Some((TaggedFile::from(vorbis), reads))
@@ -875,6 +886,7 @@ fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
                     rating: mp4.ilst().and_then(crate::rating::from_ilst),
                     lists: mp4.ilst().map(crate::writer::mp4_lists).unwrap_or_default(),
                     raw: mp4.ilst().map(raw_ilst).unwrap_or_default(),
+                    custom: mp4.ilst().map(custom_ilst).unwrap_or_default(),
                     ..FormatReads::default()
                 };
                 Some((TaggedFile::from(mp4), reads))
@@ -886,6 +898,7 @@ fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
                 let reads = FormatReads {
                     rating: tag.as_ref().and_then(crate::rating::from_ape),
                     raw: tag.as_ref().map(raw_ape).unwrap_or_default(),
+                    custom: tag.as_ref().map(custom_ape).unwrap_or_default(),
                     ..FormatReads::default()
                 };
                 Some((file, reads))
@@ -896,6 +909,7 @@ fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
                 let wav = WavFile::read_from(&mut reader, opts).ok()?;
                 let reads = FormatReads {
                     raw: wav.id3v2().map(raw_id3v2).unwrap_or_default(),
+                    custom: wav.id3v2().map(custom_id3v2).unwrap_or_default(),
                     ..FormatReads::default()
                 };
                 Some((TaggedFile::from(wav), reads))
@@ -906,6 +920,7 @@ fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
                 let aiff = AiffFile::read_from(&mut reader, opts).ok()?;
                 let reads = FormatReads {
                     raw: aiff.id3v2().map(raw_id3v2).unwrap_or_default(),
+                    custom: aiff.id3v2().map(custom_id3v2).unwrap_or_default(),
                     ..FormatReads::default()
                 };
                 Some((TaggedFile::from(aiff), reads))
@@ -1025,6 +1040,7 @@ fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
         row.bpm = crate::tempo::read(tag);
     }
     row.text_tags = crate::text_tags::read(primary.as_deref(), &reads.raw);
+    row.custom_tags = crate::extra_tags::gathered(reads.custom);
 
     // Read across every tag: mp3gain writes to an APEv2 tag beside an ID3v2 primary that has none.
     row.replay_gain = replay_gain_across_tags(&file);
@@ -3045,6 +3061,61 @@ FILE "disc.wav" WAVE
         assert_eq!(row.compilation, Some(false));
         assert_eq!(row.movement_no, 2);
         assert_every_text_tag(&row);
+    }
+
+    /// Written through the tag editor's own path, so what it adds is what the library lists.
+    #[test]
+    fn every_format_gives_a_custom_tag_the_same_name() {
+        use crate::writer::{
+            Change, Field, ape_file, commit, flac_file, m4a_file, mp3_file, opus_file,
+        };
+
+        let tmp = tempfile::tempdir().unwrap();
+        for path in [
+            mp3_file(tmp.path(), "one.mp3"),
+            flac_file(tmp.path(), "one.flac"),
+            opus_file(tmp.path(), "one.opus"),
+            ape_file(tmp.path(), "one.ape"),
+        ] {
+            let change = |name: &str, value: &str| Change {
+                field: Field::Custom(name.to_string()),
+                value: Some(value.to_string()),
+            };
+            let changes = [change("Shelf", "Top"), change("REPLAYGAIN_REFERENCE", "89")];
+            commit(&path, &changes).unwrap();
+
+            let row = read_one(&path).unwrap();
+            let shelf = row
+                .custom_tags
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("shelf"));
+            assert_eq!(
+                shelf.map(|(_, value)| value.as_str()),
+                Some("Top"),
+                "{path:?}"
+            );
+            assert!(
+                !row.custom_tags
+                    .iter()
+                    .any(|(name, _)| name.starts_with("REPLAY")),
+                "{path:?}"
+            );
+        }
+        // The MP4 fixture has no audio track, so its tag is read by itself.
+        let path = m4a_file(tmp.path(), "one.m4a");
+        let shelf = Change {
+            field: Field::Custom("Shelf".to_string()),
+            value: Some("Top".to_string()),
+        };
+        commit(&path, &[shelf]).unwrap();
+
+        let mut file = std::fs::File::open(&path).unwrap();
+        let opts = crate::parse_opts().read_properties(false);
+        let mp4 = <lofty::mp4::Mp4File as lofty::file::AudioFile>::read_from(&mut file, opts);
+        assert_eq!(
+            crate::writer::custom_ilst(mp4.unwrap().ilst().unwrap()),
+            [("Shelf".to_string(), "Top".to_string())]
+        );
     }
 
     #[test]

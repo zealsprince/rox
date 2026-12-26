@@ -16,12 +16,12 @@ use gpui::{
 use gpui_component::Icon;
 use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_component::tooltip::Tooltip;
-use rox_core::settings;
+use rox_core::{QUEUE_CAP, settings};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_dock::PanelView;
 use rox_library::playlists::PlaylistKind;
-use rox_panel_api::panel::AppState;
+use rox_panel_api::panel::{self, AppState};
 use rox_panels::playlists::PlaylistsPanel;
 use rox_services::catalog::{Library, LibraryEvent};
 use rox_services::thumbs::Thumb;
@@ -31,7 +31,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 pub use rox_panel_api::pin::Pin;
 
 use super::{CountSource, FOLDED_W, NavigationPanel, StripEntry, add_view_item, steer};
-use crate::composite;
+use crate::{composite, listen_play};
 
 /// A pin or a playlist on an open rail: a cover beside a name over a small line.
 const ROW_H: Pixels = px(44.);
@@ -257,6 +257,28 @@ fn cover_at(library: &Library, row: u32) -> Option<PathBuf> {
         return None;
     }
     cover_of(library, projection.db_id[row as usize])
+}
+
+/// The tracks of a pinned album or artist. None for a playlist, which has a menu of its own in
+/// its panel.
+fn pin_ids(library: &Library, pin: &Pin) -> Vec<i64> {
+    let mut ids = match pin {
+        Pin::Album { artist, title } => album_ids(library, artist, title),
+
+        Pin::Artist(name) => match library.projection() {
+            Some(projection) => library
+                .artist_rows(name)
+                .into_iter()
+                .map(|row| projection.db_id[row as usize])
+                .collect(),
+            None => Vec::new(),
+        },
+
+        Pin::Playlist(_) => Vec::new(),
+    };
+    ids.truncate(QUEUE_CAP);
+
+    ids
 }
 
 fn album_ids(library: &Library, artist: &str, title: &str) -> Vec<i64> {
@@ -669,8 +691,8 @@ impl NavigationPanel {
         }
     }
 
-    /// A pin's own menu, outside design mode too: Unpin, and Add View and the moves in design
-    /// mode.
+    /// A pin's own menu, outside design mode too: the track actions of an album or artist, Unpin,
+    /// and Add View and the moves in design mode.
     fn pin_menu(
         &self,
         at: usize,
@@ -707,7 +729,10 @@ impl NavigationPanel {
                         cx,
                     )
                 });
-                pin_menu(menu, weak.clone(), at, count, &shown, add)
+
+                let menu = pin_heading(menu, &shown, add);
+                let menu = pin_actions(menu, &state, &shown, window, cx);
+                pin_menu(menu, weak.clone(), at, count, &shown)
             }))
             .into_any_element()
     }
@@ -787,20 +812,59 @@ fn add_tip(action: AddAction) -> SharedString {
     }
 }
 
+fn pin_heading(menu: PopupMenu, shown: &Shown, add: Option<PopupMenuItem>) -> PopupMenu {
+    let menu = menu.label(SharedString::from(shown.name.clone()));
+
+    match add {
+        Some(add) => menu.item(add).separator(),
+        None => menu,
+    }
+}
+
+/// The track actions of a pinned album or artist, none for a playlist or a missing pin.
+fn pin_actions(
+    menu: PopupMenu,
+    state: &AppState,
+    shown: &Shown,
+    window: &mut Window,
+    cx: &mut App,
+) -> PopupMenu {
+    let ids = pin_ids(state.library.read(cx), &shown.pin);
+    if ids.is_empty() {
+        return menu;
+    }
+
+    let extras = panel::Extras {
+        artist: match &shown.pin {
+            Pin::Artist(name) => Some(name.clone()),
+            _ => None,
+        },
+        ..panel::Extras::default()
+    };
+    let (play_state, played, name) = (state.clone(), ids.clone(), shown.name.clone());
+
+    panel::track_actions_with(
+        menu,
+        state.clone(),
+        ids,
+        rox_i18n::t!("library-play"),
+        extras,
+        window,
+        cx,
+        move |_, cx| listen_play::play_whole(&play_state, &played, &name, cx),
+    )
+    .separator()
+}
+
 fn pin_menu(
     menu: PopupMenu,
     weak: WeakEntity<NavigationPanel>,
     at: usize,
     count: usize,
     shown: &Shown,
-    add: Option<PopupMenuItem>,
 ) -> PopupMenu {
     let pin = shown.pin.clone();
     let unpin = weak.clone();
-    let mut menu = menu.label(SharedString::from(shown.name.clone()));
-    if let Some(add) = add {
-        menu = menu.item(add).separator();
-    }
     let menu = menu.item(
         PopupMenuItem::new(rox_i18n::t!("navigation-unpin"))
             .icon(Icon::default().path(icons::PIN_OFF))
@@ -878,6 +942,59 @@ mod tests {
             shown[2].art.as_deref(),
             Some(std::path::Path::new("/a.flac"))
         );
+    }
+
+    #[gpui::test]
+    fn a_pinned_album_or_artist_acts_on_its_own_tracks(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("library.db");
+        let mut conn = store::open(&db).unwrap();
+        store::init_schema(&conn).unwrap();
+        let track = |path: &str, artist: &str, album: &str| rox_library::TrackRow {
+            path: path.into(),
+            title: path.into(),
+            artist: artist.into(),
+            album_artist: artist.into(),
+            album: album.into(),
+            ..Default::default()
+        };
+        let rows = [
+            track("/m/1.flac", "Satie", "Gymnopedies"),
+            track("/m/2.flac", "Satie", "Gnossiennes"),
+            track("/m/3.flac", "Debussy", "Images"),
+        ];
+        store::insert_batch(&mut conn, &rows).unwrap();
+
+        // With the watch on, a library that opens with tracks scans their folder and writes the
+        // time of it to the settings in the data home.
+        let mut settings = Settings::default();
+        settings.watch_library = false;
+        let library = cx.new(|cx| Library::at(db.clone(), settings, cx));
+        cx.run_until_parked();
+
+        library.read_with(cx, |library, _| {
+            let titles = |pin: Pin| {
+                let mut titles: Vec<String> = pin_ids(library, &pin)
+                    .iter()
+                    .filter_map(|&id| library.paths_for(&[id]).ok()?.pop())
+                    .map(|path| path.display().to_string())
+                    .collect();
+                titles.sort();
+                titles
+            };
+
+            let album = Pin::Album {
+                artist: "Satie".into(),
+                title: "Gnossiennes".into(),
+            };
+            assert_eq!(titles(album), ["/m/2.flac"]);
+            assert_eq!(
+                titles(Pin::Artist("Satie".into())),
+                ["/m/1.flac", "/m/2.flac"]
+            );
+            assert!(titles(Pin::Artist("Nobody".into())).is_empty());
+            assert!(titles(Pin::Playlist(1)).is_empty());
+        });
     }
 
     #[test]

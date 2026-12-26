@@ -1,12 +1,12 @@
-//! The editor's rules: a row per term of the query, each a field, an operator and a value.
-//! The query's own text stays what is saved. A row writes it only when the row is changed, so
-//! opening a playlist and saving it untouched keeps the text as it was typed.
+//! A query as rules: a row per term, each a field, an operator and a value. The query's text
+//! stays what is saved. A row writes it only when the row is changed, so opening a smart
+//! playlist and saving it untouched keeps the text as it was typed.
 
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, Div, Entity, PathPromptOptions, SharedString, Subscription, Window,
-    div, prelude::*, px,
+    AnyElement, App, Context, Div, Entity, EventEmitter, PathPromptOptions, SharedString,
+    Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::input::CompletionProvider;
 use gpui_component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
@@ -21,8 +21,7 @@ use rox_panel_api::query::search::{SearchBox, SearchEvent};
 use rox_panel_api::query::syntax::{empty_label, field_label};
 use rox_panel_api::suggest;
 use rox_panel_kit::ui::{self as settings_ui, small_button};
-
-use super::SmartPlaylistWindow;
+use rox_services::catalog::Library;
 
 const FIELD_W: gpui::Pixels = px(120.);
 
@@ -49,20 +48,25 @@ const COMMON: &[&[QueryField]] = &[
     ],
 ];
 
+/// What the file itself says, in a submenu of its own.
+const FILE: &[QueryField] = &[
+    QueryField::FileName,
+    QueryField::Codec,
+    QueryField::Length,
+    QueryField::Bitrate,
+    QueryField::SampleRate,
+    QueryField::BitDepth,
+];
+
 fn more_fields() -> impl Iterator<Item = QueryField> {
     QUERY_FIELDS
         .iter()
         .map(|&(_, field)| field)
+        .filter(|field| !FILE.contains(field))
         .filter(|field| !COMMON.iter().any(|group| group.contains(field)))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Face {
-    Rules,
-    Text,
-}
-
-pub(super) struct RuleRow {
+struct RuleRow {
     /// Names the row's controls, so a row keeps its own menus when one above it goes.
     id: usize,
     field: Option<QueryField>,
@@ -87,12 +91,18 @@ impl RuleRow {
 enum Takes {
     Text,
     Count,
+    /// Minutes and seconds.
+    Length,
+    /// Kilohertz, with a fraction.
+    Rate,
     Days,
 }
 
 fn takes(field: Option<QueryField>) -> Takes {
     match field {
         Some(field) if counts_days(field) => Takes::Days,
+        Some(QueryField::Length) => Takes::Length,
+        Some(QueryField::SampleRate) => Takes::Rate,
         Some(field) if field.numeric() => Takes::Count,
         _ => Takes::Text,
     }
@@ -149,11 +159,14 @@ fn value_warning(rule: &Rule) -> Option<SharedString> {
         return None;
     }
 
-    if takes(rule.field) != Takes::Text {
-        return rule
-            .number()
-            .is_none()
-            .then(|| rox_i18n::t!("smart-playlist-rule-number"));
+    let asks = match takes(rule.field) {
+        Takes::Text => None,
+        Takes::Count | Takes::Days => Some("smart-playlist-rule-number"),
+        Takes::Length => Some("smart-playlist-rule-length"),
+        Takes::Rate => Some("smart-playlist-rule-rate"),
+    };
+    if let Some(asks) = asks {
+        return rule.number().is_none().then(|| rox_i18n::t!(asks));
     }
 
     let whole = matches!(rule.op, RuleOp::Within | RuleOp::NotWithin);
@@ -194,40 +207,74 @@ fn blank() -> Rule {
     }
 }
 
-pub(super) fn note(text: SharedString, color: gpui::Rgba) -> Div {
+pub(crate) fn note(text: SharedString, color: gpui::Rgba) -> Div {
     div().text_xs().text_color(color).child(text)
 }
 
-impl SmartPlaylistWindow {
-    /// Shows the query as rules, or as text with the reason when no rules say the same.
-    pub(super) fn show_rules(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match rules_of(self.query.read(cx).query()) {
-            Ok(mut rules) => {
-                if rules.is_empty() {
-                    rules.push(blank());
-                }
+pub(crate) enum RulesEvent {
+    /// Enter in a value, which its own menu didn't take.
+    Submitted,
+}
 
-                self.rows = rules
-                    .into_iter()
-                    .map(|rule| self.new_row(rule, window, cx))
-                    .collect();
-                self.face = Face::Rules;
-                self.stuck = None;
-            }
+/// The rules of `query`, which the rows and whoever types in the box both write.
+pub(crate) struct RuleEditor {
+    library: Entity<Library>,
+    query: Entity<SearchBox>,
+    rows: Vec<RuleRow>,
+    next_row: usize,
+}
 
-            Err(raw) => {
-                self.face = Face::Text;
-                self.stuck = Some(raw.into());
-            }
+impl EventEmitter<RulesEvent> for RuleEditor {}
+
+impl Render for RuleEditor {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.rules_block(cx)
+    }
+}
+
+impl RuleEditor {
+    pub(crate) fn new(library: Entity<Library>, query: Entity<SearchBox>) -> Self {
+        RuleEditor {
+            library,
+            query,
+            rows: Vec::new(),
+            next_row: 0,
+        }
+    }
+
+    fn rules(&self, cx: &App) -> Vec<Rule> {
+        self.rows.iter().map(|row| row.rule(cx)).collect()
+    }
+
+    /// Whether the rows already say `text`, as they do when they're what wrote it.
+    pub(crate) fn says(&self, text: &str, cx: &App) -> bool {
+        !self.rows.is_empty() && print_rules(&self.rules(cx)) == text
+    }
+
+    /// Builds the rows from the query's text, or returns the term no rule can show.
+    pub(crate) fn load(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), SharedString> {
+        let mut rules = rules_of(self.query.read(cx).query())?;
+        if rules.is_empty() {
+            rules.push(blank());
         }
 
+        self.rows = rules
+            .into_iter()
+            .map(|rule| self.new_row(rule, window, cx))
+            .collect();
         cx.notify();
+
+        Ok(())
     }
 
     fn new_row(&mut self, rule: Rule, window: &mut Window, cx: &mut Context<Self>) -> RuleRow {
         let placeholder = match takes(rule.field) {
             Takes::Text => "smart-playlist-rule-blank",
-            Takes::Count | Takes::Days => "smart-playlist-rule-blank-number",
+            _ => "smart-playlist-rule-blank-number",
         };
         let provider = self.completions(rule.field, rule.op, cx);
         let value = cx.new(|cx| {
@@ -241,7 +288,7 @@ impl SmartPlaylistWindow {
             window,
             |this: &mut Self, _, event: &SearchEvent, window, cx| match event {
                 SearchEvent::Changed => this.write_rules(window, cx),
-                SearchEvent::Submitted => this.commit(window, cx),
+                SearchEvent::Submitted => cx.emit(RulesEvent::Submitted),
                 SearchEvent::FocusChanged | SearchEvent::Dismissed => {}
             },
         );
@@ -263,10 +310,10 @@ impl SmartPlaylistWindow {
         cx: &App,
     ) -> Option<Rc<dyn CompletionProvider>> {
         if matches!(op, RuleOp::Within | RuleOp::NotWithin) {
-            return Some(suggest::folder_provider(&self.state.library));
+            return Some(suggest::folder_provider(&self.library));
         }
 
-        suggest::value_provider(&self.state.library, field?, cx)
+        suggest::value_provider(&self.library, field?, cx)
     }
 
     /// Gives a row another operator, and its value the completions that go with it.
@@ -281,7 +328,7 @@ impl SmartPlaylistWindow {
 
     /// Puts what the rows say into the query, which searches again when its text changed.
     fn write_rules(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let rules: Vec<Rule> = self.rows.iter().map(|row| row.rule(cx)).collect();
+        let rules = self.rules(cx);
         let text = print_rules(&rules);
 
         if self.query.read(cx).query() != text {
@@ -347,7 +394,7 @@ impl SmartPlaylistWindow {
     fn choose_folder(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
         let rx = rox_core::desktop::prompt_for_paths(
             cx,
-            "smart playlist: folder rule",
+            "query rules: folder",
             PathPromptOptions {
                 files: false,
                 directories: true,
@@ -385,8 +432,8 @@ impl SmartPlaylistWindow {
         .detach();
     }
 
-    pub(super) fn rules_block(&self, cx: &mut Context<Self>) -> Div {
-        let rules: Vec<Rule> = self.rows.iter().map(|row| row.rule(cx)).collect();
+    fn rules_block(&self, cx: &mut Context<Self>) -> Div {
+        let rules = self.rules(cx);
 
         let add = small_button(
             rox_i18n::t!("smart-playlist-rule-add"),
@@ -510,6 +557,7 @@ impl SmartPlaylistWindow {
     fn field_menu(&self, row: &RuleRow, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.entity().downgrade();
         let (id, current) = (row.id, row.field);
+        let library = self.library.clone();
 
         settings_ui::select_field(("smart-rule-field", id), row_label(current), false)
             .w(FIELD_W)
@@ -540,14 +588,39 @@ impl SmartPlaylistWindow {
                     menu = menu.separator();
                 }
 
-                menu.submenu(
-                    rox_i18n::t!("smart-playlist-more-tags"),
-                    window,
-                    cx,
-                    move |menu, _, _| {
-                        more_fields().fold(menu, |menu, field| add(menu, Some(field)))
-                    },
-                )
+                let custom: Vec<QueryField> = library
+                    .read(cx)
+                    .projection()
+                    .map(|projection| projection.extras().custom())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(QueryField::Custom)
+                    .collect();
+
+                let groups = [
+                    (
+                        rox_i18n::t!("smart-playlist-more-tags"),
+                        more_fields().collect(),
+                    ),
+                    (rox_i18n::t!("column-group-custom"), custom),
+                    (rox_i18n::t!("column-group-file"), FILE.to_vec()),
+                ];
+
+                for (name, fields) in groups {
+                    if fields.is_empty() {
+                        continue;
+                    }
+
+                    let add = add.clone();
+                    menu = menu.submenu(name, window, cx, move |menu, _, _| {
+                        // Longer than a short window is tall.
+                        fields
+                            .iter()
+                            .fold(menu.scrollable(true), |menu, &field| add(menu, Some(field)))
+                    });
+                }
+
+                menu
             })
     }
 
@@ -595,6 +668,7 @@ mod tests {
         let listed: Vec<QueryField> = COMMON
             .iter()
             .flat_map(|group| group.iter().copied())
+            .chain(FILE.iter().copied())
             .chain(more_fields())
             .collect();
 

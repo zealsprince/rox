@@ -407,7 +407,7 @@
                               "follow": true,
                               "pre_scroll": true,
                               "fade_lines": false,
-                              "word_by_word": false,
+                              "word_by_word": "synced",
                               "intro_rest": false,
                               "gap_rest": false,
                               "gap_secs": 5.0,

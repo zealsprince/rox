@@ -20,8 +20,8 @@ impl PlaylistsPanel {
                         name,
                         depth,
                         open,
-                        holds,
-                    } => self.folder_row(ix, *id, name.clone(), *depth, *open, *holds, cx),
+                        tracks,
+                    } => self.folder_row(ix, *id, name.clone(), *depth, *open, *tracks, cx),
 
                     Row::Head {
                         id,
@@ -50,11 +50,13 @@ impl PlaylistsPanel {
                     Row::Album { group, place } => {
                         let (group, place) = (*group, *place);
                         let row = self.album_row(ix, group, cx);
+                        let row = self.heading_menu(ix, row, cx);
                         self.nested(ix, place, row, cx)
                     }
                     Row::AlbumMeta { group, place } => {
                         let (group, place) = (*group, *place);
                         let row = self.album_meta_row(ix, group, cx);
+                        let row = self.heading_menu(ix, row, cx);
                         self.nested(ix, place, row, cx)
                     }
                     Row::Track(t) => {
@@ -252,6 +254,24 @@ impl PlaylistsPanel {
             true => row,
             false => self.drags_filing(Item::Playlist(id), name, row),
         }
+    }
+
+    /// Makes a right press on an album's heading select its tracks and open their menu.
+    fn heading_menu(&self, ix: usize, row: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
+        row.on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                let Some(run) = heading_run(&this.rows, ix) else {
+                    return;
+                };
+
+                this.menu_row = Some(run.start);
+                this.select(run.start, Modifiers::default(), cx);
+                if run.len() > 1 {
+                    this.select(run.end - 1, Modifiers::shift(), cx);
+                }
+            }),
+        )
     }
 
     fn album_row(&mut self, ix: usize, g: u32, cx: &mut Context<Self>) -> Stateful<Div> {

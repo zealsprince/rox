@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
@@ -22,7 +23,9 @@ pub struct GroupSpec {
     pub members: Vec<MemberSpec>,
 }
 
-pub fn match_duplicates(projection: &Projection) -> Vec<GroupSpec> {
+/// Groups the copies of each song. `apart` holds the tracks to leave out, see
+/// [`crate::links::apart`].
+pub fn match_duplicates(projection: &Projection, apart: &HashSet<i64>) -> Vec<GroupSpec> {
     let key = |i: usize| -> (&str, &str) {
         (
             projection.artists.lower[projection.artist[i] as usize].as_str(),
@@ -37,7 +40,7 @@ pub fn match_duplicates(projection: &Projection) -> Vec<GroupSpec> {
                 return false;
             }
 
-            if projection.duration_ms[i] == 0 {
+            if projection.duration_ms[i] == 0 || apart.contains(&projection.db_id[i]) {
                 return false;
             }
             // Never match cue tracks: they share one file, and trashing a "copy" takes the album.
@@ -191,10 +194,41 @@ mod tests {
             track("/a/song.mp3", "Song", "Artist", "Album", 200_000),
             track("/b/song.mp3", "Song", "Artist", "Album", 200_800),
         ]);
-        let groups = match_duplicates(&p);
+        let groups = match_duplicates(&p, &HashSet::new());
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].members.len(), 2);
         assert!(groups[0].same_album);
+    }
+
+    /// The shortest copy sets where a group ends, so leaving it out has to happen before the
+    /// lengths are compared.
+    #[test]
+    fn a_track_left_out_lets_the_rest_group_without_it() {
+        let p = projection(&[
+            track(
+                "/bbc.mp3",
+                "Redundant",
+                "Green Day",
+                "BBC Sessions",
+                197_000,
+            ),
+            track("/nimrod.mp3", "Redundant", "Green Day", "Nimrod", 198_200),
+            track("/hits.mp3", "Redundant", "Green Day", "Hits", 198_700),
+        ]);
+        let sizes = |apart: &HashSet<i64>| -> Vec<usize> {
+            match_duplicates(&p, apart)
+                .iter()
+                .map(|group| group.members.len())
+                .collect()
+        };
+
+        let (live, studio) = (p.db_id[0], p.db_id[1]);
+        assert_eq!(
+            match_duplicates(&p, &HashSet::from([live]))[0].members[0].id,
+            studio
+        );
+        assert_eq!(sizes(&HashSet::from([live])), vec![2]);
+        assert_eq!(sizes(&HashSet::from([live, studio])), Vec::<usize>::new());
     }
 
     #[test]
@@ -213,7 +247,7 @@ mod tests {
         let gone = p.db_id[1];
         p.remove_ids(&[gone], &index);
 
-        assert!(match_duplicates(&p).is_empty());
+        assert!(match_duplicates(&p, &HashSet::new()).is_empty());
     }
 
     #[test]
@@ -222,7 +256,7 @@ mod tests {
             track("/a/track.mp3", "track", "", "", 0),
             track("/b/track.mp3", "track", "", "", 0),
         ]);
-        assert!(match_duplicates(&p).is_empty());
+        assert!(match_duplicates(&p, &HashSet::new()).is_empty());
     }
 
     #[test]
@@ -232,7 +266,7 @@ mod tests {
             track("/b/song.mp3", "Song", "Artist", "Album", 200_500),
             track("/c/song.mp3", "Song", "Artist", "Album", 0),
         ]);
-        let groups = match_duplicates(&p);
+        let groups = match_duplicates(&p, &HashSet::new());
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].members.len(), 2);
     }
@@ -243,7 +277,7 @@ mod tests {
             track("/a/song.mp3", "Song", "Artist", "Album", 200_000),
             track("/b/song.mp3", "Song", "Artist", "Album", 260_000),
         ]);
-        assert!(match_duplicates(&p).is_empty());
+        assert!(match_duplicates(&p, &HashSet::new()).is_empty());
     }
 
     #[test]
@@ -252,7 +286,7 @@ mod tests {
             track("/a/1.mp3", "Song", "ABBA", "Gold", 200_000),
             track("/b/2.mp3", "song", "Abba", "Gold", 200_400),
         ]);
-        let groups = match_duplicates(&p);
+        let groups = match_duplicates(&p, &HashSet::new());
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].members.len(), 2);
     }
@@ -263,7 +297,7 @@ mod tests {
             track("/a/song.mp3", "Song", "Artist", "Singles", 200_000),
             track("/b/song.mp3", "Song", "Artist", "Greatest Hits", 200_300),
         ]);
-        let groups = match_duplicates(&p);
+        let groups = match_duplicates(&p, &HashSet::new());
         assert_eq!(groups.len(), 1);
         assert!(!groups[0].same_album);
     }
@@ -284,13 +318,13 @@ mod tests {
             ..track(image, "Reprise", "Artist", "Album", 200_000)
         };
         let p = projection(&[cue(1), cue(2), cue(3)]);
-        assert!(match_duplicates(&p).is_empty());
+        assert!(match_duplicates(&p, &HashSet::new()).is_empty());
     }
 
     #[test]
     fn single_copy_is_no_group() {
         let p = projection(&[track("/a/song.mp3", "Song", "Artist", "Album", 200_000)]);
-        assert!(match_duplicates(&p).is_empty());
+        assert!(match_duplicates(&p, &HashSet::new()).is_empty());
     }
 
     fn match_by_map(projection: &Projection) -> Vec<GroupSpec> {
@@ -348,7 +382,10 @@ mod tests {
             track("/j/broken.mp3", "broken", "", "", 0),
             track("/k/alone.mp3", "Alone", "Artist", "Album", 150_000),
         ]);
-        assert_eq!(shape(&match_duplicates(&p)), shape(&match_by_map(&p)));
-        assert_eq!(match_duplicates(&p).len(), 4);
+        assert_eq!(
+            shape(&match_duplicates(&p, &HashSet::new())),
+            shape(&match_by_map(&p))
+        );
+        assert_eq!(match_duplicates(&p, &HashSet::new()).len(), 4);
     }
 }

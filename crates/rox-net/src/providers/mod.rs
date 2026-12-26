@@ -235,6 +235,52 @@ pub struct LyricsCandidate {
     pub hint: Option<f32>,
 }
 
+/// How closely a sheet follows the song, the closest last.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum LyricsTiming {
+    Plain,
+    Line,
+    Word,
+}
+
+impl LyricsCandidate {
+    pub fn timing(&self) -> LyricsTiming {
+        match self.synced {
+            false => LyricsTiming::Plain,
+            true if has_word_stamp(&self.text) => LyricsTiming::Word,
+            true => LyricsTiming::Line,
+        }
+    }
+}
+
+/// Whether a sheet has a `<mm:ss>` stamp in it.
+fn has_word_stamp(text: &str) -> bool {
+    text.split('<').skip(1).any(|rest| {
+        rest.split_once('>').is_some_and(|(stamp, _)| {
+            stamp.contains(':')
+                && stamp.starts_with(|c: char| c.is_ascii_digit())
+                && stamp
+                    .chars()
+                    .all(|c| c.is_ascii_digit() || ":.".contains(c))
+        })
+    })
+}
+
+/// Matches this close to the best one count as equally good. A wider margin would let in
+/// recordings of another length, whose timings are off.
+const NEAR: f32 = 0.03;
+
+/// Best match first. Among those near the best, the ones that follow the song closer go first.
+fn rank(found: &mut [LyricsCandidate]) {
+    found.sort_by(|a, b| b.confidence.total_cmp(&a.confidence));
+
+    let Some(best) = found.first().map(|c| c.confidence) else {
+        return;
+    };
+    let near = found.partition_point(|c| c.confidence >= best - NEAR);
+    found[..near].sort_by_key(|c| std::cmp::Reverse(c.timing()));
+}
+
 pub trait LyricsProvider {
     fn name(&self) -> Cow<'static, str>;
     fn search(&self, query: &TrackQuery) -> Result<Vec<LyricsCandidate>, String>;
@@ -275,11 +321,7 @@ pub fn search_lyrics(
         for candidate in &mut found {
             candidate.confidence = blend(confidence(query, candidate), candidate.hint);
         }
-        found.sort_by(|a, b| {
-            b.confidence
-                .partial_cmp(&a.confidence)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
+        rank(&mut found);
         Ok(found)
     })
 }
@@ -968,6 +1010,34 @@ mod tests {
             hint,
             ..candidate(title, artist, "", None)
         }
+    }
+
+    #[test]
+    fn a_closer_timed_sheet_goes_first_only_among_near_equal_matches() {
+        let sheet = |text: &str, synced: bool, confidence: f32| LyricsCandidate {
+            synced,
+            text: text.into(),
+            confidence,
+            ..candidate("", "", "", None)
+        };
+        let mut found = vec![
+            sheet("[00:01.00]<00:01.00>far", true, 0.90),
+            sheet("plain", false, 1.0),
+            sheet("[00:01.00]<00:01.00>word", true, 0.98),
+            sheet("[00:01.00]line <3", true, 0.99),
+        ];
+        rank(&mut found);
+
+        let order: Vec<_> = found.iter().map(|c| (c.timing(), c.confidence)).collect();
+        assert_eq!(
+            order,
+            [
+                (LyricsTiming::Word, 0.98),
+                (LyricsTiming::Line, 0.99),
+                (LyricsTiming::Plain, 1.0),
+                (LyricsTiming::Word, 0.90),
+            ]
+        );
     }
 
     #[test]

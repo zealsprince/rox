@@ -454,6 +454,89 @@ fn each_side_keeps_what_only_it_changed() {
 }
 
 #[test]
+fn a_default_the_old_layout_left_out_is_not_the_users_choice() {
+    let lyrics = |config: Value| json!({ "panel_name": "lyrics", "children": [], "info": { "panel": config } });
+    let nest = |panel: Value| json!({ "panel_name": "StackPanel", "children": [panel] });
+
+    let base = lyrics(json!({ "follow": true }));
+    let ours = lyrics(json!({
+        "follow": true, "word_style": "fill", "word_dim": 0.6, "one_line": false,
+        "hide_upcoming": true, "gap_secs": 8.0,
+    }));
+    let theirs = lyrics(json!({
+        "follow": true, "word_style": "build", "word_dim": 1.0, "one_line": true,
+        "hide_upcoming": false, "gap_secs": 5.0,
+    }));
+    let expected = lyrics(json!({
+        "follow": true, "word_style": "build", "word_dim": 1.0, "one_line": true,
+        "hide_upcoming": true, "gap_secs": 8.0,
+    }));
+
+    assert_eq!(merge_dump(&base, &ours, &theirs), expected);
+
+    // The same where the update also rearranged what's around the panel.
+    let seek = json!({ "panel_name": "seek", "children": [] });
+    let mut moved = nest(theirs);
+    moved["children"].as_array_mut().unwrap().insert(0, seek);
+    let merged = merge_dump(&nest(base), &nest(ours), &moved);
+    assert_eq!(merged["children"][1], expected);
+}
+
+/// The Default look 2.2.0 left, with its working copy written out in full as rox saves it.
+#[test]
+fn an_untouched_default_takes_the_new_lyrics_line() {
+    let shipped = shipped_layout("Default");
+    let line = |dump: &Value| {
+        let config = panels(dump, "lyrics")
+            .into_iter()
+            .find(|panel| panel["info"]["panel"]["max_height"] == 24.0)
+            .map(|panel| panel["info"]["panel"].clone());
+        config.unwrap()
+    };
+    let keys = ["word_style", "word_dim", "hide_upcoming", "one_line"];
+
+    let mut base = shipped.dump.clone();
+    let mut ours = shipped.dump.clone();
+    let defaults = defaults_of("lyrics").unwrap();
+    for (dump, full) in [(&mut base, false), (&mut ours, true)] {
+        let mut found = 0;
+        strip_line(dump, &mut |config| {
+            found += 1;
+            for key in keys {
+                config.remove(key);
+                if full {
+                    config.insert(key.into(), defaults[key].clone());
+                }
+            }
+        });
+        assert_eq!(found, 1);
+    }
+
+    let merged = line(&merge_dump(&base, &ours, &shipped.dump));
+    for key in keys {
+        assert_eq!(merged[key], line(&shipped.dump)[key], "{key}");
+    }
+}
+
+/// Runs `change` on the settings of Default's one-line lyrics panel.
+fn strip_line(value: &mut Value, change: &mut impl FnMut(&mut Map<String, Value>)) {
+    match value {
+        Value::Object(map) => {
+            if map.get("max_height").is_some_and(|height| *height == 24.0)
+                && map.contains_key("word_by_word")
+            {
+                change(map);
+            }
+            map.values_mut().for_each(|value| strip_line(value, change));
+        }
+
+        Value::Array(items) => items.iter_mut().for_each(|item| strip_line(item, change)),
+
+        _ => {}
+    }
+}
+
+#[test]
 fn a_part_the_user_rearranged_stays_as_they_left_it() {
     let tab = |name: &str| json!({ "panel_name": "TabPanel", "children": [{ "panel_name": name, "children": [] }] });
     let stack = |kids: Vec<Value>| json!({ "panel_name": "StackPanel", "children": kids, "info": { "stack": { "sizes": [] } } });

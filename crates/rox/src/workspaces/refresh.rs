@@ -656,6 +656,49 @@ pub(crate) fn merge_dump(base: &Value, ours: &Value, theirs: &Value) -> Value {
     merge(Some(base), Some(ours), Some(theirs)).unwrap_or_else(|| ours.clone())
 }
 
+/// What a panel sets where its saved settings leave a key out. The working copy writes every key,
+/// so a value an older shipped layout left out looks like the user's own without these.
+fn defaults_of(panel: &str) -> Option<&'static Map<String, Value>> {
+    static LYRICS: LazyLock<Value> = LazyLock::new(|| {
+        let config = rox_panels::lyrics::LyricsConfig::default();
+
+        // Through text, as a saved file is: a Value made straight from an f32 holds other digits.
+        let text = serde_json::to_string(&config).unwrap_or_default();
+        serde_json::from_str(&text).unwrap_or_default()
+    });
+
+    match panel {
+        "lyrics" => LYRICS.as_object(),
+        _ => None,
+    }
+}
+
+/// The `info` of a shipped panel with its defaults written out, for the keys both other sides set.
+fn filled_info(
+    panel: Option<&str>,
+    base: Option<&Value>,
+    ours: Option<&Value>,
+    theirs: Option<&Value>,
+) -> Option<Value> {
+    let mut info = base?.clone();
+    let Some(defaults) = panel.and_then(defaults_of) else {
+        return Some(info);
+    };
+
+    let sets = |side: Option<&Value>, key: &str| {
+        side.and_then(|info| info.get("panel")?.get(key)).is_some()
+    };
+    if let Some(Value::Object(config)) = info.get_mut("panel") {
+        for (key, value) in defaults {
+            if !config.contains_key(key) && sets(ours, key) && sets(theirs, key) {
+                config.insert(key.clone(), value.clone());
+            }
+        }
+    }
+
+    Some(info)
+}
+
 fn merge(base: Option<&Value>, ours: Option<&Value>, theirs: Option<&Value>) -> Option<Value> {
     if ours == base {
         return theirs.cloned();
@@ -682,7 +725,18 @@ fn merge(base: Option<&Value>, ours: Option<&Value>, theirs: Option<&Value>) -> 
 
     match (base, ours, theirs) {
         (Value::Object(base), Value::Object(ours), Value::Object(theirs)) => {
-            Some(Value::Object(merge_map(base, ours, theirs)))
+            let mut base = base.clone();
+            let info = filled_info(
+                names[0],
+                base.get("info"),
+                ours.get("info"),
+                theirs.get("info"),
+            );
+            if let Some(info) = info {
+                base.insert("info".into(), info);
+            }
+
+            Some(Value::Object(merge_map(&base, ours, theirs)))
         }
 
         (Value::Array(base), Value::Array(ours), Value::Array(theirs))
@@ -779,11 +833,12 @@ fn carry_sizes(node: &mut Value, splits: &[(&Value, &Value)]) {
 }
 
 fn merge_info(node: &mut Value, base: Option<&Value>, ours: Option<&Value>) {
+    let filled = filled_info(panel_name(node), base, ours, node.get("info"));
     let Value::Object(map) = node else {
         return;
     };
 
-    match merge(base, ours, map.get("info")) {
+    match merge(filled.as_ref(), ours, map.get("info")) {
         Some(info) => map.insert("info".into(), info),
         None => map.remove("info"),
     };

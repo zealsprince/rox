@@ -687,4 +687,4 @@ impl RegisterableAudioDecoder for ApeDecoder {
 
 #[cfg(test)]
 #[path = "ape_tests.rs"]
-mod tests;
+pub(crate) mod tests;

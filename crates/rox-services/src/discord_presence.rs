@@ -602,7 +602,7 @@ pub fn format_quality(codec: &str, bitrate_kbps: u16) -> String {
         "FLAC" | "ALAC" | "APE" | "WAV" | "AIFF" | "PCM" => {
             format!("{codec_upper} Lossless")
         }
-        "MP3" | "AAC" | "OGG" | "OPUS" | "M4A" | "VORBIS" => {
+        "MP3" | "AAC" | "OGG" | "OPUS" | "M4A" | "VORBIS" | "MUSEPACK" => {
             if bitrate_kbps > 0 {
                 format!("{codec_upper} {bitrate_kbps} kbps")
             } else {

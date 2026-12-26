@@ -92,7 +92,9 @@ pub(super) fn audio_span(path: &Path, kind: FileType) -> Result<Vec<(u64, u64)>,
                 .map(|span| (span.start.min(len), span.end.min(len)))
                 .collect())
         }
-        FileType::WavPack | FileType::Ape => Ok(vec![(0, crate::ape::Tail::read(path)?.start)]),
+        FileType::WavPack | FileType::Ape | FileType::Mpc => {
+            Ok(vec![(0, crate::ape::Tail::read(path)?.start)])
+        }
         _ => unreachable!("file_type only passes writable formats"),
     }
 }

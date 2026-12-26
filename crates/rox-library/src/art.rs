@@ -140,8 +140,8 @@ pub(crate) fn drawable(mime: &str) -> bool {
 
 fn embedded(path: &Path, kind: ArtKind) -> Option<(Vec<u8>, String)> {
     // lofty's generic tag has none of an APE tag's covers, which hide those of an ID3v2 one.
-    let ape =
-        FileType::from_path(path).filter(|kind| matches!(kind, FileType::WavPack | FileType::Ape));
+    let ape = FileType::from_path(path)
+        .filter(|kind| matches!(kind, FileType::WavPack | FileType::Ape | FileType::Mpc));
     if ape.is_none()
         && let Some((bytes, mime)) = unsync_apic(path, kind)
     {

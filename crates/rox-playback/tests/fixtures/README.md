@@ -227,6 +227,28 @@ The encoder leans on the decoder's own code, so what it writes was checked elsew
 Music in versions 3.93 to 3.99, at every level, in 8, 16 and 24 bits, decodes to its
 source in both `mac` 13.72 and FFmpeg 6.1.1, and `mac` decodes the squares.
 
+## *.mpc
+
+Musepack, in stream versions 7 and 8. `triangles-sv8.mpc` is the first 22,050 frames of the
+16-bit wave above. `noise-sv8.mpc` is loud noise, in which the encoder gives a first frame
+of 32 bands 16 to mid and side, a count it writes in a way of its own:
+
+```python
+seed, noise = 10, []
+for _ in range(1500 * 2):
+    seed = (seed * 1664525 + 1013904223) % 2**32
+    noise.append(((seed >> 16) - (seed >> 31 << 16)) >> 2)  # signed 16 bits, stereo, 44.1 kHz
+```
+
+```
+mpcenc triangles-16.wav triangles-sv8.mpc
+mpcenc --quality 10 noise.wav noise-sv8.mpc
+```
+
+`mpcenc` is that of the `musepack-tools` package in Debian, r495. It only writes version 8,
+so `triangles-sv7.mpc`, the same wave, comes from `encode_sv7_from_pcm_s16` in
+`oxideav-musepack` 0.0.5 with its default settings. `mpcdec` and FFmpeg 6.1.1 read all three.
+
 ## broadcast-localhost.cert.der and broadcast-localhost.key.der
 
 A throwaway certificate for `localhost` and its key, for the in-memory Icecast

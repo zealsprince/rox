@@ -83,9 +83,13 @@ pub(crate) fn open(path: &Path) -> io::Result<TagSource> {
     Ok(TagSource::Patched(Cursor::new(buf)))
 }
 
-/// The file type lofty guessed, put right for an MP3 it took for AAC. It decides on the first two
-/// bytes that look like a frame sync, and audio cut mid-frame can hold a pair that says AAC.
+/// The file type lofty guessed, put right for an MP3 it took for AAC and an old Musepack file it
+/// took for an MP3. It decides on the first two bytes that look like a frame sync, and audio cut
+/// mid-frame can hold a pair that says AAC.
 pub(crate) fn settled(path: &Path, guess: FileType) -> FileType {
+    if matches!(guess, FileType::Mpeg | FileType::Aac) && crate::ape::is_old_musepack(path) {
+        return FileType::Mpc;
+    }
     let named_mp3 = path.file_name().is_some_and(|name| {
         let name = name.to_string_lossy();
         // A write verifies its clone, which is named after the file.

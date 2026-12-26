@@ -1,9 +1,9 @@
 use std::path::PathBuf;
 
 use super::super::{
-    Failure, GainKind, PicKind, UnknownValue, commit, commit_with, picture_kinds, read,
-    read_pictures, read_unknown, scratch, takes_tempo, tempo_change, tests::fixture, tmp_path,
-    wavpack_file,
+    Failure, GainKind, PicKind, Refusal, ReplayGain, UnknownValue, commit, commit_replay_gain,
+    commit_with, picture_kinds, read, read_pictures, read_unknown, replay_gain_additions, scratch,
+    takes_tempo, tempo_change, tests::fixture, tmp_path, wavpack_file,
 };
 use super::*;
 use crate::text_tags::TextTag;
@@ -104,8 +104,8 @@ impl Track {
         Track::around(path, audio, behind)
     }
 
-    /// A Monkey's Audio file, with other tags than APE ones in front of it too.
-    fn monkeys(dir: &Path, source: &str, front: &[u8], behind: &[&[u8]]) -> Track {
+    /// A Monkey's Audio or Musepack file, with other tags than APE ones in front of it too.
+    fn other(dir: &Path, source: &str, front: &[u8], behind: &[&[u8]]) -> Track {
         let audio = fs::read(fixture(source)).unwrap();
         Track::around(dir.join(source), [front, &audio].concat(), behind)
     }
@@ -510,7 +510,7 @@ fn a_first_ape_tag_takes_over_what_the_others_say() {
     old[93..97].copy_from_slice(b"1998");
     // Track 7, genre 8.
     old[125..].copy_from_slice(&[0, 7, 8]);
-    let track = Track::monkeys(&dir, "triangles-old.ape", &[], &[&old]);
+    let track = Track::other(&dir, "triangles-old.ape", &[], &[&old]);
     assert_eq!(track.value(&Field::Artist).as_deref(), Some("Ida Berg"));
 
     track.commit(&[set(Field::Genre, "Swing")]);
@@ -528,7 +528,7 @@ fn a_first_ape_tag_takes_over_what_the_others_say() {
         ("TRCK", b"\x003/9"),
         ("APIC", &picture),
     ]);
-    let track = Track::monkeys(&dir, "triangles-16.ape", &front, &[&old]);
+    let track = Track::other(&dir, "triangles-16.ape", &front, &[&old]);
     let before = crate::scanner::read_one(&track.path).unwrap();
     assert_eq!((&before.title[..], before.bpm), ("In front", Some(128.0)));
 
@@ -553,7 +553,7 @@ fn the_cover_and_the_gain_of_a_hidden_tag_stay_hidden() {
         ("TXXX", b"\0replaygain_track_gain\x00-3.20 dB"),
         ("APIC", &picture),
     ]);
-    let track = Track::monkeys(&dir, "triangles-16.ape", &front, &[]);
+    let track = Track::other(&dir, "triangles-16.ape", &front, &[]);
     let shown = |track: &Track| {
         let cover = crate::art::cover_art(&track.path).map(|(image, _)| image);
         let row = crate::scanner::read_one(&track.path).unwrap();
@@ -588,7 +588,7 @@ fn an_unsynchronised_cover_moves_into_the_first_ape_tag_whole() {
         stuffed,
     ]
     .concat();
-    let track = Track::monkeys(&dir, "triangles-16.ape", &front, &[]);
+    let track = Track::other(&dir, "triangles-16.ape", &front, &[]);
     let shown = || crate::art::cover_art(&track.path).unwrap().0;
     assert_eq!(shown(), image);
     track.commit(&[set(Field::Title, "New")]);
@@ -608,7 +608,7 @@ fn a_first_ape_tag_leaves_out_what_itunes_noted_and_keeps_every_name() {
         ("COMM", b"\0eng\0Real"),
         ("TPUB", b"\0L1\0L2"),
     ]);
-    let track = Track::monkeys(&dir, "triangles-16.ape", &front, &[]);
+    let track = Track::other(&dir, "triangles-16.ape", &front, &[]);
     let before = crate::scanner::read_one(&track.path).unwrap();
     assert_eq!(before.text_tags.get(TextTag::Label), "L1; L2");
     track.commit(&[set(Field::Title, "New")]);
@@ -629,7 +629,7 @@ fn a_first_ape_tag_takes_over_a_rating_and_the_fields_a_listener_named() {
         // An APE tag can't have a key this short.
         ("TXXX", b"\0X\0lost"),
     ]);
-    let track = Track::monkeys(&dir, "triangles-16.ape", &front, &[]);
+    let track = Track::other(&dir, "triangles-16.ape", &front, &[]);
     let shown = || {
         let row = crate::scanner::read_one(&track.path).unwrap();
         let unknown = read_unknown(&track.path).unwrap();
@@ -700,7 +700,7 @@ fn an_ape_tag_is_not_taken_for_an_id3v1_one() {
     assert_eq!(whole.len(), 131);
     let files = [
         Track::new(&dir, "track.wv", &[]),
-        Track::monkeys(&dir, "triangles-16.ape", &[], &[]),
+        Track::other(&dir, "triangles-16.ape", &[], &[]),
     ];
     for track in files {
         track.commit(&[set(Field::Title, &title)]);
@@ -732,10 +732,7 @@ fn a_damaged_tag_is_refused() {
         broken[at..at + 4].copy_from_slice(&value.to_le_bytes());
         let files = [
             (Track::new(&dir, "track.wv", &[&broken]), 500),
-            (
-                Track::monkeys(&dir, "triangles-32.ape", &[], &[&broken]),
-                63,
-            ),
+            (Track::other(&dir, "triangles-32.ape", &[], &[&broken]), 63),
         ];
         for (track, length) in files {
             track.refuses(&[set(Field::Title, "New")]);
@@ -772,22 +769,30 @@ fn the_check_catches_an_item_that_changed_on_its_own() {
     }
 }
 
-/// Of integers, of floats, which start with another magic, and from 2002, with the older header.
-const MONKEYS: [(&str, u8, u32); 3] = [
+/// Monkey's Audio of integers, of floats, which start with another magic, and from 2002, with the
+/// older header. Then Musepack in its two versions.
+const OTHERS: [(&str, u8, u32); 5] = [
     ("triangles-16.ape", 16, 1_814),
     ("triangles-float.ape", 32, 136),
     ("triangles-old.ape", 16, 136),
+    ("triangles-sv7.mpc", 0, 522),
+    ("triangles-sv8.mpc", 0, 500),
 ];
 
 #[test]
-fn a_monkeys_audio_file_takes_every_field() {
+fn a_file_of_another_kind_takes_every_field() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = scratch(&tmp, "monkeys-fields");
-    for (source, depth, length) in MONKEYS {
-        let track = Track::monkeys(&dir, source, &[], &[]);
+    for (source, depth, length) in OTHERS {
+        let track = Track::other(&dir, source, &[], &[]);
         let bare = crate::scanner::read_one(&track.path).unwrap();
-        assert_eq!(bare.title, source.trim_end_matches(".ape"));
-        assert_eq!(bare.codec, "ape");
+        let (name, extension) = source.split_once('.').unwrap();
+        assert_eq!(bare.title, name);
+        let codec = match extension {
+            "mpc" => "musepack",
+            other => other,
+        };
+        assert_eq!(bare.codec, codec);
         assert_eq!((bare.sample_rate_hz, bare.bit_depth), (44_100, depth));
         assert_eq!(bare.duration_ms, length);
         assert!(bare.bitrate_kbps > 0);
@@ -822,11 +827,11 @@ fn a_monkeys_audio_file_takes_every_field() {
 }
 
 #[test]
-fn a_monkeys_audio_file_takes_covers() {
+fn a_file_of_another_kind_takes_covers() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = scratch(&tmp, "monkeys-covers");
-    for (source, ..) in MONKEYS {
-        let track = Track::monkeys(&dir, source, &[], &[]);
+    for (source, ..) in OTHERS {
+        let track = Track::other(&dir, source, &[], &[]);
         assert_eq!(picture_kinds(&track.path), PicKind::ALL);
         let all = PicKind::ALL.map(|kind| cover(kind, Some(jpeg(kind as u8))));
         commit_with(&track.path, &[], &all).unwrap();
@@ -850,9 +855,9 @@ fn tags_of_other_kinds_around_a_monkeys_audio_file_stay_as_they_are() {
     let front = id3v2(&[("TIT2", b"\0In front")]);
     let last = id3v1("Behind");
 
-    for (source, ..) in MONKEYS {
+    for (source, ..) in OTHERS {
         let items: [RawItem<'_>; 1] = [("Dummy", BINARY, &[1, 2])];
-        let track = Track::monkeys(&dir, source, &front, &[&tag(&items, true), &last]);
+        let track = Track::other(&dir, source, &front, &[&tag(&items, true), &last]);
         track.commit(&[set(Field::Title, "New")]);
         let expected: [RawItem<'_>; 2] = [items[0], ("Title", TEXT, b"New")];
         assert_eq!(
@@ -883,7 +888,7 @@ fn the_first_version_of_the_tag_reads_and_becomes_the_second() {
     old[version..version + 4].copy_from_slice(&1000u32.to_le_bytes());
 
     let dir = scratch(&tmp, "monkeys-first");
-    let track = Track::monkeys(&dir, "triangles-old.ape", &[], &[&old, &id3v1("lan")]);
+    let track = Track::other(&dir, "triangles-old.ape", &[], &[&old, &id3v1("lan")]);
     let found = crate::scanner::read_one(&track.path).unwrap();
     assert_eq!((&found.title[..], &found.artist[..]), ("Élan", "L’Île"));
     assert_eq!((found.track_no, found.year), (3, 2002));
@@ -920,11 +925,11 @@ fn text_that_is_not_utf_8_reads_and_keeps_its_bytes() {
         ("Album", TEXT, b"\x83\x81\x83\x8D\x83\x66\x83\x42"),
         ("Cover Art (Front)", BINARY, &image),
     ];
-    for source in ["track.wv", "triangles-16.ape"] {
+    for source in ["track.wv", "triangles-16.ape", "triangles-sv7.mpc"] {
         let behind = tag(&items, true);
-        let track = match source.ends_with("ape") {
-            true => Track::monkeys(&dir, source, &[], &[&behind]),
-            false => Track::new(&dir, source, &[&behind]),
+        let track = match source.ends_with("wv") {
+            true => Track::new(&dir, source, &[&behind]),
+            false => Track::other(&dir, source, &[], &[&behind]),
         };
         let found = crate::scanner::read_one(&track.path).unwrap();
         assert_eq!(
@@ -942,15 +947,19 @@ fn text_that_is_not_utf_8_reads_and_keeps_its_bytes() {
 }
 
 #[test]
-fn a_monkeys_audio_file_behind_two_id3v2_tags_shows_the_last_and_edits() {
+fn a_file_behind_two_id3v2_tags_shows_the_last_and_edits() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = scratch(&tmp, "ape-two");
     let front = [
         id3v2(&[("TIT2", b"\0First")]),
         id3v2(&[("TIT2", b"\0Second"), ("TPE1", b"\0Ida Berg")]),
     ];
-    for source in ["triangles-16.ape", "triangles-float.ape"] {
-        let track = Track::monkeys(&dir, source, &front.concat(), &[]);
+    for source in [
+        "triangles-16.ape",
+        "triangles-float.ape",
+        "triangles-sv7.mpc",
+    ] {
+        let track = Track::other(&dir, source, &front.concat(), &[]);
         assert_eq!(track.value(&Field::Title).as_deref(), Some("Second"));
         track.commit(&[set(Field::Album, "New")]);
         for (field, value) in [
@@ -961,4 +970,103 @@ fn a_monkeys_audio_file_behind_two_id3v2_tags_shows_the_last_and_edits() {
             assert_eq!(track.value(&field).as_deref(), Some(value), "{source}");
         }
     }
+}
+
+/// Musepack's own tools put it there, version 7 as a gain and version 8 as how loud it is.
+#[test]
+fn the_gain_in_a_musepack_header_shows_until_a_tag_has_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "musepack-gain");
+    for source in ["triangles-sv7.mpc", "triangles-sv8.mpc"] {
+        let track = Track::other(&dir, source, &id3v2(&[("TIT2", b"\0Song")]), &[]);
+        assert!(!read_gain(&track.path).any());
+
+        let mut file = fs::read(&track.path).unwrap();
+        let find = |magic: &[u8]| file.windows(magic.len()).position(|at| at == magic);
+        let (at, stored) = match find(b"MP+") {
+            Some(start) => (
+                start + 12,
+                [0x4000u16.to_le(), (-735i16 as u16).to_le(), 0, 0],
+            ),
+            None => {
+                let loud = ((64.82 + 7.35) * 256.0f32).round() as u16;
+                let peak = (16_384f32.log10() * 20.0 * 256.0).round() as u16;
+                (find(b"RG").unwrap() + 4, [loud.to_be(), peak.to_be(), 0, 0])
+            }
+        };
+        file[at..at + 8].copy_from_slice(&stored.map(u16::to_ne_bytes).concat());
+        fs::write(&track.path, &file).unwrap();
+        let near = |found: Option<f32>, value: f32| (found.unwrap() - value).abs() < 0.01;
+        let gain = read_gain(&track.path);
+        assert!(
+            near(gain.track_db, -7.35) && near(gain.track_peak, 0.5),
+            "{gain:?}"
+        );
+        assert_eq!((gain.album_db, gain.album_peak), (None, None));
+
+        let album = ReplayGain {
+            album_db: Some(-3.0),
+            ..ReplayGain::default()
+        };
+        commit(&track.path, &replay_gain_additions(&track.path, album)).unwrap();
+        let gain = read_gain(&track.path);
+        assert!(
+            near(gain.track_db, -7.35) && near(gain.album_db, -3.0),
+            "{gain:?}"
+        );
+
+        commit_replay_gain(&track.path, album).unwrap();
+        assert_eq!(read_gain(&track.path), album);
+    }
+}
+
+/// A library can be on a server, where each byte of the audio has to come over the network.
+#[test]
+fn the_gain_of_a_musepack_file_reads_without_the_audio() {
+    let mut file = fs::read(fixture("triangles-sv8.mpc")).unwrap();
+    let find = |key: &[u8]| file.windows(2).position(|at| at == key).unwrap();
+    let (gain, audio) = (find(b"RG"), find(b"AP"));
+    file[gain + 4..gain + 6].copy_from_slice(&(70u16 * 256).to_be_bytes());
+    file.truncate(audio + 3);
+
+    let mut file = std::io::Cursor::new(file);
+    let found = crate::ape::musepack_gain(&mut file).unwrap();
+    assert!((found.track_db.unwrap() + 5.18).abs() < 0.01, "{found:?}");
+
+    // One that says nothing of it is known from the first audio packet on.
+    let mut file = file.into_inner();
+    file[gain] = b'X';
+    let mut file = std::io::Cursor::new(file);
+    assert_eq!(crate::ape::musepack_gain(&mut file), None);
+    assert_eq!(file.position(), audio as u64 + 3);
+}
+
+/// They have no magic, and the first bytes that look like a frame make lofty take one for an MP3.
+#[test]
+fn a_musepack_file_from_before_version_7_reads_and_takes_no_edit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "musepack-old");
+    for version in 4..=6u32 {
+        // 180 kbit/s, 26 bands and 200 frames, then audio with what an MP3 frame starts with.
+        let head = 180 << 23 | version << 11 | 26 << 6 | 1;
+        let frames: u32 = if version < 5 { 200 << 16 } else { 200 };
+        let mut file = [head, frames].map(u32::to_le_bytes).concat();
+        file.resize(100, 0x5a);
+        file.extend([0xff, 0xfb, 0x90, 0]);
+        file.resize(20_000, 0x5a);
+        let items: [RawItem<'_>; 1] = [("Title", TEXT, b"Old")];
+        file.extend(tag(&items, true));
+        let path = dir.join("old.mpc");
+        fs::write(&path, &file).unwrap();
+
+        let row = crate::scanner::read_one(&path).unwrap();
+        assert_eq!((&row.title[..], &row.codec[..]), ("Old", "musepack"));
+        let refused = commit(&path, &[set(Field::Title, "New")]).unwrap_err();
+        assert_eq!(refused.refusal(), Some(&Refusal::OldMusepack));
+        assert!(fs::read(&path).unwrap() == file);
+    }
+}
+
+fn read_gain(path: &Path) -> ReplayGain {
+    crate::scanner::read_one(path).unwrap().replay_gain
 }

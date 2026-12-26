@@ -21,7 +21,7 @@ use crate::store;
 /// Shared by the scan and external opens. No video containers: a scan must not swallow films.
 pub const EXTENSIONS: &[&str] = &[
     "flac", "mp3", "wav", "ogg", "oga", "opus", "m4a", "m4b", "aac", "aif", "aiff", "aifc", "mka",
-    "caf", "wv", "ape",
+    "caf", "wv", "ape", "mpc",
 ];
 
 pub const CUE_EXTENSION: &str = "cue";
@@ -782,7 +782,8 @@ fn cue_rows(
 #[derive(Default)]
 struct FormatReads {
     rating: Option<u8>,
-    r128: Option<crate::replaygain::ReplayGain>,
+    /// What an Opus or a Musepack file has instead of a tag's ReplayGain.
+    gain: Option<crate::replaygain::ReplayGain>,
     /// MP4 atoms holding several values, which lofty's tag cuts to the first.
     lists: Vec<(lofty::tag::ItemKey, Vec<String>)>,
     raw: crate::text_tags::RawValues,
@@ -854,7 +855,7 @@ fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
                 let comments = opus.vorbis_comments();
                 let reads = FormatReads {
                     rating: crate::rating::from_vorbis(comments),
-                    r128: crate::replaygain::read_r128(comments),
+                    gain: crate::replaygain::read_r128(comments),
                     raw: raw_vorbis(comments),
                     custom: custom_vorbis(comments),
                     ..FormatReads::default()
@@ -888,11 +889,16 @@ fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
                 Some((TaggedFile::from(mp4), reads))
             }
 
-            Some(kind @ (lofty::file::FileType::WavPack | lofty::file::FileType::Ape)) => {
+            Some(
+                kind @ (lofty::file::FileType::WavPack
+                | lofty::file::FileType::Ape
+                | lofty::file::FileType::Mpc),
+            ) => {
                 let mut reader = probe.into_inner();
                 let (file, tag) = crate::ape::read_file(&mut reader, kind, opts).ok()?;
                 let reads = FormatReads {
                     rating: tag.as_ref().and_then(crate::rating::from_ape),
+                    gain: crate::ape::musepack_gain(&mut reader),
                     raw: tag.as_ref().map(raw_ape).unwrap_or_default(),
                     custom: tag.as_ref().map(custom_ape).unwrap_or_default(),
                     ..FormatReads::default()
@@ -944,6 +950,7 @@ fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
         lofty::file::FileType::Aac => Some("aac"),
         lofty::file::FileType::WavPack => Some("wavpack"),
         lofty::file::FileType::Ape => Some("ape"),
+        lofty::file::FileType::Mpc => Some("musepack"),
         _ => None,
     } {
         row.codec = codec.to_string();
@@ -1041,10 +1048,10 @@ fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
     // Read across every tag: mp3gain writes to an APEv2 tag beside an ID3v2 primary that has none.
     row.replay_gain = replay_gain_across_tags(&file);
 
-    if let Some(r128) = reads.r128
+    if let Some(gain) = reads.gain
         && !row.replay_gain.any()
     {
-        row.replay_gain = r128;
+        row.replay_gain = gain;
     }
     row.rating = reads.rating.unwrap_or(0);
     Some(row)

@@ -22,6 +22,7 @@ use symphonia::core::support_format;
 use symphonia::default::meta::Id3v2Reader;
 
 use crate::ape::ApeReader;
+use crate::musepack::MusepackReader;
 use crate::wavpack::WavPackReader;
 
 /// Every open goes through this, so a container rox adds is read by playback, the analysis and
@@ -36,6 +37,8 @@ pub fn open<'s>(
     }
     let probe = if extension.eq_ignore_ascii_case("ape") {
         ape_probe()
+    } else if extension.eq_ignore_ascii_case("mpc") {
+        musepack_probe()
     } else if extension.eq_ignore_ascii_case("wv") || crate::wavpack::starts(&mut source) {
         wavpack_probe()
     } else if extension.is_empty() {
@@ -66,6 +69,7 @@ fn every_format() -> Probe {
     let mut probe = Probe::default();
     symphonia::default::register_enabled_formats(&mut probe);
     probe.register_format::<ApeReader<'_>>();
+    probe.register_format::<MusepackReader<'_>>();
     probe.register_format::<WavPackReader<'_>>();
     probe
 }
@@ -211,12 +215,24 @@ fn ape_probe() -> &'static Probe {
     })
 }
 
+/// An MP3 reader finds something to play in any noise.
+fn musepack_probe() -> &'static Probe {
+    static PROBE: OnceLock<Probe> = OnceLock::new();
+    PROBE.get_or_init(|| {
+        let mut probe = Probe::default();
+        probe.register_format::<MusepackReader<'_>>();
+        probe.register_metadata::<Id3v2Reader<'_>>();
+        probe
+    })
+}
+
 pub fn registry() -> &'static CodecRegistry {
     static REGISTRY: OnceLock<CodecRegistry> = OnceLock::new();
     REGISTRY.get_or_init(|| {
         let mut reg = CodecRegistry::new();
         symphonia::default::register_enabled_codecs(&mut reg);
         reg.register_audio_decoder::<crate::ape::ApeDecoder>();
+        reg.register_audio_decoder::<crate::musepack::MusepackDecoder>();
         reg.register_audio_decoder::<crate::opus::OpusDecoder>();
         reg.register_audio_decoder::<crate::wavpack::WavPackDecoder>();
         reg

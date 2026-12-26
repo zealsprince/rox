@@ -78,6 +78,12 @@ pub(crate) fn ape_file(dir: &Path, name: &str) -> PathBuf {
     path
 }
 
+pub(crate) fn musepack_file(dir: &Path, name: &str) -> PathBuf {
+    let path = dir.join(name);
+    fs::copy(fixture("triangles-sv7.mpc"), &path).unwrap();
+    path
+}
+
 pub(super) fn fixture(name: &str) -> PathBuf {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../rox-playback/tests/fixtures");
     fixtures.join(name)
@@ -1099,6 +1105,7 @@ fn a_vector_written_into_a_file_outlives_its_database_row() {
         flac_file(&dir, "track.flac"),
         wavpack_file(&dir, "track.wv"),
         ape_file(&dir, "track.ape"),
+        musepack_file(&dir, "track.mpc"),
     ] {
         let name = path.display().to_string();
         commit_embedding(&path, "builtin-v1", &vec).unwrap();
@@ -1413,6 +1420,7 @@ fn a_half_star_rating_round_trips_in_every_format() {
             m4a_file(&dir, &format!("{value}.m4a")),
             wavpack_file(&dir, &format!("{value}.wv")),
             ape_file(&dir, &format!("{value}.ape")),
+            musepack_file(&dir, &format!("{value}.mpc")),
         ] {
             commit(&path, &[set(Field::Rating, &crate::rating::display(value))]).unwrap();
             assert_eq!(crate::rating::read_path(&path), Some(value), "{path:?}");
@@ -4274,7 +4282,7 @@ fn the_editor_shows_the_fuller_of_two_original_dates_once() {
 }
 
 /// One file of each format the writer takes, by name.
-fn each_format(dir: &Path) -> [(&'static str, PathBuf); 6] {
+fn each_format(dir: &Path) -> [(&'static str, PathBuf); 7] {
     [
         ("mp3", mp3_file(dir, "track.mp3")),
         ("flac", flac_file(dir, "track.flac")),
@@ -4282,6 +4290,7 @@ fn each_format(dir: &Path) -> [(&'static str, PathBuf); 6] {
         ("m4a", m4a_file(dir, "track.m4a")),
         ("wv", wavpack_file(dir, "track.wv")),
         ("ape", ape_file(dir, "track.ape")),
+        ("mpc", musepack_file(dir, "track.mpc")),
     ]
 }
 

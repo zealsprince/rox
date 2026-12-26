@@ -403,10 +403,11 @@ pub fn insert_batch(conn: &mut Connection, rows: &[TrackRow]) -> rusqlite::Resul
             stmt.execute(rusqlite::params_from_iter(
                 numbered.iter().copied().chain(tag_values(r)),
             ))?;
+            let id: i64 = key_id.query_row(rusqlite::params![r.path, r.sub], |row| row.get(0))?;
+            crate::extra_tags::store(&tx, id, &r.custom_tags)?;
             if !spans_in_play {
                 continue;
             }
-            let id: i64 = key_id.query_row(rusqlite::params![r.path, r.sub], |row| row.get(0))?;
             match &r.cue {
                 Some(slice) => {
                     put_span.execute(rusqlite::params![

@@ -58,6 +58,11 @@ pub(super) const MIGRATIONS: &[crate::migrate::Migration] = &[
         },
         rescan: false,
     },
+    crate::migrate::Migration {
+        name: "custom-tags",
+        up: |conn| conn.execute_batch(crate::extra_tags::SCHEMA),
+        rescan: true,
+    },
 ];
 
 /// Spelled out, never built from `text_tags::TextTag`: a step runs once, so a tag added to the

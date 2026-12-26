@@ -7,7 +7,10 @@ use lsp_types::{
     CompletionContext, CompletionItem, CompletionResponse, CompletionTextEdit, TextEdit,
 };
 
-use rox_library::projection::{Projection, QUERY_FIELDS, QueryField, SymTable, counts_days};
+use rox_library::extra_tags::CustomTag;
+use rox_library::projection::{
+    Projection, QUERY_FIELDS, QueryField, SymTable, counts_days, pinned,
+};
 use rox_library::writer::Field;
 use rox_services::catalog::Library;
 
@@ -281,7 +284,7 @@ pub fn value_provider(
     field: QueryField,
     cx: &App,
 ) -> Option<Rc<dyn CompletionProvider>> {
-    if field.numeric() || field == QueryField::Title {
+    if field.numeric() || matches!(field, QueryField::Title | QueryField::FileName) {
         return None;
     }
 
@@ -336,6 +339,21 @@ fn field_values(
     field: QueryField,
     typed: &str,
 ) -> Vec<String> {
+    if let Some(tag) = field.extra() {
+        let mut values: Vec<String> = projection
+            .extras()
+            .get(tag)
+            .map(|column| column.values().map(str::to_string).collect())
+            .unwrap_or_default();
+        values.sort_unstable();
+        values.dedup();
+
+        return ranked_values(values.iter().collect(), rox_library::fold::fold, typed)
+            .into_iter()
+            .cloned()
+            .collect();
+    }
+
     let table = match field {
         QueryField::Artist => &projection.artists,
         QueryField::AlbumArtist => &projection.album_artists,
@@ -363,7 +381,17 @@ fn field_values(
 
         QueryField::OriginalYear => return ranked_years(&years.original, typed),
 
-        QueryField::Title
+        // A custom tag is an extra one, answered above.
+        QueryField::Custom(_)
+        | QueryField::TrackNo
+        | QueryField::DiscNo
+        | QueryField::Length
+        | QueryField::Bitrate
+        | QueryField::SampleRate
+        | QueryField::BitDepth
+        | QueryField::Bpm
+        | QueryField::FileName
+        | QueryField::Title
         | QueryField::Rating
         | QueryField::Plays
         | QueryField::LastPlayed
@@ -397,15 +425,8 @@ fn token_at(text: &str, offset: usize) -> Option<(usize, usize)> {
 }
 
 fn field_term(raw: &str) -> Option<(QueryField, usize)> {
-    let colon = raw.find(':')?;
-    let name = &raw[..colon];
-    if name.contains('"') {
-        return None;
-    }
-    let name = name.to_lowercase();
-    let bare = name.strip_prefix('-').unwrap_or(&name);
-    let (_, field) = QUERY_FIELDS.iter().find(|(n, _)| *n == bare)?;
-    Some((*field, colon + 1))
+    let (field, value) = pinned(raw.strip_prefix('-').unwrap_or(raw))?;
+    Some((field, raw.len() - value.len()))
 }
 
 fn field_completions(typed: &str) -> Option<Vec<String>> {
@@ -423,6 +444,29 @@ fn field_completions(typed: &str) -> Option<Vec<String>> {
             .flat_map(|(field, kind)| {
                 let absence = (!hyphen.is_empty() && kind.absence()).then(|| format!("-{field}"));
                 [Some(format!("{hyphen}{field}:")), absence]
+            })
+            .flatten()
+            .chain("tag:".starts_with(name).then(|| format!("{hyphen}tag:")))
+            .collect(),
+    )
+}
+
+/// The custom tags `typed` could be naming, once it has got as far as `tag:`. `typed` has no
+/// quotes and is in lower case.
+fn custom_completions(tags: &[CustomTag], typed: &str) -> Option<Vec<String>> {
+    let (hyphen, name) = match typed.strip_prefix('-') {
+        Some(rest) => ("-", rest),
+        None => ("", typed),
+    };
+    let asked = name.strip_prefix("tag:")?;
+
+    Some(
+        tags.iter()
+            .filter(|tag| rox_library::fold::fold(tag.label()).contains(asked))
+            .take(CAP)
+            .flat_map(|tag| {
+                let absence = (!hyphen.is_empty()).then(|| format!("-{}", tag.name()));
+                [Some(format!("{hyphen}{}:", tag.name())), absence]
             })
             .flatten()
             .collect(),
@@ -451,7 +495,12 @@ fn term_items(
     terms
         .into_iter()
         .map(|term| CompletionItem {
-            filter_text: Some(term[..typed.len()].to_string()),
+            // A quoted tag name doesn't start with what was typed.
+            filter_text: Some(if term.starts_with(typed) {
+                typed.to_string()
+            } else {
+                String::new()
+            }),
             detail: detail(&term),
             text_edit: Some(CompletionTextEdit::Edit(TextEdit {
                 range: span,
@@ -466,6 +515,10 @@ fn term_items(
 /// What a completed field term means: the field's name, or that it has no value.
 fn term_detail(term: &str) -> Option<String> {
     let name = term.trim_start_matches('-').trim_end_matches(':');
+    if name == "tag" {
+        return Some(rox_i18n::t!("column-group-custom").to_string());
+    }
+
     let label = field_label(QueryField::named(name)?);
     if term.ends_with(':') {
         return Some(label.to_string());
@@ -699,10 +752,11 @@ impl CompletionProvider for QuerySuggestions {
             }
         } else {
             let typed = strip(raw);
-            if raw.contains(':') {
+            let named = custom_completions(&projection.extras().custom(), &typed);
+            if named.is_none() && raw.contains(':') {
                 return none();
             }
-            let Some(terms) = field_completions(&typed) else {
+            let Some(terms) = named.or_else(|| field_completions(&typed)) else {
                 return none();
             };
             let span =
@@ -889,16 +943,42 @@ mod tests {
     }
 
     #[test]
+    fn a_custom_tag_completes_by_any_part_of_its_name() {
+        let tags = ["Mood", "Album Mood", "KEY"].map(|name| CustomTag::spelled(name).unwrap());
+
+        assert_eq!(field_completions("ta").unwrap(), ["tag:"]);
+        assert_eq!(
+            custom_completions(&tags, "tag:mo").unwrap(),
+            ["tag:mood:", "tag:\"album mood\":"]
+        );
+        assert_eq!(
+            custom_completions(&tags, "-tag:key").unwrap(),
+            ["-tag:key:", "-tag:key"]
+        );
+        assert!(custom_completions(&tags, "mood").is_none());
+
+        let mood = field_term("-tag:mood:ca").unwrap();
+        assert_eq!(mood, (QueryField::Custom(tags[0]), 10));
+        assert_eq!(field_term("tag:mood"), None);
+    }
+
+    #[test]
     fn words_complete_to_field_terms() {
-        assert_eq!(field_completions("art").unwrap(), ["artist:"]);
-        assert_eq!(field_completions("-art").unwrap(), ["-artist:", "-artist"]);
+        assert_eq!(field_completions("arti").unwrap(), ["artist:", "artistid:"]);
+        assert_eq!(field_completions("-labe").unwrap(), ["-label:", "-label"]);
 
         assert_eq!(field_completions("-fol").unwrap(), ["-folder:"]);
-        assert_eq!(field_completions("al").unwrap(), ["albumartist:", "album:"]);
-        assert_eq!(field_completions("comp").unwrap(), ["composer:"]);
         assert_eq!(
-            field_completions("-comp").unwrap(),
-            ["-composer:", "-composer"]
+            field_completions("al").unwrap(),
+            ["albumartist:", "album:", "albumartistid:"]
+        );
+        assert_eq!(
+            field_completions("comp").unwrap(),
+            ["composer:", "composersort:"]
+        );
+        assert_eq!(
+            field_completions("-comm").unwrap(),
+            ["-comment:", "-comment"]
         );
 
         assert!(field_completions("a").is_none());

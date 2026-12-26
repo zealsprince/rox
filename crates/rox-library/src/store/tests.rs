@@ -2247,6 +2247,36 @@ fn schema_39() -> serde_json::Value {
     schema
 }
 
+/// The schema at 40: 39 plus the tags rox keeps no field for, one row a name.
+fn schema_40() -> serde_json::Value {
+    use serde_json::json;
+
+    let mut schema = schema_39();
+    schema["user_version"] = 40.into();
+
+    let sql = "CREATE TABLE custom_tags (
+         track_id INTEGER NOT NULL,
+         name     TEXT NOT NULL COLLATE NOCASE,
+         value    TEXT NOT NULL,
+         PRIMARY KEY (track_id, name)
+     ) WITHOUT ROWID";
+    let trigger = "CREATE TRIGGER custom_tags_follow AFTER DELETE ON tracks BEGIN
+         DELETE FROM custom_tags WHERE track_id = OLD.id;
+     END";
+
+    let master = schema["master"].as_array_mut().unwrap();
+    master.push(json!(["table", "custom_tags", "custom_tags", sql]));
+    master.push(json!(["trigger", "custom_tags_follow", "tracks", trigger]));
+
+    schema["tables"]["custom_tags"] = json!([
+        [0, "track_id", "INTEGER", 1, null, 1, 0],
+        [1, "name", "TEXT", 1, null, 2, 0],
+        [2, "value", "TEXT", 1, null, 0, 0],
+    ]);
+    schema["foreign_keys"]["custom_tags"] = json!([]);
+    schema
+}
+
 #[test]
 fn every_text_tag_has_a_column_the_ladder_made() {
     let names: Vec<&str> = MORE_TAGS_COLUMNS.iter().map(|(name, ..)| *name).collect();
@@ -2272,7 +2302,7 @@ fn the_more_tags_step_owes_local_files_a_reread() {
 
     init_schema(&conn).unwrap();
 
-    assert_eq!(schema_of(&conn), schema_39());
+    assert_eq!(schema_of(&conn), schema_40());
     let rows: Vec<(String, i64, i64, Option<bool>, String)> = conn
         .prepare(
             "SELECT source, mtime, original_year, compilation, label
@@ -2374,7 +2404,7 @@ fn the_listen_time_step_stamps_when_it_ran_and_keeps_every_listen() {
     init_schema(&conn).unwrap();
     let after = now();
 
-    assert_eq!(schema_of(&conn), schema_39());
+    assert_eq!(schema_of(&conn), schema_40());
     let began = crate::listen_time::began(&conn).unwrap();
     assert!(
         (before..=after).contains(&began),
@@ -2392,14 +2422,14 @@ fn the_listen_time_step_stamps_when_it_ran_and_keeps_every_listen() {
 }
 
 #[test]
-fn a_fresh_library_ends_at_39_with_every_step_run() {
+fn a_fresh_library_ends_at_40_with_every_step_run() {
     let tmp = tempfile::tempdir().unwrap();
     let conn = Connection::open(tmp.path().join("library.db")).unwrap();
     init_schema(&conn).unwrap();
 
-    assert_eq!(latest_version(), 39);
+    assert_eq!(latest_version(), 40);
     assert_eq!(LAST_V1_VERSION, 31);
-    assert_eq!(schema_of(&conn), schema_39());
+    assert_eq!(schema_of(&conn), schema_40());
 }
 
 #[test]
@@ -2435,9 +2465,10 @@ fn the_folders_step_leaves_every_playlist_at_the_top_level_and_rereads_nothing()
     };
     let before = listed(&conn);
 
-    init_schema(&conn).unwrap();
+    // Stops there: the custom tags step does owe a reread.
+    run_ladder(&conn, &super::schema::MIGRATIONS[..8]).unwrap();
 
-    assert_eq!(schema_of(&conn), schema_39());
+    assert_eq!(schema_of(&conn), schema_38());
     assert_eq!(listed(&conn), before);
     let folders = playlist_folders::load(&conn).unwrap();
     assert!(folders.is_empty());
@@ -2464,7 +2495,7 @@ fn the_folders_step_keeps_the_folders_a_library_at_37_already_has() {
 
     init_schema(&conn).unwrap();
 
-    assert_eq!(schema_of(&conn), schema_39());
+    assert_eq!(schema_of(&conn), schema_40());
     let folders = playlist_folders::load(&conn).unwrap();
     assert_eq!(folders.playlist_path(rain, "Rain"), "Mood / Rain");
 }
@@ -2537,7 +2568,7 @@ fn the_playlists_step_keeps_every_playlist_and_member_and_never_hands_out_their_
 
     init_schema(&conn).unwrap();
 
-    assert_eq!(schema_of(&conn), schema_39());
+    assert_eq!(schema_of(&conn), schema_40());
     assert_eq!(dump(&conn, playlists_sql), playlists_before);
     assert_eq!(dump(&conn, members_sql), members_before);
 
@@ -2595,7 +2626,7 @@ fn a_library_1_36_4_left_runs_only_the_steps_after_it() {
     // The baseline would fail on its first CREATE TABLE, so a clean run means it was skipped.
     init_schema(&conn).unwrap();
 
-    assert_eq!(schema_of(&conn), schema_39());
+    assert_eq!(schema_of(&conn), schema_40());
     let rows: Vec<(String, i64, String)> = conn
         .prepare("SELECT source, mtime, composer FROM tracks ORDER BY source")
         .unwrap()
@@ -2632,7 +2663,7 @@ fn a_library_at_the_latest_step_runs_nothing() {
         .query_row("SELECT mtime FROM tracks", [], |r| r.get(0))
         .unwrap();
     assert_eq!(mtime, 500, "no step ran, so nothing was owed a re-read");
-    assert_eq!(schema_of(&conn), schema_39());
+    assert_eq!(schema_of(&conn), schema_40());
 }
 
 #[test]
@@ -3193,4 +3224,36 @@ fn the_shown_and_stored_tags_cover_every_tag_once() {
         let places = TextTag::SHOWN.contains(&tag) as u8 + TextTag::STORED.contains(&tag) as u8;
         assert_eq!(places, 1, "{tag:?}");
     }
+}
+
+#[test]
+fn a_tracks_custom_tags_are_replaced_with_it_and_go_with_it() {
+    let tagged = |tags: &[(&str, &str)]| {
+        let mut track = row("/m/1.flac", "Alder", "Aviary", 10);
+        track.custom_tags = tags
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect();
+        track
+    };
+    let kept = |conn: &Connection| -> Vec<(String, String)> {
+        let mut stmt = conn
+            .prepare("SELECT name, value FROM custom_tags ORDER BY name")
+            .unwrap();
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+
+    let mut conn = Connection::open_in_memory().unwrap();
+    init_schema(&conn).unwrap();
+    insert_batch(&mut conn, &[tagged(&[("MOOD", "Calm"), ("KEY", "Am")])]).unwrap();
+    assert_eq!(kept(&conn).len(), 2);
+
+    insert_batch(&mut conn, &[tagged(&[("Mood", "Warm")])]).unwrap();
+    assert_eq!(kept(&conn), [("Mood".to_string(), "Warm".to_string())]);
+
+    conn.execute("DELETE FROM tracks", []).unwrap();
+    assert!(kept(&conn).is_empty());
 }

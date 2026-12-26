@@ -48,10 +48,21 @@ const COMMON: &[&[QueryField]] = &[
     ],
 ];
 
+/// What the file itself says, in a submenu of its own.
+const FILE: &[QueryField] = &[
+    QueryField::FileName,
+    QueryField::Codec,
+    QueryField::Length,
+    QueryField::Bitrate,
+    QueryField::SampleRate,
+    QueryField::BitDepth,
+];
+
 fn more_fields() -> impl Iterator<Item = QueryField> {
     QUERY_FIELDS
         .iter()
         .map(|&(_, field)| field)
+        .filter(|field| !FILE.contains(field))
         .filter(|field| !COMMON.iter().any(|group| group.contains(field)))
 }
 
@@ -80,12 +91,18 @@ impl RuleRow {
 enum Takes {
     Text,
     Count,
+    /// Minutes and seconds.
+    Length,
+    /// Kilohertz, with a fraction.
+    Rate,
     Days,
 }
 
 fn takes(field: Option<QueryField>) -> Takes {
     match field {
         Some(field) if counts_days(field) => Takes::Days,
+        Some(QueryField::Length) => Takes::Length,
+        Some(QueryField::SampleRate) => Takes::Rate,
         Some(field) if field.numeric() => Takes::Count,
         _ => Takes::Text,
     }
@@ -142,11 +159,14 @@ fn value_warning(rule: &Rule) -> Option<SharedString> {
         return None;
     }
 
-    if takes(rule.field) != Takes::Text {
-        return rule
-            .number()
-            .is_none()
-            .then(|| rox_i18n::t!("smart-playlist-rule-number"));
+    let asks = match takes(rule.field) {
+        Takes::Text => None,
+        Takes::Count | Takes::Days => Some("smart-playlist-rule-number"),
+        Takes::Length => Some("smart-playlist-rule-length"),
+        Takes::Rate => Some("smart-playlist-rule-rate"),
+    };
+    if let Some(asks) = asks {
+        return rule.number().is_none().then(|| rox_i18n::t!(asks));
     }
 
     let whole = matches!(rule.op, RuleOp::Within | RuleOp::NotWithin);
@@ -254,7 +274,7 @@ impl RuleEditor {
     fn new_row(&mut self, rule: Rule, window: &mut Window, cx: &mut Context<Self>) -> RuleRow {
         let placeholder = match takes(rule.field) {
             Takes::Text => "smart-playlist-rule-blank",
-            Takes::Count | Takes::Days => "smart-playlist-rule-blank-number",
+            _ => "smart-playlist-rule-blank-number",
         };
         let provider = self.completions(rule.field, rule.op, cx);
         let value = cx.new(|cx| {
@@ -537,6 +557,7 @@ impl RuleEditor {
     fn field_menu(&self, row: &RuleRow, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.entity().downgrade();
         let (id, current) = (row.id, row.field);
+        let library = self.library.clone();
 
         settings_ui::select_field(("smart-rule-field", id), row_label(current), false)
             .w(FIELD_W)
@@ -567,14 +588,39 @@ impl RuleEditor {
                     menu = menu.separator();
                 }
 
-                menu.submenu(
-                    rox_i18n::t!("smart-playlist-more-tags"),
-                    window,
-                    cx,
-                    move |menu, _, _| {
-                        more_fields().fold(menu, |menu, field| add(menu, Some(field)))
-                    },
-                )
+                let custom: Vec<QueryField> = library
+                    .read(cx)
+                    .projection()
+                    .map(|projection| projection.extras().custom())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(QueryField::Custom)
+                    .collect();
+
+                let groups = [
+                    (
+                        rox_i18n::t!("smart-playlist-more-tags"),
+                        more_fields().collect(),
+                    ),
+                    (rox_i18n::t!("column-group-custom"), custom),
+                    (rox_i18n::t!("column-group-file"), FILE.to_vec()),
+                ];
+
+                for (name, fields) in groups {
+                    if fields.is_empty() {
+                        continue;
+                    }
+
+                    let add = add.clone();
+                    menu = menu.submenu(name, window, cx, move |menu, _, _| {
+                        // Longer than a short window is tall.
+                        fields
+                            .iter()
+                            .fold(menu.scrollable(true), |menu, &field| add(menu, Some(field)))
+                    });
+                }
+
+                menu
             })
     }
 
@@ -622,6 +668,7 @@ mod tests {
         let listed: Vec<QueryField> = COMMON
             .iter()
             .flat_map(|group| group.iter().copied())
+            .chain(FILE.iter().copied())
             .chain(more_fields())
             .collect();
 

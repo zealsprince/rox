@@ -1075,7 +1075,7 @@ impl PowerSearch {
         cx.notify();
     }
 
-    fn toggle_column(&mut self, key: &'static str, cx: &mut Context<Self>) {
+    fn toggle_column(&mut self, key: &str, cx: &mut Context<Self>) {
         self.shown = self.table.update(cx, |table, cx| {
             let matches = table.delegate_mut();
             let mut layout = matches.layout();
@@ -1107,8 +1107,15 @@ impl PowerSearch {
         cx.notify();
     }
 
-    fn column_choices() -> Vec<Choice<Self>> {
+    fn column_choices(&self, cx: &App) -> Vec<Choice<Self>> {
+        let library = self.state.library.read(cx);
+        let extra = library
+            .projection()
+            .into_iter()
+            .flat_map(|projection| columns::extra_columns(projection));
+
         columns::offered()
+            .chain(extra)
             .filter(|def| def.key != "similar")
             .map(|def| {
                 let key = def.key;
@@ -1186,7 +1193,8 @@ impl PowerSearch {
                 icons::COLUMNS_2,
             )
             .dropdown_menu(move |menu, window, cx| {
-                track_columns::group_submenus(menu, Self::column_choices(), &view, window, cx)
+                let choices = view.read(cx).column_choices(cx);
+                track_columns::group_submenus(menu, choices, &view, window, cx)
             })
         };
 

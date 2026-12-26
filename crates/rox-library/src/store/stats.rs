@@ -200,7 +200,7 @@ pub fn storage_breakdown(conn: &Connection) -> rusqlite::Result<Storage> {
         let name: String = row.get(0)?;
         let bytes = row.get::<_, i64>(1)?.max(0) as u64;
         let bucket = match name.as_str() {
-            "tracks" | "cue_tracks" => &mut out.catalog,
+            "tracks" | "cue_tracks" | "custom_tags" => &mut out.catalog,
             "embeddings" => &mut out.acoustic,
             "playlists" | "playlist_tracks" | "playlist_folders" | "playlist_places" => {
                 &mut out.playlists

@@ -997,6 +997,7 @@ fn writable_extensions_match_the_writer() {
             "opus" => crate::writer::opus_file(&dir, &format!("track.{ext}")),
             "wv" => crate::writer::wavpack_file(&dir, &format!("track.{ext}")),
             "ape" => crate::writer::ape_file(&dir, &format!("track.{ext}")),
+            "mpc" => crate::writer::musepack_file(&dir, &format!("track.{ext}")),
             _ => crate::writer::m4a_file(&dir, &format!("track.{ext}")),
         };
         assert!(

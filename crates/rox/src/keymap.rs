@@ -356,7 +356,7 @@ mod defaults {
     pub const STATS: &[&str] = &["cmd-shift-s"];
     pub const HEALTH: &[&str] = &["cmd-shift-h"];
     pub const POWER_SEARCH: &[&str] = &["cmd-shift-f"];
-    pub const QUICK_PLAY: &[&str] = &["cmd-p", "cmd-f"];
+    pub const QUICK_PLAY: &[&str] = &["cmd-f", "cmd-p"];
     pub const FOCUS_SEARCH: &[&str] = &["cmd-l"];
     pub const ZOOM_IN: &[&str] = &["cmd-=", "cmd-+"];
     pub const ZOOM_OUT: &[&str] = &["cmd--"];
@@ -400,7 +400,7 @@ mod defaults {
     pub const STATS: &[&str] = &["ctrl-shift-s"];
     pub const HEALTH: &[&str] = &["ctrl-shift-h"];
     pub const POWER_SEARCH: &[&str] = &["ctrl-shift-f"];
-    pub const QUICK_PLAY: &[&str] = &["ctrl-p", "ctrl-f"];
+    pub const QUICK_PLAY: &[&str] = &["ctrl-f", "ctrl-p"];
     pub const FOCUS_SEARCH: &[&str] = &["ctrl-l"];
     pub const ZOOM_IN: &[&str] = &["ctrl-=", "ctrl-+"];
     pub const ZOOM_OUT: &[&str] = &["ctrl--"];

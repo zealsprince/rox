@@ -64,12 +64,15 @@ pub fn isrc(tag: &str) -> String {
     }
 }
 
+/// The tracks linked to this one, itself included, the original first: the earliest original
+/// year, a track's own year where it has none, with various-artists albums last.
 pub fn members(conn: &Connection, id: i64) -> rusqlite::Result<Vec<i64>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT t.id FROM track_links l JOIN tracks t ON t.id = l.track_id
+        "SELECT t.id, CASE WHEN t.original_year > 0 THEN t.original_year ELSE t.year END AS first
+           FROM track_links l JOIN tracks t ON t.id = l.track_id
           WHERE l.group_id <> ?2
             AND l.group_id = (SELECT group_id FROM track_links WHERE track_id = ?1)
-          ORDER BY t.album_artist = ?3, t.year = 0, t.year, t.id",
+          ORDER BY t.album_artist = ?3, first = 0, first, t.id",
     )?;
     let ids: Vec<i64> = stmt
         .query_map(
@@ -509,6 +512,27 @@ mod tests {
             vec![original, reissue, undated, compilation]
         );
         assert_eq!(members(&conn, 999).unwrap(), vec![999]);
+    }
+
+    #[test]
+    fn the_original_goes_by_the_original_year_first() {
+        let mut conn = library();
+        let compilation = track(&conn, "/m/compilation/unity.flac", "Operation Ivy", 1991);
+        let reissue = track(&conn, "/m/energy/unity.flac", "Operation Ivy", 1991);
+        let remaster = track(&conn, "/m/energy-2007/unity.flac", "Operation Ivy", 2007);
+        let undated = track(&conn, "/m/x/unity.flac", "Operation Ivy", 0);
+        tag(&conn, compilation, "original_year", "1991");
+        tag(&conn, reissue, "original_year", "1989");
+        tag(&conn, remaster, "original_year", "1989");
+        store::set_rating(&conn, compilation, 40).unwrap();
+        store::set_rating(&conn, reissue, 80).unwrap();
+
+        link(&mut conn, &[compilation, reissue, remaster, undated]).unwrap();
+        assert_eq!(
+            members(&conn, compilation).unwrap(),
+            vec![reissue, remaster, compilation, undated]
+        );
+        assert_eq!(rating(&conn, compilation), 80, "the original's rating wins");
     }
 
     #[test]

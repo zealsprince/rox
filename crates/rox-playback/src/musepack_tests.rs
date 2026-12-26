@@ -8,6 +8,7 @@ use oxideav_musepack::sv8_file_encode::encode_sv8_from_pcm_s16;
 use symphonia::core::io::ReadOnlySource;
 
 use super::*;
+use crate::ape::tests::Stalling;
 use crate::wavpack::tests::{Decoder, Reader, bytes, next, open_as, params, play, triangles};
 
 /// Three seconds and a bit, over two packets of version 8.
@@ -136,7 +137,9 @@ fn a_seek_lands_on_the_sample_with_what_plays_there_anyway() {
                 at += samples.len() / channels;
             }
         }
-        assert!(seek(&mut format, &mut decoder, LEN + 1).is_err());
+        for beyond in [LEN + 1, i64::MAX as usize] {
+            assert!(seek(&mut format, &mut decoder, beyond).is_err());
+        }
         seek(&mut format, &mut decoder, LEN).unwrap();
         assert!(next(&mut format, &mut decoder).is_none());
     }
@@ -225,6 +228,33 @@ fn a_file_can_end_with_its_last_bit() {
     }
 }
 
+/// A disk that stops answering isn't the end of a file.
+#[test]
+fn a_read_that_fails_is_an_error_and_the_next_one_goes_on() {
+    for (at, file) in FILES.iter().enumerate() {
+        let whole = decode(file.clone());
+        let (mut format, stalled) = Stalling::open_as("mpc", file.clone(), true);
+        let (_, mut decoder) = open(file.clone()).unwrap();
+        stalled.store(true, std::sync::atomic::Ordering::Relaxed);
+        // What the probe has read ahead still plays.
+        let mut got = Vec::new();
+        let error = loop {
+            match format.next_packet() {
+                Ok(Some(packet)) => got.push(packet),
+                Ok(None) => panic!("taken for the end"),
+                Err(e) => break e,
+            }
+        };
+        assert!(matches!(error, Error::IoError(_)), "{error}");
+        // The two packets of version 8 are known by then, and a seek to one reads nothing.
+        assert_eq!(seek(&mut format, &mut decoder, LEN - 1).is_err(), at == 0);
+
+        stalled.store(false, std::sync::atomic::Ordering::Relaxed);
+        seek(&mut format, &mut decoder, 0).unwrap();
+        assert!(floats(play((format, decoder))) == whole);
+    }
+}
+
 #[test]
 fn a_file_cut_short_plays_up_to_the_cut() {
     for file in FILES.iter() {
@@ -266,6 +296,38 @@ fn a_version_it_cannot_read_is_refused_by_name() {
             version > 6 || e.to_string().contains("version before 7"),
             "{e}"
         );
+    }
+}
+
+/// A version 8 file whose header states that length and that silence in front.
+fn stating(length: &[u8], silence: &[u8]) -> Vec<u8> {
+    let file = bytes("triangles-sv8.mpc");
+    // Behind the magic, the packet's key and length, a checksum and the version.
+    let (head, rest) = file.split_at(12);
+    let rest = rest.strip_prefix(&[0x81, 0xac, 0x22, 0]).unwrap();
+    let mut file = [head, length, silence, rest].concat();
+    file[6] = file[6] - 4 + (length.len() + silence.len()) as u8;
+    file
+}
+
+#[test]
+fn a_header_without_a_length_is_refused_by_name() {
+    let Err(e) = open(stating(&[0], &[0])) else {
+        panic!("it opened");
+    };
+    assert!(e.to_string().contains("leaves out the length"), "{e}");
+}
+
+#[test]
+fn a_length_out_of_this_world_overflows_nothing() {
+    let most = [&[0xff; 8][..], &[0x7f]].concat();
+    let nearly = [&[0xff; 8][..], &[0x7e]].concat();
+    for silence in [&nearly[..], &[0]] {
+        let (mut format, mut decoder) = open(stating(&most, silence)).unwrap();
+        for target in [i64::MAX as usize, 5, 0] {
+            let _ = seek(&mut format, &mut decoder, target);
+            let _ = format.next_packet();
+        }
     }
 }
 

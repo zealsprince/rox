@@ -3980,6 +3980,7 @@ tag-write-refused-fragmented-mp4 = rox не вміє записувати тег
 tag-write-refused-mp3-frame = У цьому MP3 є стиснений, зашифрований або згрупований фрейм { $frame }, який rox не може записати назад без змін. Файл не змінено.
 tag-write-refused-mp4-atom = У цьому MP4 є тег { $atom }, який rox не може записати назад без змін. Файл не змінено.
 tag-write-refused-mp4-entry = У цьому MP4 є запис тегу, який rox не може прочитати. Файл не змінено.
+tag-write-refused-old-musepack = Цей файл Musepack створено до версії 7, і rox не вміє записувати в нього теги. Файл не змінено.
 tag-write-refused-opus-comment = У цьому файлі Opus є коментар, який rox не може записати назад без змін. Файл не змінено.
 tag-write-refused-opus-cover = У цьому файлі Opus є обкладинка, яку rox не може декодувати. Файл не змінено.
 tag-write-refused-opus-header = Заголовок коментарів цього файлу Opus не можна записати назад без змін. Файл не змінено.

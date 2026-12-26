@@ -3794,6 +3794,7 @@ tag-write-refused-fragmented-mp4 = rox 无法向使用绝对偏移的分片 MP4 
 tag-write-refused-mp3-frame = 这个 MP3 含有压缩、加密或分组的 { $frame } 帧，rox 无法原样写回。文件未被修改。
 tag-write-refused-mp4-atom = 这个 MP4 含有 rox 无法原样写回的 { $atom } 标签。文件未被修改。
 tag-write-refused-mp4-entry = 这个 MP4 含有 rox 无法读取的标签条目。文件未被修改。
+tag-write-refused-old-musepack = 这个 Musepack 文件早于第 7 版，rox 无法向其中写入标签。文件未被修改。
 tag-write-refused-opus-comment = 这个 Opus 文件含有 rox 无法原样写回的注释。文件未被修改。
 tag-write-refused-opus-cover = 这个 Opus 文件含有 rox 无法解码的封面。文件未被修改。
 tag-write-refused-opus-header = 这个 Opus 文件的注释头无法原样写回。文件未被修改。

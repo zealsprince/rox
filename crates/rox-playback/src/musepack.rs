@@ -2,9 +2,9 @@
 //! decodes a frame and has the filterbank; this finds the frames and seeks.
 //!
 //! Two layouts share the name. Up to version 7 a file is one run of bits, each frame with its
-//! length in front, and the scale of a band can be coded against the last frame that used it, however
-//! far back. So the reader keeps track of the scales, and a packet carries those its frame starts
-//! from. Version 8 has packets of frames that start over.
+//! length in front, and the scale of a band can be coded against the last frame that used it,
+//! however far back. So the reader keeps track of the scales, and a packet carries those its frame
+//! starts from. Version 8 has packets of frames that start over.
 //!
 //! What a decoder gives starts with [`PRIME`] samples that are only the filterbank filling up.
 
@@ -351,13 +351,25 @@ fn next_key(reader: &mut MediaSourceStream<'_>) -> Result<Option<([u8; 2], u64)>
 impl Eight {
     /// The next packet of audio, read or passed over. `None` where the stream ends.
     fn read(&mut self, reader: &mut MediaSourceStream<'_>, keep: bool) -> Result<Option<Vec<u8>>> {
+        match self.packet(reader, keep) {
+            // Tags can follow the last one, and a file cut short ends anywhere.
+            Err(Error::DecodeError(_)) => Ok(None),
+            Err(Error::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => Ok(None),
+            read => read,
+        }
+    }
+
+    fn packet(
+        &mut self,
+        reader: &mut MediaSourceStream<'_>,
+        keep: bool,
+    ) -> Result<Option<Vec<u8>>> {
         if reader.pos() != self.at {
             reader.seek(SeekFrom::Start(self.at))?;
         }
         loop {
             let at = reader.pos();
-            // Tags follow the last one, and a file can end without it.
-            let Ok(Some((key, len))) = next_key(reader) else {
+            let Some((key, len)) = next_key(reader)? else {
                 return Ok(None);
             };
             match &key {
@@ -368,12 +380,7 @@ impl Eight {
                     let mut data = Vec::new();
                     if keep {
                         data.resize(len as usize, 0);
-                        match reader.read_buf_exact(&mut data) {
-                            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
-                                return Ok(None);
-                            }
-                            read => read?,
-                        }
+                        reader.read_buf_exact(&mut data)?;
                     } else {
                         reader.ignore_bytes(len)?;
                     }
@@ -438,6 +445,9 @@ impl<'s> MusepackReader<'s> {
                 };
                 if !(1..=2).contains(&head.channels) {
                     return unsupported_error("musepack: channel count");
+                }
+                if head.sample_count == 0 {
+                    return unsupported_error("musepack: the header leaves out the length");
                 }
                 let frames = Eight {
                     setup: Setup {
@@ -535,8 +545,8 @@ impl<'s> MusepackReader<'s> {
         }
     }
 
-    /// Adds what decodes to the `at`th step to a packet, and says how many samples that is. The sound
-    /// can end a little behind the last frame, with what the filterbank still holds.
+    /// Adds what decodes to the `at`th step to a packet, and says how many samples that is. The
+    /// sound can end a little behind the last frame, with what the filterbank still holds.
     fn add(&mut self, at: u64, silent: bool, out: &mut Vec<u8>) -> Result<Option<u64>> {
         let step = self.step() / FRAME;
         let frames = (self.last.div_ceil(FRAME))
@@ -688,7 +698,7 @@ impl FormatReader for MusepackReader<'_> {
         };
         let sample = u64::try_from(required_ts.get())
             .ok()
-            .map(|sample| self.first + sample)
+            .and_then(|sample| self.first.checked_add(sample))
             .filter(|sample| *sample <= self.last)
             .ok_or(Error::SeekError(SeekErrorKind::OutOfRange))?;
         if !self.reader.is_seekable() {
@@ -779,8 +789,8 @@ impl MusepackDecoder {
         Ok(())
     }
 
-    /// Fills the buffer from `at` on. A frame that makes no sense is silent, as are those behind it in
-    /// the packet, whose place it doesn't tell.
+    /// Fills the buffer from `at` on. A frame that makes no sense is silent, as are those behind it
+    /// in the packet, whose place it doesn't tell.
     fn decode_part(&mut self, part: &Part<'_>, at: &mut usize) {
         if let Some(scales) = part.scales {
             self.scales = read_scales(scales);

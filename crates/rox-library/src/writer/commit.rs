@@ -38,6 +38,8 @@ pub struct WriteError {
 pub enum Refusal {
     Format,
     FragmentedMp4,
+    /// From before version 7, which rox doesn't play either.
+    OldMusepack,
     Tempo,
     OpusReplayGain,
     OpusStream,

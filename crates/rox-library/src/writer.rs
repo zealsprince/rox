@@ -988,12 +988,17 @@ fn file_type(path: &Path) -> Result<FileType, WriteError> {
         })?;
     let kind = crate::tag_source::settled(path, kind);
     match kind {
-        FileType::Mpeg
-        | FileType::Flac
-        | FileType::Opus
-        | FileType::WavPack
-        | FileType::Ape
-        | FileType::Mpc => Ok(kind),
+        FileType::Mpeg | FileType::Flac | FileType::Opus | FileType::WavPack | FileType::Ape => {
+            Ok(kind)
+        }
+        // One with a magic is known by now.
+        FileType::Mpc => Err(WriteError::refused(
+            Refusal::OldMusepack,
+            format!(
+                "writing tags into a Musepack file from before version 7 is not supported: {}",
+                path.display()
+            ),
+        )),
         // Refuse absolute fragment offsets and `sidx`: lofty patches one moof's base offset and
         // never a sidx, so verify would pass a silently unplayable file.
         FileType::Mp4 if crate::mp4::has_absolute_fragment_offsets(path) => {

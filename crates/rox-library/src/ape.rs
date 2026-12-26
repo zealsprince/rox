@@ -1,6 +1,6 @@
-//! The APEv2 tag at the end of a WavPack, a Monkey's Audio or a Musepack file. lofty reads one, but its generic
-//! tag drops the covers and a few keys taggers use, and its writer holds the whole file in memory
-//! to save it.
+//! The APEv2 tag at the end of a WavPack, a Monkey's Audio or a Musepack file. lofty reads one, but
+//! its generic tag drops the covers and a few keys taggers use, and its writer holds the whole file
+//! in memory to save it.
 
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -10,7 +10,7 @@ use lofty::ape::{APE_PICTURE_TYPES, ApeFile, ApeItem, ApeTag};
 use lofty::config::ParseOptions;
 use lofty::file::{AudioFile, FileType, TaggedFile, TaggedFileExt};
 use lofty::id3::v2::{Frame, Id3v2Tag};
-use lofty::musepack::{MpcFile, MpcProperties};
+use lofty::musepack::MpcFile;
 use lofty::picture::{MimeType, Picture, PictureType};
 use lofty::tag::{ItemKey, ItemValue, Tag, TagItem, TagType};
 use lofty::wavpack::WavPackFile;
@@ -123,8 +123,8 @@ pub(crate) fn generic(tag: ApeTag) -> Tag {
     generic
 }
 
-/// A file that keeps its tags in an APE one, with the tag from `generic` in place of all that lofty found,
-/// and the tag as stored. In a file that has none, that's what its other tags say.
+/// A file that keeps its tags in an APE one, with the tag from `generic` in place of all that lofty
+/// found, and the tag as stored. In a file that has none, that's what its other tags say.
 pub(crate) fn read_file<R: Read + Seek>(
     reader: &mut R,
     kind: FileType,
@@ -236,6 +236,18 @@ pub(crate) fn kind_of(path: &Path) -> Option<FileType> {
     }
 }
 
+/// Whether it's a Musepack file from before version 7. Those have no magic, only their version in
+/// the first bits, and lofty can take one for an MP3.
+pub(crate) fn is_old_musepack(path: &Path) -> bool {
+    let named = FileType::from_path(path) == Some(FileType::Mpc);
+    let head = File::open(path).ok().filter(|_| named);
+    let head = head.and_then(|mut file| front(&mut file).ok());
+    head.is_some_and(|(.., head)| {
+        let head = head.try_into().map(u32::from_le_bytes);
+        head.is_ok_and(|head| (4..=6).contains(&(head >> 11 & 0x3ff)))
+    })
+}
+
 /// The gain in the header of a Musepack file, where its own tools put it.
 pub(crate) fn musepack_gain(reader: &mut (impl Read + Seek)) -> Option<ReplayGain> {
     let (_, at, magic) = front(reader).ok()?;
@@ -254,26 +266,58 @@ pub(crate) fn musepack_gain(reader: &mut (impl Read + Seek)) -> Option<ReplayGai
             album_peak: peak(16),
         }
     } else if magic == b"MPCK" {
-        let opts = ParseOptions::new().read_tags(false);
-        let file = MpcFile::read_from(&mut View::new(reader, 0).ok()?, opts).ok()?;
-        let MpcProperties::Sv8(properties) = file.properties() else {
-            return None;
-        };
+        reader.seek(SeekFrom::Start(at + 4)).ok()?;
+        let [title, title_peak, album, album_peak] = loudness(reader).ok()??;
         // How loud it is, against the level version 7 has its gain from.
         let db = |value: u16| (value != 0).then(|| f32::from(value) / 256.0);
         let gain = |value| db(value).map(|loud| 64.82 - loud);
         let peak = |value| db(value).map(|peak| 10f32.powf(peak / 20.0) / 32_768.0);
-        let stored = properties.replay_gain;
         ReplayGain {
-            track_db: gain(stored.title_gain),
-            track_peak: peak(stored.title_peak),
-            album_db: gain(stored.album_gain),
-            album_peak: peak(stored.album_peak),
+            track_db: gain(title),
+            track_peak: peak(title_peak),
+            album_db: gain(album),
+            album_peak: peak(album_peak),
         }
     } else {
         return None;
     };
     gain.any().then_some(gain)
+}
+
+/// How loud a version 8 file says its title is and its peak, then the same of its album. It says so
+/// ahead of the audio, so this reads no further.
+fn loudness(reader: &mut impl Read) -> io::Result<Option<[u16; 4]>> {
+    const PACKETS_MAX: usize = 64;
+    const PACKET_MAX: u64 = 1 << 20;
+
+    for _ in 0..PACKETS_MAX {
+        let mut key = [0; 2];
+        reader.read_exact(&mut key)?;
+        // The length counts the key and itself.
+        let (mut len, mut own) = (0, 2);
+        loop {
+            let mut byte = [0];
+            reader.read_exact(&mut byte)?;
+            len = len << 7 | u64::from(byte[0] & 0x7f);
+            own += 1;
+            if byte[0] & 0x80 == 0 || own > 11 {
+                break;
+            }
+        }
+        let left = len.checked_sub(own).filter(|left| *left <= PACKET_MAX);
+        let Some(left) = left.filter(|_| &key != b"AP" && &key != b"SE") else {
+            break;
+        };
+
+        let mut body = Vec::new();
+        reader.take(left).read_to_end(&mut body)?;
+        if &key == b"RG" {
+            let words = body.strip_prefix(&[1]).map(|body| body.as_chunks::<2>().0);
+            let words = words.and_then(|words| words.first_chunk::<4>());
+            return Ok(words.map(|words| words.map(u16::from_be_bytes)));
+        }
+    }
+    Ok(None)
 }
 
 /// Where the last of the ID3v2 tags in front of a file starts, where the file itself does, and its

@@ -1,9 +1,9 @@
 use std::path::PathBuf;
 
 use super::super::{
-    Failure, GainKind, PicKind, ReplayGain, UnknownValue, commit, commit_replay_gain, commit_with,
-    picture_kinds, read, read_pictures, read_unknown, replay_gain_additions, scratch, takes_tempo,
-    tempo_change, tests::fixture, tmp_path, wavpack_file,
+    Failure, GainKind, PicKind, Refusal, ReplayGain, UnknownValue, commit, commit_replay_gain,
+    commit_with, picture_kinds, read, read_pictures, read_unknown, replay_gain_additions, scratch,
+    takes_tempo, tempo_change, tests::fixture, tmp_path, wavpack_file,
 };
 use super::*;
 use crate::text_tags::TextTag;
@@ -1017,6 +1017,53 @@ fn the_gain_in_a_musepack_header_shows_until_a_tag_has_one() {
 
         commit_replay_gain(&track.path, album).unwrap();
         assert_eq!(read_gain(&track.path), album);
+    }
+}
+
+/// A library can be on a server, where each byte of the audio has to come over the network.
+#[test]
+fn the_gain_of_a_musepack_file_reads_without_the_audio() {
+    let mut file = fs::read(fixture("triangles-sv8.mpc")).unwrap();
+    let find = |key: &[u8]| file.windows(2).position(|at| at == key).unwrap();
+    let (gain, audio) = (find(b"RG"), find(b"AP"));
+    file[gain + 4..gain + 6].copy_from_slice(&(70u16 * 256).to_be_bytes());
+    file.truncate(audio + 3);
+
+    let mut file = std::io::Cursor::new(file);
+    let found = crate::ape::musepack_gain(&mut file).unwrap();
+    assert!((found.track_db.unwrap() + 5.18).abs() < 0.01, "{found:?}");
+
+    // One that says nothing of it is known from the first audio packet on.
+    let mut file = file.into_inner();
+    file[gain] = b'X';
+    let mut file = std::io::Cursor::new(file);
+    assert_eq!(crate::ape::musepack_gain(&mut file), None);
+    assert_eq!(file.position(), audio as u64 + 3);
+}
+
+/// They have no magic, and the first bytes that look like a frame make lofty take one for an MP3.
+#[test]
+fn a_musepack_file_from_before_version_7_reads_and_takes_no_edit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "musepack-old");
+    for version in 4..=6u32 {
+        // 180 kbit/s, 26 bands and 200 frames, then audio with what an MP3 frame starts with.
+        let head = 180 << 23 | version << 11 | 26 << 6 | 1;
+        let frames: u32 = if version < 5 { 200 << 16 } else { 200 };
+        let mut file = [head, frames].map(u32::to_le_bytes).concat();
+        file.resize(100, 0x5a);
+        file.extend([0xff, 0xfb, 0x90, 0]);
+        file.resize(20_000, 0x5a);
+        let items: [RawItem<'_>; 1] = [("Title", TEXT, b"Old")];
+        file.extend(tag(&items, true));
+        let path = dir.join("old.mpc");
+        fs::write(&path, &file).unwrap();
+
+        let row = crate::scanner::read_one(&path).unwrap();
+        assert_eq!((&row.title[..], &row.codec[..]), ("Old", "musepack"));
+        let refused = commit(&path, &[set(Field::Title, "New")]).unwrap_err();
+        assert_eq!(refused.refusal(), Some(&Refusal::OldMusepack));
+        assert!(fs::read(&path).unwrap() == file);
     }
 }
 

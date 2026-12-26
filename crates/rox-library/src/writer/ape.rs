@@ -1,5 +1,5 @@
-//! Writes for the APE tag of a WavPack, a Monkey's Audio or a Musepack file. Items are edited where they stand,
-//! so every item a commit doesn't own keeps its bytes and its place.
+//! Writes for the APE tag of a WavPack, a Monkey's Audio or a Musepack file. Items are edited where
+//! they stand, so every item a commit doesn't own keeps its bytes and its place.
 
 use std::fs;
 use std::io::{Read, Seek};

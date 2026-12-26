@@ -3795,6 +3795,7 @@ tag-write-refused-fragmented-mp4 = rox は絶対オフセットを使う断片�
 tag-write-refused-mp3-frame = この MP3 には、rox がそのまま書き戻せない圧縮・暗号化・グループ化された { $frame } フレームがあります。ファイルは変更されていません。
 tag-write-refused-mp4-atom = この MP4 には、rox がそのまま書き戻せない { $atom } タグがあります。ファイルは変更されていません。
 tag-write-refused-mp4-entry = この MP4 には、rox が読めないタグ項目があります。ファイルは変更されていません。
+tag-write-refused-old-musepack = この Musepack ファイルはバージョン 7 より前のもので、rox はタグを書き込めません。ファイルは変更されていません。
 tag-write-refused-opus-comment = この Opus ファイルには、rox がそのまま書き戻せないコメントがあります。ファイルは変更されていません。
 tag-write-refused-opus-cover = この Opus ファイルには、rox がデコードできないカバーがあります。ファイルは変更されていません。
 tag-write-refused-opus-header = この Opus ファイルのコメントヘッダーはそのまま書き戻せません。ファイルは変更されていません。

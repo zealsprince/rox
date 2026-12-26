@@ -3969,6 +3969,7 @@ tag-write-refused-fragmented-mp4 = rox no puede escribir etiquetas en un MP4 fra
 tag-write-refused-mp3-frame = Este MP3 tiene un marco { $frame } comprimido, cifrado o agrupado que rox no puede volver a escribir sin cambios. El archivo no se modificó.
 tag-write-refused-mp4-atom = Este MP4 tiene una etiqueta { $atom } que rox no puede volver a escribir sin cambios. El archivo no se modificó.
 tag-write-refused-mp4-entry = Este MP4 tiene una entrada de etiqueta que rox no puede leer. El archivo no se modificó.
+tag-write-refused-old-musepack = Este archivo Musepack es anterior a la versión 7 y rox no puede escribir etiquetas en él. El archivo no se modificó.
 tag-write-refused-opus-comment = Este archivo Opus tiene un comentario que rox no puede volver a escribir sin cambios. El archivo no se modificó.
 tag-write-refused-opus-cover = Este archivo Opus tiene una portada que rox no puede decodificar. El archivo no se modificó.
 tag-write-refused-opus-header = La cabecera de comentarios de este archivo Opus no se puede volver a escribir sin cambios. El archivo no se modificó.

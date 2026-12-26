@@ -3906,6 +3906,7 @@ tag-write-refused-fragmented-mp4 = rox kann keine Tags in eine fragmentierte MP4
 tag-write-refused-mp3-frame = Diese MP3 enthält einen komprimierten, verschlüsselten oder gruppierten { $frame }-Frame, den rox nicht unverändert zurückschreiben kann. Die Datei wurde nicht geändert.
 tag-write-refused-mp4-atom = Diese MP4 enthält einen { $atom }-Tag, den rox nicht unverändert zurückschreiben kann. Die Datei wurde nicht geändert.
 tag-write-refused-mp4-entry = Diese MP4 enthält einen Tag-Eintrag, den rox nicht lesen kann. Die Datei wurde nicht geändert.
+tag-write-refused-old-musepack = Diese Musepack-Datei stammt aus der Zeit vor Version 7. rox kann keine Tags in sie schreiben. Die Datei wurde nicht geändert.
 tag-write-refused-opus-comment = Diese Opus-Datei enthält einen Kommentar, den rox nicht unverändert zurückschreiben kann. Die Datei wurde nicht geändert.
 tag-write-refused-opus-cover = Diese Opus-Datei enthält ein Cover, das rox nicht dekodieren kann. Die Datei wurde nicht geändert.
 tag-write-refused-opus-header = Der Kommentar-Header dieser Opus-Datei lässt sich nicht unverändert zurückschreiben. Die Datei wurde nicht geändert.

@@ -452,6 +452,15 @@ def parts(packages, texts):
             "rox rewrote it. The source is crates/rox-ape in rox's source, " + ROX,
         ),
         part(
+            "libmpcdec",
+            "",
+            "BSD-3-Clause",
+            "https://www.musepack.net",
+            [read(ROOT / "scripts/licenses/libmpcdec.txt")],
+            "The original Musepack decoder. The reader in crates/rox-playback/src/musepack.rs was "
+            "written with its source at hand.",
+        ),
+        part(
             "Inter",
             "4.1",
             "OFL-1.1",

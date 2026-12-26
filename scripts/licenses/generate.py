@@ -457,8 +457,8 @@ def parts(packages, texts):
             "BSD-3-Clause",
             "https://www.musepack.net",
             [read(ROOT / "scripts/licenses/libmpcdec.txt")],
-            "The original Musepack decoder. The reader in crates/rox-playback/src/musepack.rs was "
-            "written with its source at hand.",
+            "The original Musepack decoder. crates/rox-playback/src/musepack.rs and the gain in "
+            "crates/rox-library/src/ape.rs were written with its source at hand.",
         ),
         part(
             "Inter",

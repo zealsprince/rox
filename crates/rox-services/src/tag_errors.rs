@@ -18,6 +18,8 @@ pub fn describe(error: &WriteError) -> SharedString {
 
         Refusal::FragmentedMp4 => rox_i18n::t!("tag-write-refused-fragmented-mp4"),
 
+        Refusal::OldMusepack => rox_i18n::t!("tag-write-refused-old-musepack"),
+
         Refusal::Tempo => rox_i18n::t!("tag-write-refused-tempo"),
 
         Refusal::OpusReplayGain => rox_i18n::t!("tag-write-refused-opus-replaygain"),
@@ -209,6 +211,7 @@ mod tests {
         let refusals = [
             (Refusal::Format, ""),
             (Refusal::FragmentedMp4, ""),
+            (Refusal::OldMusepack, ""),
             (Refusal::Tempo, ""),
             (Refusal::OpusReplayGain, ""),
             (Refusal::OpusStream, ""),

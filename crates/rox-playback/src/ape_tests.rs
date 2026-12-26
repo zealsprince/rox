@@ -169,7 +169,7 @@ fn a_seek_lands_on_the_block_or_on_its_slice() {
 }
 
 /// A file on a disk that can stop answering, or behind a server that only sends it whole.
-struct Stalling {
+pub(crate) struct Stalling {
     file: Cursor<Vec<u8>>,
     stalled: Arc<AtomicBool>,
     seekable: bool,
@@ -177,14 +177,22 @@ struct Stalling {
 
 impl Stalling {
     fn open(name: &str, front: &[u8], seekable: bool) -> (Box<dyn FormatReader>, Arc<AtomicBool>) {
+        Stalling::open_as("ape", [front, &bytes(name)].concat(), seekable)
+    }
+
+    pub(crate) fn open_as(
+        extension: &str,
+        file: Vec<u8>,
+        seekable: bool,
+    ) -> (Box<dyn FormatReader>, Arc<AtomicBool>) {
         let stalled = Arc::new(AtomicBool::new(false));
         let source = Stalling {
-            file: Cursor::new([front, &bytes(name)].concat()),
+            file: Cursor::new(file),
             stalled: Arc::clone(&stalled),
             seekable,
         };
         let source = MediaSourceStream::new(Box::new(source), Default::default());
-        (crate::codecs::open("ape", source).unwrap(), stalled)
+        (crate::codecs::open(extension, source).unwrap(), stalled)
     }
 }
 

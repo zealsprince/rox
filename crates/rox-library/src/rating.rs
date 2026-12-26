@@ -121,7 +121,7 @@ fn read_inner(path: &Path, kind: FileType) -> Option<u8> {
             let opus = OpusFile::read_from(&mut source, opts).ok()?;
             from_vorbis(opus.vorbis_comments())
         }
-        FileType::WavPack | FileType::Ape => {
+        FileType::WavPack | FileType::Ape | FileType::Mpc => {
             let mut source = std::fs::File::open(path).ok()?;
             let (_, tag) = crate::ape::read_file(&mut source, kind, opts).ok()?;
             from_ape(&tag?)

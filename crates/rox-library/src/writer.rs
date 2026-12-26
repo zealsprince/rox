@@ -240,10 +240,34 @@ pub fn replay_gain_additions(path: &Path, gain: ReplayGain) -> Vec<Change> {
         return r128_additions(gain, before);
     }
 
+    let gain = match file_type(path) {
+        Ok(FileType::Mpc) => beside_header(path, gain),
+        _ => gain,
+    };
     replay_gain_changes(gain)
         .into_iter()
         .filter(|change| change.value.is_some())
         .collect()
+}
+
+/// The scanner shows the gain in a Musepack header until a tag has one, so what the addition isn't
+/// given moves into the first.
+fn beside_header(path: &Path, gain: ReplayGain) -> ReplayGain {
+    let tagged = parse_ape(path, FileType::Mpc)
+        .is_ok_and(|tag| replaygain::read(&crate::ape::generic(tag)).any());
+    if tagged || !gain.any() {
+        return gain;
+    }
+
+    let header = fs::File::open(path).ok();
+    let header = header.and_then(|mut file| crate::ape::musepack_gain(&mut file));
+    let header = header.unwrap_or_default();
+    ReplayGain {
+        track_db: gain.track_db.or(header.track_db),
+        track_peak: gain.track_peak.or(header.track_peak),
+        album_db: gain.album_db.or(header.album_db),
+        album_peak: gain.album_peak.or(header.album_peak),
+    }
 }
 
 const REPLAYGAIN_KEYS: [&str; 4] = [
@@ -343,7 +367,11 @@ fn resolve_tempo(kind: FileType, changes: Vec<Change>) -> Result<Vec<Change>, Wr
 
             let key = match kind {
                 FileType::Mpeg => "TBPM",
-                FileType::Flac | FileType::Opus | FileType::WavPack | FileType::Ape => "BPM",
+                FileType::Flac
+                | FileType::Opus
+                | FileType::WavPack
+                | FileType::Ape
+                | FileType::Mpc => "BPM",
                 other => {
                     return Err(WriteError::refused(
                         Refusal::Tempo,
@@ -494,7 +522,7 @@ fn write_tags(
             mp4.save_to(&mut file, WriteOptions::default())
                 .map_err(|e| format!("write: {e}").into())
         }
-        FileType::WavPack | FileType::Ape => {
+        FileType::WavPack | FileType::Ape | FileType::Mpc => {
             Ok(write_ape(tmp, kind, &mut file, changes, pictures)?)
         }
         _ => unreachable!("file_type only passes writable formats"),
@@ -808,7 +836,7 @@ fn verify_fields(tmp: &Path, kind: FileType, changes: &[Change]) -> Result<(), S
             let texts = text::read_ilst(&tag, &generic);
             (generic, customs, texts)
         }
-        FileType::WavPack | FileType::Ape => {
+        FileType::WavPack | FileType::Ape | FileType::Mpc => {
             let tag = parse_ape(tmp, kind)?;
             let customs = custom_keys
                 .map(|key| {
@@ -944,8 +972,8 @@ fn read_named(generic: &Tag, field: &Field) -> Option<String> {
 }
 
 fn file_type(path: &Path) -> Result<FileType, WriteError> {
-    if crate::ape::is_monkeys(path) {
-        return Ok(FileType::Ape);
+    if let Some(kind) = crate::ape::kind_of(path) {
+        return Ok(kind);
     }
     let kind = Probe::open(path)
         .map_err(|e| format!("open: {e}"))?
@@ -963,6 +991,14 @@ fn file_type(path: &Path) -> Result<FileType, WriteError> {
         FileType::Mpeg | FileType::Flac | FileType::Opus | FileType::WavPack | FileType::Ape => {
             Ok(kind)
         }
+        // One with a magic is known by now.
+        FileType::Mpc => Err(WriteError::refused(
+            Refusal::OldMusepack,
+            format!(
+                "writing tags into a Musepack file from before version 7 is not supported: {}",
+                path.display()
+            ),
+        )),
         // Refuse absolute fragment offsets and `sidx`: lofty patches one moof's base offset and
         // never a sidx, so verify would pass a silently unplayable file.
         FileType::Mp4 if crate::mp4::has_absolute_fragment_offsets(path) => {
@@ -992,7 +1028,7 @@ pub fn readable(path: &Path) -> Result<(), String> {
             FileType::Flac => parse_flac(path).map(drop),
             FileType::Mp4 => parse_mp4(path).map(drop),
             FileType::Opus => parse_opus(path).map(drop),
-            FileType::WavPack | FileType::Ape => parse_ape(path, kind).map(drop),
+            FileType::WavPack | FileType::Ape | FileType::Mpc => parse_ape(path, kind).map(drop),
             _ => Ok(()),
         }
     }))
@@ -1019,7 +1055,9 @@ fn parse_mp4(path: &Path) -> Result<Mp4File, String> {
 }
 
 #[cfg(test)]
-pub(crate) use tests::{ape_file, flac_file, m4a_file, mp3_file, opus_file, scratch, wavpack_file};
+pub(crate) use tests::{
+    ape_file, flac_file, m4a_file, mp3_file, musepack_file, opus_file, scratch, wavpack_file,
+};
 
 #[cfg(test)]
 mod tests;

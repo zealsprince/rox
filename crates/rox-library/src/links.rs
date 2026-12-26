@@ -65,15 +65,16 @@ pub fn isrc(tag: &str) -> String {
     }
 }
 
-/// The tracks linked to this one, itself included, the original first: the earliest original
-/// year, a track's own year where it has none, with various-artists albums last.
+/// The tracks linked to this one, itself included, the original first: the one the user chose,
+/// or else the earliest original year, a track's own year where it has none, with
+/// various-artists albums last.
 pub fn members(conn: &Connection, id: i64) -> rusqlite::Result<Vec<i64>> {
     let mut stmt = conn.prepare_cached(
         "SELECT t.id, CASE WHEN t.original_year > 0 THEN t.original_year ELSE t.year END AS first
            FROM track_links l JOIN tracks t ON t.id = l.track_id
           WHERE l.group_id <> ?2
             AND l.group_id = (SELECT group_id FROM track_links WHERE track_id = ?1)
-          ORDER BY t.album_artist = ?3, first = 0, first, t.id",
+          ORDER BY l.original DESC, t.album_artist = ?3, first = 0, first, t.id",
     )?;
     let ids: Vec<i64> = stmt
         .query_map(
@@ -104,6 +105,27 @@ pub fn groups(conn: &Connection) -> rusqlite::Result<HashMap<i64, i64>> {
         .into_iter()
         .filter(|(_, group)| sizes[group] > 1)
         .collect())
+}
+
+/// Whether the user chose this track as its group's original.
+pub fn is_chosen(conn: &Connection, id: i64) -> rusqlite::Result<bool> {
+    conn.prepare_cached(
+        "SELECT EXISTS (SELECT 1 FROM track_links WHERE track_id = ?1 AND original = 1)",
+    )?
+    .query_row([id], |row| row.get(0))
+}
+
+/// Makes a track its group's original, or leaves the group to pick one by date. False where the
+/// track isn't linked.
+pub fn choose_original(conn: &Connection, id: i64, on: bool) -> rusqlite::Result<bool> {
+    let changed = conn.execute(
+        "UPDATE track_links SET original = (?2 AND track_id = ?1)
+          WHERE group_id <> ?3
+            AND group_id = (SELECT group_id FROM track_links WHERE track_id = ?1)",
+        params![id, on, APART],
+    )?;
+
+    Ok(changed > 0)
 }
 
 pub fn is_linked(conn: &Connection, id: i64) -> rusqlite::Result<bool> {
@@ -207,6 +229,21 @@ fn link_in(conn: &Connection, ids: &[i64]) -> rusqlite::Result<Change> {
         )?,
     };
 
+    // One original a group: the oldest group that has one chosen keeps it.
+    let mut chosen = None;
+    for group in &merging {
+        chosen = conn
+            .query_row(
+                "SELECT track_id FROM track_links WHERE group_id = ?1 AND original = 1",
+                [group],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()?;
+        if chosen.is_some() {
+            break;
+        }
+    }
+
     for &group in merging.iter().skip(1) {
         conn.execute(
             "UPDATE track_links SET group_id = ?2 WHERE group_id = ?1",
@@ -222,6 +259,9 @@ fn link_in(conn: &Connection, ids: &[i64]) -> rusqlite::Result<Change> {
     )?;
     for &id in &ids {
         join.execute(params![id, target])?;
+    }
+    if let Some(chosen) = chosen {
+        choose_original(conn, chosen, true)?;
     }
 
     let tracks = members(conn, ids[0])?;
@@ -268,7 +308,7 @@ fn unlink_in(conn: &Connection, ids: &[i64]) -> rusqlite::Result<Change> {
         }
 
         conn.execute(
-            "UPDATE track_links SET group_id = ?2 WHERE track_id = ?1",
+            "UPDATE track_links SET group_id = ?2, original = 0 WHERE track_id = ?1",
             params![id, APART],
         )?;
         tracks.extend(group.iter().copied());
@@ -571,6 +611,60 @@ mod tests {
             vec![reissue, remaster, compilation, undated]
         );
         assert_eq!(rating(&conn, compilation), 80, "the original's rating wins");
+    }
+
+    #[test]
+    fn a_chosen_original_comes_first_until_its_unlinked_or_let_go() {
+        let mut conn = library();
+        let first = track(&conn, "/m/a.flac", "A", 1990);
+        let second = track(&conn, "/m/b.flac", "A", 1995);
+        let compilation = track(&conn, "/m/c.flac", "Various Artists", 1999);
+        let lone = track(&conn, "/m/d.flac", "A", 1980);
+
+        assert!(!choose_original(&conn, lone, true).unwrap(), "not linked");
+        link(&mut conn, &[first, second, compilation]).unwrap();
+        assert!(choose_original(&conn, compilation, true).unwrap());
+        assert_eq!(
+            members(&conn, first).unwrap(),
+            vec![compilation, first, second]
+        );
+
+        // A second choice takes over from the first.
+        choose_original(&conn, second, true).unwrap();
+        assert!(!is_chosen(&conn, compilation).unwrap());
+        assert_eq!(
+            members(&conn, first).unwrap(),
+            vec![second, first, compilation]
+        );
+
+        choose_original(&conn, second, false).unwrap();
+        assert_eq!(
+            members(&conn, first).unwrap(),
+            vec![first, second, compilation]
+        );
+
+        choose_original(&conn, second, true).unwrap();
+        unlink(&mut conn, &[second]).unwrap();
+        assert!(!is_chosen(&conn, second).unwrap());
+        link(&mut conn, &[first, second]).unwrap();
+        assert_eq!(members(&conn, first).unwrap()[0], first);
+    }
+
+    #[test]
+    fn a_merge_keeps_the_older_groups_chosen_original() {
+        let mut conn = library();
+        let ids: Vec<i64> = (0..6)
+            .map(|n| track(&conn, &format!("/m/{n}.flac"), "A", 2000 - n))
+            .collect();
+        link(&mut conn, &ids[0..2]).unwrap();
+        link(&mut conn, &ids[2..4]).unwrap();
+        link(&mut conn, &ids[4..6]).unwrap();
+        choose_original(&conn, ids[2], true).unwrap();
+        choose_original(&conn, ids[4], true).unwrap();
+
+        link(&mut conn, &[ids[0], ids[3], ids[5]]).unwrap();
+        assert_eq!(members(&conn, ids[0]).unwrap()[0], ids[2]);
+        assert!(!is_chosen(&conn, ids[4]).unwrap());
     }
 
     #[test]

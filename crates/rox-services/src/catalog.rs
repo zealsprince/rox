@@ -1598,6 +1598,29 @@ impl Library {
         self.after_link_change(false, cx);
     }
 
+    pub fn original_chosen(&self, id: i64) -> bool {
+        self.conn
+            .as_ref()
+            .is_some_and(|conn| links::is_chosen(conn, id).unwrap_or(false))
+    }
+
+    /// Makes a track the original of the recordings it's linked to, or goes back to the
+    /// earliest one.
+    pub fn choose_original(&mut self, id: i64, on: bool, cx: &mut Context<Self>) {
+        let Some(conn) = self.conn.as_ref() else {
+            return;
+        };
+
+        match links::choose_original(conn, id, on) {
+            Ok(true) => {
+                cx.emit(LibraryEvent::LinksChanged);
+                cx.notify();
+            }
+            Ok(false) => {}
+            Err(e) => self.write_failed(Failed::Original, &e, cx),
+        }
+    }
+
     /// The tracks kept apart from their copies.
     pub fn apart(&self) -> HashSet<i64> {
         self.conn
@@ -4312,6 +4335,7 @@ enum Failed<'a> {
     Link,
     Unlink,
     Apart,
+    Original,
     RecordEdit,
     RecordRename,
     Rate,
@@ -4350,6 +4374,7 @@ impl Failed<'_> {
             Failed::Link => "library-error-link",
             Failed::Unlink => "library-error-unlink",
             Failed::Apart => "library-error-apart",
+            Failed::Original => "library-error-original",
             Failed::RecordEdit => "library-error-record-edit",
             Failed::RecordRename => "library-error-record-rename",
             Failed::Rate => "library-error-rate",
@@ -4393,6 +4418,7 @@ impl Failed<'_> {
             Failed::Link => "linking tracks".into(),
             Failed::Unlink => "unlinking tracks".into(),
             Failed::Apart => "keeping a track apart from its copies".into(),
+            Failed::Original => "choosing the original recording".into(),
             Failed::RecordEdit => "recording a tag edit".into(),
             Failed::RecordRename => "recording a file rename".into(),
             Failed::Rate => "saving a rating".into(),
@@ -4827,6 +4853,7 @@ mod tests {
             Failed::Link,
             Failed::Unlink,
             Failed::Apart,
+            Failed::Original,
             Failed::RecordEdit,
             Failed::RecordRename,
             Failed::Rate,

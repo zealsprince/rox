@@ -1,9 +1,11 @@
 use std::collections::{BTreeMap, HashMap};
+use std::sync::{LazyLock, Mutex};
 
 use gpui::{SharedString, px};
 use gpui_component::table::{Column, ColumnSort};
+use rox_library::extra_tags::ExtraTag;
 use rox_library::order::{Kind, Order, offers};
-use rox_library::projection::SortKey;
+use rox_library::projection::{Projection, SortKey};
 use rox_library::text_tags::TextTag;
 use rox_library::view::CollapseState;
 use rox_panel_kit::config::{default_true, is_true};
@@ -346,7 +348,44 @@ pub fn offered() -> impl Iterator<Item = &'static ColumnDef> {
 }
 
 pub fn column_def(key: &str) -> Option<&'static ColumnDef> {
-    columns().iter().find(|c| c.key == key)
+    columns()
+        .iter()
+        .find(|c| c.key == key)
+        .or_else(|| ExtraTag::of_key(key).map(extra_column))
+}
+
+/// The columns for the tags `offered` leaves out: the stored text tags, and the custom tags
+/// `library` has.
+pub fn extra_columns(library: &Projection) -> impl Iterator<Item = &'static ColumnDef> {
+    let stored = TextTag::STORED.into_iter().filter_map(ExtraTag::of_text);
+    let custom = library.extras().custom().into_iter().map(ExtraTag::Custom);
+
+    stored.chain(custom).map(extra_column)
+}
+
+/// The column of a tag, kept once per name it has been shown under: a stored one's follows the
+/// language, and a custom one's the files.
+fn extra_column(tag: ExtraTag) -> &'static ColumnDef {
+    type Made = HashMap<(ExtraTag, SharedString), &'static ColumnDef>;
+    static MADE: LazyLock<Mutex<Made>> = LazyLock::new(Mutex::default);
+
+    let label = rox_panel_api::order::extra_label(tag);
+    let mut made = MADE.lock().unwrap();
+
+    made.entry((tag, label.clone())).or_insert_with(|| {
+        Box::leak(Box::new(ColumnDef {
+            key: tag.key(),
+            label: Box::leak(label.to_string().into_boxed_str()),
+            default_width: 140.,
+            right: false,
+            default_on: false,
+            sort: SortKey::Extra(tag),
+            group: match tag {
+                ExtraTag::Stored(tag) => ColumnGroup::of_text(tag),
+                ExtraTag::Custom(_) => ColumnGroup::Custom,
+            },
+        }))
+    })
 }
 
 pub fn reword(columns: &mut [Column], labels: &HashMap<String, String>) {

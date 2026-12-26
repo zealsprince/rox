@@ -1,5 +1,11 @@
 use super::*;
 
+/// What asks for a track with nothing to count.
+const NO_NUMBER: NumTerm = NumTerm {
+    op: NumOp::Eq,
+    value: 0,
+};
+
 impl Projection {
     pub fn search(&self, query: &str) -> Vec<u32> {
         self.search_at(query, now_secs())
@@ -106,6 +112,8 @@ impl Projection {
             Comment(Vec<bool>),
             Composer(Vec<bool>),
             Text(TextTag, Vec<bool>),
+            Rows(Vec<bool>),
+            FileName(memmem::Finder<'a>),
             Year(Vec<bool>),
             OriginalYear(Vec<bool>),
             Num(QueryField, NumTerm),
@@ -127,7 +135,20 @@ impl Projection {
         let empty_syms = |table: &SymTable| -> Vec<bool> {
             table.strings.iter().map(|s| s.is_empty()).collect()
         };
+        // By row, since few rows have any one of these tags.
+        let tagged = |tag: ExtraTag, hit: &dyn Fn(&str) -> bool| -> Vec<bool> {
+            match self.extras.get(tag) {
+                Some(column) => column.matching(self.len(), hit),
+                None => vec![false; self.len()],
+            }
+        };
         let absent = |field: QueryField| -> Hits {
+            if let Some(tag) = field.extra() {
+                let mut rows = tagged(tag, &|_| true);
+                rows.iter_mut().for_each(|has| *has = !*has);
+                return Hits::Rows(rows);
+            }
+
             match field {
                 QueryField::Title => Hits::TitleEmpty,
                 QueryField::Artist => Hits::Sym {
@@ -160,13 +181,7 @@ impl Projection {
                 }
                 QueryField::LastPlayed => Hits::Unplayed,
 
-                field => Hits::Num(
-                    field,
-                    NumTerm {
-                        op: NumOp::Eq,
-                        value: 0,
-                    },
-                ),
+                field => Hits::Num(field, NO_NUMBER),
             }
         };
         let hits: Vec<(bool, Hits)> = terms
@@ -229,6 +244,16 @@ impl Projection {
                         Some(QueryField::Composer) => {
                             Hits::Composer(hit(&self.composers, &t.needle))
                         }
+                        Some(field) if let Some(tag) = field.extra() => {
+                            Hits::Rows(tagged(tag, &|value| {
+                                crate::fold::fold(value).contains(&t.needle)
+                            }))
+                        }
+                        // Always an extra tag, taken above.
+                        Some(QueryField::Custom(_)) => Hits::Rows(Vec::new()),
+                        Some(QueryField::FileName) => {
+                            Hits::FileName(memmem::Finder::new(t.needle.as_bytes()))
+                        }
                         Some(QueryField::Text(tag)) => {
                             Hits::Text(tag, hit(self.text_table(tag), &t.needle))
                         }
@@ -251,7 +276,14 @@ impl Projection {
                             field @ (QueryField::Rating
                             | QueryField::Plays
                             | QueryField::LastPlayed
-                            | QueryField::Added),
+                            | QueryField::Added
+                            | QueryField::TrackNo
+                            | QueryField::DiscNo
+                            | QueryField::Length
+                            | QueryField::Bitrate
+                            | QueryField::SampleRate
+                            | QueryField::BitDepth
+                            | QueryField::Bpm),
                         ) => Hits::Num(field, t.num.unwrap_or(NUM_NEVER)),
                     },
                 };
@@ -281,6 +313,10 @@ impl Projection {
                     Hits::Comment(mask) => mask[self.comment_sym(i) as usize],
                     Hits::Composer(mask) => mask[self.composer_sym(i) as usize],
                     Hits::Text(tag, mask) => mask[self.text_sym(*tag, i) as usize],
+                    Hits::Rows(rows) => rows[i],
+                    Hits::FileName(finder) => finder
+                        .find(crate::fold::fold(self.file_name.get(i)).as_bytes())
+                        .is_some(),
                     Hits::Year(mask) => mask[self.year[i] as usize],
                     Hits::OriginalYear(mask) => mask[self.original_date(i).year as usize],
                     Hits::Unplayed => self.last_played[i].load(Ordering::Relaxed) == 0,
@@ -291,6 +327,10 @@ impl Projection {
                             at => num.holds((now - i64::from(at)) / 86_400),
                         }
                     }
+                    Hits::Num(field, num) if field.measured() => match self.measure(*field, i) {
+                        0 => *num == NO_NUMBER,
+                        n => num.holds(n),
+                    },
                     Hits::Num(field, num) => num.holds(match field {
                         QueryField::Rating => rating_stars(self.rating[i].load(Ordering::Relaxed)),
                         QueryField::Plays => self.plays[i].load(Ordering::Relaxed) as i64,
@@ -300,6 +340,20 @@ impl Projection {
                 hit != *negated
             })
         })
+    }
+
+    /// The number a file states for `field`, 0 for none.
+    fn measure(&self, field: QueryField, i: usize) -> i64 {
+        match field {
+            QueryField::TrackNo => self.track_no[i].into(),
+            QueryField::DiscNo => self.disc_no[i].into(),
+            QueryField::Length => (self.duration_ms[i] / 1000).into(),
+            QueryField::Bitrate => self.bitrate_kbps[i].into(),
+            QueryField::SampleRate => self.sample_rate_hz[i].into(),
+            QueryField::BitDepth => self.bit_depth[i].into(),
+            QueryField::Bpm => unpack_bpm(self.bpm[i]).map_or(0, |bpm| bpm.round() as i64),
+            _ => 0,
+        }
     }
 
     fn title_hit(&self, finder: &memmem::Finder<'_>, i: usize) -> bool {

@@ -1,3 +1,6 @@
+use crate::extra_tags::{CustomTag, ExtraTag};
+use crate::text_tags::TextTag;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SearchScope {
     Browse,
@@ -23,13 +26,28 @@ pub enum QueryField {
     Plays,
     LastPlayed,
     Added,
-    /// One of `TextTag::SHOWN`.
-    Text(crate::text_tags::TextTag),
+    TrackNo,
+    DiscNo,
+    /// In seconds.
+    Length,
+    Bitrate,
+    /// In hertz. A search types it in kilohertz.
+    SampleRate,
+    BitDepth,
+    Bpm,
+    FileName,
+    Text(TextTag),
+    /// A tag rox keeps no field for, by the name the files give it.
+    Custom(CustomTag),
 }
 
 impl QueryField {
     /// The field a search names `name`, in lower case.
     pub fn named(name: &str) -> Option<QueryField> {
+        if let Some(tag) = CustomTag::typed(name) {
+            return Some(QueryField::Custom(tag));
+        }
+
         QUERY_FIELDS
             .iter()
             .find(|(known, _)| *known == name)
@@ -38,30 +56,62 @@ impl QueryField {
 
     /// The name a search gives the field.
     pub fn name(self) -> &'static str {
+        if let QueryField::Custom(tag) = self {
+            return tag.name();
+        }
+
         QUERY_FIELDS
             .iter()
             .find(|(_, field)| *field == self)
             .map_or("", |(name, _)| name)
     }
 
-    pub fn text(self) -> Option<crate::text_tags::TextTag> {
+    pub fn text(self) -> Option<TextTag> {
         match self {
             QueryField::Text(tag) => Some(tag),
             _ => None,
         }
     }
 
+    /// The tag, for a field with no projection column of its own.
+    pub fn extra(self) -> Option<ExtraTag> {
+        match self {
+            QueryField::Text(tag) => ExtraTag::of_text(tag),
+            QueryField::Custom(tag) => Some(ExtraTag::Custom(tag)),
+            _ => None,
+        }
+    }
+
     pub fn numeric(self) -> bool {
+        self.measured()
+            || matches!(
+                self,
+                QueryField::Rating | QueryField::Plays | QueryField::LastPlayed | QueryField::Added
+            )
+    }
+
+    /// A number the file states. Zero there means it has none, so a comparison skips it.
+    pub fn measured(self) -> bool {
         matches!(
             self,
-            QueryField::Rating | QueryField::Plays | QueryField::LastPlayed | QueryField::Added
+            QueryField::TrackNo
+                | QueryField::DiscNo
+                | QueryField::Length
+                | QueryField::Bitrate
+                | QueryField::SampleRate
+                | QueryField::BitDepth
+                | QueryField::Bpm
         )
     }
 
     pub fn absence(self) -> bool {
         !matches!(
             self,
-            QueryField::Folder | QueryField::Codec | QueryField::Source | QueryField::Added
+            QueryField::Folder
+                | QueryField::FileName
+                | QueryField::Codec
+                | QueryField::Source
+                | QueryField::Added
         )
     }
 }
@@ -83,15 +133,27 @@ const NAMED_FIELDS: &[(&str, QueryField)] = &[
     ("plays", QueryField::Plays),
     ("lastplayed", QueryField::LastPlayed),
     ("added", QueryField::Added),
+    ("track", QueryField::TrackNo),
+    ("disc", QueryField::DiscNo),
+    ("length", QueryField::Length),
+    ("bpm", QueryField::Bpm),
+    ("bitrate", QueryField::Bitrate),
+    ("samplerate", QueryField::SampleRate),
+    ("bitdepth", QueryField::BitDepth),
+    ("filename", QueryField::FileName),
 ];
 
-/// Every field a search names, the shown text tags after the rest.
+/// Every field a search names, the text tags after the rest. A custom tag has a name of its own
+/// form, `tag:mood`, and isn't listed.
 pub static QUERY_FIELDS: std::sync::LazyLock<Vec<(&'static str, QueryField)>> =
     std::sync::LazyLock::new(|| {
-        let texts =
-            crate::text_tags::TextTag::SHOWN.map(|tag| (tag.query_name(), QueryField::Text(tag)));
+        let texts = TextTag::SHOWN.into_iter().chain(TextTag::STORED);
 
-        NAMED_FIELDS.iter().copied().chain(texts).collect()
+        NAMED_FIELDS
+            .iter()
+            .copied()
+            .chain(texts.map(|tag| (tag.query_name(), QueryField::Text(tag))))
+            .collect()
     });
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,7 +188,55 @@ impl NumTerm {
     }
 }
 
-fn parse_num(value: &str) -> Option<NumTerm> {
+/// `digits` as the number `field` compares: minutes and seconds for a length, kilohertz for a
+/// sample rate, a whole number for the rest.
+pub(super) fn read_number(field: QueryField, digits: &str) -> Option<i64> {
+    let whole = |digits: &str| -> Option<i64> {
+        let plain = !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit());
+        plain.then(|| digits.parse().ok()).flatten()
+    };
+
+    match field {
+        QueryField::Length => digits.split(':').try_fold(0i64, |total, part| {
+            total.checked_mul(60)?.checked_add(whole(part)?)
+        }),
+
+        QueryField::SampleRate => match digits.split_once('.') {
+            Some((khz, rest)) if rest.len() <= 3 => whole(khz)?
+                .checked_mul(1000)?
+                .checked_add(whole(&format!("{rest:0<3}"))?),
+
+            Some(_) => None,
+
+            // Nothing is recorded under a kilohertz, so a rate that large is already in hertz.
+            None => whole(digits).map(|rate| if rate < 1000 { rate * 1000 } else { rate }),
+        },
+
+        _ => whole(digits),
+    }
+}
+
+/// `value` as `read_number` takes it.
+pub(super) fn number_text(field: QueryField, value: i64) -> String {
+    match field {
+        QueryField::Length if value >= 3600 => {
+            format!("{}:{:02}:{:02}", value / 3600, value / 60 % 60, value % 60)
+        }
+
+        QueryField::Length => format!("{}:{:02}", value / 60, value % 60),
+
+        QueryField::SampleRate if value % 1000 == 0 => (value / 1000).to_string(),
+
+        QueryField::SampleRate => {
+            let khz = format!("{}.{:03}", value / 1000, value % 1000);
+            khz.trim_end_matches('0').to_string()
+        }
+
+        _ => value.to_string(),
+    }
+}
+
+fn parse_num(field: QueryField, value: &str) -> Option<NumTerm> {
     let value = value.trim();
     let (op, rest) = if let Some(rest) = value.strip_prefix(">=") {
         (NumOp::Ge, rest)
@@ -143,10 +253,8 @@ fn parse_num(value: &str) -> Option<NumTerm> {
     };
     let rest = rest.trim();
     let digits = rest.strip_suffix('d').unwrap_or(rest);
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    digits.parse().ok().map(|value| NumTerm { op, value })
+
+    read_number(field, digits).map(|value| NumTerm { op, value })
 }
 
 pub(super) fn rating_stars(value: u8) -> i64 {
@@ -224,13 +332,32 @@ pub(super) fn unquoted(text: &str) -> String {
 
 /// The field a token names before its colon, and what follows it. A quote in the name makes
 /// the token text.
-pub(super) fn pinned(body: &str) -> Option<(QueryField, &str)> {
+pub fn pinned(body: &str) -> Option<(QueryField, &str)> {
+    if let Some((name, value)) = split_custom(body) {
+        return CustomTag::typed(name).map(|tag| (QueryField::Custom(tag), value));
+    }
+
     let (name, value) = body.split_once(':')?;
     if name.contains('"') {
         return None;
     }
 
     QueryField::named(&name.to_lowercase()).map(|field| (field, value))
+}
+
+/// A custom tag's term cut into `tag:mood` and its value.
+fn split_custom(body: &str) -> Option<(&str, &str)> {
+    let named = body
+        .get(..4)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("tag:"))
+        .map(|_| &body[4..])?;
+    let ends = match named.strip_prefix('"') {
+        Some(quoted) => quoted.find('"')? + 2,
+        None => named.find(':')?,
+    };
+
+    let value = named[ends..].strip_prefix(':')?;
+    Some((&body[..4 + ends], value))
 }
 
 /// Where a path came from, by how it starts: a slash, or a drive or a share.
@@ -314,7 +441,7 @@ pub(super) fn term(raw: &str) -> Option<Term> {
             Some(path) => folder_needle(path),
             None => crate::fold::fold(&unquoted(value)),
         };
-        let num = field.numeric().then(|| parse_num(&needle));
+        let num = field.numeric().then(|| parse_num(field, &needle));
         if matches!(num, Some(None)) {
             return None;
         }

@@ -59,6 +59,11 @@ fn slip_at(tokens: &[&str], at: usize, typing: bool) -> Option<Slip> {
         return field_slip(raw, field, value, typing);
     }
 
+    // A custom tag is only a field once its own name has a colon after it.
+    if typing && body.to_lowercase().starts_with("tag:") {
+        return None;
+    }
+
     if let Some((name, _)) = raw.split_once(':')
         && !name.contains('"')
         && !name.trim_start_matches('-').is_empty()
@@ -267,6 +272,9 @@ mod tests {
             r"folder:=\\",
             r#"folder:="/Mus"#,
             "-gen",
+            "tag:",
+            "-tag:moo",
+            r#"tag:"album mo"#,
             "rock OR",
             "-",
         ] {
@@ -274,6 +282,7 @@ mod tests {
         }
 
         assert!(slip("rating: ").is_some(), "a space ends the token");
+        assert!(slip("tag:mood ").is_some());
         assert!(slip("lastplayed:< 200d").is_some());
     }
 }

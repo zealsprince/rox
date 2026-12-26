@@ -205,7 +205,7 @@ fn human_bytes(bytes: usize) -> String {
     }
 }
 
-fn unknown_excluded(key: &str) -> bool {
+pub(super) fn unknown_excluded(key: &str) -> bool {
     let name = key.rsplit(':').next().unwrap_or(key);
     if name.eq_ignore_ascii_case(rating::FMPS_KEY) || embed_tag::is_key(key) {
         return true;
@@ -216,7 +216,7 @@ fn unknown_excluded(key: &str) -> bool {
     })
 }
 
-fn unknown_item_excluded(key: ItemKey) -> bool {
+pub(super) fn unknown_item_excluded(key: ItemKey) -> bool {
     matches!(
         key,
         ItemKey::Popularimeter

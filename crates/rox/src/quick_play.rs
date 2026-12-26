@@ -14,7 +14,7 @@ use gpui_component::tooltip::Tooltip;
 use rox_core::QUEUE_CAP;
 use rox_core::fmt::fmt_ms;
 use rox_library::cue::{Origin, TrackKey};
-use rox_library::projection::{Projection, QUERY_FIELDS};
+use rox_library::projection::{Projection, QUERY_FIELDS, QueryField};
 use rox_playback::engine::shuffle_slice;
 
 use rox_core::settings::declared::{self, Shard};
@@ -57,6 +57,12 @@ const MAX_ARTIST_HITS: usize = 6;
 const MAX_ALBUM_HITS: usize = 8;
 
 const PAGE_ROWS: isize = 10;
+
+/// Whether a field has a chip in the row of hints. The file's own numbers and the rarer tags
+/// complete as they're typed.
+fn hinted(field: QueryField) -> bool {
+    !field.measured() && field != QueryField::FileName && field.extra().is_none()
+}
 
 const ABSENCE_FIELDS: &[&str] = &[
     "year",
@@ -847,6 +853,7 @@ impl QuickPlay {
             .children(
                 QUERY_FIELDS
                     .iter()
+                    .filter(|(_, field)| hinted(*field))
                     .map(|(name, _)| self.hint_chip(SharedString::from(format!("{name}:")), cx)),
             )
             .children(

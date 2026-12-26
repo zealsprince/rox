@@ -33,6 +33,10 @@ pub use self::commit::{
 };
 
 mod cue;
+
+mod custom;
+pub(crate) use self::custom::{custom_ape, custom_id3v2, custom_ilst, custom_vorbis};
+
 pub use self::cue::{
     CueEdit, CueFields, CueRefusal, CueSaved, CueWhy, commit_cue, cue_fields, cue_tracks,
 };

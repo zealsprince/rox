@@ -1,8 +1,9 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-/// A track the user unlinked. `settle` leaves it alone, or the next scan links it straight back.
+/// A track the user unlinked or left out of the duplicates. `settle` leaves it alone, or the
+/// next scan links it straight back.
 const APART: i64 = 0;
 
 /// `store::insert_batch`'s upsert spells the same numbers out.
@@ -64,12 +65,16 @@ pub fn isrc(tag: &str) -> String {
     }
 }
 
+/// The tracks linked to this one, itself included, the original first: the one the user chose,
+/// or else the earliest original year, a track's own year where it has none, with
+/// various-artists albums last.
 pub fn members(conn: &Connection, id: i64) -> rusqlite::Result<Vec<i64>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT t.id FROM track_links l JOIN tracks t ON t.id = l.track_id
+        "SELECT t.id, CASE WHEN t.original_year > 0 THEN t.original_year ELSE t.year END AS first
+           FROM track_links l JOIN tracks t ON t.id = l.track_id
           WHERE l.group_id <> ?2
             AND l.group_id = (SELECT group_id FROM track_links WHERE track_id = ?1)
-          ORDER BY t.album_artist = ?3, t.year = 0, t.year, t.id",
+          ORDER BY l.original DESC, t.album_artist = ?3, first = 0, first, t.id",
     )?;
     let ids: Vec<i64> = stmt
         .query_map(
@@ -100,6 +105,27 @@ pub fn groups(conn: &Connection) -> rusqlite::Result<HashMap<i64, i64>> {
         .into_iter()
         .filter(|(_, group)| sizes[group] > 1)
         .collect())
+}
+
+/// Whether the user chose this track as its group's original.
+pub fn is_chosen(conn: &Connection, id: i64) -> rusqlite::Result<bool> {
+    conn.prepare_cached(
+        "SELECT EXISTS (SELECT 1 FROM track_links WHERE track_id = ?1 AND original = 1)",
+    )?
+    .query_row([id], |row| row.get(0))
+}
+
+/// Makes a track its group's original, or leaves the group to pick one by date. False where the
+/// track isn't linked.
+pub fn choose_original(conn: &Connection, id: i64, on: bool) -> rusqlite::Result<bool> {
+    let changed = conn.execute(
+        "UPDATE track_links SET original = (?2 AND track_id = ?1)
+          WHERE group_id <> ?3
+            AND group_id = (SELECT group_id FROM track_links WHERE track_id = ?1)",
+        params![id, on, APART],
+    )?;
+
+    Ok(changed > 0)
 }
 
 pub fn is_linked(conn: &Connection, id: i64) -> rusqlite::Result<bool> {
@@ -203,6 +229,21 @@ fn link_in(conn: &Connection, ids: &[i64]) -> rusqlite::Result<Change> {
         )?,
     };
 
+    // One original a group: the oldest group that has one chosen keeps it.
+    let mut chosen = None;
+    for group in &merging {
+        chosen = conn
+            .query_row(
+                "SELECT track_id FROM track_links WHERE group_id = ?1 AND original = 1",
+                [group],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()?;
+        if chosen.is_some() {
+            break;
+        }
+    }
+
     for &group in merging.iter().skip(1) {
         conn.execute(
             "UPDATE track_links SET group_id = ?2 WHERE group_id = ?1",
@@ -218,6 +259,9 @@ fn link_in(conn: &Connection, ids: &[i64]) -> rusqlite::Result<Change> {
     )?;
     for &id in &ids {
         join.execute(params![id, target])?;
+    }
+    if let Some(chosen) = chosen {
+        choose_original(conn, chosen, true)?;
     }
 
     let tracks = members(conn, ids[0])?;
@@ -249,40 +293,77 @@ fn share_rating(conn: &Connection, members: &[i64]) -> rusqlite::Result<Vec<(i64
 
 pub fn unlink(conn: &mut Connection, ids: &[i64]) -> rusqlite::Result<Change> {
     let tx = crate::store::write_transaction(conn)?;
+    let change = unlink_in(&tx, ids)?;
+    tx.commit()?;
+    Ok(change)
+}
+
+fn unlink_in(conn: &Connection, ids: &[i64]) -> rusqlite::Result<Change> {
     let mut tracks = Vec::new();
 
     for &id in ids {
-        let group = members(&tx, id)?;
+        let group = members(conn, id)?;
         if group.len() < 2 {
             continue;
         }
 
-        tx.execute(
-            "UPDATE track_links SET group_id = ?2 WHERE track_id = ?1",
+        conn.execute(
+            "UPDATE track_links SET group_id = ?2, original = 0 WHERE track_id = ?1",
             params![id, APART],
         )?;
         tracks.extend(group.iter().copied());
 
         // Dead rows count: a pruned member may come back.
         let left: Vec<i64> = group.into_iter().filter(|&m| m != id).collect();
-        let rows: i64 = tx.query_row(
+        let rows: i64 = conn.query_row(
             "SELECT COUNT(*) FROM track_links WHERE group_id =
                  (SELECT group_id FROM track_links WHERE track_id = ?1)",
             [left[0]],
             |row| row.get(0),
         )?;
         if rows == 1 {
-            tx.execute("DELETE FROM track_links WHERE track_id = ?1", [left[0]])?;
+            conn.execute("DELETE FROM track_links WHERE track_id = ?1", [left[0]])?;
         }
     }
 
-    tx.commit()?;
     tracks.sort_unstable();
     tracks.dedup();
     Ok(Change {
         tracks,
         rated: Vec::new(),
     })
+}
+
+/// The tracks kept apart from their copies.
+pub fn apart(conn: &Connection) -> rusqlite::Result<HashSet<i64>> {
+    let mut stmt = conn.prepare_cached("SELECT track_id FROM track_links WHERE group_id = ?1")?;
+
+    stmt.query_map([APART], |row| row.get(0))?.collect()
+}
+
+/// Keeps a track apart from its copies, out of any group it was linked into, or lets it be
+/// matched and linked again.
+pub fn set_apart(conn: &mut Connection, id: i64, on: bool) -> rusqlite::Result<Change> {
+    if !on {
+        conn.execute(
+            "DELETE FROM track_links WHERE track_id = ?1 AND group_id = ?2",
+            params![id, APART],
+        )?;
+        return Ok(Change::default());
+    }
+
+    let tx = crate::store::write_transaction(conn)?;
+    let change = unlink_in(&tx, &[id])?;
+    tx.execute(
+        "INSERT INTO track_links (track_id, group_id, source, path)
+         SELECT id, ?2, source, CASE WHEN sub = 0 THEN path ELSE path || '#' || sub END
+           FROM tracks WHERE id = ?1
+         ON CONFLICT (track_id) DO UPDATE SET group_id = excluded.group_id",
+        params![id, APART],
+    )?;
+    tx.commit()?;
+
+    Ok(change)
 }
 
 const KEYS: [&str; 2] = ["recording_id", "isrc"];
@@ -512,6 +593,81 @@ mod tests {
     }
 
     #[test]
+    fn the_original_goes_by_the_original_year_first() {
+        let mut conn = library();
+        let compilation = track(&conn, "/m/compilation/unity.flac", "Operation Ivy", 1991);
+        let reissue = track(&conn, "/m/energy/unity.flac", "Operation Ivy", 1991);
+        let remaster = track(&conn, "/m/energy-2007/unity.flac", "Operation Ivy", 2007);
+        let undated = track(&conn, "/m/x/unity.flac", "Operation Ivy", 0);
+        tag(&conn, compilation, "original_year", "1991");
+        tag(&conn, reissue, "original_year", "1989");
+        tag(&conn, remaster, "original_year", "1989");
+        store::set_rating(&conn, compilation, 40).unwrap();
+        store::set_rating(&conn, reissue, 80).unwrap();
+
+        link(&mut conn, &[compilation, reissue, remaster, undated]).unwrap();
+        assert_eq!(
+            members(&conn, compilation).unwrap(),
+            vec![reissue, remaster, compilation, undated]
+        );
+        assert_eq!(rating(&conn, compilation), 80, "the original's rating wins");
+    }
+
+    #[test]
+    fn a_chosen_original_comes_first_until_its_unlinked_or_let_go() {
+        let mut conn = library();
+        let first = track(&conn, "/m/a.flac", "A", 1990);
+        let second = track(&conn, "/m/b.flac", "A", 1995);
+        let compilation = track(&conn, "/m/c.flac", "Various Artists", 1999);
+        let lone = track(&conn, "/m/d.flac", "A", 1980);
+
+        assert!(!choose_original(&conn, lone, true).unwrap(), "not linked");
+        link(&mut conn, &[first, second, compilation]).unwrap();
+        assert!(choose_original(&conn, compilation, true).unwrap());
+        assert_eq!(
+            members(&conn, first).unwrap(),
+            vec![compilation, first, second]
+        );
+
+        // A second choice takes over from the first.
+        choose_original(&conn, second, true).unwrap();
+        assert!(!is_chosen(&conn, compilation).unwrap());
+        assert_eq!(
+            members(&conn, first).unwrap(),
+            vec![second, first, compilation]
+        );
+
+        choose_original(&conn, second, false).unwrap();
+        assert_eq!(
+            members(&conn, first).unwrap(),
+            vec![first, second, compilation]
+        );
+
+        choose_original(&conn, second, true).unwrap();
+        unlink(&mut conn, &[second]).unwrap();
+        assert!(!is_chosen(&conn, second).unwrap());
+        link(&mut conn, &[first, second]).unwrap();
+        assert_eq!(members(&conn, first).unwrap()[0], first);
+    }
+
+    #[test]
+    fn a_merge_keeps_the_older_groups_chosen_original() {
+        let mut conn = library();
+        let ids: Vec<i64> = (0..6)
+            .map(|n| track(&conn, &format!("/m/{n}.flac"), "A", 2000 - n))
+            .collect();
+        link(&mut conn, &ids[0..2]).unwrap();
+        link(&mut conn, &ids[2..4]).unwrap();
+        link(&mut conn, &ids[4..6]).unwrap();
+        choose_original(&conn, ids[2], true).unwrap();
+        choose_original(&conn, ids[4], true).unwrap();
+
+        link(&mut conn, &[ids[0], ids[3], ids[5]]).unwrap();
+        assert_eq!(members(&conn, ids[0]).unwrap()[0], ids[2]);
+        assert!(!is_chosen(&conn, ids[4]).unwrap());
+    }
+
+    #[test]
     fn a_link_takes_the_originals_rating_or_the_copys() {
         let mut conn = library();
         let original = track(&conn, "/m/help/a.flac", "The Beatles", 1965);
@@ -572,6 +728,37 @@ mod tests {
 
         link(&mut conn, &[a, c]).unwrap();
         assert_eq!(members(&conn, c).unwrap(), vec![a, b, c]);
+    }
+
+    #[test]
+    fn a_track_left_out_stays_apart_until_its_put_back() {
+        let mut conn = library();
+        let studio = track(&conn, "/m/nimrod.flac", "Green Day", 1997);
+        let copy = track(&conn, "/m/hits.flac", "Green Day", 2001);
+        let live = track(&conn, "/m/bbc.flac", "Green Day", 2021);
+        for id in [studio, copy, live] {
+            tag(&conn, id, "recording_id", MBID);
+        }
+
+        assert_eq!(set_apart(&mut conn, live, true).unwrap(), Change::default());
+        settle(&mut conn).unwrap();
+        assert_eq!(members(&conn, studio).unwrap(), vec![studio, copy]);
+        assert_eq!(apart(&conn).unwrap(), HashSet::from([live]));
+
+        set_apart(&mut conn, live, false).unwrap();
+        assert!(apart(&conn).unwrap().is_empty());
+        settle(&mut conn).unwrap();
+        assert_eq!(members(&conn, live).unwrap(), vec![studio, copy, live]);
+
+        // Out of a group it was linked into, the rest stay linked.
+        let change = set_apart(&mut conn, live, true).unwrap();
+        assert_eq!(change.tracks, vec![studio, copy, live]);
+        assert_eq!(members(&conn, studio).unwrap(), vec![studio, copy]);
+        assert_eq!(members(&conn, live).unwrap(), vec![live]);
+
+        // Putting back a linked track leaves its link alone.
+        set_apart(&mut conn, copy, false).unwrap();
+        assert_eq!(members(&conn, studio).unwrap(), vec![studio, copy]);
     }
 
     #[test]

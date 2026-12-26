@@ -49,6 +49,20 @@ pub(super) const MIGRATIONS: &[crate::migrate::Migration] = &[
         up: |conn| conn.execute_batch(crate::playlist_folders::SCHEMA),
         rescan: false,
     },
+    crate::migrate::Migration {
+        name: "chosen-original",
+        up: |conn| {
+            conn.execute_batch(
+                "ALTER TABLE track_links ADD COLUMN original INTEGER NOT NULL DEFAULT 0;",
+            )
+        },
+        rescan: false,
+    },
+    crate::migrate::Migration {
+        name: "custom-tags",
+        up: |conn| conn.execute_batch(crate::extra_tags::SCHEMA),
+        rescan: true,
+    },
 ];
 
 /// Spelled out, never built from `text_tags::TextTag`: a step runs once, so a tag added to the

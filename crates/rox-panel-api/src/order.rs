@@ -13,6 +13,7 @@ use gpui_component::tooltip::Tooltip;
 use rox_core::settings::orders::{self, SavedOrder};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
+use rox_library::extra_tags::ExtraTag;
 use rox_library::order::{
     Choice, Cut, Kind, Order, Shown, Sort, Value, choices, descends_first, head_rows,
 };
@@ -108,6 +109,15 @@ pub fn group_lines() -> Vec<(ColumnGroup, Vec<Placed>)> {
     grouped(GROUPS.iter().copied().enumerate(), |&(_, kind)| {
         kind_group(kind)
     })
+}
+
+/// The name of a tag with no projection column: rox's own for a stored one, the files' spelling
+/// for a custom one.
+pub fn extra_label(tag: ExtraTag) -> SharedString {
+    match tag {
+        ExtraTag::Stored(tag) => text_label(tag),
+        ExtraTag::Custom(tag) => tag.label().into(),
+    }
 }
 
 /// What a shown text tag is called on a column, a row or a heading.
@@ -1597,6 +1607,8 @@ pub fn key_label(kind: Kind, cut: Option<Cut>, key: SortKey) -> SharedString {
         SortKey::Composer => rox_i18n::t!("tags-field-composer"),
 
         rox_library::text_sort_keys!() => key.text().map(text_label).unwrap_or_default(),
+
+        SortKey::Extra(tag) => extra_label(tag),
 
         SortKey::TrackNo => rox_i18n::t!("order-key-track-number"),
 

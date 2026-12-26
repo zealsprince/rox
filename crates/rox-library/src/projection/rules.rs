@@ -2,7 +2,9 @@
 //! builds one from dropdowns. The query text stays what is stored and searched: a rule prints
 //! one term of it, and a query reads back as rules only when those print the same terms.
 
-use super::query::{full_path, term, tokens, unquoted, whole_folder};
+use super::query::{
+    full_path, number_text, pinned, read_number, term, tokens, unquoted, whole_folder,
+};
 use super::{NumOp, QueryField, TermMode};
 
 /// How a rule compares. Each is one of the parser's modes, so a negated comparison stays
@@ -56,7 +58,9 @@ pub fn rule_ops(field: Option<QueryField>) -> &'static [RuleOp] {
 
         QueryField::Added => &[Num(NumOp::Lt), NumNot(NumOp::Lt), Num(NumOp::Gt)],
 
-        QueryField::Rating | QueryField::Plays => &[
+        QueryField::Folder => &[Within, NotWithin, Has, HasNot],
+
+        field if field.numeric() => &[
             Num(NumOp::Ge),
             Num(NumOp::Le),
             Num(NumOp::Gt),
@@ -65,8 +69,6 @@ pub fn rule_ops(field: Option<QueryField>) -> &'static [RuleOp] {
             NumNot(NumOp::Eq),
             Absent,
         ],
-
-        QueryField::Folder => &[Within, NotWithin, Has, HasNot],
 
         field if field.absence() => &[Has, HasNot, Absent],
 
@@ -103,6 +105,7 @@ impl Rule {
             RuleOp::Num(op) | RuleOp::NumNot(op) => {
                 let field = self.field.filter(|field| field.numeric())?;
                 let value = self.number()?;
+                let value = number_text(field, value);
                 let unit = if counts_days(field) { "d" } else { "" };
 
                 Some(format!(
@@ -140,12 +143,7 @@ impl Rule {
 
     /// The value as the number a comparison takes.
     pub fn number(&self) -> Option<i64> {
-        let digits = self.value.trim();
-        if !digits.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-
-        digits.parse().ok()
+        read_number(self.field?, self.value.trim())
     }
 
     /// The rule one token stands for, whether or not a field offers its operator.
@@ -156,14 +154,19 @@ impl Rule {
             TermMode::Exclude | TermMode::Absent => &raw[1..],
         };
         let typed = match term.field {
-            Some(_) => body.split_once(':').map_or("", |(_, value)| value),
+            Some(_) => pinned(body).map_or("", |(_, value)| value),
             None => body,
+        };
+
+        let number = |value: i64| match term.field {
+            Some(field) => number_text(field, value),
+            None => value.to_string(),
         };
 
         let (op, value) = match (term.mode, term.num) {
             (TermMode::Absent, _) => (RuleOp::Absent, String::new()),
-            (TermMode::Match, Some(num)) => (RuleOp::Num(num.op), num.value.to_string()),
-            (TermMode::Exclude, Some(num)) => (RuleOp::NumNot(num.op), num.value.to_string()),
+            (TermMode::Match, Some(num)) => (RuleOp::Num(num.op), number(num.value)),
+            (TermMode::Exclude, Some(num)) => (RuleOp::NumNot(num.op), number(num.value)),
             (TermMode::Match, None) if term.whole => (RuleOp::Within, whole_folder(typed)?),
             (TermMode::Exclude, None) if term.whole => (RuleOp::NotWithin, whole_folder(typed)?),
             (TermMode::Match, None) => (RuleOp::Has, unquoted(typed)),
@@ -292,11 +295,14 @@ mod tests {
                 };
 
                 for value in values {
-                    let rule = Rule {
-                        field,
-                        op,
-                        value: value.to_string(),
+                    // A number prints the way its field writes one, so it's typed that way here.
+                    let value = match (op, field) {
+                        (RuleOp::Num(_) | RuleOp::NumNot(_), Some(field)) => {
+                            number_text(field, read_number(field, value).unwrap())
+                        }
+                        _ => value.to_string(),
                     };
+                    let rule = Rule { field, op, value };
                     let text = rule.print().expect("a rule with a value prints");
 
                     assert_eq!(parse_query(&text).len(), 1, "{text} is one term");

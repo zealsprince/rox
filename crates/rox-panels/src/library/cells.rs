@@ -1,5 +1,6 @@
 use gpui::{Div, SharedString, div, prelude::*};
 use rox_core::fmt::{fmt_ago, fmt_ms, fmt_num, fmt_track_no};
+use rox_library::extra_tags::ExtraTag;
 use rox_library::projection::Projection;
 use rox_library::text_tags::TextTag;
 
@@ -144,6 +145,10 @@ pub fn text_cell(
                 SharedString::from(fmt_ago(now - v.added))
             }),
 
-        _ => return None,
+        key => cell
+            .text_color(palette::text_secondary())
+            .child(SharedString::from(
+                projection.extra(ExtraTag::of_key(key)?, row).to_string(),
+            )),
     })
 }

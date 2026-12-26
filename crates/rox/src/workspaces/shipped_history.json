@@ -585,6 +585,23 @@
           "6334006c1c7d948ac19991643784160ac22405fdf064bdcd2c4ca0e9093f88df"
         ]
       ]
+    },
+    {
+      "print": "81e3bdecb9d0f14141d9a5d1bf30a7f32553d7c1d7cbaba7bf791b5f57529417",
+      "layouts": [
+        [
+          "Default",
+          "e74cf26bffa236c8fc89eac9c5311157a60a30603f0848cc5fc9d7b0197b3f01"
+        ],
+        [
+          "Default Mini",
+          "1edc09cd79a64c2a61f9414af8ee8734b9d1b6b89919b8f364cdc09e4f24ba83"
+        ],
+        [
+          "Cinema",
+          "14e008363cd5ae2588707ebbd0e10ff614a89e62a3fe75636827e5d66011e44e"
+        ]
+      ]
     }
   ],
   "CaTRoX": [
@@ -749,6 +766,15 @@
         [
           "CaTRoX",
           "697d95447b8dbe5eb99a81b85fa2991c59f1fac1b035f2dacf2e02bad3bbb79f"
+        ]
+      ]
+    },
+    {
+      "print": "c2ab8525f3b2708f304e33fb97750944bbd9718d56557be7d5e75cb71329b970",
+      "layouts": [
+        [
+          "CaTRoX",
+          "73cac6cfe4a9b25a8b3758fc3c3e8e51ea6008daa395ef28066523dfd4c77ddd"
         ]
       ]
     }
@@ -977,6 +1003,19 @@
           "2dfae4430e60c5065be4d912d5c44f8103df68806095cc05f364816b8af5aee5"
         ]
       ]
+    },
+    {
+      "print": "720c60c5dfbcf7e591f616c6c6383fe4fff206000df04f0ee9693563479a1652",
+      "layouts": [
+        [
+          "Critters",
+          "1f28d1325f1526515cc2a508c651f5c789d858b82c700d0535be7590fdb29d07"
+        ],
+        [
+          "Critters Mini",
+          "2dfae4430e60c5065be4d912d5c44f8103df68806095cc05f364816b8af5aee5"
+        ]
+      ]
     }
   ],
   "Diffuse": [
@@ -1093,6 +1132,15 @@
         "appearance/os_decorations": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
         "appearance/window_rounding": "e38e216cb55bf07f1b4188684ef9d47945ad0247c1bb6314fe03f2b99a0c7145"
       }
+    },
+    {
+      "print": "7de7467b3a5a5198b846669b1887089e09c7a2dad68dc2373c78187675a60952",
+      "layouts": [
+        [
+          "Diffuse",
+          "9562f4e53150171e7e9d1b8c21abf644a69da776e2210ab45da9c807a50f67e6"
+        ]
+      ]
     }
   ],
   "Evergreen": [

@@ -167,7 +167,18 @@ impl TextTag {
             Self::Lyricist => "lyricist",
             Self::Arranger => "arranger",
             Self::Remixer => "remixer",
-            other => other.column(),
+            Self::ReleaseStatus => "releasestatus",
+            Self::CatalogNumber => "catalognumber",
+            Self::Barcode => "barcode",
+            Self::Asin => "asin",
+            Self::DiscSubtitle => "discsubtitle",
+            Self::Movement => "movement",
+            Self::ComposerSort => "composersort",
+            Self::ReleaseId => "releaseid",
+            Self::ReleaseGroupId => "releasegroupid",
+            Self::ArtistId => "artistid",
+            Self::AlbumArtistId => "albumartistid",
+            Self::DiscId => "discid",
         }
     }
 
@@ -412,6 +423,17 @@ pub(crate) fn raw_ilst(tag: &Ilst) -> RawValues {
         }
     }
     out
+}
+
+/// Whether a text tag reads the raw key `key` in some format.
+pub(crate) fn owns_raw(key: &str) -> bool {
+    [
+        |raw: Raw| raw.id3,
+        |raw: Raw| raw.vorbis,
+        |raw: Raw| raw.mp4,
+    ]
+    .into_iter()
+    .any(|keys| !matching(key, keys).is_empty())
 }
 
 fn matching(key: &str, keys: fn(Raw) -> &'static [&'static str]) -> Vec<TextTag> {

@@ -142,6 +142,7 @@ struct SearchWindow {
     state: AppState,
     search: Entity<PowerSearch>,
     page: Option<Page>,
+    _saved_on_quit: Subscription,
 }
 
 impl Focusable for SearchWindow {
@@ -177,10 +178,19 @@ impl SearchWindow {
             true
         });
 
+        // Quitting runs no close hook. The size stays the one the last close left.
+        let _saved_on_quit = cx.on_app_quit(|this: &mut Self, cx| {
+            let search = this.search.read(cx);
+            Settings::update(|s| search.save(s.windows.search.get_or_insert_default(), cx));
+
+            async {}
+        });
+
         let mut this = SearchWindow {
             state,
             search,
             page: None,
+            _saved_on_quit,
         };
         this.reopen(reopen, window, cx);
         this

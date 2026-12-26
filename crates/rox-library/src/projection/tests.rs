@@ -4245,3 +4245,148 @@ fn an_upsert_with_the_first_label_grows_the_column() {
     assert_eq!(p.text(TextTag::Label, at("Beech")), "Warp");
     assert_eq!(p.text(TextTag::Label, at("Alder")), "");
 }
+
+fn moody(path: &str, title: &str, tags: &[(&str, &str)]) -> TrackRow {
+    let mut row = track(path, title, "Aviary", 2000);
+    row.custom_tags = tags
+        .iter()
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect();
+    row
+}
+
+fn found_titles(p: &Projection, query: &str) -> Vec<String> {
+    let mut titles: Vec<String> = p
+        .search(query)
+        .iter()
+        .map(|&row| p.title.get(row as usize).to_string())
+        .collect();
+    titles.sort();
+    titles
+}
+
+#[test]
+fn a_custom_tag_is_searched_and_sorted_by() {
+    use crate::extra_tags::{CustomTag, ExtraTag};
+    use crate::text_tags::TextTag;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let mut coded = moody("/m/4.flac", "Coded", &[]);
+    coded.text_tags.set(TextTag::CatalogNumber, "WARP 101");
+    let (db, conn) = sorted_library(
+        &tmp,
+        "custom",
+        &[
+            moody("/m/1.flac", "Bare", &[]),
+            moody(
+                "/m/2.flac",
+                "Warm",
+                &[("MOOD", "Warm"), ("Album Mood", "Sad")],
+            ),
+            moody("/m/3.flac", "Calm", &[("Mood", "calm; warm")]),
+            coded,
+        ],
+    );
+
+    for p in [
+        Projection::load_serial(&conn, false).unwrap(),
+        Projection::load_parallel(&db, 3, false).unwrap(),
+    ] {
+        assert_eq!(found_titles(&p, "tag:mood:WARM"), ["Calm", "Warm"]);
+        assert_eq!(
+            found_titles(&p, "-tag:mood:calm"),
+            ["Bare", "Coded", "Warm"]
+        );
+        assert_eq!(found_titles(&p, "-tag:mood"), ["Bare", "Coded"]);
+        assert_eq!(found_titles(&p, "TAG:\"album mood\":sad"), ["Warm"]);
+        assert!(found_titles(&p, "tag:nothing:sad").is_empty());
+
+        assert_eq!(found_titles(&p, "catalognumber:\"warp 1\""), ["Coded"]);
+        assert_eq!(found_titles(&p, "-catalognumber").len(), 3);
+
+        let mood = CustomTag::typed("tag:mood").unwrap();
+        assert_eq!(p.extras().custom().len(), 2);
+        let rows: Vec<u32> = (0..p.len() as u32).collect();
+        let key = SortKey::Extra(ExtraTag::Custom(mood));
+        let sorted: Vec<&str> = p
+            .sort_view(&rows, key, false)
+            .iter()
+            .map(|&row| p.title.get(row as usize))
+            .collect();
+        assert_eq!(sorted[..2], ["Calm", "Warm"]);
+    }
+}
+
+#[test]
+fn a_patched_library_reads_the_new_custom_tags() {
+    let tmp = tempfile::tempdir().unwrap();
+    let rows = [
+        moody("/m/1.flac", "One", &[("MOOD", "Calm")]),
+        moody("/m/2.flac", "Two", &[]),
+    ];
+    let (_db, mut conn) = sorted_library(&tmp, "custom-live", &rows);
+    let mut live = Live::load(&conn, false);
+
+    let changed = [
+        moody("/m/1.flac", "One", &[]),
+        moody("/m/2.flac", "Two", &[("Mood", "Warm"), ("KEY", "Am")]),
+    ];
+    store::insert_batch(&mut conn, &changed).unwrap();
+    let ids = [id_of(&conn, "/m/1.flac"), id_of(&conn, "/m/2.flac")];
+    live.sync(&conn, &ids, &[]);
+
+    assert!(found_titles(&live.projection, "tag:mood:calm").is_empty());
+    assert_eq!(found_titles(&live.projection, "tag:mood:warm"), ["Two"]);
+    assert_eq!(found_titles(&live.projection, "tag:key:am"), ["Two"]);
+}
+
+#[test]
+fn a_files_numbers_are_compared_in_the_units_a_list_shows() {
+    let tmp = tempfile::tempdir().unwrap();
+    let sized = |path: &str, title: &str, ms: u32, rate: u32, bpm: Option<f32>| {
+        let mut row = track(path, title, "Aviary", 2000);
+        (row.duration_ms, row.sample_rate_hz, row.bpm) = (ms, rate, bpm);
+        row
+    };
+    let (_db, conn) = sorted_library(
+        &tmp,
+        "numbers",
+        &[
+            sized("/m/1.flac", "Short", 200_000, 44_100, Some(90.)),
+            sized("/m/2.flac", "Long", 400_900, 96_000, None),
+        ],
+    );
+    let p = Projection::load_serial(&conn, false).unwrap();
+
+    assert_eq!(found_titles(&p, "length:>5:00"), ["Long"]);
+    assert_eq!(found_titles(&p, "length:6:40"), ["Long"]);
+    assert_eq!(found_titles(&p, "length:<300"), ["Short"]);
+    assert_eq!(found_titles(&p, "samplerate:44.1"), ["Short"]);
+    assert_eq!(found_titles(&p, "samplerate:>=96000"), ["Long"]);
+    assert_eq!(
+        found_titles(&p, "bpm:<120"),
+        ["Short"],
+        "no tempo isn't a slow one"
+    );
+    assert_eq!(found_titles(&p, "-bpm"), ["Long"]);
+    assert_eq!(found_titles(&p, "filename:2.fl"), ["Long"]);
+}
+
+#[test]
+fn the_new_fields_read_back_as_the_rules_that_print_them() {
+    for query in [
+        "tag:mood:calm",
+        "-tag:mood:calm",
+        "-tag:mood",
+        "tag:\"album mood\":\"very sad\"",
+        "length:>5:00",
+        "length:<=1:02:03",
+        "samplerate:>=44.1",
+        "-bpm",
+        "barcode:0123",
+    ] {
+        let rules = rules_of(query).unwrap();
+        assert_eq!(rules.len(), 1, "{query}");
+        assert_eq!(print_rules(&rules), query);
+    }
+}

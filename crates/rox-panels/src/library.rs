@@ -1596,7 +1596,17 @@ impl TrackTable {
             QueryField::Source => "source",
             QueryField::Comment => "comment",
             QueryField::Composer => "composer",
-            QueryField::Text(tag) => tag.column(),
+            QueryField::Text(tag) if tag.slot().is_some() => tag.column(),
+            QueryField::Text(_)
+            | QueryField::Custom(_)
+            | QueryField::TrackNo
+            | QueryField::DiscNo
+            | QueryField::Length
+            | QueryField::Bitrate
+            | QueryField::SampleRate
+            | QueryField::BitDepth
+            | QueryField::Bpm
+            | QueryField::FileName => return None,
             QueryField::Year
             | QueryField::OriginalYear
             | QueryField::Folder

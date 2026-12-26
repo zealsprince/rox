@@ -358,6 +358,18 @@ impl Projection {
                 None => Level::number(|_| UNKNOWN),
             },
 
+            SortKey::Extra(tag) => {
+                let rank = self
+                    .extras
+                    .get(tag)
+                    .map(|column| column.ranks(self.len(), NO_RANK));
+
+                Level::number(move |i| match &rank {
+                    Some(rank) => ranked(rank[i]),
+                    None => UNKNOWN,
+                })
+            }
+
             SortKey::Year => Level::number(|i| pack_date(self.year[i], self.month[i], self.day[i])),
 
             SortKey::OriginalYear => Level::number(|i| {

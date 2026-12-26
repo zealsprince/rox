@@ -218,9 +218,11 @@ impl Seven {
         reader.ensure_seekback_buffer(raw.len());
         let mut filled = 0;
         while filled < raw.len() {
-            match reader.read_buf(&mut raw[filled..])? {
-                0 => break,
-                read => filled += read,
+            match reader.read_buf(&mut raw[filled..]) {
+                Ok(0) => break,
+                Ok(read) => filled += read,
+                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+                Err(e) => return Err(e),
             }
         }
         Ok(word_swap_sv7_body(&raw))

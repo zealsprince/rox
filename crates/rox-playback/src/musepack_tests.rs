@@ -215,6 +215,18 @@ fn damage_anywhere_is_never_worse_than_an_error() {
     }
 }
 
+/// The bits the crate looks ahead for can be behind the end of the file.
+#[test]
+fn a_file_can_end_with_its_last_bit() {
+    let file = bytes("triangles-sv7.mpc");
+    let whole = decode(file.clone());
+    for cut in 1..=16 {
+        let got = decode(file[..file.len() - cut].to_vec());
+        assert!(whole.len() - got.len() <= 2 * FRAME as usize, "{cut}");
+        assert!(whole.starts_with(&got[..got.len() - 2_000]), "{cut}");
+    }
+}
+
 #[test]
 fn a_file_cut_short_plays_up_to_the_cut() {
     for file in FILES.iter() {

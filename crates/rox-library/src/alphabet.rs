@@ -186,20 +186,25 @@ fn start(text: &[u8]) -> &[u8] {
     &text[..text.len().min(ENOUGH)]
 }
 
-/// How many more bits than its best language each one takes for a text that is UTF-8. An encoding
-/// that can't hold it is as good as broken, whatever its languages make of the rest.
+/// How many more bits than its best language each one takes for a text that is UTF-8. Only the
+/// letters count, and a language whose encoding can't hold them is out.
 fn votes(text: &str) -> Vec<f32> {
-    let end = text.char_indices().nth(ENOUGH);
-    let text = &text[..end.map_or(text.len(), |(at, _)| at)];
-    let kept = |encoding: &'static Encoding| encoding.encode(text);
-    let mut bits = costs(|_| text.into(), |encoding| kept(encoding).0);
-    for (bits, (encoding, _)) in bits.iter_mut().zip(languages()) {
-        if kept(encoding).2 {
-            *bits += BROKEN;
-        }
-    }
+    let letters = text.chars();
+    let letters = letters.filter(|letter| letter.is_ascii() || letter.is_alphabetic());
+    let text: String = letters.take(ENOUGH).collect();
+
+    let bits = costs(|_| (&text).into(), |encoding| encoding.encode(&text).0);
+    let bits = bits.iter().zip(languages());
+    let bits = bits.map(|(bits, (encoding, _))| match encoding.encode(&text) {
+        (_, _, true) => f32::INFINITY,
+        _ => *bits,
+    });
+    let bits: Vec<f32> = bits.collect();
     let best = bits.iter().copied().fold(f32::INFINITY, f32::min);
-    bits.iter().map(|bits| (bits - best).min(VOTE)).collect()
+    match best.is_finite() && !text.is_ascii() {
+        true => bits.iter().map(|bits| (bits - best).min(VOTE)).collect(),
+        false => vec![0.0; bits.len()],
+    }
 }
 
 /// How many bits each language takes for a text, as its encoding reads it and as that stored it.
@@ -447,8 +452,18 @@ mod tests {
 
         // One in another language doesn't take the rest along.
         let (title, ..) = WINDOWS_1252.encode("Désenchantée");
-        for other in ["Новая", "Leoš Janáček", "月亮代表我的心"] {
+        for other in ["Новая", "Leoš Janáček", "月亮代表我的心", "I ♥ 🎵"] {
             assert_eq!(guess(&[&title], &[other]), [WINDOWS_1252], "{other}");
+        }
+        // Nor does a long one in the same.
+        for (encoding, text) in [
+            (WINDOWS_874, "คาราบาว"),
+            (EUC_KR, "돌아와요 부산항에"),
+            (SHIFT_JIS, "戦場のメリークリスマス"),
+            (WINDOWS_1256, "الأطلال"),
+        ] {
+            let (title, ..) = encoding.encode(text);
+            assert_eq!(guess(&[&title], &[&text.repeat(9)]), [encoding], "{text}");
         }
     }
 

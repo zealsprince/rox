@@ -25,6 +25,7 @@ pub struct Builder {
     pub(super) rating: Vec<u8>,
     pub(super) added: Vec<i64>,
     pub(super) modified: Vec<u32>,
+    pub(super) intake: Vec<u32>,
     pub(super) lyrics: Vec<u8>,
     pub(super) track_gain: Vec<i16>,
     pub(super) album_gain: Vec<i16>,
@@ -171,6 +172,7 @@ impl Builder {
         self.rating.push(row.rating);
         self.added.push(row.added);
         self.modified.push(row.modified);
+        self.intake.push(row.intake);
         self.lyrics.push(row.lyrics);
         self.track_gain.push(pack_gain(row.track_gain_db));
         self.album_gain.push(pack_gain(row.album_gain_db));

@@ -557,6 +557,12 @@ fn named_columns() -> Vec<Column> {
             default_on: false,
             group: ColumnGroup::File,
         },
+        Column {
+            key: "intake",
+            label: rox_i18n::t!("order-key-intake"),
+            default_on: false,
+            group: ColumnGroup::File,
+        },
     ]
 }
 
@@ -808,6 +814,7 @@ fn library_text(key: &str, d: &Details) -> Option<String> {
         "gain_album" => d.album_gain_db.map(fmt_gain),
         "added" => (d.added > 0).then(|| rox_core::fmt::fmt_date(d.added)),
         "modified" => (d.modified > 0).then(|| rox_core::fmt::fmt_date(d.modified)),
+        "intake" => (d.intake > 0).then(|| rox_core::fmt::fmt_date(d.intake)),
         "plays" => (d.plays > 0).then(|| track_columns::fmt_plays(d.plays)),
         "rating" => (d.rating > 0).then(|| crate::rating_ui::fmt(d.rating).to_string()),
         _ => None,
@@ -871,6 +878,7 @@ struct Details {
     album_gain_db: Option<f32>,
     added: i64,
     modified: i64,
+    intake: i64,
     track_id: i64,
     album_tracks: u16,
     rank: Option<usize>,
@@ -920,6 +928,7 @@ impl Details {
             album_gain_db: v.album_gain_db,
             added: v.added,
             modified: v.modified,
+            intake: v.intake,
         }
     }
 }
@@ -4214,7 +4223,7 @@ impl MetadataPanel {
             let Some(col) = registry.iter().find(|c| c.key == shown.as_str()) else {
                 continue;
             };
-            if remote && matches!(col.key, "added" | "modified") {
+            if remote && matches!(col.key, "added" | "modified" | "intake") {
                 continue;
             }
             let value: Option<Value> = match col.key {
@@ -5279,7 +5288,14 @@ mod tests {
 
     #[test]
     fn projection_extras_have_fields() {
-        for key in ["bpm", "gain_track", "gain_album", "added", "modified"] {
+        for key in [
+            "bpm",
+            "gain_track",
+            "gain_album",
+            "added",
+            "modified",
+            "intake",
+        ] {
             assert!(fields().iter().any(|col| col.key == key), "{key}");
         }
     }

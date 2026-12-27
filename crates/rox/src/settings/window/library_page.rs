@@ -1,10 +1,20 @@
 use super::*;
 use gpui_component::tooltip::Tooltip;
+use rox_library::intake::{Rule, Source};
+use rox_panel_api::panel::{ArrangeEntry, Captions, arrange_editor_captioned};
 
 /// Dots fill empty stars, so 0-10 has nothing for them to mark. The row hides there and
 /// its stored value stays for a switch back.
 fn dots_apply(style: RatingStyle) -> bool {
     style != RatingStyle::Numeric
+}
+
+fn intake_source_key(source: Source) -> &'static str {
+    match source {
+        Source::Modified => "settings-library-intake-modified",
+        Source::Scanned => "settings-library-intake-scanned",
+        Source::Created => "settings-library-intake-created",
+    }
 }
 
 impl SettingsWindow {
@@ -513,12 +523,134 @@ impl SettingsWindow {
                     })
                 },
             ))
+            .section(self.intake_section(q, scanning, cx))
             .section(self.ratings_section(q, cx))
             .section(self.saved_orders_section(q, window, cx))
             .section(self.acoustic_section(q, cx))
             .section(self.tempo_section(q, cx))
             .section(self.dictionary_section(q, cx))
             .section(self.embed_section(q, cx))
+    }
+
+    fn set_intake_rule(&mut self, rule: Rule, cx: &mut Context<Self>) {
+        self.intake.rule = rule;
+        self.write_intake(cx);
+    }
+
+    fn set_intake_sources(&mut self, sources: Vec<Source>, cx: &mut Context<Self>) {
+        self.intake.sources = sources;
+        self.write_intake(cx);
+    }
+
+    fn write_intake(&self, cx: &mut Context<Self>) {
+        let chain = self.intake.clone();
+        rox_library::intake::set_chain(chain.clone());
+        Settings::update(move |s| s.intake = chain);
+        cx.notify();
+    }
+
+    fn intake_section(&self, q: &Query, busy: bool, cx: &mut Context<Self>) -> Section {
+        let again = small_button(
+            rox_i18n::t!("settings-library-intake-again"),
+            icons::REFRESH_CW,
+            busy || self.intake.sources.is_empty(),
+            cx.listener(|this, _, _, cx| {
+                this.pending = Some(Pending::SetIntakeAgain);
+                cx.notify();
+            }),
+        )
+        .into_any_element();
+
+        Section::new(
+            q,
+            icons::CALENDAR,
+            rox_i18n::t!("order-key-intake"),
+            Some(again),
+            |rows| {
+                let rows = rows.keyed(
+                    "settings-library-intake-rule",
+                    &["date", "oldest", "first", "added", "download", "order"],
+                    panel::choices_shared(
+                        &[
+                            (rox_i18n::t!("settings-library-intake-oldest"), Rule::Oldest),
+                            (rox_i18n::t!("settings-library-intake-first"), Rule::First),
+                        ],
+                        self.intake.rule,
+                        Self::set_intake_rule,
+                        cx,
+                    ),
+                );
+
+                // The oldest date is the same in any order, so there is none to arrange.
+                match self.intake.rule {
+                    Rule::Oldest => Source::ALL.into_iter().fold(rows, |rows, source| {
+                        let on = self.intake.uses(source);
+
+                        rows.keyed(
+                            intake_source_key(source),
+                            &["date", "intake"],
+                            panel::toggle(
+                                on,
+                                move |this: &mut Self, on, cx| {
+                                    let mut sources = this.intake.sources.clone();
+                                    sources.retain(|kept| *kept != source);
+                                    if on {
+                                        sources.push(source);
+                                    }
+                                    this.set_intake_sources(sources, cx);
+                                },
+                                cx,
+                            ),
+                        )
+                    }),
+
+                    Rule::First => rows.custom(
+                        &["date", "intake", "modified", "scanned", "created", "order"],
+                        || self.intake_order(cx).into_any_element(),
+                    ),
+                }
+            },
+        )
+    }
+
+    fn intake_order(&self, cx: &mut Context<Self>) -> Div {
+        let entries: Vec<ArrangeEntry<Source>> = Source::ALL
+            .into_iter()
+            .map(|source| {
+                let key = intake_source_key(source);
+
+                ArrangeEntry {
+                    id: SharedString::new_static(key),
+                    label: rox_i18n::t!(key),
+                    icon: None,
+                    value: source,
+                    repeats: false,
+                    variants: Vec::new(),
+                }
+            })
+            .collect();
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(tokens::SPACE_SM)
+            .child(arrange_editor_captioned(
+                "intake-sources",
+                entries,
+                &self.intake.sources,
+                Captions {
+                    placed: rox_i18n::t!("settings-library-intake-order"),
+                    tray: rox_i18n::t!("order-unused"),
+                },
+                Self::set_intake_sources,
+                cx,
+            ))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(palette::text_muted())
+                    .child(rox_i18n::t!("settings-library-intake-created-note")),
+            )
     }
 
     fn ratings_section(&self, q: &Query, cx: &mut Context<Self>) -> Section {

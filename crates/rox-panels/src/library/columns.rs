@@ -313,6 +313,15 @@ pub fn columns() -> &'static [ColumnDef] {
             group: ColumnGroup::File,
         },
         ColumnDef {
+            key: "intake",
+            label: rox_i18n::t_static("order-key-intake"),
+            default_width: 124.,
+            right: true,
+            default_on: false,
+            sort: SortKey::Intake,
+            group: ColumnGroup::File,
+        },
+        ColumnDef {
             key: "lyrics",
             label: rox_i18n::t_static("tags-field-lyrics"),
             default_width: 64.,

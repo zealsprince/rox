@@ -18,6 +18,7 @@ pub mod genre_meta;
 pub mod genre_suggest;
 pub mod hash;
 pub mod health;
+pub mod intake;
 pub mod links;
 pub mod listen_reach;
 pub mod listen_scope;

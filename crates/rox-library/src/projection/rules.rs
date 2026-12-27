@@ -45,7 +45,7 @@ pub(super) const JOINS: [&str; 3] = ["and", "or", "not"];
 pub fn counts_days(field: QueryField) -> bool {
     matches!(
         field,
-        QueryField::LastPlayed | QueryField::Added | QueryField::Modified
+        QueryField::LastPlayed | QueryField::Added | QueryField::Modified | QueryField::Intake
     )
 }
 
@@ -58,7 +58,7 @@ pub fn rule_ops(field: Option<QueryField>) -> &'static [RuleOp] {
     };
 
     match field {
-        QueryField::LastPlayed | QueryField::Modified => {
+        QueryField::LastPlayed | QueryField::Modified | QueryField::Intake => {
             &[Num(NumOp::Lt), NumNot(NumOp::Lt), Num(NumOp::Gt), Absent]
         }
 

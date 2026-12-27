@@ -77,7 +77,26 @@ pub(super) const MIGRATIONS: &[crate::migrate::Migration] = &[
         },
         rescan: true,
     },
+    crate::migrate::Migration {
+        name: "intake",
+        up: |conn| conn.execute_batch(INTAKE),
+        rescan: false,
+    },
 ];
+
+/// The older of the file's modified date and the day it was scanned, as `intake::Chain::default`
+/// gives a new track, a date past today left out. Spelled out, never run through the chain, so
+/// the step does the same whatever the chain becomes. A file owed a reread has its modified date
+/// stored negative, and off a local file mtime isn't one.
+const INTAKE: &str = "
+     ALTER TABLE tracks ADD COLUMN intake INTEGER NOT NULL DEFAULT 0;
+     UPDATE tracks SET intake = COALESCE(
+         (SELECT MIN(at) FROM (
+              SELECT abs(tracks.mtime) AS at WHERE tracks.source = 'local'
+              UNION ALL SELECT tracks.added)
+           WHERE at > 0 AND at <= CAST(strftime('%s', 'now') AS INTEGER)),
+         0);
+";
 
 /// Spelled out, never built from `text_tags::TextTag`: a step runs once, so a tag added to the
 /// table later needs a step of its own. `compilation` is NULL where a file carries no flag.

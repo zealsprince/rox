@@ -252,6 +252,7 @@ enum Pending {
         data: Option<PathBuf>,
     },
     RemoveFolder(PathBuf),
+    SetIntakeAgain,
     RemoveStation {
         url: String,
         name: String,
@@ -295,6 +296,7 @@ impl Pending {
             | Pending::RemovePlugin(..)
             | Pending::UninstallPlugin { .. }
             | Pending::RemoveFolder(_)
+            | Pending::SetIntakeAgain
             | Pending::RemoveStation { .. }
             | Pending::DeleteWorkspace(_)
             | Pending::DeletePreset(_)
@@ -346,6 +348,7 @@ struct SettingsWindow {
     restore_last_track: bool,
     fold_case: bool,
     nameless_last: bool,
+    intake: rox_library::intake::Chain,
     split_genre_compounds: bool,
     split_genre_compounds_scanned: bool,
     library_exclude: Vec<String>,
@@ -1025,6 +1028,7 @@ impl SettingsWindow {
             restore_last_track: settings.restore_last_track,
             fold_case: settings.fold_case,
             nameless_last: settings.nameless_last,
+            intake: settings.intake.clone(),
             split_genre_compounds: settings.split_genre_compounds,
             split_genre_compounds_scanned: settings.split_genre_compounds,
             library_exclude: settings.library_exclude.clone(),
@@ -2103,6 +2107,7 @@ mod tests {
                 data: None,
             },
             Pending::RemoveFolder("/music".into()),
+            Pending::SetIntakeAgain,
             Pending::RemoveStation {
                 url: "http://a".into(),
                 name: "a".into(),

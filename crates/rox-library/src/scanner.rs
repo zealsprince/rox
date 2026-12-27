@@ -1263,6 +1263,146 @@ mod tests {
         );
     }
 
+    fn intakes(conn: &Connection) -> Vec<(String, u16, i64)> {
+        conn.prepare("SELECT path, sub, intake FROM tracks ORDER BY path, sub")
+            .unwrap()
+            .query_map([], |r| {
+                let path: String = r.get(0)?;
+                let name = Path::new(&path).file_name().unwrap();
+                Ok((name.to_string_lossy().into_owned(), r.get(1)?, r.get(2)?))
+            })
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+
+    #[test]
+    fn a_track_keeps_its_intake_through_whatever_happens_to_its_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = writer::scratch(&tmp, "intake");
+        let track = writer::mp3_file(&root, "track.mp3");
+        aged(&track, 100);
+        let taken = modified_secs(&std::fs::metadata(&track).unwrap());
+
+        let mut conn = Connection::open_in_memory().unwrap();
+        store::init_schema(&conn).unwrap();
+        let rescan = |conn: &mut Connection| {
+            scan(conn, &root, &Exclusions::default(), |_, _, _| true).unwrap()
+        };
+        rescan(&mut conn);
+        assert_eq!(intakes(&conn), [("track.mp3".into(), 0, taken)]);
+
+        // Tagged, so the file is newer than the day it came in.
+        let title = Change {
+            field: Field::Title,
+            value: Some("Another".into()),
+        };
+        writer::commit(&track, &[title]).unwrap();
+        assert!(modified_secs(&std::fs::metadata(&track).unwrap()) > taken);
+        assert_eq!(rescan(&mut conn).indexed, 1);
+        assert_eq!(intakes(&conn), [("track.mp3".into(), 0, taken)]);
+
+        // Changed again, and read by the watcher's path.
+        aged(&track, 2);
+        reindex(&mut conn, std::slice::from_ref(&track)).unwrap();
+        assert_eq!(intakes(&conn), [("track.mp3".into(), 0, taken)]);
+
+        // Moved to another folder under another name.
+        std::fs::create_dir(root.join("Album")).unwrap();
+        let moved = root.join("Album").join("moved.mp3");
+        std::fs::rename(&track, &moved).unwrap();
+        store::rename_within(&mut conn, &track, &moved).unwrap();
+        rescan(&mut conn);
+        assert_eq!(intakes(&conn), [("moved.mp3".into(), 0, taken)]);
+
+        // Another file in its place, older than the first.
+        std::fs::remove_file(&moved).unwrap();
+        std::fs::rename(writer::mp3_file(&root, "other.mp3"), &moved).unwrap();
+        aged(&moved, 900);
+        assert_eq!(rescan(&mut conn).indexed, 1);
+        assert_eq!(intakes(&conn), [("moved.mp3".into(), 0, taken)]);
+    }
+
+    #[test]
+    fn a_new_file_is_dated_by_the_chain_and_never_ahead_of_today() {
+        use crate::intake::{Chain, Rule, Source};
+
+        let dated = |mtime: i64, chain: &Chain| {
+            let mut conn = Connection::open_in_memory().unwrap();
+            store::init_schema(&conn).unwrap();
+            let path = Path::new("/nowhere/a.mp3");
+            let row = TrackRow {
+                mtime,
+                path: path.to_string_lossy().into_owned(),
+                ..fallback_row(path)
+            };
+            store::insert_dated(&mut conn, &[row], chain).unwrap();
+            conn.query_row("SELECT intake, added FROM tracks", [], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
+            })
+            .unwrap()
+        };
+
+        let oldest = Chain::default();
+        assert_eq!(dated(500, &oldest).0, 500);
+        for bad in [0, 9_000_000_000] {
+            let (intake, added) = dated(bad, &oldest);
+            assert_eq!(intake, added, "{bad}");
+        }
+
+        let first = Chain {
+            rule: Rule::First,
+            sources: vec![Source::Created, Source::Scanned, Source::Modified],
+        };
+        let (intake, added) = dated(500, &first);
+        assert_eq!(intake, added, "no file to ask, so the scan's day is next");
+    }
+
+    #[test]
+    fn a_plugins_track_is_dated_by_the_day_it_came_and_keeps_that() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        store::init_schema(&conn).unwrap();
+        let picked = || TrackRow {
+            mtime: 500,
+            path: "picked".into(),
+            ..fallback_row(Path::new("picked"))
+        };
+        store::upsert_source_rows(&mut conn, "plugin:demo", &[picked()]).unwrap();
+        let read = |conn: &Connection| -> (i64, i64) {
+            conn.query_row("SELECT intake, added FROM tracks", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap()
+        };
+        let (intake, added) = read(&conn);
+        assert_eq!(intake, added, "its mtime is the pick's age");
+
+        conn.execute("UPDATE tracks SET intake = 77", []).unwrap();
+        store::upsert_source_rows(&mut conn, "plugin:demo", &[picked()]).unwrap();
+        assert_eq!(read(&conn).0, 77);
+    }
+
+    #[test]
+    fn a_cue_sheets_tracks_each_get_a_date_and_keep_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, mut conn) = cue_fixture(&tmp, "rox-scanner-cue-intake");
+        let cue = dir.join("disc.cue");
+        std::fs::write(&cue, SHEET).unwrap();
+        aged(&dir.join("disc.wav"), 30);
+        aged(&cue, 20);
+
+        let taken = modified_secs(&std::fs::metadata(&cue).unwrap());
+        let expected = [1, 2, 3].map(|sub| ("disc.wav".to_string(), sub, taken));
+        scan(&mut conn, &dir, &Exclusions::default(), |_, _, _| true).unwrap();
+        assert_eq!(intakes(&conn), expected);
+
+        std::fs::write(&cue, SHEET.replace("\"Two\"", "\"Second\"")).unwrap();
+        touch_ahead(&cue);
+        let summary = scan(&mut conn, &dir, &Exclusions::default(), |_, _, _| true).unwrap();
+        assert_eq!(summary.indexed, 3);
+        assert_eq!(intakes(&conn), expected);
+    }
+
     #[test]
     fn a_scan_puts_back_the_file_a_crashed_rename_left_parked() {
         let tmp = tempfile::tempdir().unwrap();

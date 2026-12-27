@@ -1616,6 +1616,7 @@ impl TrackTable {
             | QueryField::LastPlayed
             | QueryField::Added
             | QueryField::Modified
+            | QueryField::Intake
             | QueryField::Lyrics => return None,
         };
         Some((key, rest))

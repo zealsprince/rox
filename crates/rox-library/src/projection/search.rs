@@ -118,9 +118,12 @@ impl Projection {
             OriginalYear(Vec<bool>),
             Num(QueryField, NumTerm),
             Unplayed,
-            Undated,
+            Undated(&'a [u32]),
             NoLyrics,
         }
+
+        // A track with no date has no day to compare, so no comparison holds.
+        let dated = |at: u32, num: &NumTerm| at != 0 && num.holds((now - i64::from(at)) / 86_400);
 
         let hit = |table: &SymTable, q: &str| -> Vec<bool> {
             if table.sort_lower.is_empty() {
@@ -182,7 +185,8 @@ impl Projection {
                     }
                 }
                 QueryField::LastPlayed => Hits::Unplayed,
-                QueryField::Modified => Hits::Undated,
+                QueryField::Modified => Hits::Undated(&self.modified),
+                QueryField::Intake => Hits::Undated(&self.intake),
                 QueryField::Lyrics => Hits::NoLyrics,
 
                 field => Hits::Num(field, NO_NUMBER),
@@ -284,6 +288,7 @@ impl Projection {
                             | QueryField::LastPlayed
                             | QueryField::Added
                             | QueryField::Modified
+                            | QueryField::Intake
                             | QueryField::TrackNo
                             | QueryField::DiscNo
                             | QueryField::Length
@@ -334,13 +339,10 @@ impl Projection {
                             at => num.holds((now - i64::from(at)) / 86_400),
                         }
                     }
-                    Hits::Undated => self.modified[i] == 0,
+                    Hits::Undated(dates) => dates[i] == 0,
                     Hits::NoLyrics => !self.has_lyrics(i),
-                    // Nor does a track with no file.
-                    Hits::Num(QueryField::Modified, num) => match self.modified[i] {
-                        0 => false,
-                        at => num.holds((now - i64::from(at)) / 86_400),
-                    },
+                    Hits::Num(QueryField::Modified, num) => dated(self.modified[i], num),
+                    Hits::Num(QueryField::Intake, num) => dated(self.intake[i], num),
                     Hits::Num(field, num) if field.measured() => match self.measure(*field, i) {
                         0 => *num == NO_NUMBER,
                         n => num.holds(n),

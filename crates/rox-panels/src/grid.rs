@@ -197,6 +197,8 @@ pub struct GridConfig {
     #[serde(default)]
     pub label_modified: bool,
     #[serde(default)]
+    pub label_intake: bool,
+    #[serde(default)]
     pub label_last_played: bool,
     #[serde(default)]
     pub label_duration: bool,
@@ -238,6 +240,7 @@ impl Default for GridConfig {
             label_year: false,
             label_added: false,
             label_modified: false,
+            label_intake: false,
             label_last_played: false,
             label_duration: false,
             label_tracks: false,
@@ -364,6 +367,11 @@ const METADATA_FIELDS: &[MetadataField] = &[
         set: |c, v| c.label_modified = v,
     },
     MetadataField {
+        key: "order-key-intake",
+        get: |c| c.label_intake,
+        set: |c, v| c.label_intake = v,
+    },
+    MetadataField {
         key: "metadata-field-last-played",
         get: |c| c.label_last_played,
         set: |c, v| c.label_last_played = v,
@@ -403,6 +411,7 @@ struct TileLabels {
     year: u16,
     added: i64,
     modified: i64,
+    intake: i64,
     last_played: Option<i64>,
     duration_ms: u64,
     tracks: u32,
@@ -1281,6 +1290,15 @@ impl GridPanel {
                     0
                 };
 
+                let intake = if self.config.label_intake {
+                    rows.iter()
+                        .map(|&r| projection.intake[r as usize])
+                        .max()
+                        .map_or(0, i64::from)
+                } else {
+                    0
+                };
+
                 let duration_ms = if self.config.label_duration {
                     rows.iter()
                         .map(|&r| projection.duration_ms[r as usize] as u64)
@@ -1308,6 +1326,7 @@ impl GridPanel {
                     year,
                     added,
                     modified,
+                    intake,
                     last_played,
                     duration_ms,
                     tracks: cell.len,
@@ -1365,6 +1384,7 @@ impl GridPanel {
             year,
             added,
             modified,
+            intake,
             last_played,
             duration_ms,
             tracks,
@@ -1417,6 +1437,9 @@ impl GridPanel {
         }
         if self.config.label_modified {
             base = base.child(caption_row(rox_core::fmt::fmt_datetime(modified)));
+        }
+        if self.config.label_intake {
+            base = base.child(caption_row(rox_core::fmt::fmt_datetime(intake)));
         }
         if self.config.label_last_played {
             base = base.child(caption_row(
@@ -2259,7 +2282,7 @@ mod tests {
             assert_eq!(config.caption_height(), expected);
         }
 
-        assert_eq!(config.caption_height(), 152.);
+        assert_eq!(config.caption_height(), 168.);
     }
 
     #[test]
@@ -2356,6 +2379,7 @@ mod tests {
             assert_eq!(back.label_year, config.label_year, "{key}");
             assert_eq!(back.label_added, config.label_added, "{key}");
             assert_eq!(back.label_modified, config.label_modified, "{key}");
+            assert_eq!(back.label_intake, config.label_intake, "{key}");
             assert_eq!(back.label_duration, config.label_duration, "{key}");
             assert_eq!(back.label_tracks, config.label_tracks, "{key}");
             assert_eq!(back.order, config.order, "{key}");

@@ -196,12 +196,12 @@ Search uses the panels' query language: free terms match title, artist, album ar
 album, and genre, while a pin like `artist:name` or `year:1990` narrows one field. The
 fields that take a pin are title, artist, albumartist, album, genre, year,
 originalyear, folder, codec, source, comment, composer, rating, plays, lastplayed,
-added, modified, track, disc, length, bpm, bitrate, samplerate, bitdepth, filename, releasetype,
-label, media, releasecountry, work, grouping, conductor, lyricist, arranger, remixer,
+added, modified, intake, track, disc, length, bpm, bitrate, samplerate, bitdepth, filename,
+releasetype, label, media, releasecountry, work, grouping, conductor, lyricist, arranger, remixer,
 discsubtitle, movement, catalognumber, barcode, releasestatus, asin, composersort,
 releaseid, releasegroupid, artistid, albumartistid, and discid. Any other tag of a file goes
 by its own name: `tag:mood:calm`, or `tag:"album mood":calm` where the name has a space.
-`rating`, `plays`, `lastplayed`, `added`, `modified` and the file's numbers compare a number:
+`rating`, `plays`, `lastplayed`, `added`, `modified`, `intake` and the file's numbers compare a number:
 `rating:>=4`, `lastplayed:<30d` in days, `length:>5:00` in minutes and seconds,
 `samplerate:>=96` in kilohertz. A hyphen excludes, so
 `-lastplayed:<200d` finds what hasn't been played in 200 days, tracks never played
@@ -233,6 +233,7 @@ from the file name, with everything else null.
 | `plays`                                                     | listens on record; 0 is a real count                                     |
 | `added` `size`                                              | when the track joined the library (unix seconds) and the file's size in bytes |
 | `modified`                                                  | when a local file was last modified (unix seconds), as the last scan read it  |
+| `intake`                                                    | the day the track came in (unix seconds), set once and kept when its file changes |
 | `title_sort` `artist_sort` `album_artist_sort` `album_sort` | the sort names the file carries                                          |
 | `remote_url` `remote_live`                                  | a radio station's stream URL, and whether it's a live broadcast; `remote_live` is null off a station |
 | `track_gain_db` `track_peak` `album_gain_db` `album_peak`   | ReplayGain                                                               |

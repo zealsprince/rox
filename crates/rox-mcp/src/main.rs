@@ -188,7 +188,7 @@ fn base_tools() -> Value {
                             one, as in artist:name or year:1990. Fields: title, artist, \
                             albumartist, album, genre, year, originalyear, folder, \
                             codec, source, comment, composer, rating, plays, \
-                            lastplayed, added, modified, track, disc, length, bpm, bitrate, \
+                            lastplayed, added, modified, intake, track, disc, length, bpm, bitrate, \
                             samplerate, bitdepth, filename, releasetype, label, media, \
                             releasecountry, work, grouping, conductor, lyricist, arranger, \
                             remixer, discsubtitle, movement, catalognumber, barcode, \
@@ -196,7 +196,8 @@ fn base_tools() -> Value {
                             artistid, albumartistid, discid. \
                             Any other tag of a file goes by its own name, as in \
                             tag:mood:calm or tag:\"album mood\":calm. rating, plays, \
-                            lastplayed, added, modified and the file's numbers compare a number: \
+                            lastplayed, added, modified, intake and the file's numbers compare \
+                            a number: \
                             rating:>=4, lastplayed:<30d in days, length:>5:00 in \
                             minutes and seconds, samplerate:>=96 in kilohertz. A \
                             hyphen excludes, so \

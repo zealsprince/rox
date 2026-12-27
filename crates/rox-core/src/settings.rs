@@ -160,6 +160,10 @@ pub struct Settings {
     pub fold_case: bool,
     pub nameless_last: bool,
 
+    /// What a track new to the library takes its Intake date from.
+    #[serde(deserialize_with = "lenient::or_default")]
+    pub intake: rox_library::intake::Chain,
+
     #[serde(
         skip_serializing_if = "Vec::is_empty",
         deserialize_with = "lenient::vec"
@@ -1837,6 +1841,7 @@ impl Default for Settings {
             link_recordings: false,
             fold_case: false,
             nameless_last: false,
+            intake: Default::default(),
             saved_orders: Vec::new(),
             split_genre_compounds: true,
             break_hard_links: false,

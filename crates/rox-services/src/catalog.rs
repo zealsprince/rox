@@ -11,6 +11,7 @@ use rox_library::compilation::VARIOUS_ARTISTS;
 use rox_library::cue::{Origin, TrackKey};
 use rox_library::embeddings;
 use rox_library::exclude::Exclusions;
+use rox_library::intake;
 use rox_library::links;
 use rox_library::listen_time;
 use rox_library::listens;
@@ -483,6 +484,8 @@ enum Refresh {
     Remove(PathBuf),
     Reindex(Vec<PathBuf>),
     Prune(Vec<PathBuf>),
+    /// Dates every track again by the chain.
+    Intake(intake::Chain),
     Watch {
         paths: Vec<PathBuf>,
         renames: Vec<(PathBuf, PathBuf)>,
@@ -521,6 +524,7 @@ pub struct Library {
     busy: Option<SharedString>,
     interim_loading: bool,
     load_owed: bool,
+    intake_owed: Option<intake::Chain>,
     scan: Option<Arc<ScanProgress>>,
     /// Folders removed during a scan. Their tracks go once the scan has ended.
     removals_owed: Vec<PathBuf>,
@@ -685,6 +689,7 @@ impl Library {
             busy: None,
             interim_loading: false,
             load_owed: false,
+            intake_owed: None,
             scan: None,
             removals_owed: Vec::new(),
             rescans_owed: Vec::new(),
@@ -1199,7 +1204,26 @@ impl Library {
         self.reload(Refresh::Load, cx);
     }
 
+    /// Dates the whole library again by `chain`, once whatever runs is done.
+    pub fn set_intake_again(&mut self, chain: intake::Chain, cx: &mut Context<Self>) {
+        if self.busy.is_some() {
+            self.intake_owed = Some(chain);
+            return;
+        }
+
+        self.reload(Refresh::Intake(chain), cx);
+    }
+
     fn settle_owed_load(&mut self, cx: &mut Context<Self>) {
+        // It loads the library again too, so a load owed beside it is settled by the same pass.
+        if self.busy.is_none()
+            && let Some(chain) = self.intake_owed.take()
+        {
+            self.load_owed = false;
+            self.reload(Refresh::Intake(chain), cx);
+            return;
+        }
+
         if std::mem::take(&mut self.load_owed) {
             self.reload(Refresh::Load, cx);
         }
@@ -3666,6 +3690,7 @@ impl Library {
             Refresh::Remove(_) => rox_i18n::t!("library-busy-removing"),
             Refresh::Reindex(_) => rox_i18n::t!("library-busy-refreshing"),
             Refresh::Prune(_) => rox_i18n::t!("library-busy-removing"),
+            Refresh::Intake(_) => rox_i18n::t!("library-busy-refreshing"),
             Refresh::Watch { .. } => rox_i18n::t!("library-busy-syncing"),
         });
         let progress = Arc::new(ScanProgress {
@@ -4049,6 +4074,13 @@ fn load(refresh: Refresh, inputs: LoadInputs) -> LoadResult {
             for path in &paths {
                 store::remove_subtree(&conn, path)?;
             }
+            None
+        }
+        Refresh::Intake(chain) => {
+            let mut conn = store::open(db_path)?;
+            store::init_schema(&conn)?;
+            let changed = intake::set_again(&mut conn, &chain)?;
+            log::info!("library: set the intake of {changed} tracks again");
             None
         }
         Refresh::Watch {

@@ -1580,6 +1580,8 @@ pub fn key_label(kind: Kind, cut: Option<Cut>, key: SortKey) -> SharedString {
 
         SortKey::Modified => rox_i18n::t!("order-key-modified"),
 
+        SortKey::Intake => rox_i18n::t!("order-key-intake"),
+
         SortKey::Lyrics => rox_i18n::t!("tags-field-lyrics"),
 
         SortKey::LastPlayed => rox_i18n::t!("order-key-last-played"),
@@ -2691,7 +2693,7 @@ mod tests {
         assert_eq!(picker.group_cursor(), Some(4));
 
         picker.relist(Kind::Year, Vec::new(), &by(SortKey::Plays, true));
-        assert_eq!(picker.cursor(), 4, "the row of the new kind's order");
+        assert_eq!(picker.cursor(), 5, "the row of the new kind's order");
         assert_eq!(picker.block(), Block::Groups);
         assert_eq!(picker.pick_group(GROUPS.len()), None);
     }
@@ -3101,7 +3103,7 @@ mod tests {
         let newest = by(SortKey::Added, true);
         let mut picker = Picker::new(Kind::Album, &newest, Some(Some(Kind::Album))).footed();
 
-        picker.point_row(8);
+        picker.point_row(9);
         assert_eq!(picker.pointed(&newest), by(SortKey::Plays, true));
 
         picker.point_foot();
@@ -3141,7 +3143,7 @@ mod tests {
             "the row in use, as it runs"
         );
 
-        picker.point_row(8);
+        picker.point_row(9);
         assert_eq!(picker.pointed(&newest), by(SortKey::Plays, true));
 
         picker.point_row(0);

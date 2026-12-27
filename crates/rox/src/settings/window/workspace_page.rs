@@ -1181,6 +1181,12 @@ impl SettingsWindow {
                 rox_i18n::t!("settings-common-remove"),
                 None,
             ),
+            Pending::SetIntakeAgain => (
+                rox_i18n::t!("settings-confirm-intake-title"),
+                rox_i18n::t!("settings-confirm-intake-body"),
+                rox_i18n::t!("settings-confirm-intake"),
+                None,
+            ),
             Pending::RemoveStation { name, .. } => (
                 rox_i18n::t!("workspace-dialog-remove-title", name = name.as_str()),
                 rox_i18n::t!("stations-remove-body", count = 1),
@@ -1380,6 +1386,11 @@ impl SettingsWindow {
             Some(Pending::RemoveFolder(folder)) => {
                 self.library
                     .update(cx, |library, cx| library.remove_root(&folder, cx));
+            }
+            Some(Pending::SetIntakeAgain) => {
+                let chain = self.intake.clone();
+                self.library
+                    .update(cx, |library, cx| library.set_intake_again(chain, cx));
             }
             Some(Pending::RemoveStation { url, .. }) => self.remove_station(&url, cx),
             Some(Pending::DeleteWorkspace(name)) => self.delete_workspace(&name, cx),

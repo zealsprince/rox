@@ -230,6 +230,7 @@ const ALBUM_CHOICES: &[Choice] = &[
     choice(&[SortKey::OriginalYear]),
     choice(&[SortKey::Added]),
     choice(&[SortKey::Modified]),
+    choice(&[SortKey::Intake]),
     choice(&[SortKey::LastPlayed]),
     choice(&[SortKey::Plays]),
     choice(&[SortKey::Rating]),
@@ -242,6 +243,7 @@ const ARTIST_CHOICES: &[Choice] = &[
     choice(&[SortKey::Year]),
     choice(&[SortKey::Added]),
     choice(&[SortKey::Modified]),
+    choice(&[SortKey::Intake]),
     choice(&[SortKey::LastPlayed]),
     choice(&[SortKey::Plays]),
     choice(&[SortKey::Albums]),
@@ -253,6 +255,7 @@ const GENRE_CHOICES: &[Choice] = &[
     choice(&[SortKey::Genre]),
     choice(&[SortKey::Added]),
     choice(&[SortKey::Modified]),
+    choice(&[SortKey::Intake]),
     choice(&[SortKey::LastPlayed]),
     choice(&[SortKey::Plays]),
     choice(&[SortKey::Albums]),
@@ -264,6 +267,7 @@ const YEAR_CHOICES: &[Choice] = &[
     choice(&[SortKey::Year]),
     choice(&[SortKey::Added]),
     choice(&[SortKey::Modified]),
+    choice(&[SortKey::Intake]),
     choice(&[SortKey::LastPlayed]),
     choice(&[SortKey::Plays]),
     choice(&[SortKey::Albums]),
@@ -275,6 +279,7 @@ const ORIGINAL_YEAR_CHOICES: &[Choice] = &[
     choice(&[SortKey::OriginalYear]),
     choice(&[SortKey::Added]),
     choice(&[SortKey::Modified]),
+    choice(&[SortKey::Intake]),
     choice(&[SortKey::LastPlayed]),
     choice(&[SortKey::Plays]),
     choice(&[SortKey::Albums]),
@@ -286,6 +291,7 @@ const COMPOSER_CHOICES: &[Choice] = &[
     choice(&[SortKey::Composer]),
     choice(&[SortKey::Added]),
     choice(&[SortKey::Modified]),
+    choice(&[SortKey::Intake]),
     choice(&[SortKey::LastPlayed]),
     choice(&[SortKey::Plays]),
     choice(&[SortKey::Albums]),
@@ -303,6 +309,7 @@ const TRACK_CHOICES: &[Choice] = &[
     choice(&[SortKey::OriginalYear]),
     choice(&[SortKey::Added]),
     choice(&[SortKey::Modified]),
+    choice(&[SortKey::Intake]),
     choice(&[SortKey::LastPlayed]),
     choice(&[SortKey::Plays]),
     choice(&[SortKey::Rating]),
@@ -373,6 +380,7 @@ pub fn descends_first(key: SortKey) -> bool {
         key,
         SortKey::Added
             | SortKey::Modified
+            | SortKey::Intake
             | SortKey::Lyrics
             | SortKey::LastPlayed
             | SortKey::Plays
@@ -646,6 +654,8 @@ fn row_value(view: &RowView<'_>, last_played: u32, key: SortKey) -> Option<Value
         SortKey::Added => (view.added > 0).then_some(Value::Time(view.added)),
 
         SortKey::Modified => (view.modified > 0).then_some(Value::Time(view.modified)),
+
+        SortKey::Intake => (view.intake > 0).then_some(Value::Time(view.intake)),
 
         SortKey::LastPlayed => (last_played > 0).then_some(Value::Time(last_played as i64)),
 
@@ -1224,9 +1234,9 @@ impl Units {
     /// What every unit has under `key`, by unit number: `UNKNOWN`, or a number that orders
     /// the way the key does. `None` when the cut has no such key.
     ///
-    /// A unit's date is its earliest track's, its arrival and its modified date its latest
-    /// track's, and its last play its latest. Plays, length and the counts are sums. Its rating
-    /// is the mean of its rated tracks.
+    /// A unit's date is its earliest track's, its arrival, its modified date and its intake
+    /// its latest track's, and its last play its latest. Plays, length and the counts are sums.
+    /// Its rating is the mean of its rated tracks.
     pub fn column(&self, p: &Projection, key: SortKey) -> Option<Vec<u64>> {
         let column = match (self.cut, key) {
             (Cut::Text(_), key) if self.names_by_text(key) => self.place_column(),
@@ -1256,11 +1266,18 @@ impl Units {
                 .map(|&at| if at > 0 { at as u64 } else { UNKNOWN })
                 .collect(),
 
-            (_, SortKey::Modified) => self.fold(|rows| {
-                let latest = rows.iter().map(|&row| p.modified[row as usize]).max();
+            (_, SortKey::Modified | SortKey::Intake) => {
+                let dates = match key {
+                    SortKey::Modified => &p.modified,
+                    _ => &p.intake,
+                };
 
-                latest.filter(|&at| at > 0).map_or(UNKNOWN, u64::from)
-            }),
+                self.fold(|rows| {
+                    let latest = rows.iter().map(|&row| dates[row as usize]).max();
+
+                    latest.filter(|&at| at > 0).map_or(UNKNOWN, u64::from)
+                })
+            }
 
             (_, SortKey::Duration) => self.length_ms.clone(),
 
@@ -1360,7 +1377,7 @@ impl Units {
                 | SortKey::Composer,
             ) => Value::Name(self.name(p, unit).to_string()),
 
-            (_, SortKey::Added | SortKey::Modified | SortKey::LastPlayed) => {
+            (_, SortKey::Added | SortKey::Modified | SortKey::Intake | SortKey::LastPlayed) => {
                 Value::Time(raw as i64)
             }
 
@@ -2450,6 +2467,7 @@ mod tests {
                 SortKey::Year,
                 SortKey::Added,
                 SortKey::Modified,
+                SortKey::Intake,
                 SortKey::LastPlayed,
                 SortKey::Plays,
                 SortKey::Albums,
@@ -2457,7 +2475,7 @@ mod tests {
                 SortKey::Duration,
             ]
         );
-        assert_eq!(keys(Kind::Album).len(), 11, "the album artist once");
+        assert_eq!(keys(Kind::Album).len(), 12, "the album artist once");
     }
 
     #[test]

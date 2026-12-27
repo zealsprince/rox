@@ -62,7 +62,7 @@ impl Units {
                 (at > 0).then(|| local(at))
             })),
 
-            SortKey::LastPlayed | SortKey::Modified => {
+            SortKey::LastPlayed | SortKey::Modified | SortKey::Intake => {
                 let Some(latest) = self.column(p, key) else {
                     return Vec::new();
                 };

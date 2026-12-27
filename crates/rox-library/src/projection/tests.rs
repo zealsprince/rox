@@ -523,6 +523,50 @@ fn a_modified_date_compares_in_days_and_only_a_file_has_one() {
     assert_eq!(titles("has:modified"), ["Fresh", "Old"]);
 }
 
+/// Files taken in 3 and 40 days before `NOW` and on no known day, all changed since.
+fn taken_in() -> Projection {
+    let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+    store::init_schema(&conn).unwrap();
+    for (title, days) in [("Fresh", 3), ("Old", 40), ("Undated", 0)] {
+        let mut file = track(&format!("/m/{title}.mp3"), title, "A", 0);
+        file.mtime = NOW - 86_400;
+        store::insert_batch(&mut conn, &[file]).unwrap();
+
+        let at = if days == 0 { 0 } else { NOW - days * 86_400 };
+        conn.execute(
+            "UPDATE tracks SET intake = ?1 WHERE title = ?2",
+            rusqlite::params![at, title],
+        )
+        .unwrap();
+    }
+    Projection::load_serial(&conn, false).unwrap()
+}
+
+#[test]
+fn intake_is_searched_in_days_and_sorts_apart_from_the_modified_date() {
+    let p = taken_in();
+    let titles = |rows: Vec<u32>| -> Vec<String> {
+        rows.into_iter()
+            .map(|row| p.resolve(row).title.to_string())
+            .collect()
+    };
+    let found = |query: &str| titles(p.search_at(query, NOW));
+
+    assert_eq!(found("intake:<30d"), ["Fresh"]);
+    assert_eq!(found("intake:>30d"), ["Old"]);
+    assert_eq!(found("-intake:<30d"), ["Old", "Undated"]);
+    assert_eq!(found("-intake"), ["Undated"]);
+    assert_eq!(found("has:intake"), ["Fresh", "Old"]);
+    assert_eq!(found("modified:<7d").len(), 3);
+
+    let sorted = |descending| {
+        let rows: Vec<u32> = (0..p.len() as u32).collect();
+        titles(p.sort_view(&rows, SortKey::Intake, descending))
+    };
+    assert_eq!(sorted(false), ["Old", "Fresh", "Undated"]);
+    assert_eq!(sorted(true), ["Fresh", "Old", "Undated"]);
+}
+
 #[test]
 fn a_presence_term_is_the_opposite_of_an_absence() {
     let p = dated_rows();
@@ -2684,7 +2728,7 @@ fn row_snapshot(p: &Projection, row: u32) -> String {
     let v = p.resolve(row);
     format!(
         "{id} {title:?} {artist:?} {album_artist:?} {album:?} {genre:?} {year} {disc}/{track} \
-             {duration} {codec:?} {bitrate} {rate}/{depth} r{rating} p{plays} a{added} m{modified} l{lyrics:?} \
+             {duration} {codec:?} {bitrate} {rate}/{depth} r{rating} p{plays} a{added} m{modified} i{intake} l{lyrics:?} \
              {track_gain:?}/{album_gain:?} {bpm:?} {bpm_source:?} {source:?} {folder:?} sub{sub} \
              sorts {title_sort:?}/{artist_sort:?}/{aa_sort:?}/{album_sort:?} \
              keys {title_key:?}/{artist_key:?}/{aa_key:?}/{album_key:?}/{genre_key:?} \
@@ -2707,6 +2751,7 @@ fn row_snapshot(p: &Projection, row: u32) -> String {
         plays = v.plays,
         added = v.added,
         modified = v.modified,
+        intake = v.intake,
         lyrics = v.lyrics,
         track_gain = v.track_gain_db,
         album_gain = v.album_gain_db,

@@ -252,10 +252,21 @@ fn tag_values(r: &TrackRow) -> Vec<&dyn rusqlite::ToSql> {
 }
 
 pub fn insert_batch(conn: &mut Connection, rows: &[TrackRow]) -> rusqlite::Result<()> {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
+    insert_dated(conn, rows, &crate::intake::chain())
+}
+
+pub(crate) fn insert_dated(
+    conn: &mut Connection,
+    rows: &[TrackRow],
+    chain: &crate::intake::Chain,
+) -> rusqlite::Result<()> {
+    let now = crate::intake::unix_now();
+
+    // Ahead of the transaction: a creation date is read off the drive, which can be slow.
+    let intakes: Vec<i64> = rows
+        .iter()
+        .map(|r| crate::intake::of_file(chain, &r.path, r.mtime, now))
+        .collect();
 
     let spans_in_play = rows.iter().any(|r| r.cue.is_some()) || {
         conn.query_row("SELECT EXISTS (SELECT 1 FROM cue_tracks)", [], |r| {
@@ -268,10 +279,10 @@ pub fn insert_batch(conn: &mut Connection, rows: &[TrackRow]) -> rusqlite::Resul
         [crate::replaygain::Source::Measured.code()],
         |r| r.get::<_, i64>(0),
     )? == 1;
-    // The tag columns follow the 35 numbered parameters, each overwritten on a rescan.
+    // The tag columns follow the 36 numbered parameters, each overwritten on a rescan.
     let columns = tag_columns();
     let tag_names = columns.join(", ");
-    let tag_params = (36..36 + columns.len())
+    let tag_params = (37..37 + columns.len())
         .map(|n| format!("?{n}"))
         .collect::<Vec<_>>()
         .join(", ");
@@ -290,10 +301,10 @@ pub fn insert_batch(conn: &mut Connection, rows: &[TrackRow]) -> rusqlite::Resul
               rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak, rg_source,
               bpm, bpm_source,
               title_sort, artist_sort, album_artist_sort, album_sort, comment, month, day,
-              recording_id, isrc, composer, lyrics, {tag_names})
+              recording_id, isrc, composer, lyrics, intake, {tag_names})
              VALUES (?1, ?23, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
                      ?17, ?18, ?19, ?20, ?21, ?22, 0, ?24, 0, ?25, ?26, ?27, ?28, ?29, ?30, ?31,
-                     ?32, ?33, ?34, ?35, {tag_params})
+                     ?32, ?33, ?34, ?35, ?36, {tag_params})
              ON CONFLICT (source, path, sub) DO UPDATE SET
                 {tag_updates}
                 title = excluded.title, artist = excluded.artist,
@@ -357,7 +368,7 @@ pub fn insert_batch(conn: &mut Connection, rows: &[TrackRow]) -> rusqlite::Resul
         )?;
 
         let mut grown: Vec<(String, String)> = Vec::new();
-        for r in rows {
+        for (r, intake) in rows.iter().zip(&intakes) {
             if measured_in_play
                 && grew_the_album(r)
                 && is_known
@@ -406,6 +417,7 @@ pub fn insert_batch(conn: &mut Connection, rows: &[TrackRow]) -> rusqlite::Resul
                 } else {
                     0
                 },
+                intake,
             ];
             stmt.execute(rusqlite::params_from_iter(
                 numbered.iter().copied().chain(tag_values(r)),
@@ -892,10 +904,8 @@ pub(crate) fn upsert_source_rows_in(
     source: &str,
     rows: &[TrackRow],
 ) -> rusqlite::Result<()> {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
+    let now = crate::intake::unix_now();
+    let intake = crate::intake::of_no_file(now);
 
     {
         let mut stmt = conn.prepare_cached(
@@ -903,9 +913,9 @@ pub(crate) fn upsert_source_rows_in(
              (source, path, sub, title, artist, album_artist, album, genre, year,
               disc_no, track_no, duration_ms, codec, bitrate, sample_rate, bit_depth,
               rating, added, size, mtime, remote_url, remote_live,
-              title_sort, artist_sort, album_artist_sort, album_sort)
+              title_sort, artist_sort, album_artist_sort, album_sort, intake)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                     ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)
+                     ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)
              ON CONFLICT (source, path, sub) DO UPDATE SET
                 title = excluded.title, artist = excluded.artist,
                 album_artist = excluded.album_artist,
@@ -964,6 +974,7 @@ pub(crate) fn upsert_source_rows_in(
                 r.artist_sort,
                 r.album_artist_sort,
                 r.album_sort,
+                intake,
             ])?;
         }
     }
@@ -1391,6 +1402,8 @@ pub struct ScanRow<'a> {
     pub added: i64,
     /// Unix seconds, 0 off a local file.
     pub modified: u32,
+    /// Unix seconds, 0 for a track with none.
+    pub intake: u32,
     pub lyrics: u8,
     pub track_gain_db: Option<f32>,
     pub album_gain_db: Option<f32>,
@@ -1421,7 +1434,7 @@ pub fn scan_range(
                     duration_ms, codec, bitrate, sample_rate, bit_depth, rating, added,
                     rg_track_gain, rg_album_gain, bpm, bpm_source, sub, comment, month, day,
                     composer, original_year, original_month, original_day,
-                    CASE source WHEN 'local' THEN abs(mtime) ELSE 0 END, {}, {}
+                    CASE source WHEN 'local' THEN abs(mtime) ELSE 0 END, {}, intake, {}
              FROM tracks WHERE id > ?1 AND id <= ?2 AND source <> 'unknown' ORDER BY id",
             crate::lyrics::held::SHOWN,
             texts.join(", ")
@@ -1455,6 +1468,7 @@ pub fn scan_range(
             added: row.get::<_, i64>(21)?,
             modified: row.get::<_, i64>(34)?.clamp(0, u32::MAX.into()) as u32,
             lyrics: row.get(35)?,
+            intake: row.get::<_, i64>(36)?.clamp(0, u32::MAX.into()) as u32,
             track_gain_db: row.get(22)?,
             album_gain_db: row.get(23)?,
             bpm: row.get(24)?,
@@ -1470,7 +1484,7 @@ pub fn scan_range(
                 day: row.get::<_, i64>(33)? as u8,
             },
             texts: std::array::from_fn(|at| {
-                row.get_ref(36 + at)
+                row.get_ref(37 + at)
                     .ok()
                     .and_then(|value| value.as_str().ok())
                     .unwrap_or("")

@@ -300,6 +300,7 @@ pub fn track_matches(terms: &[Term], fields: &TrackFields) -> bool {
                 | QueryField::LastPlayed
                 | QueryField::Added
                 | QueryField::Modified
+                | QueryField::Intake
                 | QueryField::Lyrics
                 | QueryField::Comment
                 | QueryField::Composer

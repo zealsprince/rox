@@ -13,6 +13,7 @@ use rox_core::settings::panel_presets::{self, PresetEntry, PresetScope};
 use rox_core::settings::roxw::{self, Drained};
 use rox_core::settings::{
     self, Asset, FileEdit, LookState, NamedShader, Settings, WORKSPACE_VERSION, WorkspaceBundle,
+    WorkspaceMeta,
 };
 use rox_design::assets;
 use rox_design::palette::{self, Palette};
@@ -20,6 +21,8 @@ use rox_design::tokens;
 use rox_package::preview::{self, Preview};
 use rox_panel_api::panel::shader;
 use rox_services::player::Player;
+
+use crate::workspace_export::Details;
 
 pub struct Entry {
     pub name: String,
@@ -913,22 +916,29 @@ fn shipped_asset(stem: &str, asset: &Asset) -> Result<Cow<'static, [u8]>, String
     Ok(bytes)
 }
 
+/// Writes a saved or shipped workspace, under `details` when they're given.
 pub(crate) fn export_to(
     name: &str,
     origin: &Origin,
     to: &Path,
+    details: Option<&Details>,
     pictures: Vec<(Preview, Vec<u8>)>,
 ) -> Result<u64, String> {
     let fail = |e: std::io::Error| format!("{}: {e}", to.display());
 
-    if !pictures.is_empty() {
+    if !pictures.is_empty() || details.is_some() {
         let mut bundle = match origin {
             Origin::Saved(archive) => read_file(archive),
             Origin::Shipped(_) => shipped_bundle(name).map(|(bundle, _)| bundle),
         }
         .ok_or_else(|| format!("{name} isn't a workspace"))?;
         bundle.scrub_places();
-        bundle.meta.previews = pictures.iter().map(|(held, _)| held.clone()).collect();
+        if let Some(details) = details {
+            describe(&mut bundle, details);
+        }
+        if !pictures.is_empty() {
+            bundle.meta.previews = pictures.iter().map(|(held, _)| held.clone()).collect();
+        }
 
         let staging = suffixed(to, ".assets");
         let result = match origin {
@@ -983,6 +993,98 @@ pub(crate) fn export_to(
     }
 
     std::fs::metadata(to).map(|meta| meta.len()).map_err(fail)
+}
+
+/// Writes the running look as `snapshot` read it, leaving the saved copy alone.
+pub(crate) fn export_running(
+    bundle: WorkspaceBundle,
+    to: &Path,
+    details: &Details,
+    pictures: Vec<(Preview, Vec<u8>)>,
+) -> Result<u64, String> {
+    export_running_in(
+        &settings::workspaces_dir(),
+        &asset_store::dir(),
+        bundle,
+        to,
+        details,
+        pictures,
+    )
+}
+
+fn describe(bundle: &mut WorkspaceBundle, details: &Details) {
+    if details.forked {
+        bundle.meta = bundle.meta.forked(&bundle.name);
+        bundle.meta.stamp(&settings::local_today());
+    }
+
+    bundle.name.clone_from(&details.name);
+    bundle.meta.describe(&details.meta);
+}
+
+fn save_details_in(dir: &Path, assets_from: &Path, name: &str, meta: &WorkspaceMeta) -> bool {
+    let Some((mut bundle, Origin::Saved(_))) = resolve_in(dir, name) else {
+        return false;
+    };
+
+    let mut described = bundle.meta.clone();
+    described.describe(meta);
+    if described == bundle.meta {
+        return true;
+    }
+
+    bundle.meta = described;
+    bundle.name = name.to_string();
+    store_in(dir, &bundle, Some(assets_from))
+}
+
+/// Puts a workspace's details on its saved copy and on the look in use, which would otherwise
+/// write its older ones back on the next save. A shipped one has no copy to change.
+pub(crate) fn save_details(name: &str, meta: &WorkspaceMeta) -> bool {
+    if !save_details_in(&settings::workspaces_dir(), &asset_store::dir(), name, meta) {
+        return false;
+    }
+
+    if Settings::load().look.bundle.name == name {
+        let meta = meta.clone();
+        Settings::update(move |s| s.look.bundle.meta.describe(&meta));
+    }
+    true
+}
+
+/// Remembers the name the user puts on their workspaces, for the next one to start with.
+pub(crate) fn sign_as(author: String) {
+    if Settings::load().workspace_author != author {
+        Settings::update(move |s| s.workspace_author = author);
+    }
+}
+
+fn export_running_in(
+    dir: &Path,
+    assets_from: &Path,
+    mut bundle: WorkspaceBundle,
+    to: &Path,
+    details: &Details,
+    pictures: Vec<(Preview, Vec<u8>)>,
+) -> Result<u64, String> {
+    bundle.scrub_places();
+    let saved = file_of_in(dir, &bundle.name);
+    describe(&mut bundle, details);
+    if !pictures.is_empty() {
+        bundle.meta.previews = pictures.iter().map(|(held, _)| held.clone()).collect();
+    }
+
+    let files = Files {
+        dir: Some(assets_from),
+        archives: vec![saved],
+        previews: pictures,
+        ..Files::default()
+    };
+    pack_in(to, &bundle, files)?;
+
+    std::fs::metadata(to)
+        .map(|meta| meta.len())
+        .map_err(|e| format!("{}: {e}", to.display()))
 }
 
 /// A saved workspace goes out as it is unless it holds places a source browser remembers,

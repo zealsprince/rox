@@ -6,13 +6,12 @@
 //! dialog opened there can sit hidden behind this.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::time::Instant;
 
 use gpui::{
     AnyElement, App, Bounds, Context, Div, Entity, FocusHandle, Focusable as _, Global,
-    ImageSource, KeyDownEvent, PathPromptOptions, Pixels, RenderImage, ScrollHandle, SharedString,
-    Subscription, WeakEntity, Window, WindowHandle, canvas, div, prelude::*, px, rems, size, svg,
+    KeyDownEvent, PathPromptOptions, Pixels, ScrollHandle, SharedString, Subscription, WeakEntity,
+    Window, WindowHandle, canvas, div, prelude::*, px, rems, size, svg,
 };
 use gpui_component::Root;
 use gpui_component::Sizable as _;
@@ -32,7 +31,11 @@ use rox_services::backdrop::WindowBackdrop;
 use crate::workspace::{ApplyShaders, ShaderNotice, with_front_workspace};
 use crate::workspaces::ApplyCard;
 
+pub(crate) mod hover;
+mod pictures;
 pub(crate) mod tile;
+
+use pictures::{Shot, TilePictures};
 
 struct OpenWorkspaces(WindowHandle<Root>);
 
@@ -101,10 +104,10 @@ impl Shelf {
 
 /// Where a tile's picture comes from.
 enum Pictures {
-    /// Embedded pictures of a shipped workspace, each with its width over its height.
+    /// Embedded pictures of a shipped workspace.
     Shipped {
-        dark: Option<(SharedString, f32)>,
-        light: Option<(SharedString, f32)>,
+        dark: Option<SharedString>,
+        light: Option<SharedString>,
     },
     /// The pictures a saved archive carries.
     Archive(crate::previews::Set),
@@ -121,15 +124,6 @@ struct Row {
     pictures: Pictures,
 }
 
-enum Decoded {
-    Loading,
-    Ready(Arc<RenderImage>, f32),
-    Failed,
-}
-
-/// The longest side a saved workspace's picture is decoded to. A tile runs to about 420px wide.
-const PICTURE_SIDE: u32 = 640;
-
 struct WorkspacesWindow {
     state: AppState,
     backdrop: WindowBackdrop,
@@ -139,11 +133,12 @@ struct WorkspacesWindow {
     shelf: Shelf,
     find: Entity<InputState>,
     hovered: Option<String>,
+    hovers: hover::Hovers,
     deleting: Option<String>,
     card: Option<Card>,
     _naming: Option<Subscription>,
     focus: FocusHandle,
-    decoded: HashMap<SharedString, Decoded>,
+    pictures: Entity<TilePictures>,
     tiles_width: f32,
     scroll: ScrollHandle,
     _subs: Vec<Subscription>,
@@ -158,6 +153,16 @@ enum Card {
     },
     Save(Entity<InputState>),
     Overwrite(String),
+    Export(Box<crate::workspace_export::Form>, Exported),
+}
+
+/// Which copy an export takes.
+#[derive(Clone, Copy, PartialEq)]
+enum Exported {
+    /// The workspace of a tile, as it was last saved.
+    Stored,
+    /// The look on screen, with whatever changed since it was last saved.
+    Running,
 }
 
 fn stamp_of(path: &std::path::Path) -> Option<(u64, std::time::SystemTime)> {
@@ -176,7 +181,10 @@ impl WorkspacesWindow {
             )
         });
 
+        let pictures = cx.new(TilePictures::new);
+
         let _subs = vec![
+            cx.observe(&pictures, |_, _, cx| cx.notify()),
             cx.observe(&state.now_art, |_, _, cx| cx.notify()),
             cx.subscribe_in(
                 &find,
@@ -198,15 +206,6 @@ impl WorkspacesWindow {
 
         cx.set_global(Shown(cx.entity().downgrade()));
 
-        cx.on_release(|this, cx| {
-            for (_, decoded) in this.decoded.drain() {
-                if let Decoded::Ready(image, _) = decoded {
-                    cx.drop_image(image, None);
-                }
-            }
-        })
-        .detach();
-
         let mut this = WorkspacesWindow {
             state,
             backdrop: WindowBackdrop::default(),
@@ -215,11 +214,12 @@ impl WorkspacesWindow {
             shelf: Shelf::All,
             find,
             hovered: None,
+            hovers: hover::Hovers::default(),
             deleting: None,
             card: None,
             _naming: None,
             focus: cx.focus_handle(),
-            decoded: HashMap::new(),
+            pictures,
             tiles_width: 900.,
             scroll: ScrollHandle::new(),
             _subs,
@@ -292,59 +292,42 @@ impl WorkspacesWindow {
             .collect()
     }
 
-    /// The picture for a tile, decoding a saved workspace's the first time it is asked for.
-    fn picture(&mut self, row: usize, cx: &mut Context<Self>) -> Option<(ImageSource, f32)> {
-        let set = match &self.rows[row].pictures {
+    /// The picture for a tile, which starts making it the first time it is asked for.
+    fn picture(&self, row: usize, cx: &mut Context<Self>) -> Shot {
+        match &self.rows[row].pictures {
             Pictures::Shipped { dark, light } => {
-                let (path, aspect) = match palette::mode() {
-                    palette::Mode::Dark => dark.clone().or_else(|| light.clone()),
-                    palette::Mode::Light => light.clone().or_else(|| dark.clone()),
-                }?;
+                let path = match palette::mode() {
+                    palette::Mode::Dark => dark.as_ref().or(light.as_ref()),
+                    palette::Mode::Light => light.as_ref().or(dark.as_ref()),
+                };
+                let Some(path) = path.cloned() else {
+                    return Shot::Failed;
+                };
 
-                return Some((path.into(), aspect));
-            }
-            Pictures::Archive(set) => set.clone(),
-            Pictures::None => return None,
-        };
-
-        let index = set.first();
-        let key = SharedString::from(format!("{}:{index}", set.key()));
-        match self.decoded.get(&key) {
-            Some(Decoded::Ready(image, aspect)) => return Some((image.clone().into(), *aspect)),
-            Some(_) => return None,
-            None => {}
-        }
-
-        self.decoded.insert(key.clone(), Decoded::Loading);
-        let decoding = cx.background_executor().spawn(async move {
-            set.read(index)
-                .and_then(|bytes| crate::previews::render_image(&bytes, Some(PICTURE_SIDE)))
-        });
-        cx.spawn(async move |this, cx| {
-            let decoded = decoding.await;
-            this.update(cx, |this, cx| {
-                let slot = match decoded {
-                    Ok(image) => {
-                        let size = image.size(0);
-                        let aspect = match size.height.0 {
-                            0 => tile::FRAME_ASPECT,
-                            height => size.width.0 as f32 / height as f32,
-                        };
-                        Decoded::Ready(image, aspect)
-                    }
-                    Err(e) => {
-                        log::warn!("workspaces window: skipping a preview: {e}");
-                        Decoded::Failed
+                let read = {
+                    let path = path.clone();
+                    move || {
+                        rox_design::assets::workspace_preview_bytes(&path)
+                            .map(|bytes| bytes.into_owned())
+                            .ok_or_else(|| format!("{path} isn't in the binary"))
                     }
                 };
-                this.decoded.insert(key, slot);
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+                self.pictures
+                    .update(cx, |pictures, cx| pictures.get(path, read, cx))
+            }
 
-        None
+            Pictures::Archive(set) => {
+                let set = set.clone();
+                let index = set.first();
+                let key = SharedString::from(format!("{}:{index}", set.key()));
+
+                self.pictures.update(cx, |pictures, cx| {
+                    pictures.get(key, move || set.read(index), cx)
+                })
+            }
+
+            Pictures::None => Shot::Failed,
+        }
     }
 
     fn ask(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -492,40 +475,63 @@ impl WorkspacesWindow {
         self.reload(cx);
     }
 
-    fn export(&mut self, name: &str, cx: &mut Context<Self>) {
-        let Some((_, origin)) = crate::workspaces::resolve_with_origin(name) else {
+    /// No screenshots here: this window covers the one they'd show.
+    fn export(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((bundle, _)) = crate::workspaces::resolve_with_origin(name) else {
             return;
         };
 
-        let home = dirs::home_dir().unwrap_or_default();
-        let file = format!(
-            "{}.{}",
-            rox_core::settings::safe_file_stem(name, "workspace"),
-            rox_core::settings::roxw::EXT
-        );
-        let rx = rox_core::desktop::prompt_for_new_path(
+        let form = crate::workspace_export::Form::new(&bundle, false, window, cx);
+        self.card = Some(Card::Export(Box::new(form), Exported::Stored));
+        self.hovered = None;
+        cx.notify();
+    }
+
+    fn export_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = Settings::load();
+        let bundle = crate::workspaces::snapshot(&settings.look.bundle.name, &settings);
+
+        let form = crate::workspace_export::Form::new(&bundle, false, window, cx);
+        self.card = Some(Card::Export(Box::new(form), Exported::Running));
+        self.hovered = None;
+        cx.notify();
+    }
+
+    fn export_confirmed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Card::Export(form, _)) = self.card.as_mut()
+            && !form.ready(window, cx)
+        {
+            cx.notify();
+            return;
+        }
+
+        let Some(Card::Export(form, exported)) = self.card.take() else {
+            return;
+        };
+        self.close_card(window, cx);
+
+        if exported == Exported::Running {
+            export_front(
+                form.name.clone(),
+                form.details(cx),
+                window.window_handle(),
+                cx,
+            );
+            return;
+        }
+
+        let Some((_, origin)) = crate::workspaces::resolve_with_origin(&form.name) else {
+            return;
+        };
+        crate::workspace_export::start(
+            &form.name,
+            crate::workspace_export::Source::Stored(origin),
+            form.details(cx),
+            None,
+            "workspaces window",
+            window.window_handle(),
             cx,
-            "workspaces window: export workspace",
-            &home,
-            Some(file.as_str()),
         );
-
-        let name = name.to_string();
-        cx.spawn(async move |_, cx| {
-            let Ok(Ok(Some(path))) = rx.await else {
-                return;
-            };
-
-            let target: PathBuf = path.clone();
-            let label = name.clone();
-            let exporting = cx.background_executor().spawn(async move {
-                crate::workspaces::export_to(&label, &origin, &target, Vec::new())
-            });
-            if let Err(e) = exporting.await {
-                log::warn!("workspace {name:?}: exporting to {}: {e}", path.display());
-            }
-        })
-        .detach();
     }
 }
 
@@ -538,18 +544,36 @@ fn save_front(name: String, cx: &mut App) {
     });
 }
 
-fn read_row(entry: crate::workspaces::Entry, stamp: Option<(u64, std::time::SystemTime)>) -> Row {
-    fn sized(path: SharedString) -> (SharedString, f32) {
-        let aspect = rox_design::assets::png_aspect(&path).unwrap_or(tile::FRAME_ASPECT);
-        (path, aspect)
-    }
+/// Exports the front window's look, flushed first for the reason `save_front` gives.
+fn export_front(
+    name: String,
+    details: crate::workspace_export::Details,
+    toast_on: gpui::AnyWindowHandle,
+    cx: &mut App,
+) {
+    with_front_workspace(cx, move |ws, window, cx| {
+        ws.persist(window, cx);
+        let bundle = crate::workspaces::snapshot(&name, &Settings::load());
 
+        crate::workspace_export::start(
+            &name,
+            crate::workspace_export::Source::Running(Box::new(bundle)),
+            details,
+            None,
+            "workspaces window",
+            toast_on,
+            cx,
+        );
+    });
+}
+
+fn read_row(entry: crate::workspaces::Entry, stamp: Option<(u64, std::time::SystemTime)>) -> Row {
     let (author, pictures) = if entry.builtin {
         (
             entry.author,
             Pictures::Shipped {
-                dark: entry.preview_dark.map(sized),
-                light: entry.preview_light.map(sized),
+                dark: entry.preview_dark,
+                light: entry.preview_light,
             },
         )
     } else {
@@ -642,7 +666,7 @@ impl WorkspacesWindow {
             icon_button(
                 icons::UPLOAD,
                 false,
-                cx.listener(move |this, _, _, cx| this.export(&name, cx)),
+                cx.listener(move |this, _, window, cx| this.export(&name, window, cx)),
             )
             .keyed(SharedString::from(format!("workspace-export:{}", row.name)))
         };
@@ -732,7 +756,7 @@ impl WorkspacesWindow {
             .into_any_element()
     }
 
-    fn shelf_body(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn shelf_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let shown = self.shown(cx);
         if shown.is_empty() {
             let typed = !self.find.read(cx).value().trim().is_empty();
@@ -770,19 +794,39 @@ impl WorkspacesWindow {
         let (columns, tile_width) = tile::columns(tiles_width, gap);
         let grid_width = tile_width * columns + gap * (columns - 1.);
 
+        let scale = window.scale_factor();
+        self.pictures
+            .update(cx, |pictures, cx| pictures.measure(tile_width, scale, cx));
+
+        let now = Instant::now();
+        let still = rox_core::settings::reduce_motion();
+
         let mut tiles = Vec::with_capacity(shown.len());
         for (place, row) in shown.into_iter().enumerate() {
-            let picture = self.picture(row, cx);
+            let shot = self.picture(row, cx);
             let row = &self.rows[row];
             let name = row.name.clone();
             let hovered = self.hovered.as_deref() == Some(row.name.as_str());
             let live = row.name == self.live;
             let asking = self.deleting.as_deref() == Some(row.name.as_str());
 
+            let loading = matches!(shot, Shot::Loading);
+            let picture = match shot {
+                Shot::Ready(image, aspect) => Some((image.into(), aspect)),
+                Shot::Loading | Shot::Failed => None,
+            };
+            let aspect = picture
+                .as_ref()
+                .map_or(tile::FRAME_ASPECT, |(_, aspect)| *aspect);
+            let cycle = tile::pan_cycle(tile_width, aspect);
+            let key = SharedString::from(name.clone());
+            let stand = self.hovers.step(&key, hovered, cycle, still, now);
+
             let look = tile::Tile {
                 author: row.author.clone(),
                 picture,
-                hovered,
+                loading,
+                stand,
                 coloured: true,
                 tag: if live {
                     Some(rox_i18n::t!("workspaces-window-tag-live"))
@@ -792,7 +836,7 @@ impl WorkspacesWindow {
                     None
                 },
                 marked: live,
-                over: (hovered && !asking).then(|| self.tile_controls(row, cx)),
+                over: (stand.glow > 0. && !asking).then(|| self.tile_controls(row, cx)),
                 foot: asking.then(|| self.delete_ask(row, cx)),
                 ..tile::Tile::new(place, row.title.clone(), tile_width)
             };
@@ -814,6 +858,10 @@ impl WorkspacesWindow {
                     cx.notify();
                 })),
             );
+        }
+
+        if self.hovers.settle(now) {
+            window.request_animation_frame();
         }
 
         div()
@@ -845,6 +893,10 @@ impl WorkspacesWindow {
             ),
             Card::Save(input) => (self.save_card(input, cx), NAME_CARD_WIDTH),
             Card::Overwrite(name) => (self.overwrite_card(name, cx), NAME_CARD_WIDTH),
+            Card::Export(form, _) => (
+                self.export_card(form, cx),
+                f32::from(crate::workspace_export::WIDTH),
+            ),
         };
 
         Some(
@@ -932,6 +984,26 @@ impl WorkspacesWindow {
         dialog_card("workspaces-save-card", body, footer).key_context("SearchInput")
     }
 
+    fn export_card(&self, form: &crate::workspace_export::Form, cx: &mut Context<Self>) -> Div {
+        let body = crate::workspace_export::body(
+            form,
+            |this: &mut Self| match this.card.as_mut() {
+                Some(Card::Export(form, _)) => Some(form),
+                _ => None,
+            },
+            cx,
+        );
+        let footer = crate::workspace_export::footer(
+            form,
+            |this: &mut Self, window, cx| this.close_card(window, cx),
+            |this, _, window, cx| this.export_confirmed(window, cx),
+            cx,
+        );
+
+        // The typing context keeps the transport's bare keys out of the fields.
+        dialog_card("workspaces-export-card", body, footer).key_context("SearchInput")
+    }
+
     fn overwrite_card(&self, name: &str, cx: &mut Context<Self>) -> Div {
         let body = div()
             .flex()
@@ -978,7 +1050,7 @@ impl Render for WorkspacesWindow {
         let player = self.state.player.entity_id();
         palette::note_focus(player, window.is_window_active(), cx);
 
-        let body = self.shelf_body(cx);
+        let body = self.shelf_body(window, cx);
 
         panel::window_body(player, || {
             let title = rox_i18n::t!("workspaces-window-heading");
@@ -1014,42 +1086,43 @@ impl Render for WorkspacesWindow {
                 .pb(tokens::SPACE_MD)
                 .child(body);
 
+            // Room for two rows, so the shelf keeps its height where a language's buttons wrap.
             let buttons = div()
+                .min_h(px(56.))
                 .flex()
                 .flex_row()
                 .flex_wrap()
                 .items_center()
-                .justify_between()
                 .gap(tokens::SPACE_SM)
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(tokens::SPACE_SM)
-                        .child(small_button(
-                            rox_i18n::t!("workspace-save-current"),
-                            icons::DOWNLOAD,
-                            false,
-                            cx.listener(|this, _, window, cx| {
-                                this.name_current(window, cx);
-                                // Or the press goes on to focus the window, off the name field.
-                                window.prevent_default();
-                            }),
-                        ))
-                        .child(small_button(
-                            rox_i18n::t!("workspace-import"),
-                            icons::UPLOAD,
-                            false,
-                            cx.listener(|this, _, window, cx| this.import(window, cx)),
-                        ))
-                        .child(small_button(
-                            rox_i18n::t!("workspaces-window-get-more"),
-                            icons::GALLERY,
-                            false,
-                            |_, _, cx| crate::addons_window::open(cx),
-                        )),
-                )
+                .child(small_button(
+                    rox_i18n::t!("workspace-save-current"),
+                    icons::SAVE,
+                    false,
+                    cx.listener(|this, _, window, cx| {
+                        this.name_current(window, cx);
+                        // Or the press goes on to focus the window, off the name field.
+                        window.prevent_default();
+                    }),
+                ))
+                .child(small_button(
+                    rox_i18n::t!("workspaces-window-export"),
+                    icons::UPLOAD,
+                    false,
+                    cx.listener(|this, _, window, cx| this.export_current(window, cx)),
+                ))
+                .child(small_button(
+                    rox_i18n::t!("workspace-import"),
+                    icons::DOWNLOAD,
+                    false,
+                    cx.listener(|this, _, window, cx| this.import(window, cx)),
+                ))
+                .child(small_button(
+                    rox_i18n::t!("workspaces-window-get-more"),
+                    icons::GALLERY,
+                    false,
+                    |_, _, cx| crate::addons_window::open_workspaces(cx),
+                ))
+                .child(div().flex_1())
                 .child(small_button(
                     rox_i18n::t!("welcome-close"),
                     icons::CLOSE,
@@ -1057,11 +1130,13 @@ impl Render for WorkspacesWindow {
                     cx.listener(|_, _, window, _| window.remove_window()),
                 ));
 
-            // The buttons sit inside the rail, over the seam along its foot.
+            // The buttons sit inside the rail, over the seam along its foot. Placed absolutely: as a
+            // sized child, taffy can keep the height the buttons have when each wraps to its own row.
             let page = div()
+                .absolute()
+                .inset_0()
                 .flex()
                 .flex_col()
-                .size_full()
                 .gap(tokens::SPACE_MD)
                 .pt(tokens::SPACE_MD)
                 .pb(plate::SEAM_ROOM)

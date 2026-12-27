@@ -71,6 +71,8 @@ mod stats_window;
 mod tasks_window;
 mod tempo_job;
 mod workspace;
+mod workspace_details;
+mod workspace_export;
 mod workspace_fonts;
 mod workspace_icons;
 mod workspaces;

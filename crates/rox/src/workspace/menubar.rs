@@ -176,6 +176,7 @@ impl Workspace {
                 native_menu::rebuild(cx);
             }
             MenuAction::ImportWorkspace => self.import_workspace(window, cx),
+            MenuAction::ExportWorkspace => self.export_workspace(window, cx),
             MenuAction::ConvertLayoutToCanvas => self.convert_layout_to_canvas(window, cx),
             MenuAction::ToggleQuitToTray => {
                 declared::QUIT_TO_TRAY.set(!settings::quit_to_tray(), cx);

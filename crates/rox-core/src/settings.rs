@@ -212,6 +212,9 @@ pub struct Settings {
     pub resize_lock: bool,
     /// Set by the first panel drop. The design hint shows until then.
     pub panel_dragged: bool,
+    /// The name the user last put on a workspace as its author. The next one starts with it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub workspace_author: String,
     pub check_updates: bool,
     pub prerelease_updates: bool,
     pub download_updates: bool,
@@ -1869,6 +1872,7 @@ impl Default for Settings {
             design_mode: false,
             resize_lock: false,
             panel_dragged: false,
+            workspace_author: String::new(),
             check_updates: true,
             addons_listings: vec![ADDONS_ORIGIN.to_string()],
             addons_origin: None,

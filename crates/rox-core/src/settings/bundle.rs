@@ -305,6 +305,15 @@ impl WorkspaceMeta {
         self.updated = today.to_string();
     }
 
+    /// Takes the fields a person types from `said`, leaving the dates, the pictures and the source.
+    pub fn describe(&mut self, said: &WorkspaceMeta) {
+        self.author.clone_from(&said.author);
+        self.description.clone_from(&said.description);
+        self.website.clone_from(&said.website);
+        self.version.clone_from(&said.version);
+        self.license.clone_from(&said.license);
+    }
+
     pub fn carry_forward(&mut self, prior: &WorkspaceMeta) {
         for (mine, theirs) in [
             (&mut self.author, &prior.author),

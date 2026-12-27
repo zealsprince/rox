@@ -325,14 +325,19 @@ pub(crate) const MENUS: &[Menu] = &[
             },
             MenuEntry::WorkspacesSubmenu {
                 label: "menu-save-workspace",
-                icon: icons::DOWNLOAD,
+                icon: icons::SAVE,
                 target: WorkspaceTarget::Overwrite,
                 with_new: true,
             },
             MenuEntry::Item(MenuItem {
                 label: "menu-import-workspace",
-                icon: icons::UPLOAD,
+                icon: icons::DOWNLOAD,
                 action: MenuAction::ImportWorkspace,
+            }),
+            MenuEntry::Item(MenuItem {
+                label: "menu-export-workspace",
+                icon: icons::UPLOAD,
+                action: MenuAction::ExportWorkspace,
             }),
             MenuEntry::KeptLooksSubmenu {
                 label: "menu-restore-earlier-layout",
@@ -770,7 +775,7 @@ mod tests {
             })
         ));
         assert!(matches!(
-            entries[1],
+            entries[2],
             MenuEntry::Section("menu-section-built-in-panels")
         ));
 
@@ -782,7 +787,7 @@ mod tests {
         for (i, entry) in entries.iter().enumerate() {
             if let MenuEntry::Panels(section) = entry {
                 assert!(
-                    (2..addons).contains(&i),
+                    (3..addons).contains(&i),
                     "a built-in group sits outside its heading"
                 );
                 assert!(section.panels.iter().all(|def| def.name != "renderer"));

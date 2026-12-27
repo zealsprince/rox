@@ -138,11 +138,15 @@ struct OpenAddons {
 impl Global for OpenAddons {}
 
 pub(crate) fn open(cx: &mut App) {
-    open_on(None, false, cx);
+    open_on(None, None, cx);
 }
 
 pub(crate) fn open_updates(cx: &mut App) {
-    open_on(None, true, cx);
+    open_on(None, Some(Tab::Updates), cx);
+}
+
+pub(crate) fn open_workspaces(cx: &mut App) {
+    open_on(None, Some(Tab::Workspaces), cx);
 }
 
 pub(crate) fn refreshed(cx: &mut App) {
@@ -187,7 +191,7 @@ pub(crate) fn open_listed(name: &str, from: Option<String>, cx: &mut App) {
         name: wire::name(kind, id),
         from,
     };
-    open_on(Some(asked), false, cx);
+    open_on(Some(asked), None, cx);
 }
 
 /// Takes the bare id a canvas or backdrop stores, without the `renderer/` in front.
@@ -209,7 +213,7 @@ pub(crate) fn open_link(link: &str, cx: &mut App) {
         return;
     };
 
-    open_on(Some(Asked { name, from: None }), false, cx);
+    open_on(Some(Asked { name, from: None }), None, cx);
 }
 
 fn install_rest(link: &str) -> Option<&str> {
@@ -237,11 +241,11 @@ struct Asked {
 }
 
 /// Deferred: reading the front workspace for the tint mid-update would panic.
-fn open_on(select: Option<Asked>, updates: bool, cx: &mut App) {
-    cx.defer(move |cx| open_now(select, updates, cx));
+fn open_on(select: Option<Asked>, tab: Option<Tab>, cx: &mut App) {
+    cx.defer(move |cx| open_now(select, tab, cx));
 }
 
-fn open_now(select: Option<Asked>, updates: bool, cx: &mut App) {
+fn open_now(select: Option<Asked>, tab: Option<Tab>, cx: &mut App) {
     if let Some(open) = cx.try_global::<OpenAddons>() {
         let (handle, view) = (open.window, open.view.clone());
         let link = select.clone();
@@ -252,8 +256,8 @@ fn open_now(select: Option<Asked>, updates: bool, cx: &mut App) {
             if let (Some(asked), Some(view)) = (link, view.upgrade()) {
                 view.update(cx, |this, cx| this.follow_link(asked, window, cx));
             }
-            if updates && let Some(view) = view.upgrade() {
-                view.update(cx, |this, cx| this.want_updates(cx));
+            if let (Some(tab), Some(view)) = (tab, view.upgrade()) {
+                view.update(cx, |this, cx| this.want_tab(tab, cx));
             }
         });
         if raised.is_ok() {
@@ -270,7 +274,7 @@ fn open_now(select: Option<Asked>, updates: bool, cx: &mut App) {
         || rox_i18n::t!("addons-window-title"),
         bounds,
         Some(MIN_SIZE),
-        move |window, cx| cx.new(|cx| AddonsWindow::new(front, select, updates, window, cx)),
+        move |window, cx| cx.new(|cx| AddonsWindow::new(front, select, tab, window, cx)),
     );
 }
 
@@ -321,6 +325,11 @@ fn tabs(updates: usize) -> Vec<Tab> {
     }
 
     tabs
+}
+
+/// The tab a window asked for `tab` starts on, before it has a listing.
+fn first_tab(tab: Option<Tab>) -> Tab {
+    tab.filter(|tab| tabs(0).contains(tab)).unwrap_or(Tab::All)
 }
 
 #[derive(Clone, Debug)]
@@ -1219,7 +1228,7 @@ impl AddonsWindow {
     fn new(
         front: Option<(EntityId, Entity<NowPlayingArt>)>,
         link: Option<Asked>,
-        updates_wanted: bool,
+        tab: Option<Tab>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -1263,7 +1272,7 @@ impl AddonsWindow {
             failed: Vec::new(),
             answered: Vec::new(),
             reached: false,
-            tab: Tab::All,
+            tab: first_tab(tab),
             query: String::new(),
             shown: Vec::new(),
             matched: 0,
@@ -1272,7 +1281,7 @@ impl AddonsWindow {
             compact: Settings::load().addons_compact,
             selected: None,
             link,
-            updates_wanted,
+            updates_wanted: tab == Some(Tab::Updates),
             cards: HashMap::new(),
             previews: HashMap::new(),
             queue: VecDeque::new(),
@@ -1519,12 +1528,12 @@ impl AddonsWindow {
         self.refresh(window, cx);
     }
 
-    fn want_updates(&mut self, cx: &mut Context<Self>) {
-        self.updates_wanted = true;
+    /// The Updates tab waits until the listing has some.
+    fn want_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.updates_wanted = !self.tabs().contains(&tab);
 
-        if self.tabs().contains(&Tab::Updates) {
-            self.updates_wanted = false;
-            self.pick_tab(Tab::Updates, cx);
+        if !self.updates_wanted {
+            self.pick_tab(tab, cx);
         }
     }
 

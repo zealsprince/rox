@@ -3377,7 +3377,7 @@ fn an_exported_workspace_leaves_the_places_browsed_behind() {
     let origin = Origin::Saved(saved.clone());
 
     let copied = dir.join("copied.roxw");
-    export_to("Browsing", &origin, &copied, Vec::new()).expect("it exports");
+    export_to("Browsing", &origin, &copied, None, Vec::new()).expect("it exports");
     let out = roxw::read_bundle(&copied).unwrap();
     assert!(!holds_places(&out));
     assert!(out.layouts[0].dump.to_string().contains("plugin:tones"));
@@ -3387,13 +3387,178 @@ fn an_exported_workspace_leaves_the_places_browsed_behind() {
         ..Preview::default()
     };
     let pictured = dir.join("pictured.roxw");
-    export_to("Browsing", &origin, &pictured, vec![(picture, png())]).expect("it exports");
+    export_to("Browsing", &origin, &pictured, None, vec![(picture, png())]).expect("it exports");
     let out = roxw::read_bundle(&pictured).unwrap();
     assert!(!holds_places(&out));
     assert_eq!(out.meta.previews.len(), 1);
 
+    // Under other details, with the pictures it already had.
+    let details = Details {
+        name: "Shared".into(),
+        meta: WorkspaceMeta {
+            description: "For a wide window".into(),
+            ..WorkspaceMeta::default()
+        },
+        ..Details::default()
+    };
+    let shared = dir.join("shared.roxw");
+    let from = Origin::Saved(pictured.clone());
+    export_to("Browsing", &from, &shared, Some(&details), Vec::new()).expect("it exports");
+    let out = roxw::read_bundle(&shared).unwrap();
+    assert_eq!(out.name, "Shared");
+    assert_eq!(out.meta.description, "For a wide window");
+    assert!(!out.meta.created.is_empty(), "the dates stay");
+    assert_eq!(out.meta.previews.len(), 1);
+
     let (still, _) = resolve_in(&dir, "Browsing").unwrap();
     assert!(holds_places(&still), "the saved file keeps them");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn saving_details_changes_nothing_else_in_the_copy() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "details");
+    let assets = dir.join("live-assets");
+    std::fs::create_dir_all(&assets).unwrap();
+    assert!(store_in(
+        &dir,
+        &snapshot_in(&dir, "Browsing", &browsing()),
+        None
+    ));
+    let picture = Preview {
+        file: "previews/look.png".into(),
+        ..Preview::default()
+    };
+    picture_in(&dir, "Browsing", vec![(picture, png())]).unwrap();
+    let (before, _) = resolve_in(&dir, "Browsing").unwrap();
+
+    let meta = WorkspaceMeta {
+        author: "Someone".into(),
+        license: "CC0".into(),
+        ..WorkspaceMeta::default()
+    };
+    assert!(save_details_in(&dir, &assets, "Browsing", &meta));
+
+    let (after, origin) = resolve_in(&dir, "Browsing").unwrap();
+    assert_eq!(after.meta.author, "Someone");
+    assert_eq!(after.meta.license, "CC0");
+    assert_eq!(after.meta.created, before.meta.created);
+    assert_eq!(after.meta.previews, before.meta.previews);
+    assert_eq!(after.meta.previews.len(), 1);
+    assert_eq!(after.layouts[0].dump, before.layouts[0].dump);
+    assert!(matches!(origin, Origin::Saved(_)));
+
+    // A shipped workspace has no copy to change, and doesn't get one.
+    assert!(!save_details_in(&dir, &assets, "Evergreen", &meta));
+    assert!(matches!(
+        resolve_in(&dir, "Evergreen"),
+        Some((_, Origin::Shipped(_)))
+    ));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn exporting_the_running_look_takes_what_the_saved_copy_lacks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "running-export");
+    let assets = dir.join("live-assets");
+    std::fs::create_dir_all(&assets).unwrap();
+
+    let mut s = browsing();
+    assert!(store_in(&dir, &snapshot_in(&dir, "Browsing", &s), None));
+    let saved = std::fs::read(dir.join(file_name("Browsing"))).unwrap();
+
+    // Changed since: a file only the live asset folder has, and another panel.
+    let bytes = png();
+    std::fs::write(assets.join("frame.png"), &bytes).unwrap();
+    s.look.bundle.assets.push(Asset {
+        id: "frame".into(),
+        file: "frame.png".into(),
+        bytes: bytes.len() as u64,
+        sha256: asset_store::sha256_hex(&bytes),
+        ..Asset::default()
+    });
+    s.look.layout.as_mut().unwrap()["info"]["panel"]["source"] = "plugin:chimes".into();
+
+    let running = snapshot_in(&dir, "Browsing", &s);
+    let to = dir.join("out.roxw");
+    let mut meta = running.meta.clone();
+    meta.author = "Someone".into();
+    let details = Details {
+        name: "Shared".into(),
+        meta,
+        ..Details::default()
+    };
+    export_running_in(&dir, &assets, running, &to, &details, Vec::new()).expect("it exports");
+
+    let out = roxw::read_bundle(&to).unwrap();
+    assert_eq!(out.name, "Shared");
+    assert_eq!(out.meta.author, "Someone");
+    assert!(out.layouts[0].dump.to_string().contains("plugin:chimes"));
+    assert!(!holds_places(&out));
+    assert_eq!(roxw::read_asset(&to, &out, "frame").unwrap(), bytes);
+    assert_eq!(
+        std::fs::read(dir.join(file_name("Browsing"))).unwrap(),
+        saved,
+        "the saved copy stays as it was"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_fork_credits_its_source_and_takes_none_of_its_details() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "fork-export");
+    let (shipped, origin) = resolve_in(&dir, "Evergreen").unwrap();
+    assert!(!shipped.meta.description.is_empty());
+
+    let details = Details {
+        name: "Mossy".into(),
+        meta: WorkspaceMeta {
+            author: "Sam".into(),
+            ..WorkspaceMeta::default()
+        },
+        forked: true,
+        ..Details::default()
+    };
+    let to = dir.join("fork.roxw");
+    export_to("Evergreen", &origin, &to, Some(&details), Vec::new()).expect("it exports");
+
+    let out = roxw::read_bundle(&to).unwrap();
+    assert_eq!(out.name, "Mossy");
+    assert_eq!(out.meta.author, "Sam");
+    assert!(out.meta.description.is_empty());
+    assert_eq!(out.meta.created, settings::local_today());
+    let source = out.meta.forked_from.expect("it names its source");
+    assert_eq!(source.name, "Evergreen");
+    assert_eq!(source.author, shipped.meta.author);
+
+    // The look on screen the same way, with the picture taken for it.
+    let assets = dir.join("live-assets");
+    std::fs::create_dir_all(&assets).unwrap();
+    let mut running = snapshot_in(&dir, "Evergreen", &browsing());
+    running.meta = shipped.meta.clone();
+    let picture = Preview {
+        file: "previews/look.png".into(),
+        ..Preview::default()
+    };
+    export_running_in(
+        &dir,
+        &assets,
+        running,
+        &to,
+        &details,
+        vec![(picture, png())],
+    )
+    .expect("it exports");
+    let out = roxw::read_bundle(&to).unwrap();
+    assert!(out.meta.description.is_empty());
+    assert_eq!(out.meta.forked_from.unwrap().name, "Evergreen");
+    assert_eq!(out.meta.previews.len(), 1);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -3445,7 +3610,14 @@ fn a_saved_workspace_with_no_places_is_exported_as_it_is() {
     let saved = dir.join(file_name("Plain"));
 
     let copied = dir.join("copied.roxw");
-    export_to("Plain", &Origin::Saved(saved.clone()), &copied, Vec::new()).expect("it exports");
+    export_to(
+        "Plain",
+        &Origin::Saved(saved.clone()),
+        &copied,
+        None,
+        Vec::new(),
+    )
+    .expect("it exports");
     assert_eq!(
         std::fs::read(&copied).unwrap(),
         std::fs::read(&saved).unwrap()

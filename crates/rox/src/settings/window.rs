@@ -258,12 +258,7 @@ enum Pending {
         name: String,
     },
     DeleteWorkspace(String),
-    ExportWorkspace {
-        name: String,
-        both: bool,
-        light: Entity<InputState>,
-        dark: Entity<InputState>,
-    },
+    ExportWorkspace(Box<crate::workspace_export::Form>),
     DeletePreset(String),
     DeletePanelPreset {
         scope: rox_core::settings::panel_presets::SaveScope,
@@ -317,7 +312,7 @@ impl Pending {
             | Pending::ShowPlugin(_)
             | Pending::ShowWorkspace(_)
             | Pending::AddSignals { .. }
-            | Pending::ExportWorkspace { .. } => false,
+            | Pending::ExportWorkspace(_) => false,
         }
     }
 }

@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use crate::assets::icons;
 use crate::catalog::LibraryEvent;
 use crate::design::{palette, tokens};
-use crate::panel::{self, AppState, PanelChrome, PanelSettings};
+use crate::panel::{self, AppState, PanelChrome, PanelSettings, Query, Section};
 use crate::panel_settings;
 use crate::query::shared_query::SharedQueryEvent;
 use crate::track_ui::track_columns::{self, Choice, ColumnGroup};
@@ -1089,6 +1089,18 @@ impl FilterPanel {
             submenu,
         ))
     }
+
+    fn column_checklist(&self, cx: &mut Context<Self>) -> Div {
+        track_columns::grouped_checklist(ColumnKind::ALL.into_iter().map(|kind| {
+            let on = self.config.columns.contains(&kind);
+            let toggle = cx.listener(move |this: &mut Self, _: &MouseDownEvent, _, cx| {
+                this.toggle_kind(kind, cx)
+            });
+            let line = track_columns::check_line(kind.label().into(), on, toggle);
+
+            (kind.group(), (line, on))
+        }))
+    }
 }
 
 /// Every column kind as a grouped menu check, with what's on and what a click does.
@@ -1133,6 +1145,22 @@ impl PanelSettings for FilterPanel {
         self.config.chrome.title = title;
         panel::refresh_tab_panel(&self.tab_panel, cx);
         cx.notify();
+    }
+
+    fn behavior_section(
+        &mut self,
+        q: &Query,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<Section> {
+        let label = rox_i18n::t!("library-columns");
+
+        vec![Section::bare(q, |rows| {
+            rows.labelled(&label.clone(), &["fields"], || {
+                panel::setting_block(label, None, None, self.column_checklist(cx))
+                    .into_any_element()
+            })
+        })]
     }
 }
 

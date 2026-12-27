@@ -552,20 +552,13 @@ impl TagEditor {
     /// One chip per shown text tag the form doesn't hold yet.
     fn rail(&self, rail: Vec<usize>, cx: &mut Context<Self>) -> Div {
         let chips = rail.into_iter().map(|i| {
-            let chip = settings_ui::small_button(
+            settings_ui::small_button(
                 field_title(FIELDS[i].1),
                 icons::PLUS,
                 self.saving,
                 cx.listener(move |this, _, window, cx| this.add_rail_field(i, window, cx)),
             )
-            .keyed(("tag-rail", i));
-
-            match field_note(FIELDS[i].1) {
-                Some(note) => {
-                    with_note(("tag-rail-note", i), note, div().child(chip)).into_any_element()
-                }
-                None => chip.into_any_element(),
-            }
+            .keyed(("tag-rail", i))
         });
 
         div()

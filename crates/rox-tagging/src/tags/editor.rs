@@ -115,9 +115,10 @@ fn form_fields(sort_fields: bool) -> Vec<usize> {
         .collect()
 }
 
-/// Whether a field is a shown text tag, which the form holds only once there's something in it.
+/// Whether a field is a shown text tag the form holds only once there's something in it.
+/// Grouping is always in the form, since shuffle can keep a grouping together.
 fn on_rail(i: usize) -> bool {
-    matches!(FIELDS[i].0, Field::Text(_))
+    matches!(FIELDS[i].0, Field::Text(tag) if tag != TextTag::Grouping)
 }
 
 /// A rail field is in the form when any track has a value for it, when something has filled it,
@@ -2334,14 +2335,19 @@ mod tests {
     }
 
     #[test]
-    fn a_track_with_none_of_the_text_tags_has_them_all_on_the_rail() {
+    fn a_track_with_none_of_the_text_tags_has_all_but_grouping_on_the_rail() {
         use rox_library::text_tags::TextTag;
 
         let filled = vec![gpui::SharedString::default(); FIELDS.len()];
         let (form, rail) = form_and_rail(&filled, &[]);
 
-        let rail_tags: Vec<usize> = TextTag::SHOWN.into_iter().map(text_ix).collect();
+        let rail_tags: Vec<usize> = TextTag::SHOWN
+            .into_iter()
+            .filter(|&tag| tag != TextTag::Grouping)
+            .map(text_ix)
+            .collect();
         assert_eq!(rail, rail_tags, "in the form's own order");
+        assert!(form.contains(&text_ix(TextTag::Grouping)));
         assert!(form.iter().all(|&i| !on_rail(i)));
         assert!(
             form.iter()
@@ -2362,7 +2368,7 @@ mod tests {
         for tag in [TextTag::Label, TextTag::Conductor, TextTag::Work] {
             assert!(form.contains(&text_ix(tag)), "{tag:?} is in the form");
         }
-        assert_eq!(rail.len(), TextTag::SHOWN.len() - 3);
+        assert_eq!(rail.len(), TextTag::SHOWN.len() - 4);
     }
 
     #[test]

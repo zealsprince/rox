@@ -5862,6 +5862,8 @@ columns-title-sort = Title sort
 
 filter-add-column = Add Column
 filter-add-column-tooltip = Add column
+filter-add-button = Add Column Button
+    .description = Show the add button at the right of the columns; columns can also be added from the panel's menu
 filter-all = All
 filter-clear-filters = Clear Filters
 filter-clear-selection = Clear Selection

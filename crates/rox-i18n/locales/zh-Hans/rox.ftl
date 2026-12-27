@@ -5575,6 +5575,8 @@ columns-title-sort = 排序标题
 ## Filter panel
 filter-add-column = 添加列
 filter-add-column-tooltip = 添加列
+filter-add-button = 添加列按钮
+    .description = 在各列右侧显示添加按钮；也可以从面板菜单添加列
 filter-all = 全部
 filter-clear-filters = 清除筛选
 filter-clear-selection = 清除选中

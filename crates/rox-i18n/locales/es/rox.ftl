@@ -5866,6 +5866,8 @@ columns-title-sort = Orden de título
 ## Filter panel
 filter-add-column = Añadir columna
 filter-add-column-tooltip = Añadir columna
+filter-add-button = Botón para añadir columnas
+    .description = Muestra el botón de añadir a la derecha de las columnas; también se pueden añadir columnas desde el menú del panel
 filter-all = Todo
 filter-clear-filters = Borrar los filtros
 filter-clear-selection = Borrar la selección

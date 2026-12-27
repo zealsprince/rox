@@ -5859,6 +5859,8 @@ columns-title-sort = Tri du titre
 ## Filter panel
 filter-add-column = Ajouter une colonne
 filter-add-column-tooltip = Ajouter une colonne
+filter-add-button = Bouton d'ajout de colonne
+    .description = Afficher le bouton d'ajout à droite des colonnes ; le menu du panneau permet aussi d'ajouter des colonnes
 filter-all = Tous
 filter-clear-filters = Effacer les filtres
 filter-clear-selection = Effacer la sélection

@@ -20,6 +20,7 @@ use rox_library::projection::{FilterField, FilterSet, Projection, SortKey, SymTa
 use rox_library::text_tags::{SHOWN, TextTag};
 use rox_panel_api::actions::{TypeAheadNext, TypeAheadPrev};
 use rox_panel_api::order::{Holding, OrderControl, PreviewValue};
+use rox_panel_kit::config::is_true;
 use serde::{Deserialize, Serialize};
 
 use crate::assets::icons;
@@ -261,6 +262,8 @@ pub struct FilterConfig {
     pub columns: Vec<ColumnKind>,
     /// The order of each kind's column, for a kind that isn't listed by name.
     pub orders: BTreeMap<ColumnKind, Order>,
+    /// Whether the add button shows beside the columns. A panel with no column always has one.
+    pub add_button: bool,
 }
 
 /// A `FilterConfig` as it's saved, with the columns of extra tags in fields of their own. A
@@ -278,6 +281,8 @@ struct SavedFilter {
     /// By the tag's key.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     extra_orders: BTreeMap<String, Order>,
+    #[serde(skip_serializing_if = "is_true")]
+    add_button: bool,
 }
 
 /// A column of an extra tag, and its place among all the columns.
@@ -301,6 +306,7 @@ impl From<SavedFilter> for FilterConfig {
             mut orders,
             mut extra_columns,
             extra_orders,
+            add_button,
         } = saved;
 
         // From the left, so each goes in with every column before it in place.
@@ -321,6 +327,7 @@ impl From<SavedFilter> for FilterConfig {
             chrome,
             columns,
             orders,
+            add_button,
         }
     }
 }
@@ -333,6 +340,7 @@ impl From<FilterConfig> for SavedFilter {
             orders: BTreeMap::new(),
             extra_columns: Vec::new(),
             extra_orders: BTreeMap::new(),
+            add_button: config.add_button,
         };
 
         for (at, kind) in config.columns.into_iter().enumerate() {
@@ -368,6 +376,7 @@ impl Default for FilterConfig {
             chrome: PanelChrome::default(),
             columns: vec![ColumnKind::Artist, ColumnKind::Album],
             orders: BTreeMap::new(),
+            add_button: true,
         }
     }
 }
@@ -1249,6 +1258,12 @@ impl FilterPanel {
         ))
     }
 
+    fn set_add_button(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.config.add_button = on;
+        panel::refresh_tab_panel(&self.tab_panel, cx);
+        cx.notify();
+    }
+
     fn column_checklist(&self, cx: &mut Context<Self>) -> Div {
         track_columns::grouped_checklist(self.kinds(cx).into_iter().map(|kind| {
             let on = self.config.columns.contains(&kind);
@@ -1314,12 +1329,18 @@ impl PanelSettings for FilterPanel {
         cx: &mut Context<Self>,
     ) -> Vec<Section> {
         let label = rox_i18n::t!("library-columns");
+        let add_button = panel::toggle(
+            self.config.add_button,
+            |this: &mut Self, on, cx| this.set_add_button(on, cx),
+            cx,
+        );
 
         vec![Section::bare(q, |rows| {
-            rows.labelled(&label.clone(), &["fields"], || {
-                panel::setting_block(label, None, None, self.column_checklist(cx))
-                    .into_any_element()
-            })
+            rows.keyed("filter-add-button", &["add", "column", "plus"], add_button)
+                .labelled(&label.clone(), &["fields"], || {
+                    panel::setting_block(label, None, None, self.column_checklist(cx))
+                        .into_any_element()
+                })
         })]
     }
 }
@@ -1397,6 +1418,13 @@ impl Panel for FilterPanel {
         cx: &mut Context<Self>,
     ) -> PopupMenu {
         let menu = self.columns_menu(menu, window, cx);
+        let menu = menu.item(panel::check_row(
+            rox_i18n::t!("filter-add-button"),
+            Some(icons::PLUS),
+            |this: &Self| this.config.add_button,
+            |this, cx| this.set_add_button(!this.config.add_button, cx),
+            &cx.entity(),
+        ));
         let filtering = !self.state.query.read(cx).filter().is_empty();
         let weak = cx.entity().downgrade();
         let menu = menu.item(
@@ -1528,25 +1556,27 @@ impl FilterPanel {
                     .children(self.over_cap_row(col)),
             );
         }
-        cols = cols.child(
-            div()
-                .flex_none()
-                .flex()
-                .flex_col()
-                .border_l_1()
-                .border_color(palette::border())
-                .child(
-                    div()
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .px(tokens::SPACE_XS)
-                        .py(tokens::SPACE_XS)
-                        .border_b_1()
-                        .border_color(palette::border())
-                        .child(self.add_button(false, cx)),
-                ),
-        );
+        if self.config.add_button {
+            cols = cols.child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .border_l_1()
+                    .border_color(palette::border())
+                    .child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .px(tokens::SPACE_XS)
+                            .py(tokens::SPACE_XS)
+                            .border_b_1()
+                            .border_color(palette::border())
+                            .child(self.add_button(false, cx)),
+                    ),
+            );
+        }
         let this = cx.entity().downgrade();
         let ruler = canvas(
             move |bounds, _, cx| {
@@ -2372,6 +2402,28 @@ mod tests {
 
         let empty: FilterConfig = serde_json::from_str("{}").unwrap();
         assert_eq!(empty.columns, [ColumnKind::Artist, ColumnKind::Album]);
+    }
+
+    #[test]
+    fn the_add_button_is_saved_only_when_its_off() {
+        let old: FilterConfig = serde_json::from_str(r#"{"columns":["genre"]}"#).unwrap();
+        assert!(old.add_button, "a panel saved without the field has it");
+        assert!(
+            serde_json::to_value(&old)
+                .unwrap()
+                .get("add_button")
+                .is_none()
+        );
+
+        let off = FilterConfig {
+            add_button: false,
+            ..old
+        };
+        let saved = serde_json::to_value(&off).unwrap();
+        assert_eq!(saved["add_button"], false);
+        let read: FilterConfig = serde_json::from_value(saved).unwrap();
+        assert!(!read.add_button);
+        assert_eq!(read.columns, off.columns);
     }
 
     #[test]

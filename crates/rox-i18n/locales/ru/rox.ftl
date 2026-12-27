@@ -5896,6 +5896,8 @@ columns-title-sort = Сортировка названия
 ## Filter panel
 filter-add-column = Добавить столбец
 filter-add-column-tooltip = Добавить столбец
+filter-add-button = Кнопка добавления столбца
+    .description = Показывать кнопку добавления справа от столбцов; столбцы можно добавить и из меню панели
 filter-all = Все
 filter-clear-filters = Очистить фильтры
 filter-clear-selection = Снять выбор

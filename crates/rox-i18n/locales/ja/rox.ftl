@@ -5576,6 +5576,8 @@ columns-title-sort = ソート用タイトル
 ## Filter panel
 filter-add-column = 列を追加
 filter-add-column-tooltip = 列を追加
+filter-add-button = 列の追加ボタン
+    .description = 列の右側に追加ボタンを表示する。列はパネルのメニューからも追加できる
 filter-all = すべて
 filter-clear-filters = フィルターをクリア
 filter-clear-selection = 選択をクリア

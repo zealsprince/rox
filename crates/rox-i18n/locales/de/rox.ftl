@@ -5767,6 +5767,8 @@ columns-title-sort = Titelsortierung
 ## Filter panel
 filter-add-column = Spalte hinzufügen
 filter-add-column-tooltip = Spalte hinzufügen
+filter-add-button = Schaltfläche „Spalte hinzufügen“
+    .description = Die Schaltfläche zum Hinzufügen rechts neben den Spalten anzeigen; Spalten lassen sich auch über das Panelmenü hinzufügen
 filter-all = Alle
 filter-clear-filters = Filter leeren
 filter-clear-selection = Auswahl leeren

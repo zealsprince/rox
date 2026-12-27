@@ -7327,6 +7327,7 @@ dependencies = [
 name = "rox-panels"
 version = "2.4.0"
 dependencies = [
+ "async-channel 2.5.0",
  "dirs 5.0.1",
  "gpui",
  "gpui-component",

@@ -17,7 +17,6 @@ use gpui_component::text::TextView;
 use gpui_component::{Icon, Root, Sizable as _};
 
 use crate::backdrop_visual::BackdropRotation;
-use crate::convert;
 use crate::embeddings;
 use crate::integrations::{placement, tray};
 use crate::lastfm::{import, plays_import};

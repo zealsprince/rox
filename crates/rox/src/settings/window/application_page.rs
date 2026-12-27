@@ -1,5 +1,6 @@
 use rox_core::settings::ShowIn;
 use rox_net::sources::addons::Origin;
+use rox_services::ffmpeg;
 
 use super::*;
 use crate::quick_play;
@@ -630,31 +631,28 @@ impl SettingsWindow {
                         .into_any_element()
                     })
                 })
-                .when(
-                    !convert::available() && self.ffmpeg_test.is_none(),
-                    |rows| {
-                        // In a Flatpak the host's binary can't run; `convert::binary()`
-                        // checks the data folder.
-                        let note = if flatpak {
-                            rox_i18n::t!("settings-integrations-ffmpeg-missing-note-flatpak")
-                        } else {
-                            rox_i18n::t!("settings-integrations-ffmpeg-missing-note")
-                        };
-                        rows.described(
-                            rox_i18n::t!("settings-integrations-ffmpeg-missing-title").as_ref(),
-                            &note.clone(),
-                            &["ffmpeg", "convert", "missing"],
-                            || {
-                                panel::banner(
-                                    panel::Tone::Warn,
-                                    rox_i18n::t!("settings-integrations-ffmpeg-missing-title"),
-                                    vec![note],
-                                )
-                                .into_any_element()
-                            },
-                        )
-                    },
-                )
+                .when(!ffmpeg::available() && self.ffmpeg_test.is_none(), |rows| {
+                    // In a Flatpak the host's binary can't run; `ffmpeg::binary()`
+                    // checks the data folder.
+                    let note = if flatpak {
+                        rox_i18n::t!("settings-integrations-ffmpeg-missing-note-flatpak")
+                    } else {
+                        rox_i18n::t!("settings-integrations-ffmpeg-missing-note")
+                    };
+                    rows.described(
+                        rox_i18n::t!("settings-integrations-ffmpeg-missing-title").as_ref(),
+                        &note.clone(),
+                        &["ffmpeg", "convert", "missing"],
+                        || {
+                            panel::banner(
+                                panel::Tone::Warn,
+                                rox_i18n::t!("settings-integrations-ffmpeg-missing-title"),
+                                vec![note],
+                            )
+                            .into_any_element()
+                        },
+                    )
+                })
                 .when(flatpak, |rows| {
                     rows.custom(
                         &["ffmpeg", "convert", "flatpak", "data", "folder", "reveal"],
@@ -688,7 +686,7 @@ impl SettingsWindow {
         cx.spawn(async move |this, cx| {
             let answer = cx
                 .background_executor()
-                .spawn(async { convert::test() })
+                .spawn(async { ffmpeg::test() })
                 .await;
             this.update(cx, |this, cx| {
                 this.ffmpeg_test = Some(answer);

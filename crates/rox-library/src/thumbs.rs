@@ -28,11 +28,25 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
 const LAST_V1_VERSION: i64 = 2;
 
 /// The first step makes the schema 1.36.4 left at step 2 in one go and is stamped 2.
-const MIGRATIONS: &[crate::migrate::Migration] = &[crate::migrate::Migration {
-    name: "baseline-1.36.4",
-    up: |conn| conn.execute_batch(SCHEMA_1_36_4),
-    rescan: false,
-}];
+const MIGRATIONS: &[crate::migrate::Migration] = &[
+    crate::migrate::Migration {
+        name: "baseline-1.36.4",
+        up: |conn| conn.execute_batch(SCHEMA_1_36_4),
+        rescan: false,
+    },
+    // A row holds while the file or folder it names is unchanged. These name one that can resolve
+    // to another picture: a folder with only a GIF, and a moving picture beside a still.
+    crate::migrate::Migration {
+        name: "stills-beside-moving-covers",
+        up: |conn| {
+            conn.execute_batch(
+                "DELETE FROM thumbs WHERE art_path <> '' AND (art_hash = 0
+                     OR art_path LIKE '%.webp' OR art_path LIKE '%.png');",
+            )
+        },
+        rescan: false,
+    },
+];
 
 const SCHEMA_1_36_4: &str = "
     CREATE TABLE thumbs (
@@ -473,11 +487,11 @@ mod tests {
         init_schema(&fresh).unwrap();
 
         assert_eq!(version(&old), 2);
-        assert_eq!(schema_of(&fresh), schema_of(&old));
+        assert_eq!(schema_of(&fresh)[1..], schema_of(&old)[1..]);
     }
 
     #[test]
-    fn a_cache_1_36_4_left_runs_nothing_and_keeps_its_rows() {
+    fn a_cache_1_36_4_left_keeps_its_rows_and_columns() {
         let tmp = tempfile::tempdir().unwrap();
         let db = tmp.path().join("thumbs.db");
         let before = {
@@ -492,8 +506,33 @@ mod tests {
 
         let conn = Mutex::new(open(&db).unwrap());
 
-        assert_eq!(schema_of(&conn.lock().unwrap()), before);
+        assert_eq!(schema_of(&conn.lock().unwrap())[1..], before[1..]);
         assert_eq!(thumbnail(&conn, Path::new("sg-1")), Some(vec![1, 2]));
+    }
+
+    #[test]
+    fn a_row_that_can_resolve_to_another_picture_is_looked_up_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("thumbs.db");
+        left_by_1_36_4(&db)
+            .execute_batch(
+                "INSERT INTO thumbs (path, mtime, size, art_path, art_hash) VALUES
+                     ('no-cover', 1, 1, '/m/a', 0), ('moving', 1, 1, '/m/b/cover.webp', 7),
+                     ('jpeg', 1, 1, '/m/c/cover.jpg', 7), ('embedded', 1, 1, '', 7),
+                     ('bare-server-row', 0, 0, '', 0);",
+            )
+            .unwrap();
+
+        let conn = open(&db).unwrap();
+        let left: Vec<String> = conn
+            .prepare("SELECT path FROM thumbs ORDER BY path")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+
+        assert_eq!(left, ["bare-server-row", "embedded", "jpeg"]);
     }
 
     #[test]
@@ -543,7 +582,7 @@ mod tests {
             init_schema(&conn).unwrap();
             conn.execute_batch(
                 "ALTER TABLE thumbs ADD COLUMN later TEXT NOT NULL DEFAULT '';
-                 PRAGMA user_version = 3;
+                 PRAGMA user_version = 4;
                  INSERT INTO images (hash, image) VALUES (7, x'0102');
                  INSERT INTO thumbs (path, mtime, size, art_hash) VALUES ('sg-1', 0, 0, 7);",
             )

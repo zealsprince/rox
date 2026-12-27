@@ -1043,13 +1043,32 @@ pub fn names_for(conn: &Connection, ids: &[i64]) -> rusqlite::Result<Vec<(String
 pub struct QueueMeta {
     pub id: Option<i64>,
     pub group: Option<u64>,
+    pub medley: Option<crate::medley::Medley>,
     pub replay_gain: crate::replaygain::ReplayGain,
     pub span: Option<crate::cue::Span>,
 }
 
+/// Off a row with the grouping at `at`, then the disc and the track number, and the id at 6.
+fn medley_at(
+    row: &rusqlite::Row,
+    album: (&str, &str),
+    at: usize,
+) -> rusqlite::Result<Option<crate::medley::Medley>> {
+    let grouping: String = row.get(at)?;
+    let number = (row.get(at + 1)?, row.get(at + 2)?);
+
+    Ok(crate::medley::Medley::of(
+        album,
+        &grouping,
+        number,
+        row.get(6)?,
+    ))
+}
+
 pub fn queue_meta_for_path(conn: &Connection, path: &str) -> rusqlite::Result<QueueMeta> {
     let mut stmt = conn.prepare_cached(
-        "SELECT album_artist, album, rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak, id
+        "SELECT album_artist, album, rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak, id,
+                grouping, disc_no, track_no
          FROM tracks WHERE source = 'local' AND path = ?1 AND sub = 0",
     )?;
     let mut rows = stmt.query([path])?;
@@ -1060,6 +1079,7 @@ pub fn queue_meta_for_path(conn: &Connection, path: &str) -> rusqlite::Result<Qu
             Ok(QueueMeta {
                 id: row.get(6)?,
                 group: crate::hash::album_group(&album_artist, &album),
+                medley: medley_at(row, (&album_artist, &album), 7)?,
                 replay_gain: crate::replaygain::ReplayGain {
                     track_db: row.get(2)?,
                     track_peak: row.get(3)?,
@@ -1081,7 +1101,8 @@ pub fn queue_meta_for_key(
 ) -> rusqlite::Result<QueueMeta> {
     let mut stmt = conn.prepare_cached(
         "SELECT t.album_artist, t.album, t.rg_track_gain, t.rg_track_peak,
-                t.rg_album_gain, t.rg_album_peak, t.id, c.start_ms, c.end_ms
+                t.rg_album_gain, t.rg_album_peak, t.id, c.start_ms, c.end_ms,
+                t.grouping, t.disc_no, t.track_no
          FROM tracks t LEFT JOIN cue_tracks c ON c.track_id = t.id
          WHERE t.source = ?1 AND t.path = ?2 AND t.sub = ?3",
     )?;
@@ -1094,6 +1115,7 @@ pub fn queue_meta_for_key(
             Ok(QueueMeta {
                 id: row.get(6)?,
                 group: crate::hash::album_group(&album_artist, &album),
+                medley: medley_at(row, (&album_artist, &album), 9)?,
                 replay_gain: crate::replaygain::ReplayGain {
                     track_db: row.get(2)?,
                     track_peak: row.get(3)?,

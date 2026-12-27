@@ -75,6 +75,7 @@ actions!(
         ToggleContinuation,
         ToggleCrossfade,
         ToggleCrossfadeAlbums,
+        ToggleKeepGroupings,
         ToggleKeepPitch,
         ToggleSpeed,
         SpeedUp,
@@ -492,6 +493,15 @@ pub fn init(cx: &mut App) {
                     .unwrap_or(0);
 
                 player.set_shuffle_mode(modes[(at + 1) % modes.len()], cx);
+            });
+        });
+    });
+
+    cx.on_action(|_: &ToggleKeepGroupings, cx| {
+        with_front_workspace(cx, |ws, _, cx| {
+            ws.state.player.update(cx, |player, cx| {
+                let on = !player.keep_groupings();
+                player.set_keep_groupings(on, cx);
             });
         });
     });

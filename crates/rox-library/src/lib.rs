@@ -27,6 +27,7 @@ pub mod listens;
 pub mod locator;
 pub mod lyrics;
 pub mod m3u;
+pub mod medley;
 pub mod members;
 pub mod migrate;
 pub mod mp4;

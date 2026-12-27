@@ -19,6 +19,7 @@ use rox_library::cue::{Origin, Span, TrackKey};
 use rox_library::embeddings;
 use rox_library::listen_time::Context as ListenContext;
 use rox_library::locator::Locator;
+use rox_library::medley::{self, Medley};
 use rox_library::song;
 use rox_library::store;
 use rox_playback::IcyTitle;
@@ -458,6 +459,7 @@ fn replaces_queue(keys: &[TrackKey]) -> bool {
 
 struct QueueMeta {
     groups: Vec<Option<u64>>,
+    medleys: Vec<Option<Medley>>,
     gains: Vec<gain::ReplayGain>,
     ids: Vec<Option<i64>>,
     spans: Vec<Option<Span>>,
@@ -495,12 +497,19 @@ fn album_starts(groups: &[Option<u64>]) -> Vec<usize> {
         .collect()
 }
 
+/// Where each unit of a shuffle that keeps medleys together begins.
+fn medley_starts(medleys: &[Option<Medley>]) -> Vec<usize> {
+    let units = medley::split(medleys);
+    units.iter().map(|unit| unit[0]).collect()
+}
+
 fn resolve_queue_meta(
     conn: Option<&rox_library::rusqlite::Connection>,
     keys: &[TrackKey],
 ) -> QueueMeta {
     let mut meta = QueueMeta {
         groups: Vec::with_capacity(keys.len()),
+        medleys: Vec::with_capacity(keys.len()),
         gains: Vec::with_capacity(keys.len()),
         ids: Vec::with_capacity(keys.len()),
         spans: Vec::with_capacity(keys.len()),
@@ -514,6 +523,7 @@ fn resolve_queue_meta(
             .unwrap_or_default();
         let rg = row.replay_gain;
         meta.groups.push(row.group);
+        meta.medleys.push(row.medley);
         meta.gains.push(gain::ReplayGain {
             track_db: rg.track_db,
             track_peak: rg.track_peak,
@@ -1213,14 +1223,17 @@ impl Player {
             return;
         }
 
-        // Only an album has to start at its first track, so only then is the queue read here.
+        // Only an album or a medley has to start at its first track, so only then is the queue
+        // read here.
         let albums = self.shuffle_mode() == ShuffleMode::Albums;
-        let read = albums.then(|| Prefetched {
+        let medleys = self.shuffles_medleys();
+        let read = (albums || medleys).then(|| Prefetched {
             meta: self.queue_meta_for(&queue),
             locators: self.locators_for(&queue),
         });
 
         let mut starts = match &read {
+            Some(read) if medleys => medley_starts(&read.meta.medleys),
             Some(read) => album_starts(&read.meta.groups),
             None => (0..queue.len()).collect(),
         };
@@ -1884,6 +1897,7 @@ impl Player {
             after,
             locators,
             groups,
+            medleys: meta.medleys,
             gains: meta.gains,
             spans: meta.spans,
             explicit,
@@ -2563,7 +2577,8 @@ impl Player {
             Some(read) => (read.meta, read.locators),
             None => (self.queue_meta_for(&queue), self.locators_for(&queue)),
         };
-        let (groups, gains, spans) = (meta.groups, meta.gains, meta.spans);
+        let (groups, medleys) = (meta.groups, meta.medleys);
+        let (gains, spans) = (meta.gains, meta.spans);
         let prime = paused_at.map(|secs| {
             let offset = spans
                 .get(start)
@@ -2590,6 +2605,9 @@ impl Player {
                 leads,
                 explicit,
                 groups,
+                medleys,
+                keep_medleys: self.keep_groupings(),
+                gathers: !preserve_order && self.shuffles_medleys(),
                 gains,
                 spans,
                 live_buffer_secs: clamp_live_buffer_secs(self.settings.live_buffer_secs),
@@ -2865,6 +2883,13 @@ impl Player {
         };
 
         let order = self.queue_order();
+        let medleys = self.keep_groupings()
+            && !matches!(seed.scope, continuation::Scope::Provided(_))
+            && (mode == continuation::Mode::Weighted
+                || matches!(
+                    order,
+                    continuation::Order::Random | continuation::Order::Similar
+                ));
         self.continuing = true;
         self.continued_rev = Some(rev);
         cx.notify();
@@ -2875,7 +2900,15 @@ impl Player {
                 .background_executor()
                 .spawn(async move {
                     let conn = store::open(&db_path).ok()?;
-                    Some(continuation::draw(mode, order, &conn, &seed))
+                    let mut picks = continuation::draw(mode, order, &conn, &seed);
+                    if order == continuation::Order::Random {
+                        shuffle_slice(&mut picks);
+                    }
+
+                    Some(match medleys {
+                        true => continuation::keep_medleys(&conn, &seed, &picks),
+                        false => picks,
+                    })
                 })
                 .await
                 .unwrap_or_default();
@@ -2927,14 +2960,11 @@ impl Player {
             log::info!("continuation: {} had nothing left", mode.label());
             return;
         }
-        let mut resolved = self.resolve_picks(&picks);
+        let resolved = self.resolve_picks(&picks);
         if resolved.is_empty() {
             return;
         }
 
-        if self.settings.session.shuffle && self.shuffle_mode() == ShuffleMode::Random {
-            shuffle_slice(&mut resolved);
-        }
         let (keys, groups): (Vec<TrackKey>, Vec<Option<u64>>) = resolved.into_iter().unzip();
 
         let ids = self.splice(None, keys, Some(groups), false, false, None, false, cx);
@@ -4680,6 +4710,34 @@ impl Player {
         cx.notify();
     }
 
+    /// Whether tracks of one album with the same Grouping stay together in a shuffle.
+    pub fn keep_groupings(&self) -> bool {
+        self.settings.session.keep_groupings
+    }
+
+    /// Whether the shuffle that's on keeps them together. An album shuffle keeps whole albums.
+    pub fn shuffles_medleys(&self) -> bool {
+        self.keep_groupings() && self.shuffle() && self.shuffle_mode() != ShuffleMode::Albums
+    }
+
+    pub fn set_keep_groupings(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.settings.session.keep_groupings == on {
+            return;
+        }
+        self.settings.session.keep_groupings = on;
+        Settings::update(move |s| s.session.keep_groupings = on);
+
+        self.send(Cmd::SetKeepMedleys(on));
+        if self.shuffle() && !self.in_order {
+            match self.shuffle_mode() {
+                ShuffleMode::Random => self.send(Cmd::SetShuffle(true)),
+                ShuffleMode::Similar => self.order_tail_by_similarity(1, None, false, cx),
+                ShuffleMode::Albums => {}
+            }
+        }
+        cx.notify();
+    }
+
     pub fn toggle_shuffle(&mut self, cx: &mut Context<Self>) {
         self.set_shuffle_with(!self.settings.session.shuffle, cx);
     }
@@ -5760,6 +5818,107 @@ mod tests {
         deck.update(|player, cx| player.shuffle_in_mode(ShuffleMode::Random, cx));
         let whole = format!(">{}", names.join(" "));
         deck.settles(|order| order != whole);
+    }
+
+    /// `names` in the deck's library, all on one album, `medley` of them with one grouping.
+    fn with_medley(deck: &mut Deck, names: &[&str], medley: &[&str]) {
+        let keys = deck.keys(names);
+        deck.update(|player, _| {
+            let conn = player.meta_conn.as_ref().unwrap();
+            for (at, (key, name)) in keys.iter().zip(names).enumerate() {
+                let grouping = if medley.contains(name) { "g" } else { "" };
+                conn.execute(
+                    "INSERT INTO tracks (path, title, artist, album, album_artist, genre, year,
+                        track_no, disc_no, duration_ms, size, mtime, grouping)
+                     VALUES (?1, ?2, 'A', 'al', 'A', 'g', 0, ?3, 1, 1000, 0, 0, ?4)",
+                    params![key.path.to_str().unwrap(), name, at as i64 + 1, grouping],
+                )
+                .unwrap();
+            }
+
+            player.settings.session.shuffle = true;
+            player.settings.session.keep_groupings = true;
+        });
+    }
+
+    const EIGHT: [&str; 8] = ["a", "b", "m1", "m2", "m3", "c", "d", "e"];
+
+    #[gpui::test]
+    fn a_whole_play_keeps_groupings_together(cx: &mut gpui::TestAppContext) {
+        let mut deck = Deck::new(cx);
+        with_medley(&mut deck, &EIGHT, &["m1", "m2", "m3"]);
+
+        let mut led = 0;
+        for _ in 0..40 {
+            deck.whole(&EIGHT);
+            let order = deck.settles(|order| order.starts_with('>') && order.contains("m1 m2 m3"));
+            led += usize::from(order.starts_with(">m1"));
+        }
+        assert!(led > 0, "one can be where a play begins");
+    }
+
+    #[gpui::test]
+    fn a_track_from_the_middle_of_a_grouping_plays_on_to_its_end(cx: &mut gpui::TestAppContext) {
+        let mut deck = Deck::new(cx);
+        with_medley(&mut deck, &EIGHT, &["m1", "m2", "m3"]);
+
+        for _ in 0..10 {
+            deck.single(&EIGHT, 3);
+            let order = deck.settles(|order| order.contains(">m2 m3 "));
+            let (_, ahead) = order.split_once(">m2 m3 ").unwrap();
+            assert!(order.starts_with("a b >m2"), "{order}");
+            assert!(ahead.contains("m1") && !ahead.starts_with("m1"), "{order}");
+        }
+
+        // Saved and opened again, it's in the same order.
+        let order = deck.order();
+        let (saved, cursor, _) = deck.update(|player, _| player.queue_state()).unwrap();
+        let keys: Vec<TrackKey> = saved.into_iter().map(|entry| entry.0).collect();
+        deck.update(|player, cx| {
+            player.start_session(keys, cursor, Some(0.0), Vec::new(), true, cx)
+        });
+        deck.settles_on(&order);
+    }
+
+    #[gpui::test]
+    fn keep_groupings_switched_while_playing_leaves_the_track_alone(cx: &mut gpui::TestAppContext) {
+        let mut deck = Deck::new(cx);
+        with_medley(&mut deck, &EIGHT, &["m1", "m2", "m3"]);
+        deck.update(|player, _| player.settings.session.keep_groupings = false);
+        deck.single(&EIGHT, 0);
+        deck.settles(|order| order.starts_with(">a"));
+        deck.enqueue(&["e", "m3"]);
+        deck.settles(|order| order.starts_with(">a e* m3* "));
+
+        deck.update(|player, cx| player.set_keep_groupings(true, cx));
+        deck.settles(|order| order.starts_with(">a e* m3* ") && order.contains("m1 m2 m3"));
+
+        // An undo takes the two back out, and the grouping stays whole.
+        assert!(deck.update(|player, cx| player.undo_queue(cx)));
+        deck.settles(|order| {
+            order.starts_with(">a ") && !order.contains('*') && order.contains("m1 m2 m3")
+        });
+
+        deck.update(|player, cx| player.set_keep_groupings(false, cx));
+        deck.settles(|order| order.starts_with(">a "));
+    }
+
+    #[gpui::test]
+    fn keep_groupings_leaves_a_play_in_order_alone(cx: &mut gpui::TestAppContext) {
+        let mut deck = Deck::new(cx);
+        let names = ["m2", "a", "m1", "b", "m3", "c"];
+        with_medley(&mut deck, &names, &["m1", "m2", "m3"]);
+        let keys = deck.keys(&names);
+        deck.update(|player, cx| player.play_in_order(keys, cx));
+        deck.settles_on(">m2 a m1 b m3 c");
+
+        for on in [false, true] {
+            deck.update(|player, cx| player.set_keep_groupings(on, cx));
+            deck.enqueue(&["d"]);
+            deck.settles(|order| order.contains("d*"));
+            assert!(deck.order().ends_with("d* a m1 b m3 c"), "{}", deck.order());
+        }
+        assert!(deck.update(|player, _| player.in_order));
     }
 
     #[gpui::test]

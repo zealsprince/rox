@@ -42,10 +42,11 @@ use crate::workspace::{
     ToggleBackdropAllWindows, ToggleBackdropShader, ToggleBroadcast, ToggleCapture,
     ToggleContinuation, ToggleCrossfade, ToggleCrossfadeAlbums, ToggleDecorations,
     ToggleDesignMode, ToggleDiscord, ToggleEq, ToggleExclusiveOutput, ToggleFavourite,
-    ToggleKeepPitch, ToggleMenubar, ToggleMilkdropBackdrop, ToggleMilkdropHardCuts,
-    ToggleMilkdropLock, ToggleMini, ToggleMute, TogglePostShader, ToggleQuitToTray, ToggleReadings,
-    ToggleResizeLock, ToggleScrobbling, ToggleSeams, ToggleShuffle, ToggleSpeed, ToggleStopAfter,
-    ToggleTheme, ToggleWatchFolders, TrashSelection, VolumeDown, VolumeUp,
+    ToggleKeepGroupings, ToggleKeepPitch, ToggleMenubar, ToggleMilkdropBackdrop,
+    ToggleMilkdropHardCuts, ToggleMilkdropLock, ToggleMini, ToggleMute, TogglePostShader,
+    ToggleQuitToTray, ToggleReadings, ToggleResizeLock, ToggleScrobbling, ToggleSeams,
+    ToggleShuffle, ToggleSpeed, ToggleStopAfter, ToggleTheme, ToggleWatchFolders, TrashSelection,
+    VolumeDown, VolumeUp,
 };
 
 const PLAYBACK: Option<&str> =
@@ -840,6 +841,15 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             &[],
             CycleShuffleMode,
             "keymap-cycle-shuffle-mode.description"
+        ),
+        command!(
+            "toggle_keep_groupings",
+            "keymap-toggle-keep-groupings",
+            Group::Playback,
+            WORKSPACE,
+            &[],
+            ToggleKeepGroupings,
+            "keymap-toggle-keep-groupings.description"
         ),
         command!(
             "cycle_loop",

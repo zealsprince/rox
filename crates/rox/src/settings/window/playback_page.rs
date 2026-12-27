@@ -282,6 +282,22 @@ impl SettingsWindow {
         )
     }
 
+    fn keep_groupings_row(&self, cx: &mut Context<Self>) -> Div {
+        panel::setting_row(
+            rox_i18n::t!("settings-playback-keep-groupings"),
+            Some(rox_i18n::t!("settings-playback-keep-groupings.description")),
+            panel::toggle(
+                self.playback.read(cx).keep_groupings(),
+                |this: &mut Self, on, cx| {
+                    this.playback
+                        .update(cx, |player, cx| player.set_keep_groupings(on, cx));
+                    cx.notify();
+                },
+                cx,
+            ),
+        )
+    }
+
     fn crossfade_albums_row(&self, cx: &mut Context<Self>) -> Div {
         let player = self.playback.read(cx);
         let on = player.crossfade_albums();
@@ -405,6 +421,12 @@ impl SettingsWindow {
                         )
                         .into_any_element()
                     },
+                )
+                .described(
+                    rox_i18n::t!("settings-playback-keep-groupings").as_ref(),
+                    rox_i18n::t!("settings-playback-keep-groupings.description").as_ref(),
+                    &["shuffle", "grouping", "group", "medley", "together", "tag"],
+                    || self.keep_groupings_row(cx).into_any_element(),
                 )
                 .described(
                     rox_i18n::t!("settings-playback-keep-playing").as_ref(),

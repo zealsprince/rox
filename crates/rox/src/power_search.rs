@@ -37,7 +37,6 @@ use rox_panel_kit::ui::{menu_button, small_button};
 use rox_panels::library::cells;
 use rox_panels::library::columns::{self, ColumnSpec};
 use rox_playback::continuation::Scope;
-use rox_playback::engine::reservoir;
 use rox_services::catalog::LibraryEvent;
 use rox_services::player::Player;
 
@@ -1082,12 +1081,8 @@ impl PowerSearch {
         }
 
         let (ids, start): (Vec<i64>, usize) = if shuffled {
-            let rest = reservoir((0..len).filter(|&at| at != ix), QUEUE_CAP - 1);
-            let ids = std::iter::once(ix)
-                .chain(rest)
-                .map(|at| matches.ids[at])
-                .collect();
-            (ids, 0)
+            let ids = matches.ids.clone();
+            (panel::shuffled_ids(&self.state, ids, Some(ix), cx), 0)
         } else {
             let from = ix
                 .saturating_sub(QUEUE_CAP / 2)

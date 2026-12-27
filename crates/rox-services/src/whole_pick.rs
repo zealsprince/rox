@@ -1,10 +1,11 @@
 //! Which tracks a play of something bigger than a queue holds takes: a genre, an artist or a
 //! selection of them. The player shuffles only what it's given, so the choice is made here.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use rox_core::settings::ShuffleMode;
 use rox_library::hash::album_group;
+use rox_library::medley::{self, Medley};
 use rox_library::order::pack_date;
 use rox_library::projection::Projection;
 use rox_playback::engine::{reservoir, shuffle_slice};
@@ -39,21 +40,77 @@ pub fn pick_genre(
     shuffle: Option<ShuffleMode>,
     cap: usize,
 ) -> Vec<u32> {
-    // Two genres played together can share a track.
-    let mut seen = HashSet::new();
-    let rows: Vec<u32> = rows
-        .iter()
-        .copied()
-        .filter(|row| seen.insert(*row))
-        .collect();
-
     match shuffle {
-        None => whole_albums(projection, &rows, cap)
+        None => whole_albums(projection, rows, cap)
             .into_iter()
             .map(|at| rows[at])
             .collect(),
-        Some(_) => pick(projection, &rows, shuffle, cap),
+        Some(_) => pick(projection, rows, shuffle, cap),
     }
+}
+
+/// As [`pick`] for a shuffle that keeps medleys together, none of them cut.
+pub fn pick_medleys(projection: &Projection, rows: &[u32], cap: usize) -> Vec<u32> {
+    if rows.len() <= cap {
+        return rows.to_vec();
+    }
+
+    let mut kept = whole_medleys(projection, rows, None, cap);
+    kept.sort_unstable();
+    kept.into_iter().map(|at| rows[at]).collect()
+}
+
+/// `cap` or fewer of `rows` shuffled, with every medley among them together and in album order.
+/// With `first`, a place in `rows`, that track leads and the rest of its medley is among them.
+pub fn shuffled(
+    projection: &Projection,
+    rows: &[u32],
+    first: Option<usize>,
+    cap: usize,
+) -> Vec<u32> {
+    whole_medleys(projection, rows, first.filter(|&at| at < rows.len()), cap)
+        .into_iter()
+        .map(|at| rows[at])
+        .collect()
+}
+
+/// Places in `rows`, in the order they were drawn. A medley longer than `cap` only plays when
+/// it's drawn first, and then its first tracks.
+fn whole_medleys(
+    projection: &Projection,
+    rows: &[u32],
+    first: Option<usize>,
+    cap: usize,
+) -> Vec<usize> {
+    let medleys: Vec<Option<Medley>> = rows
+        .iter()
+        .map(|&row| Medley::of_row(projection, row))
+        .collect();
+    let mut units = medley::split(&medleys);
+    let mut kept: Vec<usize> = Vec::with_capacity(cap.min(rows.len()));
+
+    if let Some(first) = first
+        && let Some(own) = units.iter().position(|unit| unit.contains(&first))
+    {
+        // From the track picked to its medley's end, then the ones before it.
+        let mut own = units.swap_remove(own);
+        let from = own.iter().position(|&at| at == first).unwrap_or(0);
+        own.rotate_left(from);
+        kept.extend(own.into_iter().take(cap));
+    }
+
+    shuffle_slice(&mut units);
+    for unit in units {
+        if kept.len() == cap {
+            break;
+        }
+        if kept.is_empty() {
+            kept.extend(unit.into_iter().take(cap));
+        } else if kept.len() + unit.len() <= cap {
+            kept.extend(unit);
+        }
+    }
+    kept
 }
 
 /// `cap` or fewer of `rows` from the oldest to the newest, by original release date where a track
@@ -167,7 +224,10 @@ fn whole_albums(projection: &Projection, rows: &[u32], cap: usize) -> Vec<usize>
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use rox_library::rusqlite::Connection;
+    use rox_library::text_tags::TextTag;
     use rox_library::year::Date;
     use rox_library::{TrackRow, store};
 
@@ -287,6 +347,107 @@ mod tests {
         );
     }
 
+    /// Albums of ten tracks, the ones at 2 to 5 of each sharing a grouping, listed by title: the
+    /// album order runs backwards.
+    fn grouped(tracks: usize) -> Projection {
+        let rows: Vec<TrackRow> = (0..tracks)
+            .map(|ix| {
+                let mut row = TrackRow {
+                    path: format!("/m/{ix:05}.mp3"),
+                    title: format!("{ix:05}"),
+                    album_artist: "A".into(),
+                    album: format!("{}", ix / 10),
+                    track_no: 10 - (ix % 10) as u16,
+                    ..Default::default()
+                };
+                if (2..6).contains(&(ix % 10)) {
+                    row.text_tags.set(TextTag::Grouping, "medley");
+                }
+                row
+            })
+            .collect();
+        let mut conn = Connection::open_in_memory().unwrap();
+        store::init_schema(&conn).unwrap();
+        store::insert_batch(&mut conn, &rows).unwrap();
+
+        Projection::load_serial(&conn, false).unwrap()
+    }
+
+    /// How many of each album's four grouped tracks are in `kept`.
+    fn held(p: &Projection, kept: &[u32]) -> HashMap<u32, usize> {
+        let mut held = HashMap::new();
+        for &row in kept {
+            if Medley::of_row(p, row).is_some() {
+                *held.entry(p.album[row as usize]).or_default() += 1;
+            }
+        }
+        held
+    }
+
+    #[test]
+    fn a_pick_past_the_cap_cuts_no_medley() {
+        let p = grouped(4000);
+        let rows = all(&p);
+
+        for _ in 0..20 {
+            let kept = pick_medleys(&p, &rows, 1000);
+            assert_eq!(kept.len(), 1000);
+            assert!(kept.is_sorted_by(|a, b| a < b), "once each, in order");
+
+            let held = held(&p, &kept);
+            assert!(held.values().all(|&n| n == 4), "{held:?}");
+            assert!(held.len() > 60, "even odds hold 100");
+        }
+        assert_eq!(pick_medleys(&p, &rows[..30], 30), rows[..30]);
+    }
+
+    #[test]
+    fn a_shuffled_list_has_its_medleys_whole_and_in_album_order() {
+        let p = grouped(200);
+        let rows = all(&p);
+        let number = |row: u32| p.track_no[row as usize];
+
+        for _ in 0..50 {
+            let kept = shuffled(&p, &rows, None, 100);
+            assert_eq!(kept.len(), 100);
+            for run in kept.chunk_by(|&a, &b| {
+                let (a, b) = (Medley::of_row(&p, a), Medley::of_row(&p, b));
+                a.is_some() && a.map(|m| m.key) == b.map(|m| m.key)
+            }) {
+                if Medley::of_row(&p, run[0]).is_some() {
+                    let run: Vec<u16> = run.iter().map(|&row| number(row)).collect();
+                    assert_eq!(run, [5, 6, 7, 8]);
+                }
+            }
+
+            // From a medley's third track, which brings the rest of it.
+            let led = shuffled(&p, &rows, Some(13), 20);
+            assert_eq!(led[..4], [13, 12, 15, 14]);
+            assert_eq!(led.len(), 20);
+            assert_eq!(led.iter().collect::<HashSet<_>>().len(), 20);
+        }
+    }
+
+    #[test]
+    fn a_medley_longer_than_a_queue_is_cut_to_its_start() {
+        let p = grouped(10);
+        assert_eq!(shuffled(&p, &[2, 3, 4, 5], None, 3), [5, 4, 3]);
+        assert_eq!(shuffled(&p, &[2, 3, 4, 5], Some(1), 3), [3, 2, 5]);
+    }
+
+    #[test]
+    fn a_big_library_is_picked_from_in_no_time() {
+        let p = grouped(60_000);
+        let rows = all(&p);
+
+        let begun = std::time::Instant::now();
+        let kept = pick_medleys(&p, &rows, 1000);
+        println!("1000 of 60,000 in {:?}", begun.elapsed());
+
+        assert_eq!(kept.len(), 1000);
+        assert!(begun.elapsed().as_secs() < 5);
+    }
+
     /// Tracks on an album, from a year, a month and an original year.
     fn dated(tracks: &[(&str, u16, u8, u16)]) -> Projection {
         let rows: Vec<TrackRow> = tracks
@@ -380,8 +541,7 @@ mod tests {
         assert_ne!(first, pick_genre(&p, &rows, None, 200));
 
         // Fewer than a queue holds come shuffled too, all of them and each once.
-        let twice = [&rows[..], &rows[..]].concat();
-        let mut every = pick_genre(&p, &twice, None, 1000);
+        let mut every = pick_genre(&p, &rows, None, 1000);
         assert_ne!(every, rows);
         every.sort_unstable();
         assert_eq!(every, rows);

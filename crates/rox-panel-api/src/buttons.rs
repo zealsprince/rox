@@ -164,6 +164,26 @@ pub const STATES: &[StateSpec] = &[
         ],
     },
     StateSpec {
+        id: "player.keep_groupings",
+        label_key: "button-state-keep-groupings",
+        action: "toggle_keep_groupings",
+        read: read_keep_groupings,
+        cases: &[
+            StateCase {
+                id: "off",
+                label_key: "button-state-keep-groupings-off",
+                icon: icons::LINK,
+                color: "text_faint",
+            },
+            StateCase {
+                id: "on",
+                label_key: "button-state-keep-groupings-on",
+                icon: icons::LINK,
+                color: "accent",
+            },
+        ],
+    },
+    StateSpec {
         id: "player.shuffle_on",
         label_key: "button-state-shuffling",
         action: "toggle_shuffle",
@@ -1090,6 +1110,14 @@ pub fn speed_arg(arg: &str) -> Option<f32> {
     let speed: f64 = arg.parse().ok()?;
 
     speed.is_finite().then(|| pace::clamp_speed(speed) as f32)
+}
+
+fn read_keep_groupings(live: &Live) -> &'static str {
+    if live.player.keep_groupings() {
+        "on"
+    } else {
+        "off"
+    }
 }
 
 fn read_crossfade_albums(live: &Live) -> &'static str {

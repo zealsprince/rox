@@ -366,6 +366,8 @@ pub struct SessionState {
     pub shuffle: bool,
     #[serde(deserialize_with = "lenient::or_default")]
     pub shuffle_mode: ShuffleMode,
+    /// Tracks of one album with the same Grouping stay together under Random and Similar.
+    pub keep_groupings: bool,
     pub continuation: continuation::Mode,
     #[serde(deserialize_with = "lenient::option")]
     pub last_track: Option<LastTrack>,
@@ -448,6 +450,7 @@ impl Default for SessionState {
             loop_mode: "off".into(),
             shuffle: false,
             shuffle_mode: ShuffleMode::Random,
+            keep_groupings: false,
             continuation: continuation::Mode::default(),
             last_track: None,
             last_queue: None,

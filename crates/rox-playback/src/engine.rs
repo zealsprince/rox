@@ -12,6 +12,7 @@ use std::time::Instant;
 
 use rox_library::cue::Span;
 use rox_library::locator::Locator;
+use rox_library::medley::Medley;
 use rox_library::peaks::{PeakBin, PeakLanes};
 use rtrb::Producer;
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
@@ -38,6 +39,8 @@ use crate::shared::{
 };
 use crate::tape::Tape;
 
+mod medleys;
+
 pub enum Cmd {
     TogglePause,
     Seek(f64),
@@ -60,6 +63,8 @@ pub enum Cmd {
     SetLoop(LoopMode),
     SetShuffle(bool),
     ShuffleGroups,
+    /// Whether a shuffle keeps medleys together.
+    SetKeepMedleys(bool),
     OrderTail(Vec<u64>),
     SetStopAfter(bool),
     SetAbLoop(Option<(f64, f64)>),
@@ -67,6 +72,7 @@ pub enum Cmd {
         after: Option<u64>,
         locators: Vec<Locator>,
         groups: Vec<Option<u64>>,
+        medleys: Vec<Option<Medley>>,
         gains: Vec<gain::ReplayGain>,
         spans: Vec<Option<Span>>,
         explicit: bool,
@@ -260,6 +266,8 @@ pub fn seek_in_loop(target: f64, a: f64, b: f64) -> f64 {
 pub struct Engine {
     queue: Vec<Locator>,
     groups: Vec<Option<u64>>,
+    medleys: Vec<Option<Medley>>,
+    keep_medleys: bool,
     gains: Vec<gain::ReplayGain>,
     spans: Vec<Option<Span>>,
     idx: usize,
@@ -342,6 +350,10 @@ pub struct StartQueue {
     pub leads: bool,
     pub explicit: Vec<bool>,
     pub groups: Vec<Option<u64>>,
+    pub medleys: Vec<Option<Medley>>,
+    pub keep_medleys: bool,
+    /// The rest of the medley `start` is in plays after it, wherever it was listed.
+    pub gathers: bool,
     pub gains: Vec<gain::ReplayGain>,
     pub spans: Vec<Option<Span>>,
     pub live_buffer_secs: u32,
@@ -367,6 +379,9 @@ impl Engine {
             leads,
             explicit,
             groups,
+            medleys,
+            keep_medleys,
+            gathers,
             gains,
             spans,
             live_buffer_secs,
@@ -388,6 +403,12 @@ impl Engine {
             start = 0;
         }
 
+        let mut medleys = medleys;
+        medleys.resize(queue.len(), None);
+        if gathers && !order.is_empty() {
+            start = medleys::gather_start(&mut order, start, &medleys);
+        }
+
         let mut groups = groups;
         groups.resize(queue.len(), None);
         let mut gains = gains;
@@ -397,6 +418,8 @@ impl Engine {
         Engine {
             order,
             groups,
+            medleys,
+            keep_medleys,
             gains,
             spans,
             pos: 0,
@@ -601,6 +624,7 @@ impl Engine {
                     }
                     Cmd::SetShuffle(on) => reopen_runahead |= self.set_shuffle(on),
                     Cmd::ShuffleGroups => reopen_runahead |= self.shuffle_groups(),
+                    Cmd::SetKeepMedleys(on) => self.keep_medleys = on,
                     Cmd::OrderTail(ids) => reopen_runahead |= self.order_tail(&ids),
                     Cmd::SetStopAfter(on) => self.stop_after = on,
                     Cmd::SetAbLoop(marks) => {
@@ -630,6 +654,7 @@ impl Engine {
                         after,
                         locators,
                         groups,
+                        medleys,
                         gains,
                         spans,
                         explicit,
@@ -637,6 +662,7 @@ impl Engine {
                         start_secs,
                         restore,
                     } => {
+                        self.medleys.extend(medleys);
                         let at = self.insert(after, locators, groups, gains, spans, explicit);
 
                         let ended = source.is_none() && self.hung_up.is_none() && !self.halted();
@@ -1473,6 +1499,13 @@ impl Engine {
         if a.idx == b.idx {
             return false;
         }
+        if self.keep_medleys
+            && let (Some(x), Some(y)) = (self.medleys[a.idx], self.medleys[b.idx])
+            && x.key == y.key
+            && x.place < y.place
+        {
+            return false;
+        }
         if self.fade_albums {
             return true;
         }
@@ -1928,6 +1961,7 @@ impl Engine {
             });
             self.next_id += 1;
         }
+        self.medleys.resize(self.queue.len(), None);
         let count = new.len();
         self.order.splice(at..at, new);
         if at <= self.pos {
@@ -2038,7 +2072,7 @@ impl Engine {
     ///
     /// What was queued by hand stays ahead of the rest in its own order, and `sort` gets only the
     /// rest. A wrap under Repeat takes in the entries already heard, so there it gets them all.
-    fn reorder_tail(&mut self, sort: impl FnOnce(&mut [OrderEntry])) -> bool {
+    fn reorder_tail(&mut self, medleys: bool, sort: impl FnOnce(&mut [OrderEntry])) -> bool {
         let len = self.order.len();
         let anchor = self.reorder_anchor();
 
@@ -2074,6 +2108,9 @@ impl Engine {
             0
         };
         sort(&mut tail[queued..]);
+        if medleys && self.keep_medleys {
+            self.gather_medleys(start + queued, end);
+        }
 
         let changed = leads
             && self.order[watched]
@@ -2090,7 +2127,7 @@ impl Engine {
     fn set_shuffle(&mut self, on: bool) -> bool {
         let cur = self.order.get(self.reorder_anchor()).map(|e| e.idx);
 
-        self.reorder_tail(|tail| {
+        self.reorder_tail(on, |tail| {
             if on {
                 shuffle_slice(tail);
             } else {
@@ -2115,7 +2152,7 @@ impl Engine {
             None => Unit::Lone(e.idx),
         };
 
-        self.reorder_tail(|tail| {
+        self.reorder_tail(false, |tail| {
             let mut units: Vec<Unit> = Vec::new();
             let mut seen = HashSet::new();
             for entry in tail.iter() {
@@ -2142,12 +2179,10 @@ impl Engine {
     }
 
     fn order_tail(&mut self, ids: &[u64]) -> bool {
-        let rank = |id: u64| {
-            ids.iter()
-                .position(|&want| want == id)
-                .unwrap_or(usize::MAX)
-        };
-        self.reorder_tail(|tail| tail.sort_by_key(|e| rank(e.id)))
+        let rank: HashMap<u64, usize> = ids.iter().zip(0..).map(|(&id, at)| (id, at)).collect();
+        self.reorder_tail(true, |tail| {
+            tail.sort_by_key(|e| rank.get(&e.id).copied().unwrap_or(usize::MAX))
+        })
     }
 
     fn flush_ring(&mut self) -> u64 {
@@ -6052,6 +6087,7 @@ mod tests {
             after: None,
             locators: vec![station("http://example.invalid/live")],
             groups: Vec::new(),
+            medleys: Vec::new(),
             gains: Vec::new(),
             spans: Vec::new(),
             explicit: true,
@@ -6720,6 +6756,7 @@ mod tests {
             after,
             locators,
             groups: Vec::new(),
+            medleys: Vec::new(),
             gains: Vec::new(),
             spans: Vec::new(),
             explicit: true,
@@ -6793,6 +6830,7 @@ mod tests {
                 after: Some(0),
                 locators: vec![local(fx.wav("b.wav", 1.0))],
                 groups: Vec::new(),
+                medleys: Vec::new(),
                 gains: Vec::new(),
                 spans: Vec::new(),
                 explicit: true,

@@ -26,6 +26,7 @@ use rox_core::{QUEUE_CAP, settings};
 use rox_design::assets::icons;
 use rox_design::palette::PanelTheme;
 use rox_design::{palette, tokens};
+use rox_playback::engine::shuffle_slice;
 use rox_services::backdrop::{NowPlayingArt, WindowBackdrop};
 use rox_services::catalog::Library;
 use rox_services::cues::Cues;
@@ -991,7 +992,15 @@ pub fn whole_ids(state: &AppState, rows: &[u32], cx: &App) -> Vec<i64> {
 
 /// As [`whole_ids`] for the tracks of a genre, which come as shuffled albums with shuffle off.
 pub fn genre_ids(state: &AppState, rows: &[u32], cx: &App) -> Vec<i64> {
-    picked_ids(state, rows, whole_pick::pick_genre, cx)
+    // Two genres played together can share a track.
+    let mut seen = std::collections::HashSet::new();
+    let rows: Vec<u32> = rows
+        .iter()
+        .copied()
+        .filter(|row| seen.insert(*row))
+        .collect();
+
+    picked_ids(state, &rows, whole_pick::pick_genre, cx)
 }
 
 fn picked_ids(
@@ -1012,10 +1021,44 @@ fn picked_ids(
     let player = state.player.read(cx);
     let shuffle = player.shuffle().then(|| player.shuffle_mode());
 
-    pick(projection, rows, shuffle, QUEUE_CAP)
+    let picked = match player.shuffles_medleys() {
+        true => whole_pick::pick_medleys(projection, rows, QUEUE_CAP),
+        false => pick(projection, rows, shuffle, QUEUE_CAP),
+    };
+    picked
         .into_iter()
         .map(|row| projection.db_id[row as usize])
         .collect()
+}
+
+/// `ids` shuffled, up to what a queue holds, for a play that's shuffled whatever the player's own
+/// shuffle is. The one at `first` leads. Keep Groupings Together applies to it as well.
+pub fn shuffled_ids(
+    state: &AppState,
+    mut ids: Vec<i64>,
+    first: Option<usize>,
+    cx: &App,
+) -> Vec<i64> {
+    let library = state.library.read(cx);
+    if state.player.read(cx).keep_groupings()
+        && let Some(projection) = library.projection()
+        && let Some(rows) = ids
+            .iter()
+            .map(|&id| library.row_of(id))
+            .collect::<Option<Vec<u32>>>()
+    {
+        return whole_pick::shuffled(projection, &rows, first, QUEUE_CAP)
+            .into_iter()
+            .map(|row| projection.db_id[row as usize])
+            .collect();
+    }
+
+    if let Some(first) = first {
+        ids.swap(0, first);
+    }
+    shuffle_slice(&mut ids[usize::from(first.is_some())..]);
+    ids.truncate(QUEUE_CAP);
+    ids
 }
 
 pub fn queue_tracks(state: &AppState, ids: &[i64], next: bool, cx: &mut App) {

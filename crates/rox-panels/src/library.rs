@@ -33,6 +33,7 @@ use rox_library::projection::{Projection, QUERY_FIELDS, QueryField};
 use rox_library::text_tags::TextTag;
 use rox_library::view::{self, CollapseState, Group, GroupName, Grouping, Row, View, ViewSpec};
 use rox_services::backdrop::WindowBackdrop;
+use rox_services::whole_pick;
 
 use crate::assets::icons;
 use crate::catalog::{LibraryEvent, Phase};
@@ -3909,10 +3910,28 @@ impl LibraryPanel {
         let ids = {
             let delegate = self.table.read(cx).delegate();
             let order = &delegate.order;
-            let rows: Vec<u32> = shuffle_seed(order.len(), delegate.order_pos(ix), SHUFFLE_SEED)
-                .into_iter()
-                .map(|pos| order[pos])
-                .collect();
+            let picked = delegate.order_pos(ix);
+            let medleys = self.state.player.read(cx).keep_groupings();
+            let rows: Vec<u32> = match delegate.projection(cx).filter(|_| medleys) {
+                Some(projection) => {
+                    // Listed twice, a track would split the medley it's in.
+                    let mut seen = HashSet::new();
+                    let once: Vec<u32> = order
+                        .iter()
+                        .copied()
+                        .filter(|&row| !delegate.repeats || seen.insert(row))
+                        .collect();
+                    let picked = picked
+                        .and_then(|pos| order.get(pos))
+                        .and_then(|row| once.iter().position(|held| held == row));
+
+                    whole_pick::shuffled(projection, &once, picked, SHUFFLE_SEED + 1)
+                }
+                None => shuffle_seed(order.len(), picked, SHUFFLE_SEED)
+                    .into_iter()
+                    .map(|pos| order[pos])
+                    .collect(),
+            };
             let ids = delegate.ids_of(&rows, cx);
             if delegate.repeats {
                 first_places(ids)

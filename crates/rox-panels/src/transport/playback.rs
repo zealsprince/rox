@@ -712,6 +712,7 @@ impl TransportPanel {
 
     fn shuffle_menu(&self, window: &mut Window, cx: &mut Context<Self>) -> Entity<PopupMenu> {
         let current = self.state.player.read(cx).shuffle_mode();
+        let groupings = self.state.player.read(cx).keep_groupings();
         let player = self.state.player.clone();
         PopupMenu::build(window, cx, move |menu, _, _| {
             // A left check replaces the row's icon instead of joining it.
@@ -733,7 +734,24 @@ impl TransportPanel {
                         }),
                 );
             }
-            menu
+
+            let player = player.clone();
+            menu.separator().item(
+                PopupMenuItem::element(move |_, _| {
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap(tokens::SPACE_MD)
+                        .w_full()
+                        .child(rox_i18n::t!("settings-playback-keep-groupings"))
+                        .child(panel::toggle_face(groupings))
+                })
+                .on_click(move |_, _, cx| {
+                    player.update(cx, |player, cx| player.set_keep_groupings(!groupings, cx));
+                }),
+            )
         })
     }
 

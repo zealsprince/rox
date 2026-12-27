@@ -2725,6 +2725,7 @@ fn an_unknown_shuffle_mode_costs_only_the_mode() {
     });
     let session: SessionState = serde_json::from_value(json).unwrap();
     assert_eq!(session.shuffle_mode, ShuffleMode::Random);
+    assert!(!session.keep_groupings);
     assert_eq!(session.volume, 0.4);
     assert!(session.muted);
     assert!(session.loop_mode() == LoopMode::All);

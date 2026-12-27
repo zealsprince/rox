@@ -5,13 +5,14 @@ use std::sync::{Arc, LazyLock, Mutex};
 
 use gpui::{
     App, Bounds, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Focusable as _,
-    KeyBinding, MouseButton, MouseDownEvent, ScrollHandle, SharedString, Stateful, Subscription,
-    WeakEntity, Window, actions, div, prelude::*, px, size, svg,
+    KeyBinding, MouseButton, MouseDownEvent, Pixels, ScrollHandle, SharedString, Stateful,
+    Subscription, WeakEntity, Window, actions, div, prelude::*, px, size, svg,
 };
 use gpui_component::input::{Enter, Input, InputEvent, InputState};
 use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_component::scroll::Scrollbar;
 use gpui_component::table::{Column, ColumnSort, Table, TableDelegate, TableEvent, TableState};
+use gpui_component::tooltip::Tooltip;
 use gpui_component::{Sizable, Size};
 use rox_panel_api::spin::Spinner;
 
@@ -164,9 +165,17 @@ const LABEL_CHAR_W: f32 = 7.5;
 
 const LABEL_MIN_W: f32 = 84.;
 
+/// A field's info mark and the gap before it.
+const MARK_W: f32 = 17.;
+
+const TIP_W: Pixels = px(280.);
+
 fn label_column_w(rows: &[usize]) -> f32 {
     rows.iter()
-        .map(|i| field_title(FIELDS[*i].1).chars().count() as f32 * LABEL_CHAR_W)
+        .map(|i| {
+            let mark = field_note(FIELDS[*i].1).map_or(0., |_| MARK_W);
+            field_title(FIELDS[*i].1).chars().count() as f32 * LABEL_CHAR_W + mark
+        })
         .fold(LABEL_MIN_W, f32::max)
         .ceil()
 }
@@ -205,6 +214,40 @@ fn column_shown(key: &str, hidden: &HashSet<String>, shown: &HashSet<String>) ->
 pub(crate) fn field_title(key: &str) -> SharedString {
     rox_i18n::try_translate(&format!("tags-field-{}", key.replace(' ', "-")))
         .unwrap_or_else(|| title_case(key).into())
+}
+
+/// What a field is for, where rox does something with it that its name doesn't say.
+fn field_note(key: &str) -> Option<SharedString> {
+    (key == TextTag::Grouping.column()).then(|| rox_i18n::t!("tags-field-grouping-tip"))
+}
+
+fn with_note(id: impl Into<ElementId>, note: SharedString, on: Div) -> Stateful<Div> {
+    on.id(id).tooltip(move |window, cx| {
+        let note = note.clone();
+
+        // Capped on its own block: a cap on the tooltip's text row clips instead of wrapping.
+        Tooltip::element(move |_, _| div().max_w(TIP_W).child(note.clone())).build(window, cx)
+    })
+}
+
+/// The field's name, with its note behind an info mark where it has one.
+fn noted_title(id: impl Into<ElementId>, key: &str) -> Div {
+    let mark = field_note(key).map(|note| {
+        let glyph = svg()
+            .path(icons::INFO)
+            .size(px(13.))
+            .text_color(palette::text_muted());
+
+        with_note(id, note, div().flex_none().child(glyph))
+    });
+
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(tokens::SPACE_XS)
+        .child(field_title(key))
+        .children(mark)
 }
 
 fn title_case(label: &str) -> String {
@@ -1620,8 +1663,8 @@ impl TableDelegate for CellGrid {
 
         let column = self.column(col_ix, cx);
         let name = match column.key.strip_prefix(TAG_PREFIX) {
-            Some(_) => column.name.clone(),
-            None => field_title(&column.key),
+            Some(_) => div().child(column.name.clone()),
+            None => noted_title("tag-column-note", &column.key),
         };
         div()
             .size_full()

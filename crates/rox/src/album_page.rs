@@ -39,7 +39,6 @@ use rox_panel_api::panel::{self, AppState};
 use rox_panel_api::pin::Pin;
 use rox_panel_api::track_ui::track_columns;
 use rox_panel_kit::ui;
-use rox_playback::engine::shuffle_slice;
 use rox_services::catalog::{Library, LibraryEvent, read_failed};
 use rox_services::thumbs::Thumb;
 
@@ -777,10 +776,7 @@ impl AlbumPage {
 
     /// Plays the page shuffled once, leaving the player's own shuffle as it is.
     fn play_shuffled(&mut self, cx: &mut Context<Self>) {
-        let mut ids = self.held.clone();
-        shuffle_slice(&mut ids);
-        ids.truncate(QUEUE_CAP);
-
+        let ids = panel::shuffled_ids(&self.state, self.held.clone(), None, cx);
         let Some(keys) = self.keys(&ids, cx) else {
             return;
         };

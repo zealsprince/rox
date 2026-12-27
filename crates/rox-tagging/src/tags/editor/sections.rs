@@ -487,7 +487,7 @@ impl TagEditor {
                         .w(label_w)
                         .flex_none()
                         .text_color(palette::text_muted())
-                        .child(field_title(label)),
+                        .child(noted_title(("tag-field-note", i), label)),
                 )
                 .child(div().flex_1().min_w_0().child(field))
                 .when(clearable, |d| {
@@ -552,13 +552,20 @@ impl TagEditor {
     /// One chip per shown text tag the form doesn't hold yet.
     fn rail(&self, rail: Vec<usize>, cx: &mut Context<Self>) -> Div {
         let chips = rail.into_iter().map(|i| {
-            settings_ui::small_button(
+            let chip = settings_ui::small_button(
                 field_title(FIELDS[i].1),
                 icons::PLUS,
                 self.saving,
                 cx.listener(move |this, _, window, cx| this.add_rail_field(i, window, cx)),
             )
-            .keyed(("tag-rail", i))
+            .keyed(("tag-rail", i));
+
+            match field_note(FIELDS[i].1) {
+                Some(note) => {
+                    with_note(("tag-rail-note", i), note, div().child(chip)).into_any_element()
+                }
+                None => chip.into_any_element(),
+            }
         });
 
         div()

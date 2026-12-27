@@ -4,6 +4,7 @@ pub mod buttons;
 pub mod charts;
 pub mod cue_ui;
 pub mod fallback_chrome;
+pub mod floating;
 pub mod group_head;
 pub mod grouping_adds;
 pub mod library_read;

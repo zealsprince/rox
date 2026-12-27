@@ -38,7 +38,7 @@ pub mod wall;
 mod font_picker;
 pub use font_picker::{font_picker, fonts_changed};
 mod icon_picker;
-pub use icon_picker::{OwnIcon, compact_icon_picker, icon_picker};
+pub use icon_picker::{OwnIcon, compact_icon_picker, icon_picker, icon_picker_or_none};
 mod language_picker;
 pub use language_picker::language_picker;
 mod search_picker;

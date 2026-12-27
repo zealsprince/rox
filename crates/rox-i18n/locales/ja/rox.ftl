@@ -864,8 +864,10 @@ button-editor-layout-none = レイアウトを選択
 button-layout-leave = { $name } から戻る
 button-layout-missing = このワークスペースに { $name } という名前のレイアウトはありません
 button-layout-unset = まだレイアウトが選ばれていません
+controls-slider-speed = 速度スライダー
+controls-slider-volume = 音量スライダー
 button-editor-view = ビュー/タブ
-    .description = クリックで表示するものです。その名前のナビゲーションのビューを先に探し、なければタブ、ドロワー、スライド内のパネルを表示します。
+    .description = クリックで表示するものです。その名前のナビゲーションのビューを先に探し、なければタブ、ドロワー、ポップオーバー、スライド内のパネルを表示します。
 button-editor-view-none = ビューまたはタブを選択
 button-editor-jump-view-description = 移動の前に表示するビューまたはタブです。再生中のトラックがそこに表示されます。指定しなければ、ウィンドウ内のすべてのリストが移動し、ほかは変わりません。
 button-editor-jump-view-none = 今のビューのまま
@@ -3766,6 +3768,7 @@ panel-catalog-queue-widget = キューウィジェット
 panel-catalog-renderer = レンダラー
 panel-catalog-canvas = キャンバス
 panel-catalog-seek = シーク
+panel-catalog-popover = ポップオーバー
 panel-catalog-slide = スライド
 panel-catalog-spectrogram = スペクトログラム
 panel-catalog-spectrum = スペクトラム
@@ -4641,6 +4644,20 @@ drawer-scope-main = メインパネル
 drawer-title = ドロワー
 drawer-trigger-hover = ホバー
 drawer-trigger-selection = 選択
+
+## Popover panel
+
+popover-color = 色
+popover-height = 高さ
+    .description = 開いたパネルの高さです。ウィンドウが狭いときは縮みます
+popover-icon = アイコン
+    .description = ボタンのアイコンです。アイコンもラベルもない場合は、開くパネルのアイコンを表示します
+popover-label = ラベル
+    .description = アイコンの横、またはアイコンの代わりにボタンに表示する文字です
+popover-slot-panel = ポップオーバーのパネル: { $panel }
+popover-title = ポップオーバー
+popover-width = 幅
+    .description = 開いたパネルの幅です。ウィンドウが狭いときは縮みます
 
 ## Mini player
 mini-tip-back = 通常のレイアウトに戻る
@@ -5893,6 +5910,7 @@ panel-title-metadata = メタデータ
 panel-title-output = 出力
 panel-title-overlay = オーバーレイ
 panel-title-playlists = プレイリスト
+panel-title-popover = ポップオーバー
 panel-title-queue = キュー
 panel-title-queue-widget = キューウィジェット
 panel-title-canvas = キャンバス

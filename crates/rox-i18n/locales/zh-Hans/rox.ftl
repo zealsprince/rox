@@ -864,8 +864,10 @@ button-editor-layout-none = 选择布局
 button-layout-leave = 离开 { $name }
 button-layout-missing = 此工作区没有名为 { $name } 的布局
 button-layout-unset = 尚未选择布局
+controls-slider-speed = 速度滑块
+controls-slider-volume = 音量滑块
 button-editor-view = 视图/标签页
-    .description = 点击后显示的内容。先找导航中该名称的视图，再找标签页、抽屉或幻灯片中的面板。
+    .description = 点击后显示的内容。先找导航中该名称的视图，再找标签页、抽屉、弹出面板或幻灯片中的面板。
 button-editor-view-none = 选择视图或标签页
 button-editor-jump-view-description = 跳转前要显示的视图或标签页，正在播放的曲目会出现在那里。不选则窗口里所有列表都跳，其他不变。
 button-editor-jump-view-none = 保持当前视图
@@ -3765,6 +3767,7 @@ panel-catalog-queue-widget = 队列部件
 panel-catalog-renderer = 渲染器
 panel-catalog-canvas = 画布
 panel-catalog-seek = 进度
+panel-catalog-popover = 弹出面板
 panel-catalog-slide = 幻灯片
 panel-catalog-spectrogram = 频谱图
 panel-catalog-spectrum = 频谱
@@ -4640,6 +4643,20 @@ drawer-scope-main = 主面板
 drawer-title = 抽屉
 drawer-trigger-hover = 悬停
 drawer-trigger-selection = 选中
+
+## Popover panel
+
+popover-color = 颜色
+popover-height = 高度
+    .description = 面板打开时的高度。窗口空间不足时会缩小
+popover-icon = 图标
+    .description = 按钮上的图标。没有图标也没有标签时，显示它所打开的面板的图标
+popover-label = 标签
+    .description = 按钮上的文字，放在图标旁边或代替图标
+popover-slot-panel = 弹出的面板：{ $panel }
+popover-title = 弹出面板
+popover-width = 宽度
+    .description = 面板打开时的宽度。窗口空间不足时会缩小
 
 ## Mini player
 mini-tip-back = 回到完整布局
@@ -5892,6 +5909,7 @@ panel-title-metadata = 元数据
 panel-title-output = 输出
 panel-title-overlay = 覆盖层
 panel-title-playlists = 播放列表
+panel-title-popover = 弹出面板
 panel-title-queue = 队列
 panel-title-queue-widget = 队列部件
 panel-title-canvas = 画布

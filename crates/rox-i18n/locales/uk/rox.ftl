@@ -916,8 +916,10 @@ button-editor-layout-none = Виберіть розкладку
 button-layout-leave = Вийти з { $name }
 button-layout-missing = У цьому робочому просторі немає розкладки { $name }
 button-layout-unset = Розкладку ще не вибрано
+controls-slider-speed = Повзунок швидкості
+controls-slider-volume = Повзунок гучності
 button-editor-view = Вигляд/вкладка
-    .description = Що показує клацання. Спершу шукається вигляд навігації з цією назвою, потім панель у вкладці, шухляді або слайді.
+    .description = Що показує клацання. Спершу шукається вигляд навігації з цією назвою, потім панель у вкладці, шухляді, спливній панелі або слайді.
 button-editor-view-none = Виберіть вигляд або вкладку
 button-editor-jump-view-description = Вигляд або вкладка, які відкриються перед переходом, щоб трек, що грає, з'явився там. Без вибору переходять усі списки вікна, а решта не змінюється.
 button-editor-jump-view-none = Лишити поточний вигляд
@@ -3945,6 +3947,7 @@ panel-catalog-queue-widget = Віджет черги
 panel-catalog-renderer = Рендерер
 panel-catalog-canvas = Полотно
 panel-catalog-seek = Перемотка
+panel-catalog-popover = Спливна панель
 panel-catalog-slide = Слайд
 panel-catalog-spectrogram = Спектрограма
 panel-catalog-spectrum = Спектр
@@ -4923,6 +4926,20 @@ drawer-scope-main = Головна панель
 drawer-title = Шухляда
 drawer-trigger-hover = Наведення
 drawer-trigger-selection = Вибір
+
+## Popover panel
+
+popover-color = Колір
+popover-height = Висота
+    .description = Висота відкритої панелі. У тісному вікні вона зменшується
+popover-icon = Значок
+    .description = Значок на кнопці. Без значка й підпису кнопка показує значок панелі, яку відкриває
+popover-label = Підпис
+    .description = Текст на кнопці, поруч зі значком або замість нього
+popover-slot-panel = Панель у спливному вікні: { $panel }
+popover-title = Спливна панель
+popover-width = Ширина
+    .description = Ширина відкритої панелі. У тісному вікні вона зменшується
 
 ## Mini player
 mini-tip-back = Назад до повної розкладки
@@ -6247,6 +6264,7 @@ panel-title-metadata = Метадані
 panel-title-output = Вихід
 panel-title-overlay = Накладка
 panel-title-playlists = Списки відтворення
+panel-title-popover = Спливна панель
 panel-title-queue = Черга
 panel-title-queue-widget = Віджет черги
 panel-title-canvas = Полотно

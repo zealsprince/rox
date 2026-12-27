@@ -897,8 +897,10 @@ button-editor-layout-none = Choisir une disposition
 button-layout-leave = Quitter { $name }
 button-layout-missing = Cet espace de travail n'a pas de disposition nommée { $name }
 button-layout-unset = Aucune disposition choisie
+controls-slider-speed = Curseur de vitesse
+controls-slider-volume = Curseur de volume
 button-editor-view = Vue/onglet
-    .description = Ce qu'affiche un clic. Une vue de la Navigation portant ce nom passe d'abord, puis un panneau dans un onglet, un tiroir ou une diapositive.
+    .description = Ce qu'affiche un clic. Une vue de la Navigation portant ce nom passe d'abord, puis un panneau dans un onglet, un tiroir, une bulle ou une diapositive.
 button-editor-view-none = Choisir une vue ou un onglet
 button-editor-jump-view-description = La vue ou l'onglet à afficher avant le saut, pour que la piste en cours y apparaisse. Sans choix, toutes les listes de la fenêtre sautent et rien d'autre ne change.
 button-editor-jump-view-none = Garder la vue actuelle
@@ -3911,6 +3913,7 @@ panel-catalog-queue-widget = Widget de file
 panel-catalog-renderer = Moteur de rendu
 panel-catalog-canvas = Canevas
 panel-catalog-seek = Progression
+panel-catalog-popover = Bulle
 panel-catalog-slide = Diaporama
 panel-catalog-spectrogram = Spectrogramme
 panel-catalog-spectrum = Spectre
@@ -4895,6 +4898,20 @@ drawer-scope-main = Panneau principal
 drawer-title = Tiroir
 drawer-trigger-hover = Survol
 drawer-trigger-selection = Sélection
+
+## Popover panel
+
+popover-color = Couleur
+popover-height = Hauteur
+    .description = La hauteur du panneau à l'ouverture. Elle se réduit dans une fenêtre trop petite
+popover-icon = Icône
+    .description = L'icône du bouton. Sans icône ni libellé, il prend celle du panneau qu'il ouvre
+popover-label = Libellé
+    .description = Le texte du bouton, à côté de l'icône ou à sa place
+popover-slot-panel = Panneau de la bulle : { $panel }
+popover-title = Bulle
+popover-width = Largeur
+    .description = La largeur du panneau à l'ouverture. Elle se réduit dans une fenêtre trop petite
 
 ## Mini player
 mini-tip-back = Retour à la disposition complète
@@ -6189,6 +6206,7 @@ panel-title-metadata = Métadonnées
 panel-title-output = Sortie
 panel-title-overlay = Surcouche
 panel-title-playlists = Playlists
+panel-title-popover = Bulle
 panel-title-queue = File d'attente
 panel-title-queue-widget = Widget de file
 panel-title-canvas = Canevas

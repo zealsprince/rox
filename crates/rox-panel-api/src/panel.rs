@@ -2485,6 +2485,7 @@ impl Render for PopoutHost {
                 })
                 .children(self.backdrop.layer(&self.state.now_art, window, cx))
                 .child(self.panel_view.view())
+                .children(crate::floating::layer(window, cx))
                 .when_some(self.context_menu.as_ref(), |this, (position, menu, _)| {
                     this.child(
                         deferred(

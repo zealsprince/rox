@@ -889,8 +889,10 @@ button-editor-layout-none = Scegli un layout
 button-layout-leave = Esci da { $name }
 button-layout-missing = Questo spazio di lavoro non ha un layout chiamato { $name }
 button-layout-unset = Nessun layout scelto
+controls-slider-speed = Cursore della velocità
+controls-slider-volume = Cursore del volume
 button-editor-view = Vista/scheda
-    .description = Ciò che mostra un clic. Prima viene una vista della Navigazione con quel nome, poi un pannello in una scheda, un cassetto o una diapositiva.
+    .description = Ciò che mostra un clic. Prima viene una vista della Navigazione con quel nome, poi un pannello in una scheda, un cassetto, un popover o una diapositiva.
 button-editor-view-none = Scegli una vista o una scheda
 button-editor-jump-view-description = La vista o la scheda da mostrare prima del salto, così la traccia in riproduzione compare lì. Senza, saltano tutte le liste della finestra e non cambia altro.
 button-editor-jump-view-none = Mantieni la vista attuale
@@ -3868,6 +3870,7 @@ panel-catalog-queue-widget = Widget coda
 panel-catalog-renderer = Renderer
 panel-catalog-canvas = Tela
 panel-catalog-seek = Avanzamento
+panel-catalog-popover = Popover
 panel-catalog-slide = Diapositiva
 panel-catalog-spectrogram = Spettrogramma
 panel-catalog-spectrum = Spettro
@@ -4871,6 +4874,20 @@ drawer-scope-main = Pannello principale
 drawer-title = Cassetto
 drawer-trigger-hover = Passaggio
 drawer-trigger-selection = Selezione
+
+## Popover panel
+
+popover-color = Colore
+popover-height = Altezza
+    .description = Quanto è alto il pannello aperto. Si restringe in una finestra con meno spazio
+popover-icon = Icona
+    .description = L'icona del pulsante. Senza icona né etichetta mostra quella del pannello che apre
+popover-label = Etichetta
+    .description = Il testo del pulsante, accanto all'icona o al suo posto
+popover-slot-panel = Pannello del popover: { $panel }
+popover-title = Popover
+popover-width = Larghezza
+    .description = Quanto è largo il pannello aperto. Si restringe in una finestra con meno spazio
 
 ## Mini player
 mini-tip-back = Torna al layout completo
@@ -6156,6 +6173,7 @@ panel-title-metadata = Metadati
 panel-title-output = Uscita
 panel-title-overlay = Overlay
 panel-title-playlists = Playlist
+panel-title-popover = Popover
 panel-title-queue = Coda
 panel-title-queue-widget = Widget coda
 panel-title-canvas = Tela

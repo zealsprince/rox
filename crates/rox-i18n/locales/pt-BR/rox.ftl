@@ -888,8 +888,10 @@ button-editor-layout-none = Escolha um layout
 button-layout-leave = Sair de { $name }
 button-layout-missing = Este espaço de trabalho não tem um layout chamado { $name }
 button-layout-unset = Nenhum layout escolhido ainda
+controls-slider-speed = Barra de velocidade
+controls-slider-volume = Barra de volume
 button-editor-view = Visão/aba
-    .description = O que um clique mostra. Primeiro vem uma visão da Navegação com esse nome, depois um painel em uma aba, gaveta ou slide.
+    .description = O que um clique mostra. Primeiro vem uma visão da Navegação com esse nome, depois um painel em uma aba, gaveta, popover ou slide.
 button-editor-view-none = Escolha uma visão ou aba
 button-editor-jump-view-description = A visão ou aba a mostrar antes do pulo, para que a faixa tocando apareça nela. Sem ela, todas as listas da janela pulam e nada mais muda.
 button-editor-jump-view-none = Manter a visão atual
@@ -3857,6 +3859,7 @@ panel-catalog-queue-widget = Widget de fila
 panel-catalog-renderer = Renderizador
 panel-catalog-canvas = Canvas
 panel-catalog-seek = Posição
+panel-catalog-popover = Popover
 panel-catalog-slide = Slide
 panel-catalog-spectrogram = Espectrograma
 panel-catalog-spectrum = Espectro
@@ -4833,6 +4836,20 @@ drawer-scope-main = Painel principal
 drawer-title = Gaveta
 drawer-trigger-hover = Mouse em cima
 drawer-trigger-selection = Seleção
+
+## Popover panel
+
+popover-color = Cor
+popover-height = Altura
+    .description = A altura do painel aberto. Ele encolhe em uma janela com menos espaço
+popover-icon = Ícone
+    .description = O ícone do botão. Sem ícone nem rótulo, ele mostra o ícone do painel que abre
+popover-label = Rótulo
+    .description = O texto do botão, ao lado do ícone ou no lugar dele
+popover-slot-panel = Painel do popover: { $panel }
+popover-title = Popover
+popover-width = Largura
+    .description = A largura do painel aberto. Ele encolhe em uma janela com menos espaço
 
 ## Mini player
 mini-tip-back = Voltar para o layout completo
@@ -6122,6 +6139,7 @@ panel-title-metadata = Metadados
 panel-title-output = Saída
 panel-title-overlay = Overlay
 panel-title-playlists = Playlists
+panel-title-popover = Popover
 panel-title-queue = Fila
 panel-title-queue-widget = Widget de fila
 panel-title-canvas = Canvas

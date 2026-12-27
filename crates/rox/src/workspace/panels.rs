@@ -517,6 +517,7 @@ pub(crate) fn register_panels(state: &AppState, workspace: WeakEntity<Workspace>
     composite!("overlay", OverlayPanel);
     // "depth" was this panel's old name; saved layouts still use it.
     composite!("depth", OverlayPanel);
+    composite!("popover", PopoverPanel);
     composite!("slide", SlidePanel);
     composite!("navigation", NavigationPanel);
 

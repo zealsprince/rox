@@ -909,8 +909,10 @@ button-editor-layout-none = Choose a layout
 button-layout-leave = Back from { $name }
 button-layout-missing = This workspace has no layout named { $name }
 button-layout-unset = No layout chosen yet
+controls-slider-speed = Speed Slider
+controls-slider-volume = Volume Slider
 button-editor-view = View/Tab
-    .description = What a click shows. A Navigation's view by that name comes first, then a panel in a tab, a drawer or a slide.
+    .description = What a click shows. A Navigation's view by that name comes first, then a panel in a tab, a drawer, a popover or a slide.
 button-editor-view-none = Choose a view or tab
 button-editor-jump-view-description = The view or tab to show before the jump, so the playing track comes up there. Without one, every list in the window jumps and nothing else changes.
 button-editor-jump-view-none = Keep the current view
@@ -3935,6 +3937,7 @@ panel-catalog-queue-widget = Queue Widget
 panel-catalog-renderer = Renderer
 panel-catalog-canvas = Canvas
 panel-catalog-seek = Seek
+panel-catalog-popover = Popover
 panel-catalog-slide = Slide
 panel-catalog-spectrogram = Spectrogram
 panel-catalog-spectrum = Spectrum
@@ -4878,6 +4881,20 @@ drawer-scope-main = Main Panel
 drawer-title = Drawer
 drawer-trigger-hover = Hover
 drawer-trigger-selection = Selection
+
+## Popover panel
+
+popover-color = Color
+popover-height = Height
+    .description = How tall the panel opens. It shrinks in a window with less room
+popover-icon = Icon
+    .description = The icon on the button. With no icon and no label, it shows the icon of the panel it opens
+popover-label = Label
+    .description = The text on the button, beside the icon or instead of it
+popover-slot-panel = Popover panel: { $panel }
+popover-title = Popover
+popover-width = Width
+    .description = How wide the panel opens. It shrinks in a window with less room
 
 ## Mini player
 
@@ -6209,6 +6226,7 @@ panel-title-metadata = Metadata
 panel-title-output = Output
 panel-title-overlay = Overlay
 panel-title-playlists = Playlists
+panel-title-popover = Popover
 panel-title-queue = Queue
 panel-title-queue-widget = Queue Widget
 panel-title-canvas = Canvas

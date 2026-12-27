@@ -896,8 +896,10 @@ button-editor-layout-none = Elige una disposición
 button-layout-leave = Volver desde { $name }
 button-layout-missing = Este espacio de trabajo no tiene una disposición llamada { $name }
 button-layout-unset = Aún no hay disposición elegida
+controls-slider-speed = Deslizador de velocidad
+controls-slider-volume = Deslizador de volumen
 button-editor-view = Vista/pestaña
-    .description = Lo que muestra un clic. Primero se busca una vista de la Navegación con ese nombre y después un panel en una pestaña, un cajón o una diapositiva.
+    .description = Lo que muestra un clic. Primero se busca una vista de la Navegación con ese nombre y después un panel en una pestaña, un cajón, una ventana emergente o una diapositiva.
 button-editor-view-none = Elige una vista o pestaña
 button-editor-jump-view-description = La vista o pestaña que se muestra antes del salto, para que la pista que suena aparezca ahí. Sin ella, saltan todas las listas de la ventana y no cambia nada más.
 button-editor-jump-view-none = Mantener la vista actual
@@ -3899,6 +3901,7 @@ panel-catalog-queue-widget = Widget de cola
 panel-catalog-renderer = Renderizador
 panel-catalog-canvas = Lienzo
 panel-catalog-seek = Posición
+panel-catalog-popover = Ventana emergente
 panel-catalog-slide = Diapositiva
 panel-catalog-spectrogram = Espectrograma
 panel-catalog-spectrum = Espectro
@@ -4899,6 +4902,20 @@ drawer-scope-main = Panel principal
 drawer-title = Cajón
 drawer-trigger-hover = Cursor encima
 drawer-trigger-selection = Selección
+
+## Popover panel
+
+popover-color = Color
+popover-height = Alto
+    .description = El alto con el que se abre el panel. Se encoge en una ventana con menos espacio
+popover-icon = Icono
+    .description = El icono del botón. Sin icono ni etiqueta, muestra el icono del panel que abre
+popover-label = Etiqueta
+    .description = El texto del botón, junto al icono o en su lugar
+popover-slot-panel = Panel de la ventana emergente: { $panel }
+popover-title = Ventana emergente
+popover-width = Ancho
+    .description = El ancho con el que se abre el panel. Se encoge en una ventana con menos espacio
 
 ## Mini player
 mini-tip-back = Volver a la disposición completa
@@ -6196,6 +6213,7 @@ panel-title-metadata = Metadatos
 panel-title-output = Salida
 panel-title-overlay = Superposición
 panel-title-playlists = Listas de reproducción
+panel-title-popover = Ventana emergente
 panel-title-queue = Cola
 panel-title-queue-widget = Widget de cola
 panel-title-canvas = Lienzo

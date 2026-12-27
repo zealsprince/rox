@@ -38,6 +38,7 @@ use crate::panels::group::GroupPanel;
 use crate::panels::menu::{MenuConfig, MenuPanel};
 use crate::panels::navigation::NavigationPanel;
 use crate::panels::overlay::OverlayPanel;
+use crate::panels::popover::PopoverPanel;
 use crate::panels::queue_widget::QueueWidgetPanel;
 use crate::panels::slide::SlidePanel;
 use crate::panels::window_controls::{ControlItem, WindowControlsConfig, WindowControlsPanel};
@@ -1566,6 +1567,13 @@ impl Render for Workspace {
                         cx.stop_propagation();
                         return;
                     }
+                    if !rox_panel_api::floating::cards(window, cx).is_empty() {
+                        window.defer(cx, |window, cx| {
+                            rox_panel_api::floating::close_newest(window, cx);
+                        });
+                        cx.stop_propagation();
+                        return;
+                    }
                     if this.dock.update(cx, |dock, cx| dock.zoom_out(window, cx)) {
                         cx.stop_propagation();
                     }
@@ -1662,6 +1670,7 @@ impl Render for Workspace {
                             .child(palette::floored(|| self.menubar(true, window, cx))),
                     )
                 })
+                .children(rox_panel_api::floating::layer(window, cx))
                 // Not deferred: gpui panics on a defer_draw inside a deferred draw.
                 // `overlay_phase` keeps a panel's end-of-frame shader pass from swallowing it.
                 .when_some(self.quick_play.clone(), |d, modal| {

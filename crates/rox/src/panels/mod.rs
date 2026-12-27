@@ -5,6 +5,7 @@ pub mod group;
 pub mod menu;
 pub mod navigation;
 pub mod overlay;
+pub mod popover;
 pub mod queue_widget;
 pub mod renderer;
 pub mod slide;

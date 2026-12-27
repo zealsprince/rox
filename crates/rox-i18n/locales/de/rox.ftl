@@ -882,8 +882,10 @@ button-editor-layout-none = Layout wählen
 button-layout-leave = Zurück von { $name }
 button-layout-missing = Diese Arbeitsfläche hat kein Layout namens { $name }
 button-layout-unset = Noch kein Layout gewählt
+controls-slider-speed = Geschwindigkeitsregler
+controls-slider-volume = Lautstärkeregler
 button-editor-view = Ansicht/Tab
-    .description = Was ein Klick zeigt. Zuerst zählt eine Ansicht der Navigation mit diesem Namen, dann ein Panel in einem Tab, einer Schublade oder einer Folie.
+    .description = Was ein Klick zeigt. Zuerst zählt eine Ansicht der Navigation mit diesem Namen, dann ein Panel in einem Tab, einer Schublade, einem Popover oder einer Folie.
 button-editor-view-none = Ansicht oder Tab wählen
 button-editor-jump-view-description = Die Ansicht oder der Tab, der vor dem Sprung gezeigt wird, damit der laufende Titel dort erscheint. Ohne Auswahl springt jede Liste im Fenster, sonst ändert sich nichts.
 button-editor-jump-view-none = Ansicht beibehalten
@@ -3848,6 +3850,7 @@ panel-catalog-queue-widget = Warteschlangen-Widget
 panel-catalog-renderer = Renderer
 panel-catalog-canvas = Leinwand
 panel-catalog-seek = Position
+panel-catalog-popover = Popover
 panel-catalog-slide = Folie
 panel-catalog-spectrogram = Spektrogramm
 panel-catalog-spectrum = Spektrum
@@ -4815,6 +4818,20 @@ drawer-scope-main = Hauptpanel
 drawer-title = Schublade
 drawer-trigger-hover = Überfahren
 drawer-trigger-selection = Auswahl
+
+## Popover panel
+
+popover-color = Farbe
+popover-height = Höhe
+    .description = Wie hoch das Panel aufgeht. In einem Fenster mit weniger Platz schrumpft es
+popover-icon = Symbol
+    .description = Das Symbol auf der Schaltfläche. Ohne Symbol und ohne Beschriftung zeigt sie das Symbol des Panels, das sie öffnet
+popover-label = Beschriftung
+    .description = Der Text auf der Schaltfläche, neben dem Symbol oder an seiner Stelle
+popover-slot-panel = Popover-Panel: { $panel }
+popover-title = Popover
+popover-width = Breite
+    .description = Wie breit das Panel aufgeht. In einem Fenster mit weniger Platz schrumpft es
 
 ## Mini player
 mini-tip-back = Zurück zum vollen Layout
@@ -6094,6 +6111,7 @@ panel-title-metadata = Metadaten
 panel-title-output = Ausgabe
 panel-title-overlay = Overlay
 panel-title-playlists = Playlists
+panel-title-popover = Popover
 panel-title-queue = Warteschlange
 panel-title-queue-widget = Warteschlangen-Widget
 panel-title-canvas = Leinwand

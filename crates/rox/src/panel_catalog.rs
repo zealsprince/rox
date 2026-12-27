@@ -12,6 +12,7 @@ use crate::panels::group::{GroupConfig, GroupPanel};
 use crate::panels::menu::{MenuConfig, MenuPanel};
 use crate::panels::navigation::{NavigationConfig, NavigationPanel};
 use crate::panels::overlay::{OverlayConfig, OverlayPanel};
+use crate::panels::popover::{PopoverConfig, PopoverPanel};
 use crate::panels::queue_widget::{QueueWidgetConfig, QueueWidgetPanel};
 use crate::panels::renderer::{RendererConfig, RendererPanel};
 use crate::panels::slide::{SlideConfig, SlidePanel};
@@ -345,6 +346,17 @@ pub(crate) static ARRANGEMENT: PanelSection = PanelSection {
             build: |state, ws, _, cx| {
                 Arc::new(
                     cx.new(|cx| OverlayPanel::new(state.clone(), ws, OverlayConfig::default(), cx)),
+                )
+            },
+        },
+        PanelDef {
+            label: "panel-catalog-popover",
+            name: "popover",
+            icon: icons::BRING_TO_FRONT,
+            placement: PanelPlacement::Center,
+            build: |state, ws, _, cx| {
+                Arc::new(
+                    cx.new(|cx| PopoverPanel::new(state.clone(), ws, PopoverConfig::default(), cx)),
                 )
             },
         },

@@ -2,9 +2,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    MouseButton, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Rgba, SharedString, Stateful,
-    Subscription, WeakEntity, Window, canvas, div, prelude::*, px, svg,
+    AnyElement, AnyWindowHandle, App, Bounds, Context, Div, Entity, EventEmitter, FocusHandle,
+    Focusable, MouseButton, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Rgba,
+    SharedString, Stateful, Subscription, WeakEntity, Window, canvas, div, prelude::*, px, svg,
 };
 use gpui_component::Sizable as _;
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -25,9 +25,11 @@ use rox_panel_api::position_bound;
 use rox_panel_api::source::TrackSource;
 use rox_panel_kit::ui as settings_ui;
 use rox_panel_kit::{
-    Align, PickRow, SearchPicker, Tip, icon_picker, justify, picker, search_picker, setting_row,
+    Align, PickRow, ScrubState, SearchPicker, Tip, icon_picker, justify, picker, search_picker,
+    setting_row,
 };
-use rox_panels::transport::{SPEEDS, speed_label};
+use rox_panels::transport::{SPEEDS, speed_label, volume_wheel, wheel_notches};
+use rox_playback::pace;
 use rox_services::catalog::LibraryEvent;
 
 use crate::commands;
@@ -68,6 +70,40 @@ pub enum WellItem {
     Furniture(
         #[serde(serialize_with = "save_furniture", deserialize_with = "load_furniture")] Furniture,
     ),
+    Slider(Slider),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Slider {
+    Speed,
+    Volume,
+}
+
+impl Slider {
+    const ALL: [Slider; 2] = [Slider::Speed, Slider::Volume];
+
+    fn label(self) -> SharedString {
+        match self {
+            Slider::Speed => rox_i18n::t!("controls-slider-speed"),
+
+            Slider::Volume => rox_i18n::t!("controls-slider-volume"),
+        }
+    }
+
+    fn entry(self) -> panel::ArrangeEntry<WellItem> {
+        panel::ArrangeEntry {
+            id: match self {
+                Slider::Speed => "slider-speed".into(),
+                Slider::Volume => "slider-volume".into(),
+            },
+            label: self.label(),
+            icon: Some(icons::SLIDERS),
+            value: WellItem::Slider(self),
+            repeats: false,
+            variants: Vec::new(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -104,6 +140,7 @@ fn load_furniture<'de, D: serde::Deserializer<'de>>(
 enum Placed<'a> {
     Button(&'a CustomButton),
     Furniture(Furniture),
+    Slider(Slider),
 }
 
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -141,6 +178,12 @@ fn normalize_items(items: &[WellItem], buttons: &[CustomButton]) -> Vec<WellItem
         match item {
             WellItem::Furniture(_) => out.push(*item),
 
+            WellItem::Slider(_) => {
+                if !out.contains(item) {
+                    out.push(*item);
+                }
+            }
+
             WellItem::Button(id) => {
                 let defined = buttons.iter().any(|def| def.id == *id);
                 if defined && !out.contains(item) {
@@ -158,6 +201,7 @@ fn placed<'a>(items: &[WellItem], buttons: &'a [CustomButton]) -> Vec<Placed<'a>
         .iter()
         .filter_map(|item| match item {
             WellItem::Furniture(kind) => Some(Placed::Furniture(*kind)),
+            WellItem::Slider(slider) => Some(Placed::Slider(*slider)),
             WellItem::Button(id) => buttons.iter().find(|def| def.id == *id).map(Placed::Button),
         })
         .collect()
@@ -198,6 +242,7 @@ fn well_registry(buttons: &[CustomButton]) -> Vec<panel::ArrangeEntry<WellItem>>
         })
         .collect();
 
+    entries.extend(Slider::ALL.map(Slider::entry));
     entries.extend(
         FURNITURE
             .iter()
@@ -207,7 +252,7 @@ fn well_registry(buttons: &[CustomButton]) -> Vec<panel::ArrangeEntry<WellItem>>
     entries
 }
 
-fn icon_for(path: &str) -> &'static str {
+pub(crate) fn icon_for(path: &str) -> &'static str {
     icons::CATALOG
         .iter()
         .find(|entry| **entry == path)
@@ -215,7 +260,7 @@ fn icon_for(path: &str) -> &'static str {
         .unwrap_or(icons::SQUARE_DASHED)
 }
 
-fn color_for(role: &str) -> Rgba {
+pub(crate) fn color_for(role: &str) -> Rgba {
     let Some(entry) = palette::ROLES.iter().find(|entry| entry.name == role) else {
         return palette::text();
     };
@@ -719,6 +764,8 @@ pub struct ControlsPanel {
     tab_panel: Option<WeakEntity<TabPanel>>,
     tips: HashMap<(u64, String), (Entity<InputState>, Subscription)>,
     open: HashSet<u64>,
+    speed_scrub: ScrubState,
+    volume_scrub: ScrubState,
     marks: MarkCache,
     /// The button held down, by its id, while its command repeats.
     held: Option<(u64, Hold)>,
@@ -760,6 +807,8 @@ impl ControlsPanel {
             tab_panel: None,
             tips: HashMap::new(),
             open: HashSet::new(),
+            speed_scrub: ScrubState::default(),
+            volume_scrub: ScrubState::default(),
             marks: MarkCache::default(),
             held: None,
             window: None,
@@ -812,7 +861,7 @@ impl ControlsPanel {
                     buttons::read_state(&def.state, &live)
                 }
 
-                Placed::Furniture(_) => None,
+                Placed::Furniture(_) | Placed::Slider(_) => None,
             })
             .collect()
     }
@@ -869,12 +918,160 @@ impl ControlsPanel {
                 Placed::Furniture(Furniture::Divider(style)) => {
                     panel::divider(*style, panel::bar_height(1.0)).into_any_element()
                 }
+
+                Placed::Slider(Slider::Speed) => self.speed_slider(cx).into_any_element(),
+
+                Placed::Slider(Slider::Volume) => self.volume_slider(cx).into_any_element(),
             };
             children.push(child);
         }
 
         strip.children(children)
     }
+
+    fn speed_slider(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let player = self.state.player.clone();
+        let speed = player.read(cx).speed();
+        let look = tokens::slider_look();
+
+        let set = {
+            let player = player.clone();
+            move |fraction: f32, cx: &mut App| {
+                let speed = fraction_speed(fraction);
+                player.update(cx, |player, cx| player.set_speed(speed, cx));
+            }
+        };
+        slider_element(
+            Slider::Speed,
+            &self.speed_scrub,
+            speed_label(speed),
+            move |bounds, window| {
+                panel::paint_slider(speed_fraction(speed), false, look, bounds, window)
+            },
+            set,
+        )
+        .on_scroll_wheel(move |event, _, cx| {
+            let steps = wheel_notches(event);
+            player.update(cx, |player, cx| player.step_speed(f64::from(steps), cx));
+        })
+    }
+
+    fn volume_slider(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let player = self.state.player.clone();
+        let (volume, muted) = {
+            let player = player.read(cx);
+            (player.volume(), player.muted())
+        };
+        let look = tokens::slider_look();
+        let ceiling = rox_core::settings::volume_ceiling();
+
+        let set = {
+            let player = player.clone();
+            move |fraction: f32, cx: &mut App| {
+                let volume = panel::fraction_volume(fraction, ceiling);
+                player.update(cx, |player, cx| player.set_volume(volume, cx));
+            }
+        };
+        slider_element(
+            Slider::Volume,
+            &self.volume_scrub,
+            rox_i18n::format::format_percent(f64::from((volume * 100.0).round())),
+            move |bounds, window| {
+                panel::paint_volume_slider(volume, ceiling, muted, look, bounds, window)
+            },
+            set,
+        )
+        .on_scroll_wheel(move |event, _, cx| volume_wheel(&player, event, cx))
+    }
+}
+
+const READOUT_W: f32 = 44.0;
+
+/// A press this close to 1x, as a part of the slider's length, lands on it.
+const UNITY_PULL: f32 = 0.015;
+
+/// Where a speed sits on its slider. By ratio, so half and double speed are the two ends and 1x is
+/// the middle.
+fn speed_fraction(speed: f32) -> f32 {
+    let (min, max) = (pace::SPEED_MIN as f32, pace::SPEED_MAX as f32);
+    ((speed / min).ln() / (max / min).ln()).clamp(0.0, 1.0)
+}
+
+fn fraction_speed(fraction: f32) -> f32 {
+    let fraction = fraction.clamp(0.0, 1.0);
+    if (fraction - speed_fraction(1.0)).abs() < UNITY_PULL {
+        return 1.0;
+    }
+
+    let (min, max) = (pace::SPEED_MIN as f32, pace::SPEED_MAX as f32);
+    let speed = min * (max / min).powf(fraction);
+    (speed * 100.0).round() / 100.0
+}
+
+/// A slider with its value after it, as wide as the strip lets it be.
+fn slider_element(
+    slider: Slider,
+    scrub: &ScrubState,
+    value: String,
+    paint: impl Fn(Bounds<Pixels>, &mut Window) + 'static,
+    set: impl Fn(f32, &mut App) + Clone + 'static,
+) -> Stateful<Div> {
+    let id = match slider {
+        Slider::Speed => "controls-speed",
+        Slider::Volume => "controls-volume",
+    };
+
+    let track = div()
+        .flex_1()
+        .min_w(tokens::SLIDER_MIN_W)
+        .h(tokens::CONTROL_H)
+        .cursor_pointer()
+        .on_mouse_down(MouseButton::Left, {
+            let (scrub, set) = (scrub.clone(), set.clone());
+            move |event, _, cx| {
+                scrub.begin();
+                if let Some(fraction) = scrub.fraction(event.position.x) {
+                    set(fraction, cx);
+                }
+            }
+        })
+        .child(
+            canvas(
+                {
+                    let scrub = scrub.clone();
+                    move |bounds, _, _| scrub.set_bounds(bounds)
+                },
+                {
+                    let scrub = scrub.clone();
+                    move |bounds, _, window, _| {
+                        paint(bounds, window);
+                        panel::scrub_on_paint(&scrub, window, set);
+                    }
+                },
+            )
+            .size_full(),
+        );
+
+    let row = div()
+        .flex_1()
+        .max_w(tokens::SLIDER_MAX_W)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(tokens::SPACE_XS)
+        .px(tokens::SPACE_XS)
+        .child(track)
+        .child(
+            div()
+                .w(px(READOUT_W) * palette::row_scale())
+                .flex_none()
+                .whitespace_nowrap()
+                .text_center()
+                .text_sm()
+                .text_color(palette::text_muted())
+                .child(value),
+        );
+    Tip::keyed(id, slider.label()).apply(row)
 }
 
 impl ControlsPanel {
@@ -1607,6 +1804,42 @@ mod tests {
         assert!(back.align == Align::Center);
     }
 
+    #[test]
+    fn a_slider_saves_by_name_and_sits_in_a_strip_once() {
+        let items = vec![
+            WellItem::Slider(Slider::Speed),
+            WellItem::Furniture(Furniture::Spacer(GapLength::Stretch)),
+            WellItem::Slider(Slider::Volume),
+        ];
+        let saved = serde_json::to_value(&items).unwrap();
+        assert_eq!(saved, serde_json::json!(["speed", "spacer", "volume"]));
+
+        let back: Vec<WellItem> = serde_json::from_value(saved).unwrap();
+        assert_eq!(back, items);
+
+        let twice = [items.clone(), items.clone()].concat();
+        let kept = normalize_items(&twice, &[]);
+        assert_eq!(
+            kept.iter()
+                .filter(|item| matches!(item, WellItem::Slider(_)))
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn the_speed_slider_centers_on_normal_speed() {
+        assert_eq!(fraction_speed(0.0), 0.5);
+        assert_eq!(fraction_speed(0.5), 1.0);
+        assert_eq!(fraction_speed(1.0), 2.0);
+        assert_eq!(fraction_speed(0.51), 1.0, "close enough lands on it");
+
+        for speed in [0.5, 0.85, 1.0, 1.25, 1.5, 2.0] {
+            let back = fraction_speed(speed_fraction(speed));
+            assert!((back - speed).abs() < 0.001, "{speed} came back as {back}");
+        }
+    }
+
     fn own(action: &str) -> Option<&'static str> {
         buttons::own_state(keymap::split(action).0).map(|spec| spec.id)
     }
@@ -1815,7 +2048,7 @@ mod tests {
         .iter()
         .map(|slot| match slot {
             Placed::Button(def) => Some(def.id),
-            Placed::Furniture(_) => None,
+            Placed::Furniture(_) | Placed::Slider(_) => None,
         })
         .collect();
         assert_eq!(

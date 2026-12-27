@@ -1192,6 +1192,7 @@ fn show_look(bundle: &WorkspaceBundle, was: Option<&WorkspaceBundle>, cx: &mut A
     crate::workspace::apply_decorations(cx);
     crate::workspace::apply_resize_border(cx);
     crate::workspace::apply_window_background(cx);
+    crate::workspace::apply_ui_scale(cx);
 }
 
 /// What to show of a part made of several values: the running one with only the edit's changes

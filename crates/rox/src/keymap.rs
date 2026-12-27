@@ -47,8 +47,8 @@ use crate::workspace::{
     StopPlayback, SwitchLayout, TagGenres, ToggleArtTheming, ToggleArtTint,
     ToggleBackdropAllWindows, ToggleBackdropShader, ToggleBroadcast, ToggleCapture,
     ToggleContinuation, ToggleCrossfade, ToggleCrossfadeAlbums, ToggleDecorations,
-    ToggleDesignMode, ToggleDiscord, ToggleEq, ToggleExclusiveOutput, ToggleFavourite,
-    ToggleKeepGroupings, ToggleKeepPitch, ToggleMenubar, ToggleMilkdropBackdrop,
+    ToggleDesignMode, ToggleDiscord, ToggleDoubleSize, ToggleEq, ToggleExclusiveOutput,
+    ToggleFavourite, ToggleKeepGroupings, ToggleKeepPitch, ToggleMenubar, ToggleMilkdropBackdrop,
     ToggleMilkdropHardCuts, ToggleMilkdropLock, ToggleMini, ToggleMute, TogglePostShader,
     ToggleQuitToTray, ToggleReadings, ToggleResizeLock, ToggleScrobbling, ToggleSeams,
     ToggleShuffle, ToggleSpeed, ToggleStopAfter, ToggleTheme, ToggleWatchFolders, TrashSelection,
@@ -1966,6 +1966,15 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             &[],
             ToggleArtTint,
             "keymap-toggle-art-tint.description"
+        ),
+        command!(
+            "toggle_double_size",
+            "keymap-toggle-double-size",
+            Group::View,
+            WORKSPACE,
+            &[],
+            ToggleDoubleSize,
+            "keymap-toggle-double-size.description"
         ),
         command!(
             "toggle_seams",

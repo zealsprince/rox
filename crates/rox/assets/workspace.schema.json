@@ -139,6 +139,7 @@
         "art_theming": false,
         "art_tint": "palette",
         "keep_theme": false,
+        "default_ui_scale": "100%",
         "rating_style": "stars",
         "rating_dots": false,
         "slider": {
@@ -977,6 +978,11 @@
             "null"
           ]
         },
+        "default_ui_scale": {
+          "description": "How large everything in the main windows draws, in percent. Layout sizes are measured\nbefore it: a 550 by 820 layout at 50 opens a window half that. A user's own UI Scale\nwins over this.",
+          "$ref": "#/$defs/UiScale",
+          "default": "100%"
+        },
         "rating_style": {
           "description": "How ratings read and click.",
           "$ref": "#/$defs/RatingStyle",
@@ -1156,6 +1162,16 @@
           "type": "string",
           "const": "surfaces"
         }
+      ]
+    },
+    "UiScale": {
+      "description": "How large everything in the main windows draws. Fixed steps, so a skin made of pixels stays on\nwhole ones on a 1x or 2x display.",
+      "type": "string",
+      "enum": [
+        "50%",
+        "100%",
+        "150%",
+        "200%"
       ]
     },
     "RatingStyle": {

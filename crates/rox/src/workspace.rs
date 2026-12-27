@@ -273,6 +273,28 @@ pub(crate) fn apply_resize_border(cx: &mut App) {
     });
 }
 
+/// Brings the main windows to the UI scale. The rest stay at 100%.
+pub(crate) fn apply_ui_scale(cx: &mut App) {
+    cx.defer(|cx| {
+        let open: Vec<_> = cx
+            .default_global::<WorkspaceWindows>()
+            .open
+            .iter()
+            .filter_map(|w| Some((w.handle, typed_workspace(&w.workspace)?)))
+            .collect();
+        for (handle, workspace) in open {
+            handle
+                .update(cx, |_, window, cx| {
+                    workspace.update(cx, |workspace, cx| workspace.rescale(window, cx))
+                })
+                .ok();
+        }
+
+        // The settings row and any button showing double size.
+        cx.refresh_windows();
+    });
+}
+
 pub(crate) fn apply_window_background(cx: &mut App) {
     cx.defer(|cx| {
         let workspaces = workspace_handles(cx);
@@ -585,6 +607,7 @@ pub struct Workspace {
     active_layout: Option<String>,
     /// The window's size when a layout that carries none took it.
     given_size: Option<LayoutSize>,
+    cut_size: Option<CutSize>,
     pinned: bool,
     layout_dialog: Option<LayoutDialog>,
     dialog_focus: FocusHandle,
@@ -1039,6 +1062,7 @@ impl Workspace {
             pinned: false,
             active_layout,
             given_size: None,
+            cut_size: None,
             layout_dialog: None,
             dialog_focus: cx.focus_handle(),
             _layout_input: None,
@@ -1296,20 +1320,47 @@ pub(crate) fn outer_size(size: LayoutSize) -> gpui::Size<Pixels> {
 
 fn resize_clamped(window: &mut Window, size: LayoutSize, cx: &App) -> gpui::Size<Pixels> {
     let size = outer_size(size);
-    let size = rox_panel_api::windows::fit_to_displays(size, cx);
+    let asked = window.display_size(size);
+    let shown = rox_panel_api::windows::fit_to_displays(asked, cx);
+    let size = match shown == asked {
+        true => size,
+        false => shown.map(|side| side / window.scale_boost()),
+    };
 
     window.resize(size);
 
     // A layout can be taller than what's left below the window's top.
     let bounds = Bounds {
         origin: window.bounds().origin,
-        size,
+        size: shown,
     };
     if let Some(origin) = rox_panel_api::windows::pulled_into_view(bounds, cx) {
         window.move_to(origin);
     }
 
     size
+}
+
+/// A size the display couldn't hold at one UI scale, for the next scale to try again.
+#[derive(Clone, Copy)]
+struct CutSize {
+    asked: LayoutSize,
+    got: LayoutSize,
+}
+
+impl CutSize {
+    /// `now`, unless it's still the size this one was cut to.
+    fn restored(cut: Option<Self>, now: LayoutSize) -> LayoutSize {
+        // The platform rounds to its own pixels, up to two of a small window's.
+        let near = |a: f32, b: f32| (a - b).abs() <= 2.0;
+
+        match cut {
+            Some(cut) if near(cut.got.width, now.width) && near(cut.got.height, now.height) => {
+                cut.asked
+            }
+            _ => now,
+        }
+    }
 }
 
 fn window_size(window: &Window) -> LayoutSize {
@@ -1722,10 +1773,10 @@ impl Render for Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::{LayoutSize, denoise_f32, outer_size};
+    use super::{CutSize, LayoutSize, denoise_f32, outer_size};
     use serde_json::json;
 
-    use gpui::{px, size};
+    use gpui::{Modifiers, TestAppContext, point, px, size};
     use rox_library::cue::TrackKey;
     use rox_library::store::TrackMeta;
     use std::path::PathBuf;
@@ -1736,6 +1787,42 @@ mod tests {
             height,
             ..Default::default()
         }
+    }
+
+    #[gpui::test]
+    fn a_scaled_window_reads_sizes_and_the_pointer_in_its_own_pixels(cx: &mut TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
+
+        cx.update(|window, _| {
+            window.set_scale_boost(0.5);
+            window.resize(size(px(550.), px(820.)));
+        });
+        cx.run_until_parked();
+        cx.update(|window, _| {
+            assert_eq!(window.window_bounds().get_bounds().size.width, px(550.));
+            assert_eq!(window.display_size(window.bounds().size).height, px(410.));
+        });
+
+        cx.simulate_mouse_move(point(px(100.), px(40.)), None, Modifiers::default());
+        cx.update(|window, _| {
+            assert_eq!(window.mouse_position(), point(px(200.), px(80.)));
+
+            // Under the same spot of the display once the scale is gone.
+            window.set_scale_boost(1.0);
+            assert_eq!(window.mouse_position(), point(px(100.), px(40.)));
+        });
+    }
+
+    #[test]
+    fn a_size_the_display_cut_comes_back_unless_the_window_was_resized() {
+        let cut = Some(CutSize {
+            asked: sized(550., 820.),
+            got: sized(550., 500.),
+        });
+
+        assert_eq!(CutSize::restored(cut, sized(550., 501.)).height, 820.);
+        assert_eq!(CutSize::restored(cut, sized(550., 460.)).height, 460.);
+        assert_eq!(CutSize::restored(None, sized(550., 500.)).height, 500.);
     }
 
     #[test]

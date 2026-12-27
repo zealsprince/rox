@@ -832,6 +832,26 @@ pub const STATES: &[StateSpec] = &[
         ],
     },
     StateSpec {
+        id: "app.double_size",
+        label_key: "button-state-double-size",
+        action: "toggle_double_size",
+        read: read_double_size,
+        cases: &[
+            StateCase {
+                id: "on",
+                label_key: "button-state-double-size-on",
+                icon: icons::MAXIMIZE,
+                color: "accent",
+            },
+            StateCase {
+                id: "off",
+                label_key: "button-state-double-size-off",
+                icon: icons::MAXIMIZE,
+                color: "text_faint",
+            },
+        ],
+    },
+    StateSpec {
         id: "app.seams",
         label_key: "button-state-seams",
         action: "toggle_seams",
@@ -1475,6 +1495,10 @@ fn read_quit_to_tray(_live: &Live) -> &'static str {
     } else {
         "off"
     }
+}
+
+fn read_double_size(_live: &Live) -> &'static str {
+    if settings::double_size() { "on" } else { "off" }
 }
 
 fn read_seams(_live: &Live) -> &'static str {

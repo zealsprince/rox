@@ -97,6 +97,7 @@ actions!(
         AddToQueue,
         AbortScan,
         ToggleSeams,
+        ToggleDoubleSize,
         ToggleReadings,
         ToggleScrobbling,
         ToggleDiscord,
@@ -683,6 +684,10 @@ pub fn init(cx: &mut App) {
 
     cx.on_action(|_: &ToggleResizeLock, cx| {
         declared::RESIZE_LOCK.set(!settings::resize_lock(), cx);
+    });
+
+    cx.on_action(|_: &ToggleDoubleSize, cx| {
+        declared::UI_SCALE.set(settings::double_size_flipped(), cx);
     });
 
     cx.on_action(|_: &ToggleSeams, cx| {

@@ -9,7 +9,8 @@ use rox_viz::signal::Signal;
 
 use super::{
     Asset, BACKDROP_VISUAL_STRENGTH, ChromeSide, ChromeStyle, Frame, MenubarButtons, MilkdropTone,
-    NamedShader, PostShaderConfig, QuickPlayConfig, RatingStyle, Settings, ToastPlace, lenient,
+    NamedShader, PostShaderConfig, QuickPlayConfig, RatingStyle, Settings, ToastPlace, UiScale,
+    lenient,
 };
 
 /// A named dock layout preset. The dump stays raw JSON so the file loads
@@ -381,6 +382,11 @@ pub struct AppearanceBundle {
     /// Grotesk, which ships with rox.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display_font: Option<String>,
+    /// How large everything in the main windows draws, in percent. Layout sizes are measured
+    /// before it: a 550 by 820 layout at 50 opens a window half that. A user's own UI Scale
+    /// wins over this.
+    #[serde(deserialize_with = "lenient::or_default")]
+    pub default_ui_scale: UiScale,
     /// How ratings read and click.
     #[serde(deserialize_with = "lenient::or_default")]
     pub rating_style: RatingStyle,
@@ -435,6 +441,7 @@ impl Default for AppearanceBundle {
             theme_ease: None,
             app_font: None,
             display_font: None,
+            default_ui_scale: UiScale::default(),
             rating_style: RatingStyle::default(),
             rating_dots: false,
             slider: SliderLook::DEFAULT,

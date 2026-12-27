@@ -9,7 +9,7 @@ use super::{Bounds, Choice, Count, Live, Range, Seed, Toggle};
 use crate::settings::{
     AppearanceBundle, ChromeSide, ChromeStyle, DEFAULT_LEADING_ZERO, RESUME_MINUTES,
     RESUME_MINUTES_MAX, RESUME_MINUTES_MIN, RatingStyle, ReduceMotion, SearchTrack, SearchWhole,
-    Settings, ShowIn, Theme, ToastPlace, menu_states_moved, reduce_motion_choice,
+    Settings, ShowIn, Theme, ToastPlace, UiScale, menu_states_moved, reduce_motion_choice,
     set_reduce_motion, set_theme, theme, visuals,
 };
 
@@ -175,6 +175,20 @@ pub static WINDOW_ROUNDING: Range<AppearanceBundle> = Range {
     app: OnceLock::new(),
 };
 
+/// 100% is the default, the second name.
+pub static DEFAULT_UI_SCALE: Choice<AppearanceBundle, UiScale> = Choice {
+    name: "default_ui_scale",
+    label: "settings-appearance-default-ui-scale",
+    search: &["zoom", "size", "small", "large", "workspace"],
+    shape: (),
+    get: |a| a.default_ui_scale,
+    put: |a, scale| a.default_ui_scale = scale,
+    live: Live::Own(AtomicU8::new(1)),
+    after: nothing,
+    socket: true,
+    app: OnceLock::new(),
+};
+
 /// Bottom right is the default, the last name.
 pub static TOAST_PLACE: Choice<AppearanceBundle, ToastPlace> = Choice {
     name: "toast_place",
@@ -306,6 +320,7 @@ pub static LOOK: &[&dyn Seed<AppearanceBundle>] = &[
     &OS_DECORATIONS,
     &WINDOW_ROUNDING,
     &TOAST_PLACE,
+    &DEFAULT_UI_SCALE,
     &CHROME_STYLE,
     &CHROME_SIDE,
     &RESIZE_BORDER,
@@ -392,6 +407,19 @@ pub static APP_FONT_SIZE: Range<Settings> = Range {
         load: palette::app_font_size,
         store: palette::set_app_font_size,
     },
+    after: nothing,
+    socket: true,
+    app: OnceLock::new(),
+};
+
+pub static UI_SCALE: Choice<Settings, Option<UiScale>> = Choice {
+    name: "ui_scale",
+    label: "settings-appearance-ui-scale",
+    search: &["zoom", "double size", "small", "large", "dpi", "scaling"],
+    shape: (),
+    get: |s| s.ui_scale,
+    put: |s, scale| s.ui_scale = scale,
+    live: Live::Own(AtomicU8::new(0)),
     after: nothing,
     socket: true,
     app: OnceLock::new(),
@@ -849,6 +877,7 @@ pub static SEARCH_DIM: Toggle<Settings> = Toggle {
 /// In seed order.
 pub static CORE: &[&dyn Seed<Settings>] = &[
     &APP_FONT_SIZE,
+    &UI_SCALE,
     &WORKSPACE_ICONS,
     &FOLD_CASE,
     &NAMELESS_LAST,

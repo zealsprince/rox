@@ -183,6 +183,12 @@ pub struct Settings {
     #[serde(deserialize_with = "lenient::or_default")]
     pub high_contrast: palette::HighContrast,
     pub app_font_size: f32,
+    /// How large the main windows draw. None goes by the workspace.
+    #[serde(
+        deserialize_with = "lenient::or_default",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub ui_scale: Option<UiScale>,
     pub limit_frame_rate: bool,
     pub max_fps: u32,
     pub lower_in_background: bool,
@@ -1853,6 +1859,7 @@ impl Default for Settings {
             reduce_motion: ReduceMotion::default(),
             high_contrast: palette::HighContrast::Off,
             app_font_size: palette::FONT_SIZE_DEFAULT,
+            ui_scale: None,
             limit_frame_rate: false,
             max_fps: visuals::MAX_FPS,
             lower_in_background: false,

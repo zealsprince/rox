@@ -2,7 +2,7 @@ use super::*;
 use crate::canvas::{target, target_settings};
 use crate::enable_card::EnableCard;
 use gpui::ScrollAnchor;
-use rox_core::settings::visuals;
+use rox_core::settings::{UiScale, visuals};
 use rox_design::palette::{ArtTint, HighContrast, WindowBackground};
 use rox_panel_api::pace::{self, VisualRows as _};
 
@@ -843,6 +843,24 @@ impl SettingsWindow {
         )
     }
 
+    fn ui_scale_control(&self, cx: &mut Context<Self>) -> Div {
+        panel::choices_shared(
+            &[
+                (rox_i18n::t!("settings-appearance-ui-scale-workspace"), None),
+                ("50%".into(), Some(UiScale::Half)),
+                ("100%".into(), Some(UiScale::Full)),
+                ("150%".into(), Some(UiScale::OneAndHalf)),
+                ("200%".into(), Some(UiScale::Double)),
+            ],
+            declared::UI_SCALE.now(),
+            |_: &mut Self, scale, cx| {
+                declared::UI_SCALE.set(scale, cx);
+                cx.notify();
+            },
+            cx,
+        )
+    }
+
     pub(super) fn appearance_page(
         &self,
         q: &Query,
@@ -875,6 +893,11 @@ impl SettingsWindow {
                     .toggle(&declared::DESIGN_MODE, cx)
                     .toggle(&declared::RESIZE_LOCK, cx)
                     .toggle(&declared::HIDE_MENUBAR, cx)
+                    .keyed(
+                        declared::UI_SCALE.label,
+                        declared::UI_SCALE.search,
+                        self.ui_scale_control(cx),
+                    )
                     .keyed(
                         motion_key,
                         &["animation", "motion", "accessibility", "still"],

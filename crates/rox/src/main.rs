@@ -88,7 +88,7 @@ use gpui_component::Root;
 
 use rox_core::settings::declared;
 use rox_core::settings::{
-    MIN_WINDOW_SIZE, Settings, WindowState, layouts, note_first_run, note_os_appearance,
+    MIN_WINDOW_SIZE, Settings, UiScale, WindowState, layouts, note_first_run, note_os_appearance,
     os_decorations, resize_border, seed_os_appearance, set_acoustic_analysis, set_app_font,
     set_app_frame, set_bare_child_windows, set_child_titlebar, set_display_font, set_gain_mode,
     set_language, set_menubar_buttons, set_plugin_favourites, set_plugins_enabled,
@@ -168,6 +168,14 @@ fn open_workspace_window(
             size: workspace::outer_size(s),
         });
     }
+    // Saved and layout sizes are in the window's own pixels. The flag below is in the display's.
+    let scale = rox_core::settings::ui_scale();
+    let shown = window_bounds
+        .get_bounds()
+        .size
+        .map(|side| (side * scale).round());
+    window_bounds = with_size(window_bounds, shown);
+
     if let Some(s) = window_size_override() {
         window_bounds = WindowBounds::Windowed(Bounds {
             origin: window_bounds.get_bounds().origin,
@@ -210,7 +218,8 @@ fn open_workspace_window(
     let options = WindowOptions {
         window_bounds: Some(window_bounds),
         display_id: place.map(|(display, _)| display),
-        window_min_size: Some(MIN_WINDOW_SIZE),
+        // The platform keeps the minimum it opened with, so it has to hold at every scale.
+        window_min_size: Some(MIN_WINDOW_SIZE.map(|side| side * UiScale::SMALLEST.factor())),
         window_decorations: Some(window_decorations()),
         titlebar: Some(TitlebarOptions {
             title: Some(SharedString::from("rox")),
@@ -226,6 +235,7 @@ fn open_workspace_window(
         // Wayland ignores the creation-time title.
         rox_panel_api::windows::set_window_title(window, "rox");
 
+        window.set_scale_boost(rox_core::settings::ui_scale());
         window.activate_window();
         window.set_resize_border(resize_border());
         window.set_background_appearance(palette::window_appearance(true));
@@ -711,6 +721,8 @@ fn hook_settings() {
     declared::WINDOW_BACKGROUND.on_change(workspace::apply_window_background);
     // The palette repaints through each window's handle, which misses a window mid-update. On the
     // hook, not in `after`, so the page's scrub doesn't refresh every window on every tick.
+    declared::UI_SCALE.on_change(workspace::apply_ui_scale);
+    declared::DEFAULT_UI_SCALE.on_change(workspace::apply_ui_scale);
     declared::APP_FONT_SIZE.on_change(|cx| cx.refresh_windows());
     declared::ART_THEMING.on_change(workspace::native_menu::rebuild);
     declared::ART_TINT.on_change(workspace::native_menu::rebuild);

@@ -13,6 +13,7 @@ use crate::download::Buffered;
 use crate::failure::Failure;
 use crate::http::StationInfo;
 use crate::icy::IcyTitle;
+use crate::output::Rest;
 use crate::scratch::Scratch;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -164,6 +165,7 @@ pub struct Shared {
     pub scratch: OnceLock<Scratch>,
     pub ended: AtomicBool,
     pub device_lost: AtomicBool,
+    pub rest: Rest,
     pub interrupt: Arc<AtomicBool>,
     /// Raised for every command. A read-ahead seek waiting on the disk gives way to it and is
     /// owed until the next pass, so nothing queues behind the stall.
@@ -214,6 +216,7 @@ impl Shared {
             scratch: OnceLock::new(),
             ended: AtomicBool::new(false),
             device_lost: AtomicBool::new(false),
+            rest: Rest::default(),
             interrupt: Arc::new(AtomicBool::new(false)),
             yield_seek: Arc::new(AtomicBool::new(false)),
             segments: Mutex::new(Vec::new()),
@@ -498,6 +501,25 @@ impl Shared {
     pub fn command_sent(&self) {
         self.yield_seek
             .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Whether the output has anything to do: something to play, or a flush to acknowledge.
+    pub fn wants_output(&self) -> bool {
+        use std::sync::atomic::Ordering;
+
+        let playing = self.playing.load(Ordering::Relaxed) && !self.ended.load(Ordering::Relaxed);
+        let auditioning =
+            self.audition_at.load(Ordering::Relaxed) < self.audition_len.load(Ordering::Acquire);
+        let flushing =
+            self.flush_seq.load(Ordering::Acquire) != self.flush_ack.load(Ordering::Acquire);
+
+        playing || auditioning || flushing || self.scratch.get().is_some_and(Scratch::sounding)
+    }
+
+    /// Wakes a resting output if there's something for it to do, and says whether it did.
+    /// Whatever sets one of the things [`Self::wants_output`] reads calls this after.
+    pub fn rouse(&self) -> bool {
+        self.rest.rouse(|| self.wants_output())
     }
 
     pub fn device_lost(&self) -> bool {

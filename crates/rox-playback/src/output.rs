@@ -17,9 +17,11 @@ mod alsa;
 mod coreaudio;
 
 mod owned;
+mod rest;
 mod wasapi;
 
 pub use owned::{Hold, Opened, Opening, Released, open_owned, owned};
+pub use rest::Rest;
 
 /// Room for the longest preview, the deepest the ring is ever filled. How full it gets is the
 /// decode thread's call (`latency::fill_limit`), so the allocation alone changes nothing that's
@@ -67,9 +69,29 @@ pub struct Negotiated {
     pub fallback: Option<String>,
 }
 
-pub trait OutputStream {}
+pub trait OutputStream {
+    /// Stops the device's clock with the stream still open. An error means this stream has to
+    /// keep running.
+    fn rest(&self) -> Result<(), String> {
+        Err("this output can't rest".into())
+    }
 
-impl OutputStream for Stream {}
+    fn wake(&self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// WASAPI stops its client, CoreAudio its unit, and both hold what was written. ALSA pauses
+/// where the device can and says so where it can't.
+impl OutputStream for Stream {
+    fn rest(&self) -> Result<(), String> {
+        self.pause().map_err(|e| e.to_string())
+    }
+
+    fn wake(&self) -> Result<(), String> {
+        self.play().map_err(|e| e.to_string())
+    }
+}
 
 pub struct OpenOutput {
     pub stream: Box<dyn OutputStream>,

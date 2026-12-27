@@ -3598,11 +3598,12 @@ impl Player {
     /// Takes the playing record in hand. From here it plays where [`Self::scratch_turn`] puts
     /// it, backwards included, until [`Self::scratch_let_go`]. False with nothing loaded.
     pub fn scratch_take(&self) -> bool {
-        let Some(scratch) = self.scratch() else {
+        let Some((session, scratch)) = self.session.as_ref().zip(self.scratch()) else {
             return false;
         };
 
         scratch.take();
+        session.shared.rouse();
         self.send(Cmd::Scratch);
         true
     }

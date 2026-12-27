@@ -124,6 +124,10 @@ const IDLE_NAP: StdDuration = StdDuration::from_millis(250);
 
 const MIN_NAP: StdDuration = StdDuration::from_millis(1);
 
+/// How long a flush waits for the output to throw the ring away.
+const FLUSH_LIMIT: StdDuration = StdDuration::from_millis(500);
+const FLUSH_WAKE_LIMIT: StdDuration = StdDuration::from_secs(2);
+
 const LIVE_BUFFER_MIN_SECS: u32 = 30;
 
 const SEEK_END_MARGIN_SECS: f64 = 0.1;
@@ -738,6 +742,8 @@ impl Engine {
             {
                 self.start_audition(secs);
             }
+
+            self.shared.rouse();
 
             if flushed {
                 continue;
@@ -2155,7 +2161,12 @@ impl Engine {
         self.chain.reset(self.device_rate);
         let seq = self.shared.flush_seq.fetch_add(1, Ordering::Release) + 1;
 
-        let deadline = Instant::now() + StdDuration::from_millis(500);
+        // A resting output has its device to start before it can answer.
+        let limit = match self.shared.rouse() {
+            true => FLUSH_WAKE_LIMIT,
+            false => FLUSH_LIMIT,
+        };
+        let deadline = Instant::now() + limit;
         while self.shared.flush_ack.load(Ordering::Acquire) < seq {
             if Instant::now() >= deadline {
                 break;

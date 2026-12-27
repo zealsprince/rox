@@ -4,9 +4,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     Action, AnyElement, AnyWeakEntity, App, Bounds, Context, Div, Element, ElementId, Entity,
-    Focusable as _, GlobalElementId, InspectorElementId, LayoutId, MouseButton, MouseDownEvent,
-    Pixels, Point, Rgba, SharedString, Stateful, Subscription, WeakEntity, Window, canvas, div,
-    prelude::*, px, rems, svg,
+    Focusable as _, FontWeight, GlobalElementId, InspectorElementId, LayoutId, MouseButton,
+    MouseDownEvent, Pixels, Point, Rgba, SharedString, Stateful, Subscription, WeakEntity, Window,
+    canvas, div, prelude::*, px, relative, rems, svg,
 };
 use gpui_component::button::Button;
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -532,60 +532,110 @@ fn banner_shaped(
         .children(lines.into_iter().map(reason));
     shell.flex_col().child(head).child(body)
 }
-
-/// The narrowest a long label gets before the control beside it drops to its own line.
-const LABEL_FLOOR: f32 = 7.5;
-
-/// The room a label needs beside its control, in rems: its own width up to the floor, and never
-/// less than its longest word, since gpui breaks a word that doesn't fit. gpui can't measure text
-/// before layout, so the widths are a generous guess from the characters.
-fn label_floor(label: &str) -> f32 {
-    let (mut width, mut word, mut longest) = (0f32, 0f32, 0f32);
-    for c in label.chars() {
-        // A line can break between any two CJK characters.
-        let wide = c >= '\u{1100}';
-        let step = match c {
-            '\u{1100}'.. => 0.9,
-            '\u{370}'.. => 0.55,
-            _ => 0.48,
-        };
-
-        width += step;
-        word = if wide || c.is_whitespace() {
-            0.
-        } else {
-            word + step
-        };
-        longest = longest.max(word);
-    }
-
-    width.min(LABEL_FLOOR).max(longest)
+/// The line under a setting's label: a step down from it, and held to a width that reads
+/// as a paragraph however wide the window is.
+fn description_text(description: SharedString) -> Div {
+    div()
+        .max_w(rems(32.))
+        .text_size(rems(0.8125))
+        .line_height(relative(1.35))
+        .text_color(palette::alpha(palette::text(), 0xbf))
+        .child(description)
 }
 
-/// A row's first line: the label wraps and the control added after it keeps its natural size.
-fn label_line(label: &SharedString) -> Div {
+fn row_label(label: SharedString) -> Div {
+    div().child(label)
+}
+
+/// The width a label starts from. Given as a length: from a share of the row, the text's full
+/// width decides whether the control drops to its own line.
+fn label_room() -> Div {
+    div()
+        .flex_grow()
+        .flex_shrink()
+        .flex_basis(rems(14.))
+        .min_w(rems(14.))
+}
+
+/// A setting's name over what it does, taking the room its control leaves.
+fn label_column(
+    label: SharedString,
+    help: Option<SharedString>,
+    note: Option<SharedString>,
+) -> Div {
+    label_room()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .child(row_label(label))
+        .children(help.map(description_text))
+        .children(note.map(description_text))
+}
+
+/// The label on the left, the control on the right. A control too wide to share the line
+/// drops under the label.
+fn split_row(label: Div, control: AnyElement, id: SharedString) -> Div {
     div()
         .flex()
         .flex_row()
         .flex_wrap()
         .items_center()
-        .gap_y(px(2.))
-        // A margin rather than a column gap: taffy counts the gap against a wrapped line too.
+        .gap_x(tokens::SPACE_MD)
+        .gap_y(tokens::SPACE_SM)
+        .child(label)
         .child(
             div()
-                .flex_grow()
-                .flex_shrink()
-                .flex_basis(rems(label_floor(label)))
+                .id(ElementId::Name(id))
+                .flex()
+                .flex_row()
+                .justify_end()
+                .items_center()
+                .ml_auto()
+                .max_w_full()
                 .min_w_0()
-                .mr(tokens::SPACE_MD)
-                .child(label.clone()),
+                .child(control),
         )
+}
+
+/// A switch with something it governs, drawn beside it.
+#[derive(IntoElement)]
+pub struct Valued {
+    switch: Toggle,
+    below: Option<AnyElement>,
+}
+
+pub fn valued(switch: Toggle, below: Option<AnyElement>) -> Valued {
+    Valued { switch, below }
+}
+
+impl RenderOnce for Valued {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(tokens::SPACE_SM)
+            .child(self.switch)
+            .children(self.below)
+    }
+}
+
+/// Keeps a control on the page while its switch is off, dimmed and out of reach, so the
+/// rows under it don't move.
+pub fn locked_unless(on: bool, control: impl IntoElement) -> AnyElement {
+    div()
+        .relative()
+        .child(control)
+        .when(!on, |d| {
+            d.opacity(0.4).child(div().absolute().inset_0().occlude())
+        })
+        .into_any_element()
 }
 
 pub fn setting_row(
     label: impl Into<SharedString>,
     description: Option<SharedString>,
-    control: impl IntoElement,
+    control: impl IntoElement + 'static,
 ) -> Div {
     setting_row_dyn(label, description, control)
 }
@@ -593,72 +643,44 @@ pub fn setting_row(
 pub fn setting_row_dyn(
     label: impl Into<SharedString>,
     description: Option<SharedString>,
-    control: impl IntoElement,
+    control: impl IntoElement + 'static,
 ) -> Div {
-    let label = label.into();
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(2.))
-        .child(
-            label_line(&label).child(
-                div()
-                    .id(ElementId::Name(label))
-                    .flex_none()
-                    .ml_auto()
-                    .child(control),
-            ),
-        )
-        .when_some(description, |d, description| {
-            d.child(
-                div()
-                    .text_xs()
-                    .text_color(palette::text_muted())
-                    .child(description),
-            )
-        })
+    row(label.into(), description, None, control)
 }
 
+/// A row whose text stays on the page: a warning, a lock's reason, or a value, which has
+/// to be read before acting.
+pub fn setting_row_noted(
+    label: impl Into<SharedString>,
+    note: Option<SharedString>,
+    control: impl IntoElement + 'static,
+) -> Div {
+    row(label.into(), None, note, control)
+}
+
+fn row(
+    label: SharedString,
+    help: Option<SharedString>,
+    note: Option<SharedString>,
+    control: impl IntoElement + 'static,
+) -> Div {
+    match as_switch(control) {
+        Ok((switch, below)) => switch_row(label, help, note, switch, below),
+        Err(control) => split_row(
+            label_column(label.clone(), help, note),
+            control.into_any_element(),
+            label,
+        ),
+    }
+}
+
+/// The same row as [`setting_row_dyn`], which already wraps a control that doesn't fit.
 pub fn setting_row_wrap(
     label: impl Into<SharedString>,
     description: Option<SharedString>,
-    control: impl IntoElement,
+    control: impl IntoElement + 'static,
 ) -> Div {
-    let label = label.into();
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(2.))
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap_y(px(2.))
-                // A margin rather than a column gap: taffy counts the gap against a wrapped line
-                // too.
-                .child(div().min_w_0().mr(tokens::SPACE_SM).child(label.clone()))
-                .child(
-                    div()
-                        .id(ElementId::Name(label))
-                        .flex()
-                        .flex_row()
-                        .justify_end()
-                        .flex_grow()
-                        .flex_shrink()
-                        .min_w_0()
-                        .child(control),
-                ),
-        )
-        .when_some(description, |d, description| {
-            d.child(
-                div()
-                    .text_xs()
-                    .text_color(palette::text_muted())
-                    .child(description),
-            )
-        })
+    setting_row_dyn(label, description, control)
 }
 
 pub fn setting_block(
@@ -667,24 +689,45 @@ pub fn setting_block(
     trailing: Option<AnyElement>,
     control: impl IntoElement,
 ) -> Div {
+    block(label.into(), description, None, trailing, control)
+}
+
+/// [`setting_block`] with its text left on the page.
+pub fn setting_block_noted(
+    label: impl Into<SharedString>,
+    note: Option<SharedString>,
+    trailing: Option<AnyElement>,
+    control: impl IntoElement,
+) -> Div {
+    block(label.into(), None, note, trailing, control)
+}
+
+fn block(
+    label: SharedString,
+    help: Option<SharedString>,
+    note: Option<SharedString>,
+    trailing: Option<AnyElement>,
+    control: impl IntoElement,
+) -> Div {
     div()
         .flex()
         .flex_col()
-        .gap(px(2.))
+        .gap(px(6.))
         .child(
-            label_line(&label.into()).when_some(trailing, |d, trailing| {
-                d.child(div().flex_none().ml_auto().child(trailing))
-            }),
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap(tokens::SPACE_MD)
+                .child(label_column(label, help, None))
+                .when_some(trailing, |d, trailing| {
+                    d.child(div().flex_none().ml_auto().child(trailing))
+                }),
         )
-        .when_some(description, |d, description| {
-            d.child(
-                div()
-                    .text_xs()
-                    .text_color(palette::text_muted())
-                    .child(description),
-            )
-        })
-        .child(div().mt(tokens::SPACE_XS).child(control))
+        .child(div().child(control))
+        .when_some(note, |d, note| d.child(description_text(note)))
 }
 
 pub struct ModeSpec<V> {
@@ -710,7 +753,7 @@ pub fn mode_list<P: 'static, V: PartialEq + Copy + 'static>(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(2.))
+                .gap(px(0.))
                 // No explicit width: `w_full` against an unresolved parent falls back to auto.
                 .min_w_0()
                 .p(tokens::SPACE_SM)
@@ -758,17 +801,12 @@ pub fn mode_list<P: 'static, V: PartialEq + Copy + 'static>(
                         )
                         .child(
                             div()
+                                .font_weight(FontWeight::BOLD)
                                 .text_color(palette::text())
                                 .child(option.label.clone()),
                         ),
                 )
-                .child(
-                    div()
-                        .pl(px(10.) + tokens::SPACE_SM)
-                        .text_xs()
-                        .text_color(palette::text_muted())
-                        .child(option.description.clone()),
-                ),
+                .child(description_text(option.description.clone()).pl(px(10.) + tokens::SPACE_SM)),
         );
     }
     list
@@ -1323,6 +1361,54 @@ pub fn toggle_face(on: bool) -> Div {
     toggle_track(on)
 }
 
+/// Picks out a control that is a switch, whose label flips it too. Hands the control back
+/// when it is anything else.
+fn as_switch<E: 'static>(control: E) -> Result<(Toggle, Option<AnyElement>), E> {
+    let mut slot = Some(control);
+    let any = &mut slot as &mut dyn std::any::Any;
+    if let Some(switch) = any.downcast_mut::<Option<Toggle>>() {
+        return Ok((switch.take().expect("filled above"), None));
+    }
+    if let Some(valued) = any.downcast_mut::<Option<Valued>>() {
+        let Valued { switch, below } = valued.take().expect("filled above");
+        return Ok((switch, below));
+    }
+    Err(slot.expect("filled above"))
+}
+
+/// A row ending in a switch, whose label flips it too.
+fn switch_row(
+    label: SharedString,
+    help: Option<SharedString>,
+    note: Option<SharedString>,
+    switch: Toggle,
+    below: Option<AnyElement>,
+) -> Div {
+    let flip = switch.on_change.clone();
+    let name = label_column(label.clone(), help, note)
+        .id(ElementId::Name(format!("label:{label}").into()))
+        .when_some(flip, |d, flip| {
+            d.cursor_pointer()
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    ui::note_pointer_press(cx);
+                    flip(&ui::Press, window, cx)
+                })
+        });
+    let control = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(tokens::SPACE_MD)
+        .children(below)
+        .child(switch);
+
+    split_row(
+        label_room().flex().child(name),
+        control.into_any_element(),
+        label,
+    )
+}
+
 fn toggle_track(on: bool) -> Div {
     div()
         .w(px(34.))
@@ -1365,30 +1451,41 @@ type OnToggle<P> = Rc<dyn Fn(&mut P, bool, &mut Context<P>)>;
 fn toggle_boxed<P: 'static>(on: bool, on_change: OnToggle<P>, cx: &mut Context<P>) -> Toggle {
     Toggle {
         on,
-        on_change: Rc::new(cx.listener(move |this, _, _, cx| on_change(this, !on, cx))),
+        on_change: Some(Rc::new(
+            cx.listener(move |this, _, _, cx| on_change(this, !on, cx)),
+        )),
     }
 }
 
 #[derive(IntoElement)]
 pub struct Toggle {
     on: bool,
-    on_change: ui::OnPress,
+    /// `None` draws the switch locked.
+    on_change: Option<ui::OnPress>,
 }
 
 impl RenderOnce for Toggle {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Some(on_change) = self.on_change else {
+            return toggle_track(self.on).opacity(0.5).into_any_element();
+        };
         let focus = ui::control_focus("toggle", window, cx);
         let focused = focus.is_focused(window);
         let base = toggle_track(self.on)
             .key_context(ui::CONTROL_CONTEXT)
             .cursor_pointer()
             .track_focus(&focus.tab_index(0).tab_stop(true));
-        ui::pressable(base, self.on_change).children(ui::focus_ring(focused, px(9.), cx))
+        ui::pressable(base, on_change)
+            .children(ui::focus_ring(focused, px(9.), cx))
+            .into_any_element()
     }
 }
 
-pub fn toggle_locked(on: bool) -> Div {
-    toggle_track(on).opacity(0.5)
+pub fn toggle_locked(on: bool) -> Toggle {
+    Toggle {
+        on,
+        on_change: None,
+    }
 }
 
 pub const TYPE_AHEAD: Duration = Duration::from_millis(1000);
@@ -2053,21 +2150,7 @@ fn valign_choices<P: 'static>(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        LABEL_FLOOR, LIST_PAGE_ROWS, label_floor, list_nav, type_ahead_hit, type_ahead_scan,
-    };
-
-    #[test]
-    fn a_short_label_asks_for_its_own_width_and_a_long_one_for_the_floor() {
-        assert!(label_floor("Size") < LABEL_FLOOR);
-        assert!(label_floor("言語") > label_floor("ab"));
-
-        assert_eq!(
-            label_floor("Keep the window above every other"),
-            LABEL_FLOOR
-        );
-        assert!(label_floor("Benutzeroberflächensprache") > LABEL_FLOOR);
-    }
+    use super::{LIST_PAGE_ROWS, list_nav, type_ahead_hit, type_ahead_scan};
 
     fn nav(
         keys: &str,

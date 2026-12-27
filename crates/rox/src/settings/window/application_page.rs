@@ -251,31 +251,27 @@ impl SettingsWindow {
             .filter(|_| placement::available(cx))
             .map(settings::layout_pinned);
         let tray_missing = settings::quit_to_tray() && !tray::resident(cx);
-        let portable_control: AnyElement = if !self.portable_writable {
-            readout(rox_i18n::t!("settings-application-portable-not-writable").to_string())
-                .into_any_element()
+        fn portable_setting(control: impl IntoElement + 'static) -> Div {
+            panel::setting_row(
+                rox_i18n::t!("settings-application-portable-mode"),
+                Some(rox_i18n::t!(
+                    "settings-application-portable-mode.description"
+                )),
+                control,
+            )
+        }
+        let setting = if !self.portable_writable {
+            portable_setting(readout(
+                rox_i18n::t!("settings-application-portable-not-writable").to_string(),
+            ))
         } else if self.portable_busy {
-            div()
-                .text_color(palette::text_muted())
-                .child(rox_panel_api::spin::working(rox_i18n::t!(
-                    "settings-application-portable-copying"
-                )))
-                .into_any_element()
+            portable_setting(div().text_color(palette::text_muted()).child(
+                rox_panel_api::spin::working(rox_i18n::t!("settings-application-portable-copying")),
+            ))
         } else {
-            panel::toggle(self.portable, Self::set_portable, cx).into_any_element()
+            portable_setting(panel::toggle(self.portable, Self::set_portable, cx))
         };
-        let mut portable_row =
-            div()
-                .flex()
-                .flex_col()
-                .gap(tokens::SPACE_XS)
-                .child(panel::setting_row(
-                    rox_i18n::t!("settings-application-portable-mode"),
-                    Some(rox_i18n::t!(
-                        "settings-application-portable-mode.description"
-                    )),
-                    portable_control,
-                ));
+        let mut portable_row = div().flex().flex_col().gap(tokens::SPACE_XS).child(setting);
 
         if self.portable != settings::portable() && !self.portable_busy {
             portable_row = portable_row.child(
@@ -290,13 +286,18 @@ impl SettingsWindow {
                 q,
                 icons::LINK,
                 rox_i18n::t!("settings-application-section-ai"),
-                None,
+                self.ai_enabled.then(|| self.model_kind_picker(cx)),
                 |rows| {
-                    rows.keyed(
+                    let rows = rows.keyed(
                         "settings-application-enable-ai",
                         &["ai", "mcp", "agent", "assistant", "llm", "model"],
                         panel::toggle(self.ai_enabled, Self::set_ai_enabled, cx),
-                    )
+                    );
+                    if !self.ai_enabled {
+                        return rows;
+                    }
+                    let rows = rows.group("settings-acoustic-analysis-heading");
+                    self.model_rows(rows, q.active(), cx)
                 },
             ))
             .section(Section::new(
@@ -310,6 +311,8 @@ impl SettingsWindow {
                         &["resume", "reopen", "track", "queue"],
                         panel::toggle(self.restore_last_track, Self::set_restore_last_track, cx),
                     )
+                    .toggle(&declared::REFRESH_SHIPPED_WORKSPACES, cx)
+                    .group("settings-group-updates")
                     .keyed(
                         "settings-application-check-updates",
                         &["release", "version", "upgrade"],
@@ -344,7 +347,6 @@ impl SettingsWindow {
                             )
                         })
                     })
-                    .toggle(&declared::REFRESH_SHIPPED_WORKSPACES, cx)
                 },
             ))
             .section(Section::new(
@@ -576,7 +578,7 @@ impl SettingsWindow {
         self.ai_enabled = on;
         Settings::update(move |s| s.ai_enabled = on);
 
-        if !on && matches!(self.page, Page::Mcp | Page::MlModels) {
+        if !on && self.page == Page::Mcp {
             self.page = Page::Application;
         }
         cx.notify();

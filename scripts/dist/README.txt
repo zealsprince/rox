@@ -304,7 +304,7 @@ socket method (see IPC above).
 Two switches gate it, both off by default:
 
   1. "Enable AI Features" at the top of Settings > Application. Reveals
-     the MCP and ML Models pages.
+     the MCP page, and the model list right under the switch.
   2. "Enable MCP Server" on Settings > MCP.
 
 A third switch, "Let MCP Clients Use Plugins" on Settings > MCP, also off

@@ -157,7 +157,7 @@ impl SettingsWindow {
                         );
 
                         match notifications::blocked() {
-                            true => rows.row_dyn(
+                            true => rows.noted(
                                 &keywords,
                                 rox_i18n::t!(key),
                                 Some(rox_i18n::t!(
@@ -196,7 +196,7 @@ impl SettingsWindow {
                 rox_i18n::t!("settings-playback-section-streaming"),
                 None,
                 |rows| {
-                    rows.row_dyn(
+                    rows.noted(
                         &["live", "buffer", "radio", "rewind", "timeshift"],
                         rox_i18n::t!("settings-playback-live-buffer"),
                         Some(self.live_buffer_description(cx)),
@@ -361,7 +361,7 @@ impl SettingsWindow {
     fn crossfade_albums_row(&self, cx: &mut Context<Self>) -> Div {
         let player = self.playback.read(cx);
         let on = player.crossfade_albums();
-        let control: AnyElement = if player.crossfade_secs() > 0.0 {
+        let control = if player.crossfade_secs() > 0.0 {
             panel::toggle(
                 on,
                 |this: &mut Self, on, cx| {
@@ -371,9 +371,8 @@ impl SettingsWindow {
                 },
                 cx,
             )
-            .into_any_element()
         } else {
-            panel::toggle_locked(on).into_any_element()
+            panel::toggle_locked(on)
         };
         panel::setting_row(
             rox_i18n::t!("settings-audio-fade-inside-albums"),

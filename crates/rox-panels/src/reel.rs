@@ -380,7 +380,7 @@ pub(crate) fn setting_row<'a>(
     rows: Rows<'a>,
     description: SharedString,
     needs_ffmpeg: bool,
-    control: impl IntoElement,
+    control: impl IntoElement + 'static,
 ) -> Rows<'a> {
     let label = rox_i18n::t!("cover-animated");
     let shown = description.clone();

@@ -240,7 +240,7 @@ impl SettingsWindow {
                             }
                         }),
                     ));
-                let row = rox_panel_kit::setting_row_dyn(
+                let row = rox_panel_kit::setting_row_noted(
                     SharedString::from(id.clone()),
                     Some(description.into()),
                     control,

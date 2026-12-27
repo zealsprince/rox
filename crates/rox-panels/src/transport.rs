@@ -4,8 +4,8 @@ mod track_info;
 mod volume;
 
 pub use playback::{
-    SPEEDS, TransportConfig, TransportPanel, builtin_presets as playback_presets, is_speed,
-    speed_label,
+    PITCHES, SPEEDS, TransportConfig, TransportPanel, builtin_presets as playback_presets,
+    is_speed, pitch_label, speed_label,
 };
 pub use seek::{SeekConfig, SeekStripPanel, builtin_presets as seek_presets};
 pub use track_info::{
@@ -19,13 +19,19 @@ use gpui::{App, Entity, ScrollDelta, ScrollWheelEvent};
 
 use crate::player::Player;
 
-/// A notch is 3 lines, which steps 5%.
-pub(crate) fn volume_wheel(player: &Entity<Player>, event: &ScrollWheelEvent, cx: &mut App) {
+/// How far the wheel turned. A notch is 3 lines.
+pub fn wheel_notches(event: &ScrollWheelEvent) -> f32 {
     let lines = match event.delta {
         ScrollDelta::Lines(lines) => lines.y,
         ScrollDelta::Pixels(pixels) => f32::from(pixels.y) / 20.0,
     };
-    player.update(cx, |player, cx| player.nudge_volume(lines / 3.0 * 0.05, cx));
+    lines / 3.0
+}
+
+/// A notch steps 5%.
+pub fn volume_wheel(player: &Entity<Player>, event: &ScrollWheelEvent, cx: &mut App) {
+    let notches = wheel_notches(event);
+    player.update(cx, |player, cx| player.nudge_volume(notches * 0.05, cx));
 }
 
 macro_rules! transport_panel {

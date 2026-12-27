@@ -12,13 +12,15 @@ use rox_library::cue::{LOCAL, TrackKey};
 use rox_library::playlists::PlaylistKind;
 use rox_library::projection::Projection;
 use rox_panel_api::buttons::{
-    self, DAYCORE, DEFAULT_DEVICE, NIGHTCORE, minutes_arg, percent_arg, shuffle_name, stars_arg,
-    theme_name,
+    self, DAYCORE, DEFAULT_DEVICE, NIGHTCORE, minutes_arg, percent_arg, pitch_arg, shuffle_name,
+    stars_arg, theme_name,
 };
+use rox_panel_api::grouping_adds;
 use rox_panel_api::panel::{self, AppState, CopyText, Tone};
 use rox_panel_api::pin::Pin;
 use rox_panel_api::toast::{self, Toast};
 use rox_panel_api::{openers, panel_settings, position_bound};
+use rox_panels::transport::{PITCHES, pitch_label};
 use rox_playback::output::{self, Device, Mode};
 use rox_services::catalog::{Library, LibraryEvent};
 use rox_services::player::similar_ready;
@@ -35,6 +37,9 @@ actions!(
         Nightcore,
         Daycore,
         NormalSpeed,
+        PitchUp,
+        PitchDown,
+        ResetPitch,
         RestartTrack,
         UndoQueue,
         EditPlayingTags,
@@ -58,6 +63,7 @@ macro_rules! carried {
 }
 
 carried!(
+    SetPitch,
     SetVolume,
     EqPreset,
     OutputDevice,
@@ -87,6 +93,8 @@ const THEMES: [settings::Theme; 3] = [
 /// that depends on what's saved, connected or in the library.
 pub(crate) fn fixed(takes: Takes) -> Vec<&'static str> {
     match takes {
+        Takes::Pitch => PITCHES.to_vec(),
+
         Takes::Volume => VOLUMES.to_vec(),
 
         Takes::Minutes => SLEEPS.to_vec(),
@@ -106,6 +114,8 @@ pub(crate) fn fixed(takes: Takes) -> Vec<&'static str> {
 /// An argument in words. One that names nothing is shown as written.
 pub(crate) fn named(takes: Takes, arg: &str) -> SharedString {
     let label = match takes {
+        Takes::Pitch => pitch_arg(arg).map(|semitones| pitch_label(semitones).into()),
+
         Takes::Volume => percent_arg(arg).map(|volume| {
             rox_i18n::format::format_percent(f64::from(volume * 100.0).round()).into()
         }),
@@ -234,6 +244,8 @@ pub(crate) fn still_there(takes: Takes, arg: &str) -> bool {
         Takes::Playlist => playlist(arg).is_some(),
 
         Takes::OwnPlaylist => playlist(arg).is_some_and(|playlist| playlist.takes_tracks),
+
+        Takes::Pitch => pitch_arg(arg).is_some(),
 
         Takes::Volume => percent_arg(arg).is_some(),
 
@@ -543,10 +555,31 @@ pub(crate) fn init(cx: &mut App) {
     on_front::<Nightcore>(cx, no_arg, |ws, _, _, cx| pace(ws, NIGHTCORE, cx));
     on_front::<Daycore>(cx, no_arg, |ws, _, _, cx| pace(ws, DAYCORE, cx));
     on_front::<NormalSpeed>(cx, no_arg, |ws, _, _, cx| {
+        ws.state.player.update(cx, |player, cx| {
+            player.set_pitch(0.0, cx);
+            player.glide_speed(1.0, cx);
+        });
+    });
+
+    on_front::<PitchUp>(cx, no_arg, |ws, _, _, cx| step_pitch(ws, 1.0, cx));
+    on_front::<PitchDown>(cx, no_arg, |ws, _, _, cx| step_pitch(ws, -1.0, cx));
+    on_front::<ResetPitch>(cx, no_arg, |ws, _, _, cx| {
         ws.state
             .player
-            .update(cx, |player, cx| player.glide_speed(1.0, cx));
+            .update(cx, |player, cx| player.set_pitch(0.0, cx));
     });
+
+    on_front::<SetPitch>(
+        cx,
+        |set| &set.arg,
+        |ws, arg, window, cx| match pitch_arg(arg) {
+            Some(semitones) => ws
+                .state
+                .player
+                .update(cx, |player, cx| player.set_pitch(semitones, cx)),
+            None => refuse("set_pitch", arg, window, cx),
+        },
+    );
 
     on_front::<SetVolume>(
         cx,
@@ -735,8 +768,15 @@ pub(crate) fn init(cx: &mut App) {
 fn pace(ws: &mut Workspace, speed: f32, cx: &mut Context<Workspace>) {
     ws.state.player.update(cx, |player, cx| {
         player.set_keep_pitch(false, cx);
+        player.set_pitch(0.0, cx);
         player.glide_speed(speed, cx);
     });
+}
+
+fn step_pitch(ws: &mut Workspace, steps: f64, cx: &mut Context<Workspace>) {
+    ws.state
+        .player
+        .update(cx, |player, cx| player.step_pitch(steps, cx));
 }
 
 /// Checks the device is there before moving to it: opening one that's gone falls back to the
@@ -836,9 +876,7 @@ fn add_to_playlist(
         return;
     };
 
-    ws.state.library.update(cx, |library, cx| {
-        library.add_to_playlist(playlist.id, &[id], cx)
-    });
+    grouping_adds::add_to_playlist(&ws.state, playlist.id, vec![id], cx);
 }
 
 #[cfg(test)]
@@ -877,6 +915,9 @@ mod tests {
         rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
 
         assert_eq!(named(Takes::Volume, "25").as_ref(), "25%");
+        assert_eq!(named(Takes::Pitch, "3").as_ref(), "+3");
+        assert_eq!(named(Takes::Pitch, "0").as_ref(), "0");
+        assert_eq!(named(Takes::Pitch, "-12").as_ref(), "-12");
         assert_eq!(named(Takes::Minutes, "45").as_ref(), "45 min");
         assert_eq!(named(Takes::Rating, "1").as_ref(), "1 Star");
         assert_eq!(named(Takes::Rating, "4").as_ref(), "4 Stars");

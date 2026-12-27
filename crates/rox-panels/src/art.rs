@@ -168,8 +168,8 @@ pub struct ArtConfig {
     #[serde(default)]
     pub label: LabelPos,
 
-    #[serde(default = "default_true", skip_serializing_if = "is_true")]
-    pub animated: bool,
+    #[serde(default, skip_serializing_if = "Moves::is_always")]
+    pub moves: Moves,
 
     #[serde(default, skip_serializing_if = "is_zero")]
     pub center: usize,
@@ -205,6 +205,22 @@ pub enum LabelPos {
     Hidden,
 }
 
+/// When an animated cover plays.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Moves {
+    Off,
+    Hover,
+    #[default]
+    Always,
+}
+
+impl Moves {
+    fn is_always(&self) -> bool {
+        *self == Moves::Always
+    }
+}
+
 impl Default for ArtConfig {
     fn default() -> Self {
         ArtConfig {
@@ -238,7 +254,7 @@ impl Default for ArtConfig {
             letters_compact: false,
             letters_side: LetterSide::default(),
             label: LabelPos::default(),
-            animated: true,
+            moves: Moves::default(),
             center: 0,
         }
     }
@@ -363,17 +379,20 @@ fn square_source(data: &RenderImage) -> Bounds<f32> {
     }
 }
 
-/// The cover whose clip plays: the one pointed at, or the one in front. While the shelf moves
-/// nothing starts, and only the one it's heading for plays on.
+/// The cover whose clip plays: the one pointed at, or with Always the one in front. While the
+/// shelf moves nothing starts, and only the one it's heading for plays on.
 fn meant(
+    moves: Moves,
     moving: bool,
     pointed: Option<usize>,
     aimed: Option<usize>,
     front: usize,
 ) -> Option<usize> {
-    match moving {
-        true => aimed.filter(|&ix| ix == front),
-        false => pointed.or(Some(front)),
+    match (moves, moving) {
+        (Moves::Off, _) | (Moves::Hover, true) => None,
+        (Moves::Hover, false) => pointed,
+        (Moves::Always, true) => aimed.filter(|&ix| ix == front),
+        (Moves::Always, false) => pointed.or(Some(front)),
     }
 }
 
@@ -1729,40 +1748,53 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_carousel_saved_without_the_animated_setting_has_it_on() {
+    fn a_carousel_saved_without_the_animated_setting_always_plays() {
         let load = |value: serde_json::Value| -> ArtConfig {
             panel::config_from_info(&rox_dock::PanelInfo::panel(value))
         };
-        assert!(load(serde_json::json!({ "fill": true })).animated);
-
-        let saved = serde_json::to_value(ArtConfig::default()).unwrap();
-        assert!(
-            saved.get("animated").is_none(),
-            "a saved one reads as it was"
+        assert_eq!(
+            load(serde_json::json!({ "fill": true })).moves,
+            Moves::Always
         );
 
-        let off = ArtConfig {
-            animated: false,
-            ..ArtConfig::default()
-        };
-        assert!(!load(serde_json::to_value(&off).unwrap()).animated);
+        let saved = serde_json::to_value(ArtConfig::default()).unwrap();
+        assert!(saved.get("moves").is_none(), "a saved one reads as it was");
+
+        for moves in [Moves::Off, Moves::Hover] {
+            let config = ArtConfig {
+                moves,
+                ..ArtConfig::default()
+            };
+            assert_eq!(load(serde_json::to_value(&config).unwrap()).moves, moves);
+        }
     }
 
     #[test]
     fn what_plays_is_the_cover_pointed_at_or_the_one_in_front() {
-        assert_eq!(meant(false, None, Some(7), 4), Some(4));
-        assert_eq!(meant(false, Some(2), Some(4), 4), Some(2));
+        let always = Moves::Always;
+        assert_eq!(meant(always, false, None, Some(7), 4), Some(4));
+        assert_eq!(meant(always, false, Some(2), Some(4), 4), Some(2));
 
         assert_eq!(
-            meant(true, None, Some(4), 5),
+            meant(always, true, None, Some(4), 5),
             None,
             "nothing starts mid-move"
         );
         assert_eq!(
-            meant(true, None, Some(4), 4),
+            meant(always, true, None, Some(4), 4),
             Some(4),
             "one on its way to the front plays on"
         );
+    }
+
+    #[test]
+    fn on_hover_only_the_cover_pointed_at_plays() {
+        let hover = Moves::Hover;
+        assert_eq!(meant(hover, false, Some(2), None, 4), Some(2));
+        assert_eq!(meant(hover, false, None, Some(4), 4), None);
+        assert_eq!(meant(hover, true, None, Some(4), 4), None);
+
+        assert_eq!(meant(Moves::Off, false, Some(2), Some(2), 2), None);
     }
 
     #[test]
@@ -1785,7 +1817,7 @@ mod tests {
             assert_eq!(back.rounding, config.rounding, "{key}");
             assert_eq!(back.reflection, config.reflection, "{key}");
             assert_eq!(back.shadow, config.shadow, "{key}");
-            assert_eq!(back.animated, config.animated, "{key}");
+            assert_eq!(back.moves, config.moves, "{key}");
             assert_eq!(back.glow, config.glow, "{key}");
             assert!(back.disc_style == config.disc_style, "{key}");
             assert_eq!(back.perspective, config.perspective, "{key}");

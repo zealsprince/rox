@@ -2,6 +2,7 @@ use super::*;
 use crate::canvas::{target, target_settings};
 use crate::enable_card::EnableCard;
 use gpui::ScrollAnchor;
+use rox_core::settings::languages::{self, Stored};
 use rox_core::settings::visuals;
 use rox_design::palette::{ArtTint, HighContrast, WindowBackground};
 use rox_panel_api::pace::{self, VisualRows as _};
@@ -102,6 +103,70 @@ impl SettingsWindow {
         self.language = language.clone();
         Settings::update(move |s| s.language = language);
         cx.notify();
+    }
+
+    /// The files kept, each with a way to remove it, the ones that didn't load included.
+    fn imported_languages(
+        &self,
+        label: SharedString,
+        stored: &[Stored],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let rows = stored.iter().map(|held| {
+            let (name, note, ink) = match &held.state {
+                Ok(loaded) => (
+                    format!("{} ({})", loaded.name, loaded.id),
+                    rox_i18n::t!(
+                        "settings-language-count",
+                        done = loaded.strings as u64,
+                        total = loaded.total as u64
+                    ),
+                    palette::text_muted(),
+                ),
+                Err(refusal) => (
+                    held.file.clone(),
+                    crate::languages::refusal_text(refusal),
+                    palette::tone_bad(),
+                ),
+            };
+            let pending = (held.file.clone(), name.clone());
+
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(tokens::SPACE_MD)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(name)
+                        .child(div().text_xs().text_color(ink).child(note)),
+                )
+                .child(
+                    small_button(
+                        rox_i18n::t!("settings-common-remove"),
+                        icons::TRASH,
+                        false,
+                        cx.listener(move |this, _, _, cx| {
+                            let (file, name) = pending.clone();
+                            this.pending = Some(Pending::RemoveLanguage { file, name });
+                            cx.notify();
+                        }),
+                    )
+                    .keyed(SharedString::from(format!("language-remove-{}", held.file))),
+                )
+        });
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(tokens::SPACE_XS)
+            .child(label)
+            .child(settings_ui::nested(
+                div().flex().flex_col().gap(tokens::SPACE_SM).children(rows),
+            ))
+            .into_any_element()
     }
 
     fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
@@ -852,7 +917,7 @@ impl SettingsWindow {
     ) -> PageBody {
         let anchor = self.role_anchor(window, cx);
         let colors = self.colors_section(q, columns, anchor, cx);
-        let colors = self.landed(colors, window, cx);
+        let stored = languages::stored();
 
         PageBody::new()
             .section(Section::new(
@@ -864,14 +929,23 @@ impl SettingsWindow {
                     let (motion_key, motion) = self.reduce_motion_control(cx);
                     rows.keyed(
                         "settings-language",
-                        &["language", "locale", "translation"],
+                        &["language", "locale", "translation", "import", "ftl"],
                         panel::language_picker(
                             "app-language",
                             self.language.clone(),
+                            crate::languages::picker_actions(),
                             Self::set_language,
                             cx,
                         ),
                     )
+                    .when(!stored.is_empty(), |rows| {
+                        let label = rox_i18n::t!("settings-language-imported-title");
+                        rows.labelled(
+                            &label,
+                            &["language", "locale", "translation", "import", "ftl"],
+                            || self.imported_languages(label.clone(), &stored, cx),
+                        )
+                    })
                     .toggle(&declared::DESIGN_MODE, cx)
                     .toggle(&declared::RESIZE_LOCK, cx)
                     .toggle(&declared::HIDE_MENUBAR, cx)
@@ -1020,7 +1094,13 @@ impl SettingsWindow {
                             cx,
                         ),
                     )
+                    .keyed(
+                        "settings-appearance-keep-theme",
+                        &["dark", "light", "lock", "pin"],
+                        panel::toggle(self.keep_theme, Self::set_keep_theme, cx),
+                    )
                     .toggle(&declared::WORKSPACE_ICONS, cx)
+                    .group("settings-group-album-art")
                     .keyed(
                         "settings-appearance-song-theming",
                         &["album art", "tint", "accent"],
@@ -1044,11 +1124,6 @@ impl SettingsWindow {
                             Self::set_art_tint,
                             cx,
                         ),
-                    )
-                    .keyed(
-                        "settings-appearance-keep-theme",
-                        &["dark", "light", "lock", "pin"],
-                        panel::toggle(self.keep_theme, Self::set_keep_theme, cx),
                     )
                 },
             ))
@@ -1185,73 +1260,79 @@ impl SettingsWindow {
                 rox_i18n::t!("settings-appearance-section-frame"),
                 None,
                 |rows| {
-                    rows.keyed(
-                        "settings-appearance-margin",
-                        &["spacing", "gap", "outside", "sides"],
-                        self.frame_sides_row(
-                            &self.margin_scrub,
-                            self.frame.margin,
-                            self.margin_split,
-                            MARGIN_MAX,
-                            Self::split_margin,
-                            Self::set_margin,
-                            cx,
-                        ),
-                    )
-                    .keyed(
-                        "settings-appearance-padding",
-                        &["spacing", "inset", "inside", "sides"],
-                        self.frame_sides_row(
-                            &self.padding_scrub,
-                            self.frame.padding,
-                            self.padding_split,
-                            PADDING_MAX,
-                            Self::split_padding,
-                            Self::set_padding,
-                            cx,
-                        ),
-                    )
-                    .keyed(
-                        "settings-appearance-rounding",
-                        &["corner radius", "rounded"],
-                        self.frame_row(
-                            &self.rounding_scrub,
-                            self.frame.rounding,
-                            ROUNDING_MAX,
-                            Self::set_rounding,
-                            cx,
-                        ),
-                    )
-                    .keyed(
-                        "settings-appearance-border",
-                        &["outline", "stroke", "edge", "sides"],
-                        self.frame_sides_row(
-                            &self.border_scrub,
-                            self.frame.border,
-                            self.border_split,
-                            BORDER_MAX,
-                            Self::split_border,
-                            Self::set_border,
-                            cx,
-                        ),
-                    )
-                    .toggle(&declared::SEAMS, cx)
-                    .keyed(
-                        "settings-appearance-slider-rounding",
-                        &["corner radius", "rounded", "volume", "square"],
-                        self.frame_row(
-                            &self.slider_rounding_scrub,
-                            tokens::app_slider_look().rounding,
-                            tokens::SLIDER_ROUNDING_MAX,
-                            Self::set_slider_rounding,
-                            cx,
-                        ),
-                    )
-                    .keyed(
-                        "settings-appearance-slider-knob",
-                        &["handle", "thumb", "volume", "drag"],
-                        panel::toggle(tokens::app_slider_look().knob, Self::set_slider_knob, cx),
-                    )
+                    rows.group("settings-group-edges")
+                        .keyed(
+                            "settings-appearance-margin",
+                            &["spacing", "gap", "outside", "sides"],
+                            self.frame_sides_row(
+                                &self.margin_scrub,
+                                self.frame.margin,
+                                self.margin_split,
+                                MARGIN_MAX,
+                                Self::split_margin,
+                                Self::set_margin,
+                                cx,
+                            ),
+                        )
+                        .keyed(
+                            "settings-appearance-padding",
+                            &["spacing", "inset", "inside", "sides"],
+                            self.frame_sides_row(
+                                &self.padding_scrub,
+                                self.frame.padding,
+                                self.padding_split,
+                                PADDING_MAX,
+                                Self::split_padding,
+                                Self::set_padding,
+                                cx,
+                            ),
+                        )
+                        .keyed(
+                            "settings-appearance-rounding",
+                            &["corner radius", "rounded"],
+                            self.frame_row(
+                                &self.rounding_scrub,
+                                self.frame.rounding,
+                                ROUNDING_MAX,
+                                Self::set_rounding,
+                                cx,
+                            ),
+                        )
+                        .keyed(
+                            "settings-appearance-border",
+                            &["outline", "stroke", "edge", "sides"],
+                            self.frame_sides_row(
+                                &self.border_scrub,
+                                self.frame.border,
+                                self.border_split,
+                                BORDER_MAX,
+                                Self::split_border,
+                                Self::set_border,
+                                cx,
+                            ),
+                        )
+                        .toggle(&declared::SEAMS, cx)
+                        .group("settings-group-sliders")
+                        .keyed(
+                            "settings-appearance-slider-rounding",
+                            &["corner radius", "rounded", "volume", "square"],
+                            self.frame_row(
+                                &self.slider_rounding_scrub,
+                                tokens::app_slider_look().rounding,
+                                tokens::SLIDER_ROUNDING_MAX,
+                                Self::set_slider_rounding,
+                                cx,
+                            ),
+                        )
+                        .keyed(
+                            "settings-appearance-slider-knob",
+                            &["handle", "thumb", "volume", "drag"],
+                            panel::toggle(
+                                tokens::app_slider_look().knob,
+                                Self::set_slider_knob,
+                                cx,
+                            ),
+                        )
                 },
             ))
             .section(colors)
@@ -1289,20 +1370,44 @@ impl SettingsWindow {
         let limit = declared::LIMIT_FRAME_RATE.now();
         let background = declared::LOWER_IN_BACKGROUND.now();
 
-        let max_fps = Self::rate_switch(
+        let max_fps = Self::rate_slider(
             &self.visuals_fps_scrub,
             &self.value_edit,
-            limit.then(|| declared::MAX_FPS.now()),
-            |on, cx| declared::LIMIT_FRAME_RATE.set(on, cx),
+            limit,
+            declared::MAX_FPS.now(),
             |fps, cx| declared::MAX_FPS.set(fps, cx),
             cx,
         );
-        let behind = Self::rate_switch(
+        let behind = Self::rate_slider(
             &self.visuals_background_scrub,
             &self.value_edit,
-            background.then(|| declared::BACKGROUND_FPS.now()),
-            |on, cx| declared::LOWER_IN_BACKGROUND.set(on, cx),
+            background,
+            declared::BACKGROUND_FPS.now(),
             |fps, cx| declared::BACKGROUND_FPS.set(fps, cx),
+            cx,
+        );
+        let limit_switch = panel::toggle(
+            limit,
+            |_: &mut Self, on, cx| {
+                declared::LIMIT_FRAME_RATE.set(on, cx);
+                cx.notify();
+            },
+            cx,
+        );
+        let background_switch = panel::toggle(
+            background,
+            |_: &mut Self, on, cx| {
+                declared::LOWER_IN_BACKGROUND.set(on, cx);
+                cx.notify();
+            },
+            cx,
+        );
+        let dense_switch = panel::toggle(
+            declared::HIGH_DPI.now(),
+            |_: &mut Self, on, cx| {
+                declared::HIGH_DPI.set(on, cx);
+                cx.notify();
+            },
             cx,
         );
 
@@ -1330,45 +1435,63 @@ impl SettingsWindow {
             q,
             icons::GAUGE,
             rox_i18n::t!("settings-appearance-section-visuals"),
-            None,
+            Some(
+                div()
+                    .text_xs()
+                    .text_color(palette::text_muted())
+                    .child(now.join(" "))
+                    .into_any_element(),
+            ),
             move |rows| {
-                rows.keyed(declared::MAX_FPS.label, declared::MAX_FPS.search, max_fps)
-                    .keyed(
-                        declared::BACKGROUND_FPS.label,
-                        declared::BACKGROUND_FPS.search,
-                        behind,
-                    )
-                    .toggle(&declared::HIGH_DPI, cx)
-                    .custom(&["fps", "frame rate", "visual", "resolution"], || {
-                        pace::note(now).into_any_element()
-                    })
+                rows.keyed(
+                    declared::MAX_FPS.label,
+                    declared::MAX_FPS.search,
+                    panel::valued(limit_switch, Some(max_fps)),
+                )
+                .keyed(
+                    declared::BACKGROUND_FPS.label,
+                    declared::BACKGROUND_FPS.search,
+                    panel::valued(background_switch, Some(behind)),
+                )
+                .keyed(
+                    declared::HIGH_DPI.label,
+                    declared::HIGH_DPI.search,
+                    dense_switch,
+                )
             },
         )
     }
 
-    /// A switch and the rate beside it while it's on, for a declared pair.
-    fn rate_switch(
+    /// A declared rate's slider, drawn whether or not its limit is on so the rows below
+    /// never move. Off, it is dimmed and takes no input.
+    fn rate_slider(
         scrub: &ScrubState,
         edit: &rox_panel_api::panel::ValueEdit,
-        rate: Option<u32>,
-        switch: fn(bool, &mut App),
+        on: bool,
+        rate: u32,
         set: fn(u32, &mut App),
         cx: &mut Context<Self>,
-    ) -> Div {
-        pace::max_fps_control(
+    ) -> AnyElement {
+        let span = settings_ui::span(visuals::FPS_MIN as f32, visuals::FPS_MAX as f32, " fps");
+        let slider = settings_ui::scalar(
             scrub,
             edit,
-            rate,
+            rate as f32,
+            span.hard(),
             move |_: &mut Self, fps, cx| {
-                match fps {
-                    Some(fps) if rate.is_some() => set(fps, cx),
-                    Some(_) => switch(true, cx),
-                    None => switch(false, cx),
+                if !on {
+                    return;
                 }
+                set(
+                    (fps.round() as u32).clamp(visuals::FPS_MIN, visuals::FPS_MAX),
+                    cx,
+                );
                 cx.notify();
             },
             cx,
-        )
+        );
+
+        panel::locked_unless(on, slider)
     }
 
     fn backdrop_visual_section(&self, q: &Query, cx: &mut Context<Self>) -> Section {
@@ -1428,6 +1551,7 @@ impl SettingsWindow {
                     );
                 }
                 rows = rows
+                    .group("settings-group-presets")
                     .keyed(
                         "settings-appearance-milkdrop-preset",
                         &[
@@ -1539,7 +1663,6 @@ impl SettingsWindow {
                             },
                         )
                     });
-                rows = Self::milkdrop_folders(rows, cx);
                 rows = rows
                     .keyed(
                         "settings-appearance-milkdrop-locked",
@@ -1604,7 +1727,10 @@ impl SettingsWindow {
                                 .child(rox_i18n::t!("milkdrop-no-favorites"))
                                 .into_any_element()
                         })
-                    })
+                    });
+                rows = Self::milkdrop_folders(rows, cx);
+                rows = rows
+                    .group("settings-group-beat")
                     .keyed(
                         "settings-appearance-milkdrop-beat-sensitivity",
                         &["milkdrop", "beat", "sensitivity", "detect"],
@@ -1622,6 +1748,7 @@ impl SettingsWindow {
                         &["milkdrop", "beat", "cut", "switch"],
                         panel::toggle(config.hard_cuts, Self::set_backdrop_visual_hard_cuts, cx),
                     )
+                    .group("settings-group-performance")
                     .max_fps_row(
                         "settings-appearance-milkdrop-fps",
                         &[
@@ -1659,6 +1786,7 @@ impl SettingsWindow {
                             cx,
                         ),
                     )
+                    .group("settings-group-look")
                     .keyed(
                         "settings-appearance-milkdrop-strength",
                         &["milkdrop", "visual", "opacity", "blend", "intensity"],
@@ -1959,10 +2087,9 @@ impl SettingsWindow {
                         ),
                     );
 
-                setting_rows.into_iter().fold(rows, |rows, row| {
-                    let title = row.title.clone();
-                    rows.row_dyn(&[title.as_ref()], row.title, None, row.control)
-                })
+                setting_rows
+                    .into_iter()
+                    .fold(rows, |rows, row| row.add_to(rows))
             },
         )
     }

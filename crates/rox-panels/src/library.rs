@@ -442,7 +442,7 @@ struct TrackTable {
     /// room the columns leave.
     fill: HashMap<String, f32>,
     sort_on_click: bool,
-    columns_locale: &'static str,
+    columns_wording: usize,
     playing_id: Option<i64>,
     playing_row: Option<usize>,
     playing_hidden: Option<u32>,
@@ -635,11 +635,11 @@ impl TrackTable {
     }
 
     fn reword_columns(&mut self) {
-        let locale = rox_i18n::locale();
-        if self.columns_locale == locale {
+        let wording = rox_i18n::wording();
+        if self.columns_wording == wording {
             return;
         }
-        self.columns_locale = locale;
+        self.columns_wording = wording;
         columns::reword(&mut self.columns, &self.labels);
     }
 
@@ -2413,7 +2413,7 @@ impl LibraryPanel {
             fill: fill_widths(&config.column_layout),
             labels,
             sort_on_click: config.sort_on_click,
-            columns_locale: rox_i18n::locale(),
+            columns_wording: rox_i18n::wording(),
             playing_id: None,
             playing_row: None,
             playing_hidden: None,

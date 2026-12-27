@@ -3,6 +3,14 @@
 ### il prefisso della superficie; la descrizione di una riga è un
 ### attributo del messaggio dell'etichetta.
 
+## Language
+
+# Which language this file is in. An imported file is read by these two:
+# language-code is the language's BCP 47 tag, like sv, pt-BR or zh-Hans, and
+# language-name is the language's own name for itself.
+language-code = it
+language-name = Italiano
+
 ## Shared widgets
 tracking-title = Tracciamento
 tracking-follow = Segui la riproduzione
@@ -330,9 +338,41 @@ unsaved-discard = Scarta
 ## Settings: language
 settings-language = Lingua
     .description = La lingua dell'interfaccia; Sistema cerca una corrispondenza nell'elenco del sistema operativo e ricade sull'inglese quando non ne trova
-    .keywords = lingua traduzione localizzazione
+    .keywords = lingua traduzione localizzazione importare importa ftl
 settings-language-system = (Lingua di sistema)
 settings-language-search = Cerca una lingua
+settings-language-imported = { $name } (importato)
+settings-language-missing = { $language } (non disponibile)
+settings-language-import = Importa una lingua...
+settings-language-get = Ottieni lingue
+settings-language-imported-title = Lingue importate
+settings-language-count = { $done } testi tradotti su { $total }
+settings-language-added = { $name } aggiunto
+settings-language-added-part = { $done } testi su { $total } sono tradotti. Gli altri sono in inglese.
+settings-language-left-out = { $count ->
+    [one] { $count } testo del file non si può usare.
+   *[other] { $count } testi del file non si possono usare.
+}
+settings-language-left-out-first = Riga { $line }, { $key }: { $reason }
+settings-language-skipped = Impossibile caricare { $file }
+settings-language-remove-body = La copia tenuta da rox viene eliminata. Il file importato resta dov'è.
+settings-language-remove-failed = Impossibile rimuovere { $file }: { $reason }
+settings-language-too-large = Il file supera { $mib } MB
+settings-language-not-text = Il file non è testo UTF-8
+settings-language-character = La riga { $line } contiene un carattere che non si può mostrare
+settings-language-syntax = Impossibile leggere la riga { $line }: { $reason }
+settings-language-deep = La riga { $line } ha troppe parti una dentro l'altra
+settings-language-no-code = Il file non dice in che lingua è. Aggiungi un messaggio language-code, oppure dagli come nome il codice della lingua, per esempio sv.ftl.
+settings-language-bad-code = "{ $code }" non è un codice di lingua. Dovrebbe essere come sv o pt-BR.
+settings-language-nothing = Il file non contiene nessuno dei testi che rox usa
+settings-language-why-variable = rox non ha un valore per { $name } in questo testo
+settings-language-why-reference = rimanda a { $name }, che nel file non c'è
+settings-language-why-loop = rimanda a se stesso
+settings-language-why-long = è troppo lungo
+settings-language-why-function = usa la funzione { $name }, e rox non ne ha
+settings-language-why-character = contiene un carattere che non si può mostrare
+settings-language-why-number = contiene un numero troppo lungo
+settings-language-why-twice = compare due volte nel file
 picker-no-matches = Nessun risultato
 command-palette-recent = Recenti
 command-palette-unavailable = Non disponibile ora
@@ -770,6 +810,9 @@ button-state-speed-at-active = Accesa
 button-state-keep-pitch = Mantieni l'intonazione
 button-state-keep-pitch-off = Spento
 button-state-keep-pitch-on = Acceso
+button-state-pitch = Intonazione
+button-state-pitch-normal = Normale
+button-state-pitch-changed = Spostata
 button-state-sleep = Timer di spegnimento
 button-state-sleep-armed = Armato
 button-state-sleep-off = Spento
@@ -889,8 +932,15 @@ button-editor-layout-none = Scegli un layout
 button-layout-leave = Esci da { $name }
 button-layout-missing = Questo spazio di lavoro non ha un layout chiamato { $name }
 button-layout-unset = Nessun layout scelto
+controls-show-as = Mostra come
+    .description = Una riga di icone o un elenco con un nome e uno stato su ogni riga
+controls-show-as-list = Elenco
+controls-show-as-row = Riga
+controls-slider-speed = Cursore della velocità
+controls-slider-pitch = Cursore dell'intonazione
+controls-slider-volume = Cursore del volume
 button-editor-view = Vista/scheda
-    .description = Ciò che mostra un clic. Prima viene una vista della Navigazione con quel nome, poi un pannello in una scheda, un cassetto o una diapositiva.
+    .description = Ciò che mostra un clic. Prima viene una vista della Navigazione con quel nome, poi un pannello in una scheda, un cassetto, un popover o una diapositiva.
 button-editor-view-none = Scegli una vista o una scheda
 button-editor-jump-view-description = La vista o la scheda da mostrare prima del salto, così la traccia in riproduzione compare lì. Senza, saltano tutte le liste della finestra e non cambia altro.
 button-editor-jump-view-none = Mantieni la vista attuale
@@ -1234,7 +1284,6 @@ settings-page-keymap = Scorciatoie
 settings-page-layout = Layout
 settings-page-library = Libreria
 settings-page-mcp = MCP
-settings-page-ml-models = Modelli ML
 settings-page-playback = Riproduzione
 settings-page-plugins = Plugin
 settings-page-providers = Provider
@@ -1344,6 +1393,16 @@ settings-appearance-resize-border = Bordo di ridimensionamento
     .description = Ridimensiona le finestre principali trascinandone i bordi; vale solo con le decorazioni di sistema disattivate, e disattivarlo lascia lo snap e Win+frecce come modo per ridimensionare
 settings-appearance-rounding = Arrotondamento
     .description = Arrotonda gli angoli di ogni pannello verso lo sfondo
+settings-group-album-art = Copertina
+settings-group-edges = Bordi e spaziatura
+settings-group-sliders = Cursori
+settings-group-presets = Preset
+settings-group-beat = Risposta al ritmo
+settings-group-performance = Prestazioni
+settings-group-look = Aspetto
+settings-group-device = Dispositivo
+settings-group-format = Formato
+settings-group-updates = Aggiornamenti
 settings-appearance-section-colors = Colori
 settings-appearance-section-frame = Cornice
 settings-appearance-section-interface = Interfaccia
@@ -1557,11 +1616,12 @@ settings-integrations-discord-status-line-app = Nome dell'app
 settings-integrations-discord-status-line-first = Prima riga
 settings-integrations-discord-status-line-second = Seconda riga
 settings-integrations-ffmpeg-binary = Binario FFmpeg
-    .description = Quale ffmpeg esegue le conversioni; lascia vuoto per una build nella cartella dati di rox, poi Cartelle dei programmi, poi il PATH
-settings-integrations-ffmpeg-fail-note = Converti resta nascosto finché ffmpeg non punta a un binario funzionante
+    .description = Quale ffmpeg esegue le conversioni; lascia vuoto per una build nella cartella dati di rox, poi Cartelle dei programmi, il PATH e quello scaricato da rox
+settings-integrations-ffmpeg-downloaded = Scaricato da rox, { $size } su disco
+settings-integrations-ffmpeg-fail-note = Per convertire file e riprodurre copertine video serve un ffmpeg funzionante
 settings-integrations-ffmpeg-fail-title = Questo ffmpeg non è partito
-settings-integrations-ffmpeg-missing-note = Converti resta nascosto; installa ffmpeg o fai puntare il percorso a un binario
-settings-integrations-ffmpeg-missing-note-flatpak = Converti resta nascosto. Copia una build statica di ffmpeg nella cartella dati di rox; quella installata nel sistema non può girare dentro la sandbox.
+settings-integrations-ffmpeg-missing-note = Serve per convertire file e riprodurre copertine video. Installa ffmpeg, fai puntare il percorso a un binario o configuralo qui.
+settings-integrations-ffmpeg-missing-note-flatpak = Serve per convertire file e riprodurre copertine video. Configuralo qui o copia una build statica di ffmpeg nella cartella dati di rox; quella installata nel sistema non può girare dentro la sandbox.
 settings-integrations-ffmpeg-missing-title = Nessun ffmpeg funzionante trovato
 settings-integrations-ffmpeg-ok-note = ffmpeg funziona. Converti è disponibile.
 settings-integrations-ffmpeg-reveal = Mostra cartella dati
@@ -1810,6 +1870,8 @@ settings-playback-continuation-weighted = Ponderato
     .description = Pesca da tutta la libreria, prima quello che non hai mai riprodotto e per ultimo quello che hai sentito di recente
 settings-playback-keep-groupings = Tieni insieme i raggruppamenti
     .description = Le tracce di un album con lo stesso raggruppamento suonano una dopo l'altra nell'ordine dell'album, con l'ordine di riproduzione su Casuale o Simili. Per creare un gruppo, seleziona le tracce, modifica i loro tag e assegna lo stesso raggruppamento
+settings-playback-grouping-adds = Aggiunta di parte di un raggruppamento
+    .description = Un raggruppamento è l'insieme delle tracce di un album con lo stesso tag Raggruppamento. Questo è ciò che entra quando ne aggiungi alcune alla coda o a una playlist e lasci fuori le altre. Riprodurre una traccia non ne aggiunge mai altre
 settings-playback-keep-playing = Continua a suonare
     .description = Cosa suona quando la coda finisce. Ciò che sceglie entra nella timeline come tutto il resto, dove puoi vederlo e toglierlo. Con l'Ordine di riproduzione su Simili continua a trovare tracce che suonano come quella in riproduzione, qualunque sia questa scelta
     .keywords = continua riempi automatico coda
@@ -1871,6 +1933,8 @@ settings-playback-speed = Velocità
     .description = Quanto veloce suona la coda. Una stazione suona sempre a velocità normale
 settings-playback-keep-pitch = Mantieni l'intonazione
     .description = Suona più veloce o più lento all'intonazione della registrazione. Se disattivato, l'intonazione segue la velocità: più veloce suona più acuto, più lento più grave
+settings-playback-pitch = Intonazione
+    .description = Alza o abbassa l'intonazione in semitoni, fino a un'ottava in ogni direzione, senza cambiare la velocità. Se Mantieni l'intonazione è disattivato, si aggiunge al cambiamento dato dalla velocità
 settings-playback-shuffle-random = Casuale
     .description = Il casuale che tutti intendono con la parola. Quello che arriva suona senza un ordine particolare
 settings-playback-shuffle-similar = Simili
@@ -2323,6 +2387,8 @@ settings-storage-model-fallback-this = Questo modello
 settings-storage-music-summary = { $tracks }, { $albums }, { $size }
 settings-storage-model-weights = Pesi dei modelli
     .description = I modelli scaricati per l'analisi acustica (models/). La pagina Modelli ML è dove si recuperano e si eliminano, una riga un modello
+settings-storage-ffmpeg = FFmpeg
+    .description = L'FFmpeg che rox ha scaricato per convertire file e riprodurre copertine video (programs/)
 settings-storage-models-empty = Modelli
     .description = Niente ha ancora descritto la libreria. Attivare l'analisi acustica nella pagina Libreria riempie questa voce, e ogni modello che ha girato prende una riga qui
 settings-storage-music-files = File musicali
@@ -2493,6 +2559,7 @@ settings-confirm-delete-layout-body = Questo elimina il layout salvato e lascia 
 settings-confirm-delete-panel-preset-body = Questo elimina la preimpostazione salvata e lascia ogni pannello com'è.
 settings-confirm-delete-asset-body = Il file esce dallo spazio di lavoro, e tutto ciò che lo usa lo perde.
 settings-dictionary-delete-body = Questo elimina il download di { $size } e conserva ciò che ha già romanizzato.
+settings-ffmpeg-delete-body = Questo elimina il download di { $size }. Dopo servirà un altro FFmpeg per convertire file e riprodurre copertine video.
 settings-mlmodels-delete-body = Questo elimina il download di { $size } e conserva i vettori già calcolati.
 settings-sidebar-data-folder = Cartella dati
 settings-sidebar-settings-file = File delle impostazioni
@@ -2517,6 +2584,7 @@ menu-fill-sort-names = Riempi i nomi per l'ordinamento...
 menu-help = Aiuto
 menu-pick-color = Scegli un colore
 menu-romanize-library = Romanizza la libreria...
+menu-download-lyrics = Scarica i testi mancanti...
 menu-find-duplicates = Trova i duplicati...
 menu-go-to-time = Vai al tempo...
 menu-tag-genres = Assegna i generi...
@@ -3211,6 +3279,30 @@ about-version-available = La versione { $version } è disponibile
 about-version-ready = La versione { $version } è pronta
 about-window-title = rox - Informazioni
 
+## FFmpeg setup window
+
+ffmpeg-setup-open = Configura FFmpeg...
+ffmpeg-setup-title = Configura FFmpeg
+ffmpeg-setup-about = rox usa FFmpeg per convertire file e riprodurre copertine video.
+ffmpeg-setup-missing = Non è installato su questo computer.
+ffmpeg-setup-set-path = L'FFmpeg indicato nelle Impostazioni non si avvia: { $path }. Scaricandone uno, quell'impostazione viene svuotata.
+ffmpeg-setup-label-download = Download
+ffmpeg-setup-label-from = Origine
+ffmpeg-setup-label-license = Licenza
+ffmpeg-setup-label-folder = Salvato in
+ffmpeg-setup-download = FFmpeg { $version }, { $size } ({ $disk } su disco)
+ffmpeg-setup-from-imageio = { $host }, pacchetto del progetto imageio
+ffmpeg-setup-from-riedl = { $host }, compilato da Martin Riedl
+ffmpeg-setup-license = GPL versione 3 o successiva
+ffmpeg-setup-choose = Scegli un file...
+ffmpeg-setup-testing = Verifica che il file si avvii
+ffmpeg-setup-downloading = Scaricamento di FFmpeg: { $done } di { $total }
+ffmpeg-setup-wrong-file = Il file scaricato non è quello che rox si aspetta, quindi è stato eliminato. Non è stato installato nulla.
+ffmpeg-setup-wont-run = FFmpeg è stato scaricato ma non si avvia su questo sistema, quindi è stato eliminato.
+ffmpeg-setup-failed = Non è stato possibile scaricare FFmpeg: { $reason }
+ffmpeg-setup-no-build = Non c'è un download di FFmpeg per questo sistema. Installa FFmpeg da te o scegli il suo file.
+ffmpeg-setup-ready = FFmpeg è pronto.
+
 ## Licenses window
 
 licenses-none-match = Nessun risultato per la ricerca.
@@ -3625,11 +3717,19 @@ keymap-toggle-keep-pitch = Attiva o disattiva Mantieni l'intonazione
     .description = Cambia se una velocità diversa lascia l'intonazione com'era
 keymap-with-argument = { $command }: { $name }
 keymap-nightcore = Nightcore
-    .description = Riproduci a 1,25x senza mantenere l'intonazione, più veloce e più acuto
+    .description = Riproduci a 1,25x senza mantenere né spostare l'intonazione, più veloce e più acuto
 keymap-daycore = Daycore
-    .description = Riproduci a 0,85x senza mantenere l'intonazione, più lento e più grave
+    .description = Riproduci a 0,85x senza mantenere né spostare l'intonazione, più lento e più grave
 keymap-normal-speed = Velocità normale
-    .description = Riproduci a 1x, lasciando com'è l'impostazione dell'intonazione
+    .description = Riproduci a 1x senza spostare l'intonazione, lasciando com'è Mantieni l'intonazione
+keymap-pitch-up = Alza l'intonazione
+    .description = Alza l'intonazione di un semitono, fino a un'ottava
+keymap-pitch-down = Abbassa l'intonazione
+    .description = Abbassa l'intonazione di un semitono, fino a un'ottava
+keymap-reset-pitch = Ripristina l'intonazione
+    .description = Riproduce all'intonazione data dalla velocità, senza spostamenti
+keymap-set-pitch = Imposta l'intonazione
+    .description = Sposta l'intonazione di un numero fisso di semitoni
 keymap-set-volume = Imposta il volume
     .description = Porta il volume a un quarto, a metà, a tre quarti, al massimo o a zero
 keymap-eq-preset = Preset dell'equalizzatore
@@ -3795,6 +3895,8 @@ keymap-fill-sort-names = Riempi i nomi per l'ordinamento
     .description = Apri la finestra che chiede a MusicBrainz i nomi per l'ordinamento che mancano nei file
 keymap-romanize-library = Romanizza la libreria
     .description = Apri la finestra che legge in lettere latine i titoli, gli album e gli artisti che non lo sono
+keymap-download-lyrics = Scarica i testi mancanti
+    .description = Apri la finestra che cerca il testo di ogni traccia che non ce l'ha
 keymap-find-duplicates = Trova i duplicati
     .description = Apri il cercatore di duplicati sulla libreria
 keymap-tag-genres = Assegna i generi
@@ -3835,6 +3937,7 @@ panel-catalog-queue-widget = Widget coda
 panel-catalog-renderer = Renderer
 panel-catalog-canvas = Tela
 panel-catalog-seek = Avanzamento
+panel-catalog-popover = Popover
 panel-catalog-slide = Diapositiva
 panel-catalog-spectrogram = Spettrogramma
 panel-catalog-spectrum = Spettro
@@ -4379,6 +4482,37 @@ smart-playlist-unit-days-ago = { $count ->
 smart-playlist-window-title = rox - { $verb }
 
 ## Playlist creation
+grouping-add-ask = Chiedi
+grouping-add-whole = Tutto il raggruppamento
+grouping-add-onward = Dalla traccia in poi
+grouping-add-picked = Solo ciò che scelgo
+grouping-ask-intro = Le tracce di un album con lo stesso tag Raggruppamento possono andare insieme, come i brani che si legano uno all'altro. Ne hai scelte alcune e hai lasciato fuori le altre.
+grouping-ask-name = Raggruppamento: { $name } ({ $album })
+grouping-ask-reach = Questo tag nella tua libreria: { $reach }
+grouping-ask-more-tracks = { $count ->
+    [one] { $count } altra traccia
+   *[other] { $count } altre tracce
+}
+grouping-ask-more-groupings = { $count ->
+    [one] { $count } altro raggruppamento
+   *[other] { $count } altri raggruppamenti
+}
+grouping-ask-others = Altri tag Raggruppamento nella tua libreria: { $count }
+grouping-ask-more = Altri { $count }
+grouping-ask-queue = Cosa deve entrare nella coda quando aggiungi parte di un raggruppamento?
+grouping-ask-playlist = Cosa deve entrare in una playlist quando aggiungi parte di un raggruppamento?
+grouping-ask-whole = Aggiunge tutte le sue tracce, nell'ordine dell'album.
+grouping-ask-onward = Aggiunge la traccia scelta e quelle che la seguono.
+grouping-ask-picked = Aggiunge le tracce scelte e nient'altro. Scegli questo se i tuoi tag Raggruppamento sono generi o stati d'animo.
+grouping-ask-adds = Stavolta anche: { $titles }
+grouping-ask-adds-count = { $count ->
+    [one] Stavolta è { $count } traccia in più.
+   *[other] Stavolta sono { $count } tracce in più.
+}
+grouping-ask-adds-none = Stavolta non c'è altro da aggiungere.
+grouping-ask-queue-later = D'ora in poi rox fa così quando aggiungi alla coda e non lo chiede più. Puoi cambiarlo in Impostazioni > Riproduzione.
+grouping-ask-playlist-later = D'ora in poi rox fa così quando aggiungi a una playlist e non lo chiede più. Puoi cambiarlo in Impostazioni > Riproduzione.
+grouping-ask-add = Aggiungi
 playlist-create-not-savable = Dai un nome alla playlist per salvarla
 playlist-create-placeholder = Nome della playlist
 playlist-create-rename-title = Rinomina playlist
@@ -4404,7 +4538,7 @@ cover-artwork = Immagine
     .description = Quale immagine mostrare; uno slot che il file non ha ricade sulla copertina frontale
 cover-animated = Copertina animata
     .description = Riproduce una copertina animata dalla cartella dell'album, come cover.gif, cover.webp o cover.mp4, mentre la musica suona
-cover-animated-needs-ffmpeg = La copertina animata di questo album è un video, e per riprodurla serve FFmpeg. Configuralo in Impostazioni > { $page } > { $section }.
+cover-animated-needs-ffmpeg = La copertina animata di questo album è un video, e per riprodurla serve FFmpeg.
 cover-disc-style = Stile del disco
     .description = Rende l'immagine come un CD o come l'etichetta di un disco in vinile
 cover-disc-off = Nessuno
@@ -4541,6 +4675,7 @@ lyrics-edit-warning-count = { $at } di { $count }
 lyrics-edit-warning-empty-voice = Questa voce non ha nome, quindi la riga non ne ha
 lyrics-edit-warning-line = Riga { $line }
 lyrics-edit-warning-offset = Lo scostamento non è un numero, quindi viene ignorato
+lyrics-edit-warning-orphan-background = Questo coro non ha una riga di testo sopra, quindi non appare
 lyrics-edit-warning-orphan-translation = Questa traduzione non ha una riga di testo sopra, quindi non appare
 lyrics-edit-warning-reading = Una lettura va in kana sopra i soli kanji, quindi questa appare come testo
 lyrics-edit-warning-time = Questo tempo non si legge, quindi la riga non appare
@@ -4807,6 +4942,24 @@ drawer-scope-main = Pannello principale
 drawer-title = Cassetto
 drawer-trigger-hover = Passaggio
 drawer-trigger-selection = Selezione
+
+## Popover panel
+
+popover-color = Colore
+popover-empty = Vuoto. Attiva la modalità progettazione per aggiungere un pannello
+popover-fit = Adatta al contenuto
+    .description = Si apre all'altezza dell'elenco che contiene, qualunque sia l'altezza qui sotto. Un pannello senza un'altezza propria si apre all'altezza qui sotto
+popover-height = Altezza
+    .description = Quanto è alto il pannello aperto. Si restringe in una finestra con meno spazio
+popover-icon = Icona
+    .description = L'icona del pulsante. Senza icona né etichetta mostra quella del pannello che apre
+popover-label = Etichetta
+    .description = Il testo del pulsante, accanto all'icona o al suo posto
+popover-preset-playback-menu = Menu di riproduzione
+popover-slot-panel = Pannello del popover: { $panel }
+popover-title = Popover
+popover-width = Larghezza
+    .description = Quanto è largo il pannello aperto. Si restringe in una finestra con meno spazio
 
 ## Mini player
 mini-tip-back = Torna al layout completo
@@ -5381,7 +5534,10 @@ folder-tree-preset-search = Ricerca
 folder-tree-preset-now-playing = In riproduzione
 
 ## Art panel
-art-animated = Riproduce la copertina animata dell'album sotto il puntatore, o di quello in primo piano, dalla cartella dell'album, come cover.gif, cover.webp o cover.mp4
+art-animated = Riproduce una copertina animata dalla cartella dell'album, come cover.gif, cover.webp o cover.mp4. «Al passaggio» riproduce quella sotto il puntatore, «Sempre» anche quella in primo piano
+art-animated-off = No
+art-animated-hover = Al passaggio
+art-animated-always = Sempre
 art-always = Tieni le copertine in secondo piano anche quando non suona niente; solo la copertina sotto il puntatore si vede intera
 art-covers-section = Copertine
 art-desaturate = Porta ogni copertina in scala di grigi tranne quella dell'album in riproduzione; passandoci sopra torna il colore della copertina
@@ -5689,6 +5845,8 @@ playback-speed-normal = Velocità normale
 playback-speed-tip = Velocità { $speed }
 playback-speed-value = { $speed }x
 playback-speed-keep-pitch = Mantieni l'intonazione
+playback-pitch = Intonazione { $pitch }
+playback-speed-pitch-tip = Velocità { $speed }, intonazione { $pitch }
 playback-highlight-circle = Cerchio
 playback-highlight-square = Quadrato
 playback-hold-draw = { $tip }. Tieni premuto per scegliere un'estrazione
@@ -6092,6 +6250,7 @@ panel-title-metadata = Metadati
 panel-title-output = Uscita
 panel-title-overlay = Overlay
 panel-title-playlists = Playlist
+panel-title-popover = Popover
 panel-title-queue = Coda
 panel-title-queue-widget = Widget coda
 panel-title-canvas = Tela
@@ -7034,6 +7193,26 @@ tasks-recordings-no-key = Richiede AcoustID: attivalo e aggiungi una chiave appl
 pass-recordings-title = File da identificare: { $count }
 pass-recordings-body = Calcola l’impronta di ogni file e chiede ad AcoustID di quale registrazione si tratta, una richiesta per file. Vengono interrogati solo i file che condividono titolo e artista con un brano di un altro album, e un file senza corrispondenza non viene richiesto di nuovo. Nei tuoi file non viene scritto nulla
 pass-identify = Identifica
+tasks-job-lyrics = Testi mancanti
+tasks-start-download-missing = Scarica i mancanti
+tasks-lyrics-running = Scaricamento dei testi { $progress }
+tasks-lyrics-none = Non resta nulla da cercare
+tasks-lyrics-partial = Tracce senza testo da cercare: { $missing } su { $total }
+tasks-lyrics-takes = , cercarle richiede { $estimate }
+tasks-lyrics-no-match = Cercate senza un risultato sicuro: { $count }. Vengono cercate di nuovo dopo { $days } giorni
+tasks-lyrics-found = Testi salvati nell'ultima passata: { $count }
+tasks-lyrics-no-provider = Nessun provider di testi è attivo. Attiva prima LRCLIB in Impostazioni > { settings-page-providers }
+tasks-lyrics-provider-down = il provider di testi non risponde ({ $error }). La prossima passata riprende da qui
+tasks-lyrics-save-failed = non è stato possibile salvare i testi ({ $error })
+pass-lyrics-title = { $count ->
+    [one] Cercare il testo di 1 traccia?
+   *[other] Cercare il testo di { $count } tracce?
+}
+pass-lyrics-body = Ogni traccia senza testo viene cercata online per artista, titolo, album e durata, circa una al secondo, e la musica continua. Viene salvato solo un risultato di cui rox è sicuro, e il testo che una traccia ha già non viene mai sostituito. Una traccia senza un risultato sicuro viene cercata di nuovo non prima di { $days } giorni. Puoi fermarti in qualsiasi momento, e la prossima passata riprende da lì. { $lands }
+pass-lyrics-lands-store = I testi vanno nella cartella dati di rox e i tuoi file restano intatti.
+pass-lyrics-lands-sidecar = I testi vanno in un file accanto a ogni traccia.
+pass-lyrics-lands-tag = I testi vengono scritti nei tag dei tuoi file musicali.
+pass-download = Scarica
 metadata-field-linked = Registrazioni collegate
 metadata-linked-original = { $album } (originale)
 settings-providers-acoustid-key-kind = Richiede una chiave applicazione, registrata su acoustid.org/new-application. La chiave API utente nella pagina del tuo account AcoustID è un’altra chiave e viene rifiutata

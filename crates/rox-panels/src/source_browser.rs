@@ -22,6 +22,7 @@ use rox_library::listen_time::Context as ListenContext;
 use rox_library::members::{self, PluginTrack};
 use rox_library::order::Kind;
 use rox_panel_api::actions::{FocusSearch, JumpToPlaying};
+use rox_panel_api::grouping_adds;
 use rox_panel_api::library_read::LibraryRead;
 use rox_panel_api::order::{OrderControl, Picked};
 use rox_panel_api::plugin_actions;
@@ -2044,16 +2045,11 @@ impl SourceBrowserPanel {
     }
 
     fn queue(&mut self, tracks: Vec<PluginTrack>, next: bool, cx: &mut Context<Self>) {
-        let player = self.state.player.clone();
+        let state = self.state.clone();
         self.with_picked(
             tracks,
             None,
-            move |keys, cx| {
-                player.update(cx, |player, cx| match next {
-                    true => player.play_next(keys, cx),
-                    false => player.enqueue(keys, cx),
-                })
-            },
+            move |keys, cx| grouping_adds::queue_keys(&state, keys, next, cx),
             cx,
         );
     }

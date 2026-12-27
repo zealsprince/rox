@@ -23,6 +23,25 @@ where
     build(id, current, None, apply, cx)
 }
 
+/// An [`icon_picker`] that can also be set to no icon, which `apply` gets as an empty string.
+pub fn icon_picker_or_none<P, A>(
+    id: &'static str,
+    current: &str,
+    apply: A,
+    cx: &mut Context<P>,
+) -> impl IntoElement + use<P, A>
+where
+    P: 'static,
+    A: Fn(&mut P, SharedString, &mut Context<P>) + Clone + 'static,
+{
+    let none = OwnIcon {
+        label: rox_i18n::t!("picker-icon-none"),
+        value: SharedString::default(),
+        path: icons::BAN.into(),
+    };
+    build(id, current, Some(none), apply, cx)
+}
+
 /// A choice offered above the catalog for an icon the host already holds as an asset, such as
 /// a running plugin's own. Its path comes from the host, never from `current`, so a saved value
 /// still can't name a glyph outside the catalog.

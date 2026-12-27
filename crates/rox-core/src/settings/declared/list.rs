@@ -7,7 +7,7 @@ use rox_design::tokens;
 
 use super::{Bounds, Choice, Count, Live, Range, Seed, Toggle};
 use crate::settings::{
-    AppearanceBundle, ChromeSide, ChromeStyle, DEFAULT_LEADING_ZERO, RESUME_MINUTES,
+    AppearanceBundle, ChromeSide, ChromeStyle, DEFAULT_LEADING_ZERO, GroupingAdd, RESUME_MINUTES,
     RESUME_MINUTES_MAX, RESUME_MINUTES_MIN, RatingStyle, ReduceMotion, SearchTrack, SearchWhole,
     Settings, ShowIn, Theme, ToastPlace, menu_states_moved, reduce_motion_choice,
     set_reduce_motion, set_theme, theme, visuals,
@@ -846,6 +846,32 @@ pub static SEARCH_DIM: Toggle<Settings> = Toggle {
     app: OnceLock::new(),
 };
 
+pub static QUEUE_GROUPINGS: Choice<Settings, GroupingAdd> = Choice {
+    name: "queue_groupings",
+    label: "settings-playback-grouping-adds",
+    search: &["grouping", "medley", "queue", "playlist", "add", "ask"],
+    shape: (),
+    get: |s| s.queue_groupings,
+    put: |s, pick| s.queue_groupings = pick,
+    live: Live::Own(AtomicU8::new(0)),
+    after: refresh,
+    socket: false,
+    app: OnceLock::new(),
+};
+
+pub static PLAYLIST_GROUPINGS: Choice<Settings, GroupingAdd> = Choice {
+    name: "playlist_groupings",
+    label: "settings-playback-grouping-adds",
+    search: &["grouping", "medley", "queue", "playlist", "add", "ask"],
+    shape: (),
+    get: |s| s.playlist_groupings,
+    put: |s, pick| s.playlist_groupings = pick,
+    live: Live::Own(AtomicU8::new(0)),
+    after: refresh,
+    socket: false,
+    app: OnceLock::new(),
+};
+
 /// In seed order.
 pub static CORE: &[&dyn Seed<Settings>] = &[
     &APP_FONT_SIZE,
@@ -876,6 +902,8 @@ pub static CORE: &[&dyn Seed<Settings>] = &[
     &SEARCH_TRACK,
     &SEARCH_KEEP_OPEN,
     &SEARCH_DIM,
+    &QUEUE_GROUPINGS,
+    &PLAYLIST_GROUPINGS,
 ];
 
 pub fn seed_look(appearance: &AppearanceBundle, cx: &mut App) {

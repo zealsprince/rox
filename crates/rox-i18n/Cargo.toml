@@ -8,6 +8,10 @@ license.workspace = true
 # No doc examples in this crate, so rustdoc's test pass would only cost a build.
 doctest = false
 
+[features]
+# Compiles in only the languages listed in `VERIFIED`.
+verified-languages = []
+
 [dependencies]
 # ryu is the f64-to-decimal path behind format_float.
 fixed_decimal = { version = "0.7", features = ["ryu"] }
@@ -17,6 +21,9 @@ fixed_decimal = { version = "0.7", features = ["ryu"] }
 # 0.16 does and the two LanguageIdentifier types don't unify.
 fluent-bundle = "0.16.0"
 fluent-langneg = "0.13"
+# An imported file is checked message by message on its syntax tree. Already in
+# the tree underneath fluent-bundle.
+fluent-syntax = "0.12.0"
 # Translate answers in SharedString because that's what every call site
 # feeds a gpui element.
 gpui = { workspace = true }
@@ -41,8 +48,6 @@ sys-locale = "0.3.2"
 unic-langid = "0.9.6"
 
 [dev-dependencies]
-# The parity test walks the ftl ASTs to compare key inventories.
-fluent-syntax = "0.12.0"
 # CLDR plural categories, so the plural test can ask what a locale
 # actually needs rather than trusting each file to know. Already in the
 # tree underneath fluent-bundle, which selects plurals with it.

@@ -242,6 +242,53 @@ pub fn shown(conn: &Connection, id: i64) -> rusqlite::Result<u8> {
         .query_row([id], |row| row.get(0))
 }
 
+/// A local track with no lyrics, with what a lookup asks by.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bare {
+    pub id: i64,
+    pub artist: String,
+    pub title: String,
+    pub album: String,
+    pub duration_ms: u32,
+}
+
+/// The local tracks known to have no lyrics that have a title and an artist to look them up by.
+/// A cue sheet's tracks are left out: a sheet belongs to the whole image, so one song's lyrics
+/// would show for all of them. A track marked as having none reads the same in `SHOWN`, and it's
+/// left out too.
+pub fn bare(conn: &Connection) -> rusqlite::Result<Vec<Bare>> {
+    conn.prepare_cached(&format!("{} ORDER BY path", bare_sql()))?
+        .query_map([], read_bare)?
+        .collect()
+}
+
+/// One of them again, None once it has lyrics or is gone.
+pub fn still_bare(conn: &Connection, id: i64) -> rusqlite::Result<Option<Bare>> {
+    use rusqlite::OptionalExtension;
+
+    conn.prepare_cached(&format!("{} AND id = ?1", bare_sql()))?
+        .query_row([id], read_bare)
+        .optional()
+}
+
+fn bare_sql() -> String {
+    format!(
+        "SELECT id, artist, title, album, duration_ms FROM tracks
+          WHERE source = 'local' AND sub = 0 AND artist <> '' AND title <> ''
+            AND lyrics & 4 = 0 AND {SHOWN} = 0"
+    )
+}
+
+fn read_bare(row: &rusqlite::Row<'_>) -> rusqlite::Result<Bare> {
+    Ok(Bare {
+        id: row.get(0)?,
+        artist: row.get(1)?,
+        title: row.get(2)?,
+        album: row.get(3)?,
+        duration_ms: row.get(4)?,
+    })
+}
+
 /// The files a sheet at `path` could belong to: each audio file beside it whose name it has.
 pub fn tracks_of(path: &Path) -> Vec<std::path::PathBuf> {
     let Some(dir) = path.parent() else {

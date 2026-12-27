@@ -909,7 +909,7 @@ impl<P: 'static> ShaderSource<'_, P> {
             .flex()
             .flex_col()
             .gap(tokens::SPACE_MD)
-            .child(panel::setting_row_dyn(
+            .child(panel::setting_row_noted(
                 rox_i18n::t!("shader-source"),
                 Some(note),
                 picker,
@@ -2052,24 +2052,23 @@ impl PanelSettingsWindow {
         self.update_theme(|theme| theme.slider_knob = None, cx);
     }
 
-    fn slider_knob_row(&self, value: Option<bool>, cx: &mut Context<Self>) -> Div {
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(tokens::SPACE_XS)
-            .when(value.is_some(), |row| {
-                row.child(settings_ui::icon_button(
-                    icons::REFRESH_CW,
-                    false,
-                    cx.listener(|this, _, _, cx| this.reset_slider_knob(cx)),
-                ))
-            })
-            .child(panel::toggle(
+    fn slider_knob_row(&self, value: Option<bool>, cx: &mut Context<Self>) -> panel::Valued {
+        let reset = value.is_some().then(|| {
+            settings_ui::icon_button(
+                icons::REFRESH_CW,
+                false,
+                cx.listener(|this, _, _, cx| this.reset_slider_knob(cx)),
+            )
+            .into_any_element()
+        });
+        panel::valued(
+            panel::toggle(
                 value.unwrap_or(tokens::app_slider_look().knob),
                 Self::set_slider_knob,
                 cx,
-            ))
+            ),
+            reset,
+        )
     }
 
     fn font_scale_row(&self, value: Option<f32>, cx: &mut Context<Self>) -> Div {
@@ -3911,7 +3910,7 @@ impl Render for PanelSettingsWindow {
                         .min_w_0()
                         .h_full()
                         .relative()
-                        .bg(palette::bg_elevated())
+                        .bg(palette::bg_panel())
                         .child(
                             div()
                                 .id("panel-settings-page")

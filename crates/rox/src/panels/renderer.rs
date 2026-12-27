@@ -987,7 +987,7 @@ impl PanelSettings for RendererPanel {
                     renderer,
                 )
                 .when_some(signals, |rows, (line, add)| {
-                    rows.row_dyn(
+                    rows.noted(
                         &["signals", "pool", "music"],
                         rox_i18n::t!("canvas-target-signals"),
                         Some(line),
@@ -1051,10 +1051,9 @@ impl PanelSettings for RendererPanel {
             rox_i18n::t!("canvas-target-settings"),
             None,
             |rows| {
-                settings.into_iter().fold(rows, |rows, row| {
-                    let title = row.title.clone();
-                    rows.row_dyn(&[title.as_ref()], row.title, None, row.control)
-                })
+                settings
+                    .into_iter()
+                    .fold(rows, |rows, row| row.add_to(rows))
             },
         ))
     }

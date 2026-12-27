@@ -956,6 +956,26 @@ fn scope_color(role: &str) -> Option<Rgba> {
     })
 }
 
+/// The colors the panel around this draw sets for itself, by role, for a card that floats away
+/// from it and still has to match. A named reference comes back as the color it stands for.
+pub fn scope_colors() -> BTreeMap<String, String> {
+    SCOPES.with(|scopes| {
+        scopes
+            .borrow()
+            .last()
+            .into_iter()
+            .flat_map(|scope| scope.colors.iter())
+            .map(|(role, color)| {
+                let color = match color {
+                    ScopeColor::Literal(color) => *color,
+                    ScopeColor::Reference(get) => active_role(get),
+                };
+                (role.to_string(), to_hex(color))
+            })
+            .collect()
+    })
+}
+
 thread_local! {
     static BACKDROPPED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }

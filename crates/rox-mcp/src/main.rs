@@ -134,6 +134,7 @@ fn base_tools() -> Value {
                             normal. A station plays at 1 whatever speed says. \
                             keep_pitch is true when another speed leaves the \
                             pitch as recorded, and false when the pitch follows. \
+                            pitch is a shift in semitones on top of that, 0 for none. \
                             On a radio station \
                             live is true and there is no position to speak of: the clock \
                             counts the listen, and shift says where the playhead sits \
@@ -147,18 +148,24 @@ fn base_tools() -> Value {
         },
         {
             "name": "transport",
-            "description": "Drive playback: toggle, play, pause, next, prev, stop, or \
-                            set_speed. set_speed takes speed, from 0.5 to 2 with 1 \
-                            being normal, and a number outside that lands on the \
+            "description": "Drive playback: toggle, play, pause, next, prev, stop, \
+                            set_speed, or set_pitch. set_speed takes speed, from 0.5 to \
+                            2 with 1 being normal. set_pitch takes pitch, a shift in \
+                            semitones from -12 to 12 with 0 for none, and leaves the \
+                            speed alone. A number outside either range lands on the \
                             nearer end. Answers with the resulting player state.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["toggle", "play", "pause", "next", "prev", "stop", "set_speed"],
+                        "enum": [
+                            "toggle", "play", "pause", "next", "prev", "stop", "set_speed",
+                            "set_pitch",
+                        ],
                     },
                     "speed": { "type": "number", "minimum": 0.5, "maximum": 2 },
+                    "pitch": { "type": "number", "minimum": -12, "maximum": 12 },
                 },
                 "required": ["action"],
             },
@@ -262,7 +269,8 @@ fn base_tools() -> Value {
                  no value is null. include adds sections, each null with a \
                  line under reasons when it can't be answered: tags is every \
                  tag in the file, read now; lyrics is the sheet rox holds, with \
-                 line or word timing; acoustic says whether the track has an \
+                 line or word timing, and each line's background vocals \
+                 under it; acoustic says whether the track has an \
                  acoustic description and lists its nearest neighbours as keys \
                  with a distance (0 is identical, limit sets how many); \
                  enrichment is the stored artist biography, release facts, sort \
@@ -318,7 +326,7 @@ fn base_tools() -> Value {
             "name": "get_tasks",
             "description": format!(
                 "The long library passes (acoustic, ReplayGain, tempo, sort names, \
-                 romanize, recordings): whether each could start, how much it would work through, \
+                 romanize, recordings, lyrics): whether each could start, how much it would work through, \
                  and live progress while one runs. While plugins are allowed, \
                  plugin_jobs lists the jobs plugin actions are running, each with the \
                  job number stop_task takes. {PLUGIN_TEXT}"
@@ -346,11 +354,17 @@ fn base_tools() -> Value {
                             recording id but share a title and artist with a track \
                             on another album, and stores the id so the two link. \
                             It needs linking switched on and an AcoustID key, and \
-                            get_tasks says which is missing.",
+                            get_tasks says which is missing. The \
+                            lyrics pass asks the lyrics providers that are \
+                            switched on about every track without lyrics, one a \
+                            second, and saves only a match rox is sure of, where \
+                            Settings > Providers says: rox's data folder, a file \
+                            beside the track, or the track's own tags. The answer's \
+                            save field says which.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "pass": { "type": "string", "enum": ["acoustic", "replaygain", "tempo", "sortnames", "romanize", "recordings"] },
+                    "pass": { "type": "string", "enum": ["acoustic", "replaygain", "tempo", "sortnames", "romanize", "recordings", "lyrics"] },
                 },
                 "required": ["pass"],
             },
@@ -365,7 +379,7 @@ fn base_tools() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "pass": { "type": "string", "enum": ["acoustic", "replaygain", "tempo", "sortnames", "romanize", "recordings"] },
+                    "pass": { "type": "string", "enum": ["acoustic", "replaygain", "tempo", "sortnames", "romanize", "recordings", "lyrics"] },
                     "job": { "type": "integer", "minimum": 1 },
                 },
             },
@@ -624,10 +638,15 @@ fn call(rox: &mut Option<Client>, sockets: &[PathBuf], params: &Value, dev: bool
                 Err(reason) => return refusal(&reason),
             },
 
+            Some("set_pitch") => match pitch_params(&args) {
+                Ok(params) => ("transport.set_pitch", params),
+                Err(reason) => return refusal(&reason),
+            },
+
             _ => {
                 return refusal(
-                    "transport takes an action: toggle, play, pause, next, prev, stop, or \
-                     set_speed",
+                    "transport takes an action: toggle, play, pause, next, prev, stop, \
+                     set_speed, or set_pitch",
                 );
             }
         },
@@ -720,6 +739,14 @@ fn speed_params(args: &Value) -> Result<Value, String> {
     };
 
     Ok(json!({ "speed": speed }))
+}
+
+fn pitch_params(args: &Value) -> Result<Value, String> {
+    let Some(semitones) = args.get("pitch").and_then(Value::as_f64) else {
+        return Err("transport set_pitch takes pitch, in semitones from -12 to 12".into());
+    };
+
+    Ok(json!({ "pitch": semitones }))
 }
 
 fn track_info_params(args: &Value) -> Result<Value, String> {
@@ -945,7 +972,13 @@ mod tests {
     }
 
     #[test]
-    fn transport_offers_a_speed_and_now_playing_explains_it() {
+    fn transport_offers_a_speed_and_a_pitch_and_now_playing_explains_them() {
+        assert_eq!(
+            pitch_params(&json!({ "action": "set_pitch", "pitch": -3 })).unwrap(),
+            json!({ "pitch": -3.0 })
+        );
+        assert!(pitch_params(&json!({ "action": "set_pitch" })).is_err());
+
         assert_eq!(
             speed_params(&json!({ "action": "set_speed", "speed": 1.5 })).unwrap(),
             json!({ "speed": 1.5 })
@@ -968,17 +1001,15 @@ mod tests {
         let actions = properties["action"]["enum"].as_array().unwrap();
         assert!(actions.contains(&json!("set_speed")));
         assert_eq!(properties["speed"]["type"], "number");
+        assert!(actions.contains(&json!("set_pitch")));
+        assert_eq!(properties["pitch"]["type"], "number");
 
         let now_playing = tool("now_playing")["description"].as_str().unwrap();
         assert!(now_playing.contains("keep_pitch"));
 
         for name in ["transport", "now_playing"] {
-            assert!(
-                tool(name)["description"]
-                    .as_str()
-                    .unwrap()
-                    .contains("speed")
-            );
+            let description = tool(name)["description"].as_str().unwrap();
+            assert!(description.contains("speed") && description.contains("semitones"));
         }
     }
 

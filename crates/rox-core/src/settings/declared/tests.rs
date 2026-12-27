@@ -89,6 +89,7 @@ fn a_choice_answers_the_socket_by_the_name_its_file_saves() {
     socket_names_are_saved_names::<SearchWhole>();
     socket_names_are_saved_names::<ShowIn>();
     socket_names_are_saved_names::<SearchTrack>();
+    socket_names_are_saved_names::<GroupingAdd>();
     socket_names_are_saved_names::<ChromeStyle>();
     socket_names_are_saved_names::<ChromeSide>();
     socket_names_are_saved_names::<rox_design::palette::ArtTint>();

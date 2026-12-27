@@ -10,8 +10,8 @@ use rox_panel_kit::ui as settings_ui;
 use super::LyricsEdit;
 
 /// The warnings worth showing, each on its 0-based row. A sheet with no times yet is plain
-/// lyrics, where every row is untimed and a translation has no line to hang on, so neither
-/// counts as a problem there.
+/// lyrics, where every row is untimed and a translation or a background vocal has no line to
+/// hang on, so none of them counts as a problem there.
 pub(super) fn shown(sheet: &Sheet) -> Vec<(usize, Warning)> {
     sheet
         .warnings
@@ -20,7 +20,9 @@ pub(super) fn shown(sheet: &Sheet) -> Vec<(usize, Warning)> {
             sheet.synced
                 || !matches!(
                     warning,
-                    Warning::UnrecognizedLine | Warning::OrphanTranslation
+                    Warning::UnrecognizedLine
+                        | Warning::OrphanTranslation
+                        | Warning::OrphanBackground
                 )
         })
         .map(|(row, warning)| (row.saturating_sub(1), *warning))
@@ -31,6 +33,7 @@ pub(super) fn message(warning: Warning) -> SharedString {
     match warning {
         Warning::MalformedOffset => rox_i18n::t!("lyrics-edit-warning-offset"),
         Warning::OrphanTranslation => rox_i18n::t!("lyrics-edit-warning-orphan-translation"),
+        Warning::OrphanBackground => rox_i18n::t!("lyrics-edit-warning-orphan-background"),
         Warning::MalformedTranslation => rox_i18n::t!("lyrics-edit-warning-translation"),
         Warning::TranslationVoice => rox_i18n::t!("lyrics-edit-warning-translation-voice"),
         Warning::MalformedTimestamp => rox_i18n::t!("lyrics-edit-warning-time"),

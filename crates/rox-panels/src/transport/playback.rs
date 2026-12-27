@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use rox_playback::StreamState;
 use rox_playback::engine::LoopMode;
-pub use rox_playback::pace::is_speed;
+pub use rox_playback::pace::{is_pitch, is_speed};
 
 use crate::assets::icons;
 use crate::catalog::LibraryEvent;
@@ -32,6 +32,7 @@ use crate::rating_ui;
 use crate::settings::ShuffleMode;
 use crate::source::TrackSource;
 use rox_panel_api::actions::{PLAYBACK_TIP_SCOPE, TogglePlayback};
+use rox_services::player::Player;
 use rox_services::{plugin_favourites, plugins};
 
 use super::{default_true, transport_panel};
@@ -483,6 +484,22 @@ fn length_label(secs: f32) -> String {
 
 pub const SPEEDS: [f32; 7] = [0.5, 0.75, 0.85, 1.0, 1.25, 1.5, 2.0];
 
+/// The pitch shifts on offer, in semitones, as the Set Pitch command's argument holds them.
+pub const PITCHES: [&str; 15] = [
+    "-12", "-7", "-5", "-4", "-3", "-2", "-1", "0", "1", "2", "3", "4", "5", "7", "12",
+];
+
+/// A shift in semitones with its sign, and a tenth only when it has one: +3, 0, -1.5.
+pub fn pitch_label(semitones: f32) -> String {
+    let places = u8::from(!is_pitch(semitones, semitones.round()));
+    let number = rox_i18n::format::format_float(f64::from(semitones), places);
+
+    match semitones > 0.0 {
+        true => format!("+{number}"),
+        false => number,
+    }
+}
+
 /// As few decimals as say it: 1x, 1.5x, 0.85x.
 pub fn speed_label(speed: f32) -> String {
     let speed = f64::from(speed);
@@ -495,6 +512,32 @@ pub fn speed_label(speed: f32) -> String {
 
     let speed = rox_i18n::format::fraction(speed, places);
     rox_i18n::t!("playback-speed-value", speed = speed).to_string()
+}
+
+fn pitch_rows(mut menu: PopupMenu, current: f32, player: &Entity<Player>) -> PopupMenu {
+    let mut shifts: Vec<f32> = PITCHES
+        .iter()
+        .filter_map(|held| held.parse().ok())
+        .collect();
+    if !shifts.iter().any(|shift| is_pitch(*shift, current)) {
+        shifts.push(current);
+        shifts.sort_by(f32::total_cmp);
+    }
+
+    menu = menu.check_side(Side::Right);
+    for shift in shifts {
+        let player = player.clone();
+        menu = menu.item(
+            PopupMenuItem::new(pitch_label(shift))
+                .icon(Icon::default().path(icons::MUSIC))
+                .checked(is_pitch(shift, current))
+                .on_click(move |_, _, cx| {
+                    player.update(cx, |player, cx| player.set_pitch(shift, cx));
+                }),
+        );
+    }
+
+    menu
 }
 
 const SHUFFLE_HOLD: Duration = Duration::from_millis(350);
@@ -831,6 +874,7 @@ impl TransportPanel {
         let player = self.state.player.read(cx);
         let current = player.speed();
         let keep_pitch = player.keep_pitch();
+        let pitch = player.pitch();
         let entity = self.state.player.clone();
 
         let mut speeds = SPEEDS.to_vec();
@@ -839,7 +883,7 @@ impl TransportPanel {
             speeds.sort_by(f32::total_cmp);
         }
 
-        PopupMenu::build(window, cx, move |menu, _, _| {
+        PopupMenu::build(window, cx, move |menu, window, cx| {
             let mut menu = menu.check_side(Side::Right);
             for speed in speeds.iter().copied() {
                 let player = entity.clone();
@@ -854,22 +898,29 @@ impl TransportPanel {
             }
 
             let player = entity.clone();
-            menu.separator().item(
-                PopupMenuItem::element(move |_, _| {
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap(tokens::SPACE_MD)
-                        .w_full()
-                        .child(rox_i18n::t!("playback-speed-keep-pitch"))
-                        .child(panel::toggle_face(keep_pitch))
-                })
-                .on_click(move |_, _, cx| {
-                    player.update(cx, |player, cx| player.set_keep_pitch(!keep_pitch, cx));
-                }),
-            )
+            menu.separator()
+                .item(
+                    PopupMenuItem::element(move |_, _| {
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap(tokens::SPACE_MD)
+                            .w_full()
+                            .child(rox_i18n::t!("playback-speed-keep-pitch"))
+                            .child(panel::toggle_face(keep_pitch))
+                    })
+                    .on_click(move |_, _, cx| {
+                        player.update(cx, |player, cx| player.set_keep_pitch(!keep_pitch, cx));
+                    }),
+                )
+                .submenu(
+                    rox_i18n::t!("playback-pitch", pitch = pitch_label(pitch)),
+                    window,
+                    cx,
+                    move |menu, _, _| pitch_rows(menu, pitch, &entity),
+                )
         })
     }
 
@@ -1293,16 +1344,21 @@ impl TransportPanel {
             rox_i18n::t!("playback-crossfade-off").to_string()
         };
 
-        let speed = player.speed();
-        let (speed_color, speed_tip) = match speed == 1.0 {
-            true => (
-                palette::text_faint(),
-                rox_i18n::t!("playback-speed-normal").to_string(),
+        let (speed, pitch) = (player.speed(), player.pitch());
+        let speed_tip = match (speed == 1.0, pitch == 0.0) {
+            (true, true) => rox_i18n::t!("playback-speed-normal"),
+            (false, true) => rox_i18n::t!("playback-speed-tip", speed = speed_label(speed)),
+            (true, false) => rox_i18n::t!("playback-pitch", pitch = pitch_label(pitch)),
+            (false, false) => rox_i18n::t!(
+                "playback-speed-pitch-tip",
+                speed = speed_label(speed),
+                pitch = pitch_label(pitch)
             ),
-            false => (
-                palette::accent(),
-                rox_i18n::t!("playback-speed-tip", speed = speed_label(speed)).to_string(),
-            ),
+        }
+        .to_string();
+        let speed_color = match speed == 1.0 && pitch == 0.0 {
+            true => palette::text_faint(),
+            false => palette::accent(),
         };
 
         let random_mode = self.random_mode();
@@ -1729,7 +1785,7 @@ mod tests {
 
     use super::{
         CROSSFADE_LENGTHS, DividerStyle, GapLength, PlaybackItem, RandomMode, SPEEDS,
-        TransportConfig, ab_pulses, is_length, is_speed, length_label, speed_label,
+        TransportConfig, ab_pulses, is_length, is_speed, length_label, pitch_label, speed_label,
     };
 
     #[test]
@@ -1761,6 +1817,10 @@ mod tests {
         assert_eq!(speed_label(0.85), "0.85x");
         assert_eq!(speed_label(1.5), "1.5x");
         assert_eq!(speed_label(1.1), "1.1x");
+
+        assert_eq!(pitch_label(3.0), "+3");
+        assert_eq!(pitch_label(0.0), "0");
+        assert_eq!(pitch_label(-1.5), "-1.5");
 
         assert!(SPEEDS.iter().any(|preset| is_speed(*preset, 1.0)));
         assert!(!SPEEDS.iter().any(|preset| is_speed(*preset, 1.1)));

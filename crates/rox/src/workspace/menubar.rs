@@ -70,6 +70,13 @@ impl Workspace {
                     .player
                     .update(cx, |player, cx| player.set_speed(speed, cx));
             }
+            MenuAction::Pitch(semitones) => {
+                if let Some(semitones) = rox_panel_api::buttons::pitch_arg(semitones) {
+                    self.state
+                        .player
+                        .update(cx, |player, cx| player.set_pitch(semitones, cx));
+                }
+            }
             MenuAction::ToggleKeepPitch => {
                 self.state.player.update(cx, |player, cx| {
                     let on = !player.keep_pitch();
@@ -131,6 +138,9 @@ impl Workspace {
             ),
             MenuAction::RomanizeLibrary => {
                 self.start_pass_prompt(crate::pass_prompt::Pass::Romanize, cx)
+            }
+            MenuAction::DownloadLyrics => {
+                self.start_pass_prompt(crate::pass_prompt::Pass::Lyrics, cx)
             }
             MenuAction::FindDuplicates => self.open_duplicates(cx),
             MenuAction::TagGenres => self.open_genre_tagger(cx),
@@ -575,6 +585,10 @@ pub(crate) fn submenu_rows(menu: usize, entry: usize) -> Vec<NavRow> {
             .map(|kept| NavRow::Run(NavRun::KeptLook(kept.path)))
             .collect(),
         MenuEntry::SpeedSubmenu { .. } => speed_items()
+            .into_iter()
+            .map(|item| NavRow::Run(NavRun::Action(item.action)))
+            .collect(),
+        MenuEntry::PitchSubmenu { .. } => pitch_items()
             .into_iter()
             .map(|item| NavRow::Run(NavRun::Action(item.action)))
             .collect(),
@@ -1496,6 +1510,10 @@ impl Workspace {
                                 self.submenu_row(i, label, icon, px(180.), speed_items(), cx)
                                     .into_any_element(),
                             ],
+                            MenuEntry::PitchSubmenu { label, icon } => vec![
+                                self.submenu_row(i, label, icon, px(180.), pitch_items(), cx)
+                                    .into_any_element(),
+                            ],
                             MenuEntry::LayoutsSubmenu {
                                 label,
                                 icon,
@@ -1555,7 +1573,7 @@ impl Workspace {
     fn action_item(&self, item: MenuItem, cx: &mut Context<Self>) -> Div {
         let action = item.action;
         let player = self.state.player.read(cx);
-        let checked = menu_item_checked(action, player.speed(), player.keep_pitch());
+        let checked = menu_item_checked(action, player);
         let (is_playing, ab) = (player.is_playing(), player.ab_state());
         let sleep = player.sleep_remaining().map(|left| left.as_secs());
         let (label, icon) = menu_item_display(item, is_playing, ab, sleep);

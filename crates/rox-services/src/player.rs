@@ -46,6 +46,7 @@ use rox_playback::shared::{QueueEntry, QueueSnapshot, Shared};
 use rox_viz::AudioFeed;
 
 use crate::catalog::Library;
+use crate::grouping_adds::Beside;
 use crate::pending_play::{LateOpen, PendingPlay, Then, late_open};
 use crate::player_file::{self, Kept, OnFile};
 pub use crate::queue_context::Shown;
@@ -380,7 +381,7 @@ impl Session {
         stop_after: bool,
         paused_at: Option<f64>,
         crossfade: (f32, bool),
-        speed: (f32, bool),
+        pace: (f32, bool, f32),
         rule: gain::GainRule,
         feed: Arc<AudioFeed>,
     ) -> Result<Session, String> {
@@ -415,8 +416,10 @@ impl Session {
             secs: crossfade.0,
             albums: crossfade.1,
         });
-        let _ = tx.send(Cmd::SetKeepPitch(speed.1));
-        let _ = tx.send(Cmd::SetSpeed(f64::from(speed.0)));
+        let (speed, keep_pitch, pitch) = pace;
+        let _ = tx.send(Cmd::SetKeepPitch(keep_pitch));
+        let _ = tx.send(Cmd::SetSpeed(f64::from(speed)));
+        let _ = tx.send(Cmd::SetPitch(f64::from(pitch)));
         let _ = tx.send(Cmd::SetGainRule(rule));
 
         let _ = tx.send(Cmd::ChainPush(Box::new(Eq::new(eq_params().clone()))));
@@ -832,6 +835,7 @@ pub struct PlayerView {
     pub continuation: continuation::Mode,
     pub crossfade_secs: f32,
     pub speed: f32,
+    pub pitch: f32,
     pub stop_after: bool,
     pub ab: AbState,
     pub sleep_remaining_secs: Option<u64>,
@@ -1734,6 +1738,27 @@ impl Player {
         self.record_queue(undo.into_iter().collect(), None);
     }
 
+    /// What's on both sides of the place [`Player::play_next`] or [`Player::enqueue`] adds at.
+    pub fn beside_add(&self, next: bool) -> Beside {
+        let after = match next {
+            true => self.playing_after(),
+            false => self.enqueue_after(),
+        };
+        let (Some(session), Some(after)) = (self.session.as_ref(), after) else {
+            return Beside::default();
+        };
+
+        let snap = session.shared.queue_snapshot();
+        let Some(at) = snap.entries.iter().position(|entry| entry.id == after) else {
+            return Beside::default();
+        };
+        let (before, rest) = snap.entries.split_at(at + 1);
+        Beside {
+            before: before.iter().rev().map(|e| self.pool_id(e.idx)).collect(),
+            after: rest.iter().map(|e| self.pool_id(e.idx)).collect(),
+        }
+    }
+
     fn audible_index(&self, snap: &QueueSnapshot) -> Option<usize> {
         let now = self.now_playing()?;
         snap.place_of(now.audible_idx)
@@ -2625,7 +2650,7 @@ impl Player {
             self.stop_after,
             paused_at,
             (self.settings.crossfade_secs, self.settings.crossfade_albums),
-            (self.speed(), self.settings.speed_keep_pitch),
+            (self.speed(), self.settings.speed_keep_pitch, self.pitch()),
             self.settings.replay_gain.rule(),
             self.feed.clone(),
         ) {
@@ -3769,6 +3794,29 @@ impl Player {
         self.send(Cmd::SetKeepPitch(on));
         Settings::update(move |s| s.speed_keep_pitch = on);
         cx.notify();
+    }
+
+    /// How far the pitch is shifted, in semitones. With Keep Pitch on it's the whole change,
+    /// and with it off it adds to the one the speed makes.
+    pub fn pitch(&self) -> f32 {
+        pace::clamp_pitch(f64::from(self.settings.pitch)) as f32
+    }
+
+    pub fn set_pitch(&mut self, semitones: f32, cx: &mut Context<Self>) {
+        let semitones = pace::clamp_pitch(f64::from(semitones)) as f32;
+        if self.settings.pitch == semitones {
+            return;
+        }
+
+        self.settings.pitch = semitones;
+        self.send(Cmd::SetPitch(f64::from(semitones)));
+        self.persist_playback_soon(cx);
+        cx.notify();
+    }
+
+    /// Moves the shift by a number of semitones, stopping at either end of the range.
+    pub fn step_pitch(&mut self, steps: f64, cx: &mut Context<Self>) {
+        self.set_pitch(pace::step_pitch(f64::from(self.pitch()), steps) as f32, cx);
     }
 
     pub fn set_crossfade_albums(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -5079,6 +5127,7 @@ impl Player {
             continuation: self.continuation_mode(),
             crossfade_secs: self.crossfade_secs(),
             speed: self.speed(),
+            pitch: self.pitch(),
             stop_after: self.stop_after(),
             ab: self.ab_state(),
             sleep_remaining_secs: self.sleep_remaining().map(|left| left.as_secs()),

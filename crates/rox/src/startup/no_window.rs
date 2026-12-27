@@ -116,6 +116,7 @@ pub fn start_platform<T>(start: impl FnOnce() -> T) -> T {
 /// Prints the line in the saved language and exits. Runs before the settings are applied, so
 /// the language is read here.
 pub fn give_up(line: impl FnOnce() -> String) -> ! {
+    rox_core::settings::languages::load();
     rox_i18n::set_locale(rox_core::settings::Settings::load().language.as_deref());
     eprintln!("{}", line());
     std::process::exit(1);

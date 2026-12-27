@@ -1,3 +1,6 @@
+use rox_panel_api::buttons::pitch_arg;
+use rox_services::player::Player;
+
 use super::*;
 
 #[derive(Clone, Copy)]
@@ -56,6 +59,10 @@ pub(crate) enum MenuEntry {
         with_new: bool,
     },
     SpeedSubmenu {
+        label: &'static str,
+        icon: &'static str,
+    },
+    PitchSubmenu {
         label: &'static str,
         icon: &'static str,
     },
@@ -179,6 +186,11 @@ pub(crate) const MENUS: &[Menu] = &[
                 icon: icons::GLOBE,
                 action: MenuAction::RomanizeLibrary,
             }),
+            MenuEntry::Item(MenuItem {
+                label: "menu-download-lyrics",
+                icon: icons::MIC,
+                action: MenuAction::DownloadLyrics,
+            }),
             MenuEntry::Section("menu-section-maintain"),
             MenuEntry::Item(MenuItem {
                 label: "menu-find-duplicates",
@@ -218,6 +230,10 @@ pub(crate) const MENUS: &[Menu] = &[
             MenuEntry::SpeedSubmenu {
                 label: "settings-playback-speed",
                 icon: icons::GAUGE,
+            },
+            MenuEntry::PitchSubmenu {
+                label: "settings-playback-pitch",
+                icon: icons::MUSIC,
             },
             MenuEntry::Section("menu-section-sleep"),
             MenuEntry::Item(MenuItem {
@@ -602,8 +618,21 @@ pub(crate) fn speed_items() -> Vec<MenuItem> {
         .collect()
 }
 
-/// Whether a row carries a tick: a switch that is on, or the speed the player is at.
-pub(crate) fn menu_item_checked(action: MenuAction, speed: f32, keep_pitch: bool) -> bool {
+/// The Pitch submenu's rows: the transport's presets.
+pub(crate) fn pitch_items() -> Vec<MenuItem> {
+    rox_panels::transport::PITCHES
+        .iter()
+        .copied()
+        .map(|semitones| MenuItem {
+            label: "settings-playback-pitch",
+            icon: icons::MUSIC,
+            action: MenuAction::Pitch(semitones),
+        })
+        .collect()
+}
+
+/// Whether a row carries a tick: a switch that is on, or the speed or the pitch the player is at.
+pub(crate) fn menu_item_checked(action: MenuAction, player: &Player) -> bool {
     match action {
         MenuAction::ToggleMenubar => settings::hide_menubar(),
         MenuAction::ToggleDesignMode => settings::design_mode(),
@@ -613,9 +642,11 @@ pub(crate) fn menu_item_checked(action: MenuAction, speed: f32, keep_pitch: bool
         MenuAction::ToggleArtTint => palette::art_tint() == palette::ArtTint::Surfaces,
         MenuAction::TogglePostShader => settings::post_shader_on(),
         MenuAction::Speed(percent) => {
-            rox_panels::transport::is_speed(f32::from(percent) / 100., speed)
+            rox_panels::transport::is_speed(f32::from(percent) / 100., player.speed())
         }
-        MenuAction::ToggleKeepPitch => keep_pitch,
+        MenuAction::Pitch(semitones) => pitch_arg(semitones)
+            .is_some_and(|semitones| rox_playback::pace::is_pitch(semitones, player.pitch())),
+        MenuAction::ToggleKeepPitch => player.keep_pitch(),
         _ => false,
     }
 }
@@ -646,8 +677,13 @@ pub(crate) fn menu_item_display(
             rox_panels::transport::speed_label(f32::from(percent) / 100.).into(),
             item.icon,
         ),
+        MenuAction::Pitch(semitones) => (pitch_row_label(semitones).into(), item.icon),
         _ => (rox_i18n::t_static(item.label).into(), item.icon),
     }
+}
+
+pub(crate) fn pitch_row_label(semitones: &str) -> String {
+    pitch_arg(semitones).map_or_else(|| semitones.to_string(), rox_panels::transport::pitch_label)
 }
 
 pub(crate) fn sleep_off_label(sleep_remaining_secs: Option<u64>) -> SharedString {
@@ -706,6 +742,7 @@ pub(super) fn keymap_command(action: MenuAction) -> Option<&'static str> {
         MenuAction::BuildAcoustic => "build_acoustic",
         MenuAction::FillSortNames => "fill_sort_names",
         MenuAction::RomanizeLibrary => "romanize_library",
+        MenuAction::DownloadLyrics => "download_lyrics",
         MenuAction::FindDuplicates => "find_duplicates",
         MenuAction::TagGenres => "tag_genres",
         MenuAction::OpenConsole => "open_console",
@@ -720,6 +757,7 @@ pub(super) fn keymap_command(action: MenuAction) -> Option<&'static str> {
             return crate::keymap::preset("sleep_timer", &minutes.to_string());
         }
         MenuAction::ToggleKeepPitch => "toggle_keep_pitch",
+        MenuAction::Pitch(semitones) => return crate::keymap::preset("set_pitch", semitones),
         MenuAction::Speed(percent) => {
             return crate::keymap::speed_preset(f32::from(percent) / 100.);
         }

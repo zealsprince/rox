@@ -27,6 +27,11 @@ pub fn watch(panel: WeakEntity<LyricsPanel>, cx: &mut App) {
 
 pub fn saved(subject: &Subject, library: &Entity<Library>, cx: &mut App) {
     library.update(cx, |library, cx| library.lyrics_saved(subject, cx));
+    show(subject, cx);
+}
+
+/// Has the Lyrics panels on this subject read its sheet again.
+pub fn show(subject: &Subject, cx: &mut App) {
     poke(cx, |panel, cx| panel.reload(subject, cx));
 }
 

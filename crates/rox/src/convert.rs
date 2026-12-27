@@ -11,7 +11,7 @@ use std::time::Duration;
 use gpui::{App, Global};
 
 use rox_library::writer::Field;
-use rox_services::ffmpeg::{binary, command, tail};
+use rox_services::ffmpeg::{Stamp, binary, command, stamp, tail};
 
 use crate::tags::guess;
 
@@ -216,31 +216,42 @@ impl Format {
 
 const CHECK_SECONDS: &str = "0.1";
 
-static CHECKED: OnceLock<Mutex<HashMap<Custom, Result<(), String>>>> = OnceLock::new();
+/// What was asked for, of which ffmpeg, and that file's size and age: another build can hold
+/// other encoders.
+type Asked = (Custom, String, Option<Stamp>);
 
-fn checks() -> &'static Mutex<HashMap<Custom, Result<(), String>>> {
+static CHECKED: OnceLock<Mutex<HashMap<Asked, Result<(), String>>>> = OnceLock::new();
+
+fn checks() -> &'static Mutex<HashMap<Asked, Result<(), String>>> {
     CHECKED.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+fn asked(custom: &Custom, binary: &str) -> Asked {
+    (custom.clone(), binary.to_owned(), stamp(Path::new(binary)))
+}
+
 pub fn checked(custom: &Custom) -> Option<Result<(), String>> {
-    checks().lock().unwrap().get(custom).cloned()
+    let asked = asked(custom, &binary());
+    checks().lock().unwrap().get(&asked).cloned()
 }
 
 pub fn check(custom: &Custom) -> Result<(), String> {
-    check_with(custom, binary)
+    check_with(custom, &binary(), run_check)
 }
 
 /// The binary comes from the caller, so the tests can name ffmpeg without reading the settings.
-fn check_with(custom: &Custom, binary: impl FnOnce() -> String) -> Result<(), String> {
-    if let Some(known) = checked(custom) {
+fn check_with(
+    custom: &Custom,
+    binary: &str,
+    run: impl FnOnce(&Custom, &str) -> Result<(), String>,
+) -> Result<(), String> {
+    let asked = asked(custom, binary);
+    if let Some(known) = checks().lock().unwrap().get(&asked).cloned() {
         return known;
     }
 
-    let answer = run_check(custom, &binary());
-    checks()
-        .lock()
-        .unwrap()
-        .insert(custom.clone(), answer.clone());
+    let answer = run(custom, binary);
+    checks().lock().unwrap().insert(asked, answer.clone());
     answer
 }
 
@@ -1167,6 +1178,36 @@ mod tests {
 }
 
 #[cfg(test)]
+mod checks {
+    use super::*;
+
+    #[test]
+    fn a_format_is_checked_once_for_each_ffmpeg() {
+        let tmp = tempfile::tempdir().unwrap();
+        let [one, two] = ["one", "two"].map(|name| {
+            let path = tmp.path().join(name);
+            std::fs::write(&path, name).unwrap();
+            path
+        });
+        let custom = Custom::parse("ogg", "-c:a once-for-each").unwrap();
+        let ask = |path: &Path, run: fn(&Custom, &str) -> Result<(), String>| {
+            check_with(&custom, &path.to_string_lossy(), run)
+        };
+        let lacks = |_: &Custom, _: &str| Err("unknown encoder".to_string());
+        let kept = |_: &Custom, _: &str| panic!("asked twice");
+
+        assert!(ask(&one, lacks).is_err());
+        assert!(ask(&one, kept).is_err());
+
+        assert_eq!(ask(&two, |_, _| Ok(())), Ok(()));
+        assert_eq!(ask(&two, kept), Ok(()));
+
+        std::fs::write(&one, "replaced, and longer").unwrap();
+        assert_eq!(ask(&one, |_, _| Ok(())), Ok(()));
+    }
+}
+
+#[cfg(test)]
 mod runtime {
     use std::process::Command;
 
@@ -1283,15 +1324,17 @@ mod runtime {
         if !ffmpeg_here("the custom format") {
             return;
         }
-        let ffmpeg = || "ffmpeg".to_string();
         let vorbis = Custom::parse("ogg", "-c:a libvorbis -q:a 4").unwrap();
-        if let Err(reason) = check_with(&vorbis, ffmpeg) {
+        if let Err(reason) = check_with(&vorbis, "ffmpeg", run_check) {
             eprintln!("convert: skipping the custom format, this ffmpeg said: {reason}");
             return;
         }
         let nonsense = Custom::parse("ogg", "-c:a rox-not-an-encoder").unwrap();
-        assert!(check_with(&nonsense, ffmpeg).is_err());
-        assert_eq!(checked(&vorbis), Some(Ok(())));
+        assert!(check_with(&nonsense, "ffmpeg", run_check).is_err());
+        assert_eq!(
+            check_with(&vorbis, "ffmpeg", |_, _| panic!("asked twice")),
+            Ok(())
+        );
 
         let tmp = tempfile::tempdir().unwrap();
         let dir = scratch(&tmp, "custom");

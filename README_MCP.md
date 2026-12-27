@@ -8,8 +8,8 @@ other. Every tool is a straight proxy of one socket method.
 
 Two switches, both off by default:
 
-1. **Enable AI Features** at the top of Settings > Application. Reveals the MCP and
-   ML Models pages.
+1. **Enable AI Features** at the top of Settings > Application. Reveals the MCP page, and the
+   model list right under the switch.
 2. **Enable MCP Server** on Settings > MCP.
 
 The proxy checks both on every tool call, so a flip applies to the next call without
@@ -61,7 +61,7 @@ Two flags cover the non-default socket, and a third opens the drive tools:
 | Tool             | Arguments                                                     | Answers                                                              |
 | ---------------- | ------------------------------------------------------------- | -------------------------------------------------------------------- |
 | `now_playing`    |                                                               | the playing track's tags, where its clock sits, whether audio moves   |
-| `transport`      | `action`: `toggle` `play` `pause` `next` `prev` `stop` `set_speed`; `set_speed` takes `speed`, 0.5 to 2 | the resulting player state |
+| `transport`      | `action`: `toggle` `play` `pause` `next` `prev` `stop` `set_speed` `set_pitch`; `set_speed` takes `speed`, 0.5 to 2; `set_pitch` takes `pitch`, -12 to 12 semitones | the resulting player state |
 | `ab_repeat`      | `action`: `mark` `clear` `set`; `set` takes `a` and `b` in seconds | the player state, with the repeating section in its `ab` field  |
 | `search_library` | `query`, optional `limit` (1..500)                            | matching tracks with tags; pins like `artist:name` narrow one field   |
 | `get_queue`      |                                                               | the play order with each entry's stable id and the one playing        |

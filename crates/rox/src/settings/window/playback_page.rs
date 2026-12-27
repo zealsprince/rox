@@ -1,5 +1,8 @@
 use super::*;
+use crate::grouping_ask;
 use crate::integrations::notifications;
+use rox_core::settings::GroupingAdd;
+use rox_panel_api::grouping_adds::Target;
 
 fn shuffle_modes() -> Vec<panel::ModeSpec<ShuffleMode>> {
     vec![
@@ -39,6 +42,40 @@ fn continuation_modes() -> Vec<panel::ModeSpec<continuation::Mode>> {
             value: continuation::Mode::Weighted,
         },
     ]
+}
+
+fn grouping_add_field(id: &'static str, caption: SharedString, target: Target) -> Div {
+    let current = target.setting().now();
+    let field = settings_ui::select_field(id, grouping_ask::label(current), false).dropdown_menu(
+        move |mut menu, _, _| {
+            for answer in [
+                GroupingAdd::Ask,
+                GroupingAdd::Whole,
+                GroupingAdd::Onward,
+                GroupingAdd::Picked,
+            ] {
+                menu = menu.item(
+                    PopupMenuItem::new(grouping_ask::label(answer))
+                        .checked(answer == current)
+                        .on_click(move |_, _, cx| target.setting().set(answer, cx)),
+                );
+            }
+            menu
+        },
+    );
+
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(tokens::SPACE_SM)
+        .child(
+            div()
+                .text_xs()
+                .text_color(palette::text_muted())
+                .child(caption),
+        )
+        .child(field)
 }
 
 impl SettingsWindow {
@@ -120,7 +157,7 @@ impl SettingsWindow {
                         );
 
                         match notifications::blocked() {
-                            true => rows.row_dyn(
+                            true => rows.noted(
                                 &keywords,
                                 rox_i18n::t!(key),
                                 Some(rox_i18n::t!(
@@ -159,7 +196,7 @@ impl SettingsWindow {
                 rox_i18n::t!("settings-playback-section-streaming"),
                 None,
                 |rows| {
-                    rows.row_dyn(
+                    rows.noted(
                         &["live", "buffer", "radio", "rewind", "timeshift"],
                         rox_i18n::t!("settings-playback-live-buffer"),
                         Some(self.live_buffer_description(cx)),
@@ -282,6 +319,27 @@ impl SettingsWindow {
         )
     }
 
+    fn pitch_row(&self, cx: &mut Context<Self>) -> Div {
+        panel::setting_row(
+            rox_i18n::t!("settings-playback-pitch"),
+            Some(rox_i18n::t!("settings-playback-pitch.description")),
+            settings_ui::scalar(
+                &self.pitch_scrub,
+                &self.value_edit,
+                self.playback.read(cx).pitch(),
+                settings_ui::span(pace::PITCH_MIN as f32, pace::PITCH_MAX as f32, " st")
+                    .decimals(1)
+                    .hard(),
+                |this: &mut Self, semitones, cx| {
+                    this.playback
+                        .update(cx, |player, cx| player.set_pitch(semitones, cx));
+                    cx.notify();
+                },
+                cx,
+            ),
+        )
+    }
+
     fn keep_groupings_row(&self, cx: &mut Context<Self>) -> Div {
         panel::setting_row(
             rox_i18n::t!("settings-playback-keep-groupings"),
@@ -298,10 +356,33 @@ impl SettingsWindow {
         )
     }
 
+    fn grouping_adds_row(&self) -> Div {
+        panel::setting_block(
+            rox_i18n::t!("settings-playback-grouping-adds"),
+            Some(rox_i18n::t!("settings-playback-grouping-adds.description")),
+            None,
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .gap(tokens::SPACE_MD)
+                .child(grouping_add_field(
+                    "grouping-add-queue",
+                    rox_i18n::t!("settings-playback-section-queue"),
+                    Target::Queue,
+                ))
+                .child(grouping_add_field(
+                    "grouping-add-playlist",
+                    rox_i18n::t!("navigation-block-playlists"),
+                    Target::Playlist,
+                )),
+        )
+    }
+
     fn crossfade_albums_row(&self, cx: &mut Context<Self>) -> Div {
         let player = self.playback.read(cx);
         let on = player.crossfade_albums();
-        let control: AnyElement = if player.crossfade_secs() > 0.0 {
+        let control = if player.crossfade_secs() > 0.0 {
             panel::toggle(
                 on,
                 |this: &mut Self, on, cx| {
@@ -311,9 +392,8 @@ impl SettingsWindow {
                 },
                 cx,
             )
-            .into_any_element()
         } else {
-            panel::toggle_locked(on).into_any_element()
+            panel::toggle_locked(on)
         };
         panel::setting_row(
             rox_i18n::t!("settings-audio-fade-inside-albums"),
@@ -429,6 +509,12 @@ impl SettingsWindow {
                     || self.keep_groupings_row(cx).into_any_element(),
                 )
                 .described(
+                    rox_i18n::t!("settings-playback-grouping-adds").as_ref(),
+                    rox_i18n::t!("settings-playback-grouping-adds.description").as_ref(),
+                    declared::QUEUE_GROUPINGS.search,
+                    || self.grouping_adds_row().into_any_element(),
+                )
+                .described(
                     rox_i18n::t!("settings-playback-keep-playing").as_ref(),
                     rox_i18n::t!("settings-playback-keep-playing.description").as_ref(),
                     &[
@@ -481,6 +567,21 @@ impl SettingsWindow {
                     rox_i18n::t!("settings-playback-keep-pitch.description").as_ref(),
                     &["speed", "tempo", "pitch", "stretch", "faster", "slower"],
                     || self.keep_pitch_row(cx).into_any_element(),
+                )
+                .described(
+                    rox_i18n::t!("settings-playback-pitch").as_ref(),
+                    rox_i18n::t!("settings-playback-pitch.description").as_ref(),
+                    &[
+                        "pitch",
+                        "semitones",
+                        "transpose",
+                        "key",
+                        "tuning",
+                        "shift",
+                        "higher",
+                        "lower",
+                    ],
+                    || self.pitch_row(cx).into_any_element(),
                 )
                 .toggle(&declared::RESUME_LONG_TRACKS, cx)
                 .when(resume, |rows| {

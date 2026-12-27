@@ -1,10 +1,13 @@
 //! The user's own ffmpeg: which binary it is, whether it runs, and how it's started. rox ships no
-//! codec of its own for the formats that go through here.
+//! codec of its own for the formats that go through here, and downloads one only when asked to.
+
+pub mod download;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{LazyLock, Mutex, PoisonError};
+use std::time::{Duration, SystemTime};
 
 use rox_core::settings::Settings;
 
@@ -29,41 +32,141 @@ pub fn command(binary: &str) -> Command {
     command
 }
 
+const FILE: &str = if cfg!(windows) {
+    "ffmpeg.exe"
+} else {
+    "ffmpeg"
+};
+
 pub fn binary() -> String {
     let setting = Settings::load().convert.ffmpeg;
-    resolve(&setting, &rox_core::settings::data_dir(), |program| {
-        rox_plugins::manifest::find_program(program, None)
-    })
+    resolve(
+        &setting,
+        &rox_core::settings::data_dir(),
+        |program| rox_plugins::manifest::find_program(program, None),
+        works,
+    )
 }
 
-fn resolve(setting: &str, data_dir: &Path, find: impl FnOnce(&str) -> Option<PathBuf>) -> String {
+/// A path set by hand is the answer even when it doesn't run, so nobody converts with another
+/// ffmpeg than the one they named. Of the rest, the first that runs is taken, and the download
+/// comes last.
+fn resolve(
+    setting: &str,
+    data_dir: &Path,
+    find: impl Fn(&str) -> Option<PathBuf>,
+    runs: impl Fn(&Path) -> bool,
+) -> String {
     let custom = setting.trim();
     if !custom.is_empty() {
-        return custom.to_string();
+        let found = is_bare(Path::new(custom)).then(|| find(custom)).flatten();
+        return match found {
+            Some(found) => found.to_string_lossy().into_owned(),
+            None => custom.to_string(),
+        };
     }
 
-    let dropped = data_dir.join("ffmpeg");
-    if dropped.is_file() {
-        return dropped.to_string_lossy().into_owned();
+    let dropped = std::iter::once_with(|| Some(data_dir.join(FILE)));
+    let found = std::iter::once_with(|| find("ffmpeg"));
+    let usual = usual_folders().into_iter().map(|dir| Some(dir.join(FILE)));
+    let ours = std::iter::once_with(|| Some(download::path_in(data_dir)));
+
+    let mut first = None;
+    for path in dropped.chain(found).chain(usual).chain(ours).flatten() {
+        if !path.is_file() {
+            continue;
+        }
+        if runs(&path) {
+            return path.to_string_lossy().into_owned();
+        }
+        first.get_or_insert(path);
     }
 
-    match find("ffmpeg") {
-        Some(found) => found.to_string_lossy().into_owned(),
+    match first {
+        Some(broken) => broken.to_string_lossy().into_owned(),
         None => "ffmpeg".to_string(),
     }
 }
 
-static PROBED: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
+/// A name with no folder, which the system would look up by its own rules.
+fn is_bare(path: &Path) -> bool {
+    path.components().count() == 1 && !path.has_root()
+}
+
+/// Where installers put ffmpeg. A running rox keeps the PATH it started with, so an install made
+/// since is only found here. Folders any account on the machine could create stay off the list,
+/// `C:\ffmpeg` among them, since what's in them gets run.
+fn usual_folders() -> Vec<PathBuf> {
+    if cfg!(windows) {
+        let under = |name: &str, rest: &str| {
+            std::env::var_os(name)
+                .map(PathBuf::from)
+                .filter(|base| base.is_absolute())
+                .map(|base| base.join(rest))
+        };
+
+        return [
+            under("LOCALAPPDATA", r"Microsoft\WinGet\Links"),
+            under("ProgramFiles", r"WinGet\Links"),
+            under("USERPROFILE", r"scoop\shims"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+    }
+
+    let folders: &[&str] = match cfg!(target_os = "macos") {
+        true => &["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"],
+        false => &["/usr/local/bin", "/usr/bin"],
+    };
+    folders.iter().map(PathBuf::from).collect()
+}
+
+/// A file's size and when it last changed, so a replaced binary is asked again.
+pub type Stamp = (u64, Option<SystemTime>);
+
+pub fn stamp(path: &Path) -> Option<Stamp> {
+    let meta = std::fs::metadata(path).ok().or_else(|| {
+        // Windows runs `C:\tools\ffmpeg` as `ffmpeg.exe`.
+        let bare = cfg!(windows) && path.extension().is_none();
+        bare.then(|| std::fs::metadata(path.with_extension("exe")).ok())
+            .flatten()
+    })?;
+
+    meta.is_file().then(|| (meta.len(), meta.modified().ok()))
+}
+
+type Probes = HashMap<PathBuf, (Stamp, bool)>;
+
+static PROBED: LazyLock<Mutex<Probes>> = LazyLock::new(Mutex::default);
+
+fn works(path: &Path) -> bool {
+    works_with(&PROBED, path, |path| probe(&path.to_string_lossy()))
+}
+
+/// No file means no, without starting anything: a render asks this.
+fn works_with(probed: &Mutex<Probes>, path: &Path, run: impl FnOnce(&Path) -> bool) -> bool {
+    let lock = || probed.lock().unwrap_or_else(PoisonError::into_inner);
+
+    if is_bare(path) {
+        return false;
+    }
+    let Some(now) = stamp(path) else {
+        return false;
+    };
+    if let Some(&(then, answer)) = lock().get(path)
+        && then == now
+    {
+        return answer;
+    }
+
+    let answer = run(path);
+    lock().insert(path.to_path_buf(), (now, answer));
+    answer
+}
 
 pub fn available() -> bool {
-    let binary = binary();
-    let probed = PROBED.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(&known) = probed.lock().unwrap().get(&binary) {
-        return known;
-    }
-    let found = probe(&binary);
-    probed.lock().unwrap().insert(binary, found);
-    found
+    works(Path::new(&binary()))
 }
 
 pub fn probe(binary: &str) -> bool {
@@ -72,8 +175,20 @@ pub fn probe(binary: &str) -> bool {
 
 fn version(binary: &str) -> Result<String, String> {
     let mut ask = command(binary);
-    ask.stdout(Stdio::piped());
-    match ask.arg("-version").output() {
+    ask.stdout(Stdio::piped()).arg("-version");
+
+    let mut answer = ask.output();
+    // Linux won't start a file while any process still has it open for writing, and a program
+    // started from another thread can hold one just written for a moment.
+    for _ in 0..5 {
+        if !matches!(&answer, Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        answer = ask.output();
+    }
+
+    match answer {
         Ok(out) if out.status.success() => {
             let stdout = String::from_utf8_lossy(&out.stdout);
             let line = stdout
@@ -99,13 +214,21 @@ fn version(binary: &str) -> Result<String, String> {
 }
 
 pub fn test() -> Result<String, String> {
-    let binary = binary();
-    let answer = version(&binary);
-    PROBED
-        .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-        .unwrap()
-        .insert(binary, answer.is_ok());
+    test_file(&binary())
+}
+
+/// Asks `binary` whether it runs, past any answer kept from before.
+pub fn test_file(binary: &str) -> Result<String, String> {
+    let answer = version(binary);
+
+    let path = Path::new(binary);
+    if let Some(now) = stamp(path) {
+        PROBED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(path.to_path_buf(), (now, answer.is_ok()));
+    }
+
     answer
 }
 
@@ -154,53 +277,152 @@ mod tests {
         panic!("looked for ffmpeg past an earlier answer");
     }
 
-    #[test]
-    fn a_set_path_wins_whatever_the_data_folder_holds() {
-        let scratch = Scratch::new("set-path");
-        std::fs::write(scratch.0.join("ffmpeg"), b"").unwrap();
+    fn yes(_: &Path) -> bool {
+        true
+    }
 
-        assert_eq!(
-            resolve("  /opt/ffmpeg/bin/ffmpeg ", &scratch.0, unused),
-            "/opt/ffmpeg/bin/ffmpeg"
-        );
+    /// Nothing outside `dir` runs, so an ffmpeg installed on this machine can't answer.
+    fn only_in(dir: &Path) -> impl Fn(&Path) -> bool {
+        let dir = dir.to_path_buf();
+        move |path| path.starts_with(&dir)
+    }
+
+    fn touch(path: &Path) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"").unwrap();
     }
 
     #[test]
-    fn an_empty_setting_falls_to_path_when_the_data_folder_is_bare() {
-        let scratch = Scratch::new("bare-folder");
+    fn a_set_path_wins_whatever_the_data_folder_holds() {
+        let scratch = Scratch::new("set-path");
+        touch(&scratch.0.join(FILE));
 
-        assert_eq!(resolve("", &scratch.0, none), "ffmpeg");
-        assert_eq!(resolve("   ", &scratch.0, none), "ffmpeg");
+        for runs in [true, false] {
+            assert_eq!(
+                resolve("  /opt/ffmpeg/bin/ffmpeg ", &scratch.0, unused, |_| runs),
+                "/opt/ffmpeg/bin/ffmpeg"
+            );
+        }
+    }
+
+    #[test]
+    fn a_set_name_is_looked_up() {
+        let scratch = Scratch::new("set-name");
+        let found = |program: &str| Some(Path::new("/opt/tools").join(program));
+
+        assert_eq!(
+            resolve("ffmpeg7", &scratch.0, found, yes),
+            Path::new("/opt/tools").join("ffmpeg7").to_string_lossy()
+        );
+        assert_eq!(resolve("ffmpeg7", &scratch.0, none, yes), "ffmpeg7");
     }
 
     #[test]
     fn a_build_in_the_data_folder_beats_path() {
         let scratch = Scratch::new("dropped-build");
-        let dropped = scratch.0.join("ffmpeg");
-        std::fs::write(&dropped, b"").unwrap();
+        let dropped = scratch.0.join(FILE);
+        touch(&dropped);
+        touch(&download::path_in(&scratch.0));
 
-        assert_eq!(resolve("", &scratch.0, unused), dropped.to_string_lossy());
+        assert_eq!(
+            resolve("", &scratch.0, unused, yes),
+            dropped.to_string_lossy()
+        );
     }
 
     #[test]
     fn a_folder_named_ffmpeg_is_not_a_binary() {
         let scratch = Scratch::new("folder-not-binary");
-        std::fs::create_dir(scratch.0.join("ffmpeg")).unwrap();
+        std::fs::create_dir(scratch.0.join(FILE)).unwrap();
 
-        assert_eq!(resolve("", &scratch.0, none), "ffmpeg");
+        let answer = resolve("", &scratch.0, none, only_in(&scratch.0));
+        assert!(!Path::new(&answer).starts_with(&scratch.0), "{answer}");
     }
 
     #[test]
-    fn a_lookup_hit_is_used_by_its_full_path() {
-        let scratch = Scratch::new("lookup-hit");
-        let found = |program: &str| Some(Path::new("/opt/homebrew/bin").join(program));
+    fn an_installed_ffmpeg_beats_the_download() {
+        let scratch = Scratch::new("installed");
+        let installed = scratch.0.join("bin").join(FILE);
+        touch(&installed);
+        touch(&download::path_in(&scratch.0));
 
         assert_eq!(
-            resolve("", &scratch.0, found),
-            Path::new("/opt/homebrew/bin")
-                .join("ffmpeg")
-                .to_string_lossy()
+            resolve("", &scratch.0, |_| Some(installed.clone()), yes),
+            installed.to_string_lossy()
         );
+    }
+
+    #[test]
+    fn an_installed_ffmpeg_that_will_not_run_leaves_it_to_the_download() {
+        let scratch = Scratch::new("installed-broken");
+        let installed = scratch.0.join("bin").join(FILE);
+        let ours = download::path_in(&scratch.0);
+        touch(&installed);
+        touch(&ours);
+
+        assert_eq!(
+            resolve(
+                "",
+                &scratch.0,
+                |_| Some(installed.clone()),
+                |path| path == ours
+            ),
+            ours.to_string_lossy()
+        );
+        assert_eq!(
+            resolve("", &scratch.0, |_| Some(installed.clone()), |_| false),
+            installed.to_string_lossy(),
+            "with none that runs, Test reports on the first"
+        );
+    }
+
+    #[test]
+    fn a_probe_is_kept_until_the_file_changes() {
+        let scratch = Scratch::new("probe-cache");
+        let path = scratch.0.join(FILE);
+        let probed = Mutex::new(Probes::default());
+        let ask = |answer: bool| works_with(&probed, &path, |_| answer);
+
+        assert!(!ask(true), "no file, so nothing to run");
+
+        std::fs::write(&path, b"broken").unwrap();
+        assert!(!ask(false));
+        assert!(!ask(true), "the same file isn't asked twice");
+
+        std::fs::write(&path, b"replaced, and longer").unwrap();
+        assert!(ask(true));
+        assert!(ask(false));
+
+        std::fs::remove_file(&path).unwrap();
+        assert!(!ask(true), "deleted");
+    }
+
+    #[test]
+    fn a_file_of_the_same_size_written_later_is_asked_again() {
+        let scratch = Scratch::new("probe-mtime");
+        let path = scratch.0.join(FILE);
+        let probed = Mutex::new(Probes::default());
+        touch(&path);
+        assert!(!works_with(&probed, &path, |_| false));
+
+        let later = SystemTime::now() + Duration::from_secs(5);
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        assert!(works_with(&probed, &path, |_| true));
+    }
+
+    #[test]
+    fn a_bare_name_is_never_started_from_the_current_folder() {
+        assert!(is_bare(Path::new("ffmpeg")));
+        assert!(!is_bare(Path::new("./ffmpeg")));
+        assert!(!is_bare(Path::new("/usr/bin/ffmpeg")));
+
+        let probed = Mutex::new(Probes::default());
+        assert!(!works_with(&probed, Path::new("ffmpeg"), |_| panic!("ran")));
     }
 
     #[test]

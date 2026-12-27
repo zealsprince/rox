@@ -2,6 +2,14 @@
 ### у rox-i18n за цим стежить. Ключі - kebab-case із префіксом поверхні;
 ### опис рядка задається атрибутом повідомлення-мітки.
 
+## Language
+
+# Which language this file is in. An imported file is read by these two:
+# language-code is the language's BCP 47 tag, like sv, pt-BR or zh-Hans, and
+# language-name is the language's own name for itself.
+language-code = uk
+language-name = Українська
+
 ## Shared widgets
 tracking-title = Стеження
 tracking-follow = Стежити за відтворенням
@@ -331,9 +339,43 @@ unsaved-discard = Не зберігати
 ## Settings: language
 settings-language = Мова
     .description = Мова інтерфейсу. Системна звіряється зі списком ОС і відкочується до англійської, коли нічого не збіглося
-    .keywords = переклад локаль мова інтерфейс
+    .keywords = переклад локаль мова інтерфейс імпорт імпортувати ftl
 settings-language-system = (Системна мова)
 settings-language-search = Пошук мов
+settings-language-imported = { $name } (імпортовано)
+settings-language-missing = { $language } (недоступна)
+settings-language-import = Імпортувати мову...
+settings-language-get = Знайти мови
+settings-language-imported-title = Імпортовані мови
+settings-language-count = Перекладено текстів: { $done } із { $total }
+settings-language-added = Додано мову: { $name }
+settings-language-added-part = Перекладено текстів: { $done } із { $total }. Решту показано англійською.
+settings-language-left-out = { $count ->
+    [one] { $count } текст із файлу не можна використати.
+    [few] { $count } тексти з файлу не можна використати.
+    [many] { $count } текстів із файлу не можна використати.
+   *[other] { $count } тексту з файлу не можна використати.
+}
+settings-language-left-out-first = Рядок { $line }, { $key }: { $reason }
+settings-language-skipped = Не вдалося завантажити { $file }
+settings-language-remove-body = Копію, яку зберігає rox, буде видалено. Імпортований файл лишається на місці.
+settings-language-remove-failed = Не вдалося вилучити { $file }: { $reason }
+settings-language-too-large = Файл більший за { $mib } МБ
+settings-language-not-text = Файл не є текстом у UTF-8
+settings-language-character = У рядку { $line } є символ, який не можна показати
+settings-language-syntax = Не вдалося прочитати рядок { $line }: { $reason }
+settings-language-deep = У рядку { $line } забагато вкладених одна в одну частин
+settings-language-no-code = У файлі не вказано, якою він мовою. Додайте до нього повідомлення language-code або назвіть файл за кодом мови, наприклад sv.ftl.
+settings-language-bad-code = «{ $code }» не є кодом мови. Він має виглядати як sv або pt-BR.
+settings-language-nothing = У файлі немає жодного тексту, який використовує rox
+settings-language-why-variable = rox не має значення для { $name } у цьому тексті
+settings-language-why-reference = він посилається на { $name }, а у файлі цього немає
+settings-language-why-loop = він посилається сам на себе
+settings-language-why-long = він задовгий
+settings-language-why-function = він використовує функцію { $name }, а в rox функцій немає
+settings-language-why-character = у ньому є символ, який не можна показати
+settings-language-why-number = у ньому є задовге число
+settings-language-why-twice = він трапляється у файлі двічі
 picker-no-matches = Збігів немає
 command-palette-recent = Недавні
 command-palette-unavailable = Зараз недоступно
@@ -797,6 +839,9 @@ button-state-speed-at-active = Увімк.
 button-state-keep-pitch = Зберігати висоту тону
 button-state-keep-pitch-off = Вимк.
 button-state-keep-pitch-on = Увімк.
+button-state-pitch = Висота тону
+button-state-pitch-normal = Звичайна
+button-state-pitch-changed = Зсунута
 button-state-sleep = Таймер сну
 button-state-sleep-armed = Зведено
 button-state-sleep-off = Вимк.
@@ -916,8 +961,15 @@ button-editor-layout-none = Виберіть розкладку
 button-layout-leave = Вийти з { $name }
 button-layout-missing = У цьому робочому просторі немає розкладки { $name }
 button-layout-unset = Розкладку ще не вибрано
+controls-show-as = Показувати як
+    .description = Ряд значків або список із назвою та станом у кожному рядку
+controls-show-as-list = Список
+controls-show-as-row = Ряд
+controls-slider-speed = Повзунок швидкості
+controls-slider-pitch = Повзунок висоти тону
+controls-slider-volume = Повзунок гучності
 button-editor-view = Вигляд/вкладка
-    .description = Що показує клацання. Спершу шукається вигляд навігації з цією назвою, потім панель у вкладці, шухляді або слайді.
+    .description = Що показує клацання. Спершу шукається вигляд навігації з цією назвою, потім панель у вкладці, шухляді, спливній панелі або слайді.
 button-editor-view-none = Виберіть вигляд або вкладку
 button-editor-jump-view-description = Вигляд або вкладка, які відкриються перед переходом, щоб трек, що грає, з'явився там. Без вибору переходять усі списки вікна, а решта не змінюється.
 button-editor-jump-view-none = Лишити поточний вигляд
@@ -1264,7 +1316,6 @@ settings-page-keymap = Клавіші
 settings-page-layout = Розкладка
 settings-page-library = Медіатека
 settings-page-mcp = MCP
-settings-page-ml-models = Моделі ML
 settings-page-playback = Відтворення
 settings-page-plugins = Плагіни
 settings-page-providers = Постачальники
@@ -1374,6 +1425,16 @@ settings-appearance-resize-border = Рамка зміни розміру
     .description = Зміна розміру головних вікон перетягуванням за краї; діє лише з вимкненим Оформленням ОС, а якщо це вимкнути, лишаються прилипання і Win+стрілки
 settings-appearance-rounding = Заокруглення
     .description = Заокруглити кути кожної панелі в тло
+settings-group-album-art = Обкладинка альбому
+settings-group-edges = Краї та відступи
+settings-group-sliders = Повзунки
+settings-group-presets = Пресети
+settings-group-beat = Реакція на біт
+settings-group-performance = Продуктивність
+settings-group-look = Вигляд
+settings-group-device = Пристрій
+settings-group-format = Формат
+settings-group-updates = Оновлення
 settings-appearance-section-colors = Кольори
 settings-appearance-section-frame = Рамка
 settings-appearance-section-interface = Інтерфейс
@@ -1584,11 +1645,12 @@ settings-integrations-discord-status-line-app = Назва застосунку
 settings-integrations-discord-status-line-first = Перший рядок
 settings-integrations-discord-status-line-second = Другий рядок
 settings-integrations-ffmpeg-binary = Виконуваний файл FFmpeg
-    .description = Який ffmpeg виконує конвертації; лишіть порожнім, щоб шукати збірку в теці даних rox, потім у «Теках програм», потім у PATH
-settings-integrations-ffmpeg-fail-note = Конвертація лишається прихованою, поки ffmpeg не вкаже на робочий виконуваний файл
+    .description = Який ffmpeg виконує конвертації; лишіть порожнім, щоб шукати збірку в теці даних rox, потім у «Теках програм», у PATH і серед завантаженого rox
+settings-integrations-ffmpeg-downloaded = Завантажено rox, { $size } на диску
+settings-integrations-ffmpeg-fail-note = Для конвертації файлів і відтворення відеообкладинок потрібен робочий ffmpeg
 settings-integrations-ffmpeg-fail-title = Цей ffmpeg не запустився
-settings-integrations-ffmpeg-missing-note = Конвертація лишається прихованою; установіть ffmpeg або вкажіть шлях до виконуваного файлу
-settings-integrations-ffmpeg-missing-note-flatpak = Конвертація лишається прихованою. Покладіть статичну збірку ffmpeg до теки даних rox; встановлена в системі всередині пісочниці не запуститься.
+settings-integrations-ffmpeg-missing-note = Він потрібен для конвертації файлів і відтворення відеообкладинок. Установіть ffmpeg, вкажіть шлях до виконуваного файлу або налаштуйте його тут.
+settings-integrations-ffmpeg-missing-note-flatpak = Він потрібен для конвертації файлів і відтворення відеообкладинок. Налаштуйте його тут або покладіть статичну збірку ffmpeg до теки даних rox; встановлена в системі всередині пісочниці не запуститься.
 settings-integrations-ffmpeg-missing-title = Робочого ffmpeg не знайдено
 settings-integrations-ffmpeg-ok-note = ffmpeg працює. Конвертація доступна.
 settings-integrations-ffmpeg-reveal = Показати теку даних
@@ -1832,6 +1894,8 @@ settings-playback-continuation-weighted = Зважено
     .description = Брати з усієї медіатеки: спершу те, чого ви ніколи не грали, наостанок те, що чули нещодавно
 settings-playback-keep-groupings = Не розділяти групування
     .description = Треки одного альбому з однаковим групуванням грають поспіль у порядку альбому, коли порядок відтворення «Випадково» або «Схоже». Щоб створити групу, виділіть треки, відкрийте редагування тегів і задайте їм однакове групування
+settings-playback-grouping-adds = Додавання частини групування
+    .description = Групування: це треки одного альбому з однаковим тегом «Групування». Тут вибирається, що потрапить у чергу або список відтворення, коли ви додаєте лише частину таких треків. Під час відтворення інші треки ніколи не додаються
 settings-playback-keep-playing = Далі грати
     .description = Що грає, коли черга скінчилася. Вибране потрапляє в стрічку, як і все інше: його видно й можна прибрати. Коли Порядок відтворення стоїть на Схоже, воно й далі шукає треки, що звучать як той, що грає, хоч би що тут було вибрано
     .keywords = продовження поповнення автовідтворення черга
@@ -1893,6 +1957,8 @@ settings-playback-speed = Швидкість
     .description = З якою швидкістю грає черга. Станція завжди грає зі звичайною швидкістю
 settings-playback-keep-pitch = Зберігати висоту тону
     .description = Грає швидше або повільніше з тією висотою тону, з якою трек записано. Якщо вимкнути, висота тону змінюється разом зі швидкістю: швидше звучить вище, повільніше нижче
+settings-playback-pitch = Висота тону
+    .description = Підвищує або знижує висоту тону за півтонами, до октави в кожен бік, не змінюючи швидкість. Якщо «Зберігати висоту тону» вимкнено, зсув додається до зміни від швидкості
 settings-playback-shuffle-random = Випадково
     .description = Те перемішування, яке всі й мають на увазі. Те, що попереду, грає без жодного порядку
 settings-playback-shuffle-similar = Схоже
@@ -2357,6 +2423,8 @@ settings-storage-model-fallback-this = Ця модель
 settings-storage-music-summary = { $tracks }, { $albums }, { $size }
 settings-storage-model-weights = Ваги моделей
     .description = Моделі, завантажені для акустичного аналізу (models/). Тягнуть і видаляють їх на сторінці Моделі ML, рядок на модель
+settings-storage-ffmpeg = FFmpeg
+    .description = FFmpeg, який rox завантажив для конвертації файлів і відтворення відеообкладинок (programs/)
 settings-storage-models-empty = Моделі
     .description = Медіатеку ще ніщо не описувало. Це заповниться, коли ввімкнути акустичний аналіз на сторінці Медіатека, і кожна модель, яка відпрацювала, дістане тут свій рядок
 settings-storage-music-files = Музичні файли
@@ -2529,6 +2597,7 @@ settings-confirm-delete-layout-body = Це видалить збережену �
 settings-confirm-delete-panel-preset-body = Це видалить збережений пресет, а всі панелі лишаться як є.
 settings-confirm-delete-asset-body = Файл зникає з робочого простору, і все, що його використовує, лишиться без нього.
 settings-dictionary-delete-body = Це видалить завантаження розміром { $size }, а вже романізоване лишиться.
+settings-ffmpeg-delete-body = Це видалить завантаження розміром { $size }. Після цього для конвертації файлів і відтворення відеообкладинок знадобиться інший FFmpeg.
 settings-mlmodels-delete-body = Це видалить завантаження розміром { $size }, а вже побудовані вектори лишаться.
 settings-sidebar-data-folder = Тека даних
 settings-sidebar-settings-file = Файл налаштувань
@@ -2553,6 +2622,7 @@ menu-fill-sort-names = Заповнити імена для сортування
 menu-help = Довідка
 menu-pick-color = Визначити колір
 menu-romanize-library = Романізувати медіатеку...
+menu-download-lyrics = Завантажити відсутні тексти...
 menu-find-duplicates = Знайти дублікати...
 menu-go-to-time = Перейти до часу...
 menu-tag-genres = Проставити жанри...
@@ -3280,6 +3350,30 @@ about-version-available = Доступна версія { $version }
 about-version-ready = Версія { $version } готова
 about-window-title = rox - Про програму
 
+## FFmpeg setup window
+
+ffmpeg-setup-open = Налаштувати FFmpeg...
+ffmpeg-setup-title = Налаштування FFmpeg
+ffmpeg-setup-about = rox використовує FFmpeg, щоб конвертувати файли й відтворювати відеообкладинки.
+ffmpeg-setup-missing = На цьому комп'ютері його не встановлено.
+ffmpeg-setup-set-path = FFmpeg, указаний у налаштуваннях, не запускається: { $path }. Завантаження очистить це налаштування.
+ffmpeg-setup-label-download = Завантаження
+ffmpeg-setup-label-from = Джерело
+ffmpeg-setup-label-license = Ліцензія
+ffmpeg-setup-label-folder = Тека
+ffmpeg-setup-download = FFmpeg { $version }, { $size } ({ $disk } на диску)
+ffmpeg-setup-from-imageio = { $host }, пакет проєкту imageio
+ffmpeg-setup-from-riedl = { $host }, збірка Мартіна Рідля (Martin Riedl)
+ffmpeg-setup-license = GPL версії 3 або новішої
+ffmpeg-setup-choose = Вибрати файл...
+ffmpeg-setup-testing = Перевіряємо, чи запускається файл
+ffmpeg-setup-downloading = Завантажуємо FFmpeg: { $done } з { $total }
+ffmpeg-setup-wrong-file = Завантажений файл не той, якого очікує rox, тому його видалено. Нічого не встановлено.
+ffmpeg-setup-wont-run = FFmpeg завантажено, але в цій системі він не запускається, тому його видалено.
+ffmpeg-setup-failed = Не вдалося завантажити FFmpeg: { $reason }
+ffmpeg-setup-no-build = Для цієї системи немає завантаження FFmpeg. Установіть FFmpeg самостійно або виберіть його файл.
+ffmpeg-setup-ready = FFmpeg готовий.
+
 ## Licenses window
 
 licenses-none-match = Нічого не знайдено.
@@ -3700,11 +3794,19 @@ keymap-toggle-keep-pitch = Перемкнути збереження висот�
     .description = Перемикає, чи лишається висота тону незмінною за іншої швидкості
 keymap-with-argument = { $command }: { $name }
 keymap-nightcore = Найткор
-    .description = Грати зі швидкістю 1,25x без збереження висоти тону: швидше й вище
+    .description = Грати зі швидкістю 1,25x без збереження й зсуву висоти тону: швидше й вище
 keymap-daycore = Дейкор
-    .description = Грати зі швидкістю 0,85x без збереження висоти тону: повільніше й нижче
+    .description = Грати зі швидкістю 0,85x без збереження й зсуву висоти тону: повільніше й нижче
 keymap-normal-speed = Звичайна швидкість
-    .description = Грати зі швидкістю 1x, не змінюючи налаштування висоти тону
+    .description = Грати зі швидкістю 1x без зсуву висоти тону, не змінюючи налаштування її збереження
+keymap-pitch-up = Підвищити висоту тону
+    .description = Підвищує висоту тону на півтон, щонайбільше на октаву
+keymap-pitch-down = Знизити висоту тону
+    .description = Знижує висоту тону на півтон, щонайбільше на октаву
+keymap-reset-pitch = Скинути висоту тону
+    .description = Грає без зсуву, з тією висотою тону, яку дає швидкість
+keymap-set-pitch = Задати висоту тону
+    .description = Зсуває висоту тону на задану кількість півтонів
 keymap-set-volume = Задати гучність
     .description = Поставити гучність на чверть, половину, три чверті, максимум або нуль
 keymap-eq-preset = Пресет еквалайзера
@@ -3872,6 +3974,8 @@ keymap-fill-sort-names = Заповнити імена для сортуванн
     .description = Відкрити діалог, який запитує в MusicBrainz імена для сортування, яких немає у файлах
 keymap-romanize-library = Романізувати медіатеку
     .description = Відкрити діалог, який читає латинкою нелатинські назви, альбоми та імена виконавців
+keymap-download-lyrics = Завантажити відсутні тексти
+    .description = Відкрити діалог, який шукає тексти для всіх треків без них
 keymap-find-duplicates = Знайти дублікати
     .description = Відкрити пошук дублікатів у медіатеці
 keymap-tag-genres = Проставити жанри
@@ -3912,6 +4016,7 @@ panel-catalog-queue-widget = Віджет черги
 panel-catalog-renderer = Рендерер
 panel-catalog-canvas = Полотно
 panel-catalog-seek = Перемотка
+panel-catalog-popover = Спливна панель
 panel-catalog-slide = Слайд
 panel-catalog-spectrogram = Спектрограма
 panel-catalog-spectrum = Спектр
@@ -4411,6 +4516,43 @@ smart-playlist-unit-days-ago = { $count ->
 smart-playlist-window-title = rox - { $verb }
 
 ## Playlist creation
+grouping-add-ask = Питати
+grouping-add-whole = Усе групування
+grouping-add-onward = Починаючи з трека
+grouping-add-picked = Лише вибране
+grouping-ask-intro = Треки одного альбому з однаковим тегом «Групування» можуть бути пов'язані, наприклад коли пісні переходять одна в одну. Ви вибрали лише частину таких треків.
+grouping-ask-name = Групування: { $name } ({ $album })
+grouping-ask-reach = Цей тег у бібліотеці: { $reach }
+grouping-ask-more-tracks = { $count ->
+    [one] Ще { $count } трек
+    [few] Ще { $count } треки
+    [many] Ще { $count } треків
+   *[other] Ще { $count } треки
+}
+grouping-ask-more-groupings = { $count ->
+    [one] Ще { $count } групування
+    [few] Ще { $count } групування
+    [many] Ще { $count } групувань
+   *[other] Ще { $count } групування
+}
+grouping-ask-others = Інші теги «Групування» в бібліотеці: { $count }
+grouping-ask-more = Ще { $count }
+grouping-ask-queue = Що додавати в чергу, коли ви вибрали частину групування?
+grouping-ask-playlist = Що додавати до списку відтворення, коли ви вибрали частину групування?
+grouping-ask-whole = Додає всі його треки в порядку альбому.
+grouping-ask-onward = Додає вибраний трек і ті, що йдуть після нього.
+grouping-ask-picked = Додає вибрані треки й більше нічого. Підійде, якщо в тегу «Групування» у вас жанри або настрої.
+grouping-ask-adds = Цього разу також: { $titles }
+grouping-ask-adds-count = { $count ->
+    [one] Цього разу це ще { $count } трек.
+    [few] Цього разу це ще { $count } треки.
+    [many] Цього разу це ще { $count } треків.
+   *[other] Цього разу це ще { $count } треки.
+}
+grouping-ask-adds-none = Цього разу більше додавати нічого.
+grouping-ask-queue-later = Відтепер rox робитиме так під час додавання в чергу й більше не питатиме. Змінити це можна в Налаштування > Відтворення.
+grouping-ask-playlist-later = Відтепер rox робитиме так під час додавання до списку відтворення й більше не питатиме. Змінити це можна в Налаштування > Відтворення.
+grouping-ask-add = Додати
 playlist-create-not-savable = Назвіть список, щоб його зберегти
 playlist-create-placeholder = Назва списку
 playlist-create-rename-title = Перейменувати список
@@ -4436,7 +4578,7 @@ cover-artwork = Зображення
     .description = Яку картинку показувати; слот, якого у файлі немає, відкочується до лицьової обкладинки
 cover-animated = Анімована обкладинка
     .description = Відтворює анімовану обкладинку з папки альбому, наприклад cover.gif, cover.webp або cover.mp4, поки грає музика
-cover-animated-needs-ffmpeg = Анімована обкладинка цього альбому є відео, і для відтворення потрібен FFmpeg. Його можна налаштувати в розділі Налаштування > { $page } > { $section }.
+cover-animated-needs-ffmpeg = Анімована обкладинка цього альбому є відео, і для відтворення потрібен FFmpeg.
 cover-disc-style = Стиль диска
     .description = Оформити зображення як CD або як етикетку вінілової платівки
 cover-disc-off = Вимк.
@@ -4572,6 +4714,7 @@ lyrics-edit-warning-count = { $at } з { $count }
 lyrics-edit-warning-empty-voice = Цей голос не має імені, тож у рядка голосу немає
 lyrics-edit-warning-line = Рядок { $line }
 lyrics-edit-warning-offset = Зсув не є числом, тож його не враховано
+lyrics-edit-warning-orphan-background = Над цим бек-вокалом немає рядка тексту, тож він не показується
 lyrics-edit-warning-orphan-translation = Над цим перекладом немає рядка тексту, тож він не показується
 lyrics-edit-warning-reading = Читання пишеться каною лише над кандзі, тож це показане як текст
 lyrics-edit-warning-time = Цей час не читається, тож рядок не показується
@@ -4853,6 +4996,24 @@ drawer-scope-main = Головна панель
 drawer-title = Шухляда
 drawer-trigger-hover = Наведення
 drawer-trigger-selection = Вибір
+
+## Popover panel
+
+popover-color = Колір
+popover-empty = Порожньо. Увімкніть режим дизайну, щоб додати панель
+popover-fit = За вмістом
+    .description = Відкривається на висоту списку всередині, незалежно від висоти нижче. Панель без власної висоти відкривається на висоту, задану нижче
+popover-height = Висота
+    .description = Висота відкритої панелі. У тісному вікні вона зменшується
+popover-icon = Значок
+    .description = Значок на кнопці. Без значка й підпису кнопка показує значок панелі, яку відкриває
+popover-label = Підпис
+    .description = Текст на кнопці, поруч зі значком або замість нього
+popover-preset-playback-menu = Меню відтворення
+popover-slot-panel = Панель у спливному вікні: { $panel }
+popover-title = Спливна панель
+popover-width = Ширина
+    .description = Ширина відкритої панелі. У тісному вікні вона зменшується
 
 ## Mini player
 mini-tip-back = Назад до повної розкладки
@@ -5449,7 +5610,10 @@ folder-tree-preset-search = Пошук
 folder-tree-preset-now-playing = Зараз грає
 
 ## Art panel
-art-animated = Відтворює анімовану обкладинку альбому під вказівником або альбому на передньому плані з його папки, наприклад cover.gif, cover.webp або cover.mp4
+art-animated = Відтворює анімовану обкладинку з папки альбому, наприклад cover.gif, cover.webp або cover.mp4. «При наведенні» відтворює обкладинку під вказівником, «Завжди» також обкладинку на передньому плані
+art-animated-off = Вимк.
+art-animated-hover = При наведенні
+art-animated-always = Завжди
 art-always = Тримати обкладинки притлумленими, навіть коли нічого не грає; на повну показується лише обкладинка під курсором
 art-covers-section = Обкладинки
 art-desaturate = Злити колір з кожної обкладинки, крім альбому, що грає; наведення повертає обкладинці колір
@@ -5773,6 +5937,8 @@ playback-speed-normal = Звичайна швидкість
 playback-speed-tip = Швидкість { $speed }
 playback-speed-value = { $speed }x
 playback-speed-keep-pitch = Зберігати висоту тону
+playback-pitch = Висота тону { $pitch }
+playback-speed-pitch-tip = Швидкість { $speed }, висота тону { $pitch }
 playback-highlight-circle = Коло
 playback-highlight-square = Квадрат
 playback-hold-draw = { $tip }. Затисніть, щоб вибрати вигляд
@@ -6177,6 +6343,7 @@ panel-title-metadata = Метадані
 panel-title-output = Вихід
 panel-title-overlay = Накладка
 panel-title-playlists = Списки відтворення
+panel-title-popover = Спливна панель
 panel-title-queue = Черга
 panel-title-queue-widget = Віджет черги
 panel-title-canvas = Полотно
@@ -7136,6 +7303,23 @@ tasks-recordings-no-key = Потрібен AcoustID: увімкніть його
 pass-recordings-title = Файлів до визначення: { $count }
 pass-recordings-body = Знімає відбиток із кожного файлу й питає в AcoustID, який це запис, по одному запиту на файл. Запитуються лише файли, у яких назва й виконавець збігаються з треком з іншого альбому, а файл без збігу повторно не запитується. У ваші файли нічого не записується
 pass-identify = Визначити
+tasks-job-lyrics = Відсутні тексти
+tasks-start-download-missing = Завантажити те, чого бракує
+tasks-lyrics-running = Завантаження текстів { $progress }
+tasks-lyrics-none = Шукати більше нічого
+tasks-lyrics-partial = Треки без тексту, які треба знайти: { $missing } з { $total }
+tasks-lyrics-takes = , пошук займе { $estimate }
+tasks-lyrics-no-match = Треків без надійного збігу: { $count }. Їх пошук повториться через { $days } днів
+tasks-lyrics-found = Текстів збережено за останній прохід: { $count }
+tasks-lyrics-no-provider = Жодного постачальника текстів не ввімкнено. Спершу ввімкніть LRCLIB у розділі «Налаштування > { settings-page-providers }»
+tasks-lyrics-provider-down = постачальник текстів не відповідає ({ $error }). Наступний прохід продовжить звідси
+tasks-lyrics-save-failed = не вдалося зберегти тексти ({ $error })
+pass-lyrics-title = Знайти тексти для треків: { $count }?
+pass-lyrics-body = Кожен трек без тексту шукається онлайн за виконавцем, назвою, альбомом і тривалістю, приблизно один на секунду, а музика грає далі. Зберігається лише збіг, у якому rox упевнений, а наявні тексти ніколи не замінюються. Трек без надійного збігу шукається знову не раніше ніж через { $days } днів. Зупинити можна будь-коли, наступний прохід продовжить із того самого місця. { $lands }
+pass-lyrics-lands-store = Тексти потрапляють у теку даних rox, а ваші файли лишаються недоторканими.
+pass-lyrics-lands-sidecar = Тексти потрапляють у файл поруч із кожним треком.
+pass-lyrics-lands-tag = Тексти записуються в теги ваших музичних файлів.
+pass-download = Завантажити
 metadata-field-linked = Пов’язані записи
 metadata-linked-original = { $album } (оригінал)
 settings-providers-acoustid-key-kind = Потрібен ключ застосунку, зареєстрований на acoustid.org/new-application. Користувацький API-ключ зі сторінки вашого облікового запису AcoustID — інший ключ, і його буде відхилено

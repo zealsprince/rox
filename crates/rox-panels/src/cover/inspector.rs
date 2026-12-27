@@ -705,6 +705,11 @@ impl CoverInspector {
             _ => None,
         };
 
+        let needs_ffmpeg = matches!(
+            self.current().map(|picture| &picture.art),
+            Some(Art::Clip(Clip::NeedsFfmpeg(_)))
+        );
+
         let surface = canvas(
             |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
             move |bounds, hitbox, window, cx| {
@@ -853,12 +858,15 @@ impl CoverInspector {
                         .absolute()
                         .inset_0()
                         .flex()
+                        .flex_col()
                         .items_center()
                         .justify_center()
+                        .gap(tokens::SPACE_MD)
                         .p(tokens::SPACE_MD)
                         .text_center()
                         .text_color(palette::text_muted())
-                        .child(trouble),
+                        .child(trouble)
+                        .when(needs_ffmpeg, |d| d.child(reel::setup_button())),
                 )
             })
     }

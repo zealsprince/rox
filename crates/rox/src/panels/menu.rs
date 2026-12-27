@@ -17,7 +17,7 @@ use crate::workspace::{
     ADD_ON_PANELS, BUILT_IN_PANELS, LayoutTarget, MENUS, Menu, MenuEntry, MenuItem, PanelTarget,
     PluginPanel, RendererEntry, SAVED_PANELS, Shown, Workspace, WorkspaceTarget, addons_show,
     bar_menus, first_section, flyout_leftward, flyout_side, kept_look_label, kept_looks_show,
-    menu_item_checked, menu_item_display, menu_section, panel_items, panel_menu_item,
+    menu_item_checked, menu_item_display, menu_section, panel_items, panel_menu_item, pitch_items,
     plugin_panels, plugins_show, renderer_entries, renderers_show, restore_kept_look_in_front,
     shortcut_for, signal_marked, speed_items,
 };
@@ -447,6 +447,9 @@ impl MenuPanel {
                     MenuEntry::SpeedSubmenu { label, icon } => self
                         .group_row(i, label, icon, px(180.), speed_items(), cx)
                         .into_any_element(),
+                    MenuEntry::PitchSubmenu { label, icon } => self
+                        .group_row(i, label, icon, px(180.), pitch_items(), cx)
+                        .into_any_element(),
                     MenuEntry::LayoutsSubmenu {
                         label,
                         icon,
@@ -501,7 +504,7 @@ impl MenuPanel {
         let action = item.action;
 
         let player = self.state.player.read(cx);
-        let checked = menu_item_checked(action, player.speed(), player.keep_pitch());
+        let checked = menu_item_checked(action, player);
         let (is_playing, ab) = (player.is_playing(), player.ab_state());
         let sleep = player.sleep_remaining().map(|left| left.as_secs());
         let (label, item_icon) = menu_item_display(item, is_playing, ab, sleep);

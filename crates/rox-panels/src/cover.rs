@@ -1432,7 +1432,7 @@ impl PanelSettings for CoverArtPanel {
                         cx,
                     ),
                     needs_ffmpeg.into_iter().collect(),
-                    |lines| rox_panel_api::pace::note(lines).into_any_element(),
+                    |lines| reel::setup_note(lines).into_any_element(),
                 )
             });
 

@@ -54,9 +54,7 @@ impl Workspace {
         if keys.is_empty() {
             return;
         }
-        self.state
-            .player
-            .update(cx, |player, cx| player.enqueue(keys, cx));
+        rox_panel_api::grouping_adds::queue_keys(&self.state, keys, false, cx);
     }
 
     pub(super) fn drop_zones_overlay(

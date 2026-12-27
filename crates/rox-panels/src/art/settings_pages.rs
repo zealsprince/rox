@@ -183,7 +183,7 @@ impl PanelSettings for ArtPanel {
         let disc_style = self.config.disc_style;
         let letters = self.config.letters;
         let axis = self.axis();
-        let animated = self.config.animated;
+        let moves = self.config.moves;
         let lacks_ffmpeg = self.preview.read(cx).lacks_ffmpeg();
         vec![Section::new(
             q,
@@ -428,16 +428,23 @@ impl PanelSettings for ArtPanel {
                 })
                 // A disc turns the still.
                 .when(disc_style == DiscStyle::Off, |rows| {
-                    reel::switch_row(
+                    reel::setting_row(
                         rows,
                         rox_i18n::t!("art-animated"),
-                        animated,
-                        lacks_ffmpeg,
-                        |this: &mut Self, on, cx| {
-                            this.config.animated = on;
-                            cx.notify();
-                        },
-                        cx,
+                        moves != Moves::Off && lacks_ffmpeg,
+                        panel::choices_shared(
+                            &[
+                                (rox_i18n::t!("art-animated-off"), Moves::Off),
+                                (rox_i18n::t!("art-animated-hover"), Moves::Hover),
+                                (rox_i18n::t!("art-animated-always"), Moves::Always),
+                            ],
+                            moves,
+                            |this: &mut Self, moves, cx| {
+                                this.config.moves = moves;
+                                cx.notify();
+                            },
+                            cx,
+                        ),
                     )
                 })
             },

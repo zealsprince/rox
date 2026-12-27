@@ -483,6 +483,17 @@ jobs:
             exit 1
           fi
           printf '{"from":"%s"}\n' "$from" > artifacts/bridge.json
+      # What Get Languages in the language picker leads to: every language file, under the name
+      # of its language, whether or not a build has it built in.
+      - name: Languages
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          mkdir "$RUNNER_TEMP/languages"
+          for file in crates/rox-i18n/locales/*/rox.ftl; do
+            cp "$file" "$RUNNER_TEMP/languages/$(basename "$(dirname "$file")").ftl"
+          done
+          (cd "$RUNNER_TEMP/languages" && zip -9 "$GITHUB_WORKSPACE/artifacts/rox-$VERSION-languages.zip" ./*.ftl)
       # One sha256sum line per artifact, published beside them. The in-app
       # updater downloads this first and refuses any artifact whose bytes
       # don't hash to its entry, so a truncated or tampered download never

@@ -1,6 +1,6 @@
 //! The view commands on a window without a Navigation: `show_view` and a jump also take the name
-//! of a panel held in a tab, a drawer or a slide, and bring it up. A renamed panel goes by its
-//! name and any other by its kind, so a command keeps working in every language.
+//! of a panel held in a tab, a drawer, a popover or a slide, and bring it up. A renamed panel goes
+//! by its name and any other by its kind, so a command keeps working in every language.
 //!
 //! Pickers and lit buttons are drawn from inside a panel, where walking the window would read
 //! that panel mid-update and panic. They read a list kept here, taken again after each change to

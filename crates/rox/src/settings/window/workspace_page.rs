@@ -1217,12 +1217,24 @@ impl SettingsWindow {
                 rox_i18n::t!("settings-common-delete"),
                 None,
             ),
+            Pending::RemoveLanguage { name, .. } => (
+                rox_i18n::t!("workspace-dialog-remove-title", name = name.as_str()),
+                rox_i18n::t!("settings-language-remove-body"),
+                rox_i18n::t!("settings-common-remove"),
+                None,
+            ),
             Pending::DeleteDictionary(dictionary) => (
                 rox_i18n::t!("workspace-dialog-delete-title", name = dictionary.label),
                 rox_i18n::t!(
                     "settings-dictionary-delete-body",
                     size = human_size(dictionary.bytes)
                 ),
+                rox_i18n::t!("settings-common-delete"),
+                None,
+            ),
+            Pending::DeleteFfmpeg { size } => (
+                rox_i18n::t!("workspace-dialog-delete-title", name = "FFmpeg"),
+                rox_i18n::t!("settings-ffmpeg-delete-body", size = human_size(*size)),
                 rox_i18n::t!("settings-common-delete"),
                 None,
             ),
@@ -1407,7 +1419,11 @@ impl SettingsWindow {
                 assets::remove(&id);
                 cx.notify();
             }
+            Some(Pending::RemoveLanguage { file, .. }) => {
+                crate::languages::remove(&file, window.window_handle(), cx);
+            }
             Some(Pending::DeleteDictionary(dictionary)) => self.delete_dictionary(dictionary, cx),
+            Some(Pending::DeleteFfmpeg { .. }) => self.delete_ffmpeg(cx),
             Some(Pending::DeleteModel(model)) => self.delete_model(model, cx),
             Some(Pending::ApplyOrder { kind, order, .. }) => {
                 crate::workspace::order_all(kind, &order, cx);

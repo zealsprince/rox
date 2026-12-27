@@ -5,6 +5,7 @@ pub mod declared;
 mod files;
 pub mod guard;
 pub mod icons;
+pub mod languages;
 pub mod layouts;
 mod legacy;
 mod live;
@@ -200,6 +201,8 @@ pub struct Settings {
     pub speed_restore: f32,
     /// A speed away from 1 plays at the pitch the track was recorded at.
     pub speed_keep_pitch: bool,
+    /// Semitones the pitch is shifted by, on top of what the speed does to it.
+    pub pitch: f32,
     pub step_ms: f32,
     pub step_preview_ms: f32,
     pub replay_gain: ReplayGainSettings,
@@ -274,6 +277,12 @@ pub struct Settings {
     pub search_track: SearchTrack,
     /// Whether the search over the main window stays up after a pick.
     pub search_keep_open: bool,
+    /// What adding part of a grouping to the queue adds. It holds whether Keep Groupings Together is on or off.
+    #[serde(deserialize_with = "lenient::or_default")]
+    pub queue_groupings: GroupingAdd,
+    /// As `queue_groupings`, for a playlist.
+    #[serde(deserialize_with = "lenient::or_default")]
+    pub playlist_groupings: GroupingAdd,
     /// Whether the main window darkens behind the search.
     pub search_dim: bool,
     /// The key that runs a command while another program has the focus, by command.
@@ -645,6 +654,21 @@ pub enum SearchTrack {
     Play,
     Next,
     Queue,
+}
+
+/// What an add that holds part of a grouping puts in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GroupingAdd {
+    /// Nothing is chosen yet, so the first such add asks and saves the answer.
+    #[default]
+    Ask,
+    /// Every track of the grouping.
+    Whole,
+    /// The grouping from the first picked track to its end.
+    Onward,
+    /// The picked tracks alone.
+    Picked,
 }
 
 /// How the quick-play modal draws its result list.
@@ -1870,6 +1894,7 @@ impl Default for Settings {
             speed: 1.0,
             speed_restore: DEFAULT_SPEED_RESTORE,
             speed_keep_pitch: false,
+            pitch: 0.0,
             replay_gain: ReplayGainSettings::default(),
             output: OutputSettings::default(),
             broadcast: BroadcastSettings::default(),
@@ -1926,6 +1951,8 @@ impl Default for Settings {
             show_in: ShowIn::default(),
             search_track: SearchTrack::default(),
             search_keep_open: false,
+            queue_groupings: GroupingAdd::default(),
+            playlist_groupings: GroupingAdd::default(),
             search_dim: true,
             global_keys: BTreeMap::new(),
         }

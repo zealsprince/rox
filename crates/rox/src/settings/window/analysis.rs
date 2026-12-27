@@ -636,7 +636,8 @@ impl pass_prompt::Host for SettingsWindow {
             }
             pass_prompt::Pass::SortNames { .. }
             | pass_prompt::Pass::Romanize
-            | pass_prompt::Pass::Recordings => {}
+            | pass_prompt::Pass::Recordings
+            | pass_prompt::Pass::Lyrics => {}
         }
     }
 }

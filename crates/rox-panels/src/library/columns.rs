@@ -30,12 +30,12 @@ pub struct ColumnDef {
 /// Adding one is an entry here plus its arm in `TrackTable::render_td`. The shown text tags'
 /// columns come from their table.
 pub fn columns() -> &'static [ColumnDef] {
-    static CACHE: std::sync::Mutex<Option<(&'static str, &'static [ColumnDef])>> =
+    static CACHE: std::sync::Mutex<Option<(usize, &'static [ColumnDef])>> =
         std::sync::Mutex::new(None);
-    let locale = rox_i18n::locale();
+    let wording = rox_i18n::wording();
     let mut cache = CACHE.lock().unwrap();
-    if let Some((cached_locale, cached_columns)) = *cache
-        && cached_locale == locale
+    if let Some((cached_wording, cached_columns)) = *cache
+        && cached_wording == wording
     {
         return cached_columns;
     }
@@ -349,7 +349,7 @@ pub fn columns() -> &'static [ColumnDef] {
     built.splice(at..at, TextTag::SHOWN.map(text_column));
 
     let leaked: &'static [ColumnDef] = Box::leak(built.into_boxed_slice());
-    *cache = Some((locale, leaked));
+    *cache = Some((wording, leaked));
     leaked
 }
 

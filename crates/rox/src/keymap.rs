@@ -19,9 +19,9 @@ use rox_panels::transport::{SPEEDS, speed_label};
 
 use crate::commands::{
     self as extra, AddPlayingToPlaylist, CopyPlaying, Daycore, EditPlayingTags, EqPreset,
-    Nightcore, NormalSpeed, OpenSettingsPage, OpenWorkspace, OutputDevice, PlayGenre, PlayPlaylist,
-    RatePlaying, RestartTrack, RevealPlaying, SetTheme, SetVolume, ShowPlayingAlbum,
-    ShowPlayingArtist, ShuffleBy, SleepTimer, UndoQueue,
+    Nightcore, NormalSpeed, OpenSettingsPage, OpenWorkspace, OutputDevice, PitchDown, PitchUp,
+    PlayGenre, PlayPlaylist, RatePlaying, ResetPitch, RestartTrack, RevealPlaying, SetPitch,
+    SetTheme, SetVolume, ShowPlayingAlbum, ShowPlayingArtist, ShuffleBy, SleepTimer, UndoQueue,
 };
 use crate::panels::canvas::{
     DeleteItem, GroupItem, NudgeDown, NudgeDownFar, NudgeLeft, NudgeLeftFar, NudgeRight,
@@ -36,16 +36,16 @@ use crate::workspace::{
     AbClear, AbRepeat, AbortScan, AddBookmark, AddNamedBookmark, AddToQueue, AnalyzeTempo,
     BrowseWorkspaces, BuildAcoustic, ClearQueue, ClosePanelAction, ConvertLayoutToCanvas, Cue,
     CueClear, CueNext, CuePrev, CycleLoop, CycleReplayGainMode, CycleShuffleMode, DecreaseFontSize,
-    EditTags, ExportListens, FillSortNames, FindDuplicates, FlattenEq, HideApp, ImportWorkspace,
-    IncreaseFontSize, MeasureReplayGain, NewEmptyWindow, NewWindow, NextBookmark, NextTrack,
-    OpenAbout, OpenAddons, OpenChat, OpenCommandPalette, OpenComposition, OpenConsole, OpenDiscord,
-    OpenEqualizer, OpenGoTo, OpenHealth, OpenPowerSearch, OpenPresetPicker, OpenQuickPlay,
-    OpenRecap, OpenSettings, OpenSignals, OpenStats, OpenTasks, OpenWelcome, PlayNext, PlayRandom,
-    PlaySimilar, PrevBookmark, PreviousTrack, Quit, RandomMilkdropPreset, RenameTrack,
-    ReopenClosedPanel, ReportIssue, RescanLibrary, ResetFontSize, RomanizeLibrary, RunPluginAction,
-    SaveLayout, SaveWorkspace, SetSpeed, SleepOff, SpeedDown, SpeedUp, StepBackward, StepForward,
-    StopPlayback, SwitchLayout, TagGenres, ToggleArtTheming, ToggleArtTint,
-    ToggleBackdropAllWindows, ToggleBackdropShader, ToggleBroadcast, ToggleCapture,
+    DownloadLyrics, EditTags, ExportListens, FillSortNames, FindDuplicates, FlattenEq, HideApp,
+    ImportWorkspace, IncreaseFontSize, MeasureReplayGain, NewEmptyWindow, NewWindow, NextBookmark,
+    NextTrack, OpenAbout, OpenAddons, OpenChat, OpenCommandPalette, OpenComposition, OpenConsole,
+    OpenDiscord, OpenEqualizer, OpenGoTo, OpenHealth, OpenPowerSearch, OpenPresetPicker,
+    OpenQuickPlay, OpenRecap, OpenSettings, OpenSignals, OpenStats, OpenTasks, OpenWelcome,
+    PlayNext, PlayRandom, PlaySimilar, PrevBookmark, PreviousTrack, Quit, RandomMilkdropPreset,
+    RenameTrack, ReopenClosedPanel, ReportIssue, RescanLibrary, ResetFontSize, RomanizeLibrary,
+    RunPluginAction, SaveLayout, SaveWorkspace, SetSpeed, SleepOff, SpeedDown, SpeedUp,
+    StepBackward, StepForward, StopPlayback, SwitchLayout, TagGenres, ToggleArtTheming,
+    ToggleArtTint, ToggleBackdropAllWindows, ToggleBackdropShader, ToggleBroadcast, ToggleCapture,
     ToggleContinuation, ToggleCrossfade, ToggleCrossfadeAlbums, ToggleDecorations,
     ToggleDesignMode, ToggleDiscord, ToggleEq, ToggleExclusiveOutput, ToggleFavourite,
     ToggleKeepGroupings, ToggleKeepPitch, ToggleMenubar, ToggleMilkdropBackdrop,
@@ -160,6 +160,8 @@ pub enum Takes {
     PluginAction,
     /// A multiple of normal speed, as [`speed_arg`] reads it.
     Speed,
+    /// A shift in semitones, as [`rox_panel_api::buttons::pitch_arg`] reads it.
+    Pitch,
     /// In percent.
     Volume,
     /// A saved equalizer preset, by its name.
@@ -290,6 +292,7 @@ impl Command {
             "volume_up" => icons::VOLUME_2,
             "volume_down" => icons::VOLUME_1,
             "speed_up" | "speed_down" => icons::GAUGE,
+            "pitch_up" | "pitch_down" => icons::MUSIC,
             "play_playlist" => icons::LIST_MUSIC,
             "play_genre" => icons::DISC,
             "restart_track" => icons::SEEK_BACK,
@@ -310,6 +313,7 @@ impl Command {
             "build_acoustic" => icons::AUDIO_WAVEFORM,
             "fill_sort_names" => icons::ALIGN_LEFT,
             "romanize_library" => icons::GLOBE,
+            "download_lyrics" => icons::MIC,
             "find_duplicates" => icons::COPY,
             "open_power_search" | "open_quick_play" | "focus_search" => icons::SEARCH,
             "export_listens" => icons::UPLOAD,
@@ -1115,6 +1119,43 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             ToggleKeepPitch,
             "keymap-toggle-keep-pitch.description"
         ),
+        command!(
+            "pitch_up",
+            "keymap-pitch-up",
+            Group::Playback,
+            WORKSPACE,
+            &[],
+            PitchUp,
+            "keymap-pitch-up.description"
+        )
+        .repeating(),
+        command!(
+            "pitch_down",
+            "keymap-pitch-down",
+            Group::Playback,
+            WORKSPACE,
+            &[],
+            PitchDown,
+            "keymap-pitch-down.description"
+        )
+        .repeating(),
+        command!(
+            "reset_pitch",
+            "keymap-reset-pitch",
+            Group::Playback,
+            WORKSPACE,
+            &[],
+            ResetPitch,
+            "keymap-reset-pitch.description"
+        ),
+        carrying!(
+            "set_pitch",
+            "keymap-set-pitch",
+            Group::Playback,
+            SetPitch,
+            Takes::Pitch,
+            "keymap-set-pitch.description"
+        ),
         carrying!(
             "set_volume",
             "keymap-set-volume",
@@ -1395,6 +1436,15 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             &[],
             RomanizeLibrary,
             "keymap-romanize-library.description"
+        ),
+        command!(
+            "download_lyrics",
+            "keymap-download-lyrics",
+            Group::Library,
+            WORKSPACE,
+            &[],
+            DownloadLyrics,
+            "keymap-download-lyrics.description"
         ),
         command!(
             "find_duplicates",
@@ -2484,6 +2534,7 @@ fn fixed() -> Vec<KeyBinding> {
         crate::bookmark_dialog::bindings(),
         crate::bake_dialog::bindings(),
         crate::convert_dialog::bindings(),
+        crate::ffmpeg_setup::bindings(),
         crate::lyrics::edit::bindings(),
         crate::shader_editor::bindings(),
         crate::cover::editor::bindings(),
@@ -3368,6 +3419,8 @@ mod tests {
     #[test]
     fn only_the_small_steps_repeat_while_held() {
         let steps = [
+            "pitch_down",
+            "pitch_up",
             "seek_backward",
             "seek_forward",
             "speed_down",

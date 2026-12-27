@@ -2017,6 +2017,51 @@ impl Library {
             .unwrap_or_default()
     }
 
+    /// The tracks tagged with the genre `name`, in the library's order.
+    pub fn genre_rows(&self, name: &str) -> Vec<u32> {
+        let Some(projection) = &self.projection else {
+            return Vec::new();
+        };
+        let tags = projection.tags_holding(name);
+
+        self.order
+            .iter()
+            .copied()
+            .filter(|&row| tags[projection.genre[row as usize] as usize])
+            .collect()
+    }
+
+    /// The genres all of `ids` have, in the order the first one's tag names them. Empty when one
+    /// of them isn't a track the library lists.
+    pub fn shared_genres(&self, ids: &[i64]) -> Vec<String> {
+        let Some((projection, rows)) = self.listed_rows(ids) else {
+            return Vec::new();
+        };
+        let Some(&first) = rows.first() else {
+            return Vec::new();
+        };
+
+        let tag = |sym: u32| &projection.genres.strings[sym as usize];
+        let tags: HashSet<u32> = rows
+            .iter()
+            .map(|&row| projection.genre[row as usize])
+            .collect();
+        let mut shared: Vec<String> = Vec::new();
+        for part in rox_library::genre::split(tag(projection.genre[first as usize])) {
+            let Some(name) = projection.genre_named(part) else {
+                continue;
+            };
+            let all = tags
+                .iter()
+                .all(|&sym| rox_library::genre::has(tag(sym), name, projection.fold));
+            if all && !shared.iter().any(|held| held == name) {
+                shared.push(name.to_string());
+            }
+        }
+
+        shared
+    }
+
     /// The album all of `ids` are on, as its album artist and its title. `None` when they're on
     /// several or on none, or when one of them isn't a track the library lists.
     pub fn shared_album(&self, ids: &[i64]) -> Option<(String, String)> {

@@ -1129,6 +1129,11 @@ pub struct Extras {
     pub artist: Option<String>,
     /// What the view with this menu shows already, so the menu doesn't offer it.
     pub showing: Option<Pin>,
+    /// The genre Show Genre opens, for a menu on a genre's own row or tile. Without one it's
+    /// those the tracks share.
+    pub genre: Option<String>,
+    /// The genre whose page has this menu, which it doesn't offer.
+    pub showing_genre: Option<String>,
     /// For a view that opens an album or artist as a page of its own, whatever the workspace
     /// filters.
     pub pages: bool,
@@ -1229,6 +1234,11 @@ fn track_actions_erased(
         extras.pages,
         cx,
     );
+    let genres = match extras.genre {
+        Some(name) => vec![name],
+        None => state.library.read(cx).shared_genres(&ids),
+    };
+    let menu = genre_item(menu, &state, genres, extras.showing_genre, window, cx);
     let marks = mark_state.library.read(cx).bookmark_count_for(&mark_ids);
     let menu = menu.when(marks > 0, |menu| {
         menu.item(
@@ -1418,7 +1428,10 @@ pub fn cover_items(
     let has_file = !state.library.read(cx).local_ids(&[id]).is_empty();
     let editor_state = state.clone();
 
-    show_items(menu, state, &[id], None, None, false, cx)
+    let genres = state.library.read(cx).shared_genres(&[id]);
+    let menu = show_items(menu, state, &[id], None, None, false, cx);
+
+    genre_item(menu, state, genres, None, window, cx)
         .when_some(go_to, |menu, item| menu.item(item))
         .when(has_file, |menu| {
             menu.item(
@@ -1475,6 +1488,43 @@ fn show_items(
                     }),
             )
         })
+}
+
+/// "Show Genre", with the names in a submenu when there are several. `showing` is left out.
+fn genre_item(
+    menu: PopupMenu,
+    state: &AppState,
+    mut names: Vec<String>,
+    showing: Option<String>,
+    window: &mut Window,
+    cx: &mut App,
+) -> PopupMenu {
+    names.retain(|name| !name.is_empty() && showing.as_ref() != Some(name));
+
+    let item = |label: SharedString, name: String, state: AppState| {
+        PopupMenuItem::new(label).on_click(move |_, window, cx| {
+            crate::openers::show_genre(state.clone(), name.clone(), window, cx)
+        })
+    };
+    let label = rox_i18n::t!("panel-show-genre");
+    let icon = Icon::default().path(icons::TAG);
+
+    match names.as_slice() {
+        [] => menu,
+
+        [name] => menu.item(item(label, name.clone(), state.clone()).icon(icon)),
+
+        _ => {
+            let state = state.clone();
+            let submenu = PopupMenu::build(window, cx, move |submenu, _, _| {
+                names.into_iter().fold(submenu, |submenu, name| {
+                    submenu.item(item(name.clone().into(), name, state.clone()))
+                })
+            });
+
+            menu.item(PopupMenuItem::submenu(label, submenu).icon(icon))
+        }
+    }
 }
 
 fn go_to_submenu(

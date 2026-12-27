@@ -497,6 +497,7 @@ panel-filter-album = アルバムで絞り込む
 panel-filter-artist = アーティストで絞り込む
 panel-show-album = アルバムを表示
 panel-show-artist = アーティストを表示
+panel-show-genre = ジャンルを表示
 panel-remove-bookmarks = { $count ->
    *[other] ブックマークを削除 ({ $count })
 }
@@ -934,6 +935,14 @@ library-disc = ディスク { $number }
 album-page-missing = ライブラリにありません
 album-page-no-album = アルバムなし
 album-page-shuffle = シャッフル
+genre-page-years-all = すべての年を表示
+genre-page-years = { $from }年から{ $to }年
+genre-page-through-years = 年代順に再生
+genre-page-undated = { $count } 曲に年がありません
+genre-page-more = もっと表示
+genre-page-fewer = 表示を減らす
+genre-page-related = 関連ジャンル
+genre-page-queue-some = { $total } 曲中 { $count } 曲をキューに追加
 library-empty-title = 音楽フォルダーを開く
 library-empty-note = ライブラリに読み込まれます (flac, mp3, ogg, opus, m4a, aac, wav, aiff, wv, ape, mpc)
 library-empty-found-nothing = ライブラリのフォルダーに音楽が見つかりませんでした。クリックして別のフォルダーを追加します

@@ -497,6 +497,7 @@ panel-filter-album = 按专辑筛选
 panel-filter-artist = 按艺术家筛选
 panel-show-album = 查看专辑
 panel-show-artist = 查看艺术家
+panel-show-genre = 查看流派
 panel-remove-bookmarks = { $count ->
    *[other] 删除书签 ({ $count })
 }
@@ -934,6 +935,14 @@ library-disc = 碟 { $number }
 album-page-missing = 不在媒体库中
 album-page-no-album = 无专辑
 album-page-shuffle = 随机
+genre-page-years-all = 显示所有年份
+genre-page-years = { $from } 至 { $to }
+genre-page-through-years = 按年份顺序播放
+genre-page-undated = { $count } 首曲目没有年份
+genre-page-more = 显示更多
+genre-page-fewer = 显示更少
+genre-page-related = 相关流派
+genre-page-queue-some = 将 { $total } 首中的 { $count } 首加入队列
 library-empty-title = 打开音乐文件夹
 library-empty-note = 它会被扫描进媒体库（flac、mp3、ogg、opus、m4a、aac、wav、aiff、wv、ape、mpc）
 library-empty-found-nothing = 媒体库的文件夹里没有找到音乐。点击添加另一个文件夹

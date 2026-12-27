@@ -582,6 +582,7 @@ impl QuickPlay {
         let _events = cx.subscribe_in(&view, window, |this, _, event, window, cx| match event {
             PageEvent::Left => this.leave_page(window, cx),
             PageEvent::Picked => this.picked(cx),
+            PageEvent::Taken => cx.emit(DismissEvent),
         });
 
         self.page = Some(Page { view, _events });
@@ -600,7 +601,9 @@ impl QuickPlay {
         let artist = |id: u32| projection.album_artists.strings[id as usize].clone();
 
         Some(match *self.heads.get(ix)? {
-            Head::Genre { .. } => return None,
+            Head::Genre { genre, .. } => {
+                Subject::Genre(projection.genre_terms().strings[genre as usize].clone())
+            }
 
             Head::Artist { album_artist, .. } => Subject::Artist(artist(album_artist)),
 
@@ -622,8 +625,8 @@ impl QuickPlay {
         }
     }
 
-    /// What a click or Enter on a row does, which the settings choose. A genre has no page to
-    /// show, so it always plays.
+    /// What a click or Enter on a row does, which the settings choose. A genre always plays.
+    /// Its page has a button on the row.
     fn activate(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(head) = self.heads.get(ix) {
             match (head, declared::SEARCH_WHOLE.now()) {
@@ -662,7 +665,7 @@ impl QuickPlay {
         name: &'static str,
         icon: &'static str,
         tip: SharedString,
-        act: fn(&mut Self, usize, &mut Context<Self>),
+        act: fn(&mut Self, usize, &mut Window, &mut Context<Self>),
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         div()
@@ -678,7 +681,9 @@ impl QuickPlay {
             .group_hover(HIT_ROW, |button| button.opacity(1.))
             .hover(|button| button.bg(palette::bg_control_hover()))
             .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| act(this, ix, cx)))
+            .on_click(
+                cx.listener(move |this, _: &ClickEvent, window, cx| act(this, ix, window, cx)),
+            )
             .child(
                 svg()
                     .path(icon)
@@ -879,12 +884,22 @@ impl QuickPlay {
                             .flex_none()
                             // The row acts on a press.
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .when(is_genre, |d| {
+                                d.child(self.row_button(
+                                    ix,
+                                    "quick-play-show",
+                                    icons::TAG,
+                                    rox_i18n::t!("panel-show-genre"),
+                                    Self::show,
+                                    cx,
+                                ))
+                            })
                             .child(self.row_button(
                                 ix,
                                 "quick-play-play",
                                 icons::PLAY,
                                 rox_i18n::t!("library-play"),
-                                Self::play,
+                                |this, ix, _, cx| this.play(ix, cx),
                                 cx,
                             ))
                             .child(self.row_button(
@@ -892,7 +907,7 @@ impl QuickPlay {
                                 "quick-play-queue",
                                 icons::LIST_MUSIC,
                                 rox_i18n::t!("panel-add-to-queue"),
-                                |this, ix, cx| this.enqueue(ix, false, cx),
+                                |this, ix, _, cx| this.enqueue(ix, false, cx),
                                 cx,
                             )),
                     )
@@ -1240,6 +1255,9 @@ impl Render for QuickPlay {
                     let state = view.state.clone();
                     let play = this.downgrade();
                     let extras = panel::Extras {
+                        genre: matches!(view.heads.get(ix), Some(Head::Genre { .. }))
+                            .then(|| view.head_name(ix, cx))
+                            .flatten(),
                         pages: true,
                         ..panel::Extras::default()
                     };

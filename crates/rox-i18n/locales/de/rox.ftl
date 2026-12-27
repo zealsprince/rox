@@ -503,6 +503,7 @@ panel-filter-album = Nach Album filtern
 panel-filter-artist = Nach Interpret filtern
 panel-show-album = Album anzeigen
 panel-show-artist = Interpret anzeigen
+panel-show-genre = Genre anzeigen
 panel-remove-bookmarks = { $count ->
     [one] Lesezeichen entfernen
    *[other] { $count } Lesezeichen entfernen
@@ -952,6 +953,17 @@ library-disc = CD { $number }
 album-page-missing = Nicht in der Bibliothek
 album-page-no-album = Ohne Album
 album-page-shuffle = Zufall
+genre-page-years-all = Alle Jahre anzeigen
+genre-page-years = { $from } bis { $to }
+genre-page-through-years = Durch die Jahre abspielen
+genre-page-undated = { $count ->
+    [one] { $count } Titel hat kein Jahr
+   *[other] { $count } Titel haben kein Jahr
+}
+genre-page-more = Mehr anzeigen
+genre-page-fewer = Weniger anzeigen
+genre-page-related = Verwandte Genres
+genre-page-queue-some = { $count } von { $total } zur Warteschlange hinzufügen
 library-empty-title = Musikordner öffnen
 library-empty-note = Er wird in die Bibliothek eingelesen (flac, mp3, ogg, opus, m4a, aac, wav, aiff, wv, ape, mpc)
 library-empty-found-nothing = In den Ordnern der Bibliothek ist keine Musik. Klicken, um einen weiteren hinzuzufügen

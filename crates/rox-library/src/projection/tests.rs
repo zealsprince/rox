@@ -2110,6 +2110,19 @@ fn search_genres_reads_terms_as_the_artists_do() {
 }
 
 #[test]
+fn a_genre_is_found_by_any_casing_only_when_they_are_one() {
+    let tags = ["Rock; Jazz", "rock", "Rock"];
+
+    let p = tagged(&tags, true);
+    assert_eq!(p.genre_named("ROCK"), Some("Rock"));
+    assert_eq!(p.genre_named("Rock; Jazz"), None);
+
+    let p = tagged(&tags, false);
+    assert_eq!(p.genre_named("rock"), Some("rock"));
+    assert_eq!(p.genre_named("ROCK"), None);
+}
+
+#[test]
 fn a_genre_leads_when_the_query_is_its_name_or_asks_for_genres_alone() {
     let p = tagged(&["Metal", "Heavy Metal", "Drum & Bass"], false);
     let leading = |query: &str| -> Vec<String> {

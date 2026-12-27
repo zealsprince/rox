@@ -1897,11 +1897,16 @@ impl GenreGridPanel {
                                 .read(cx)
                                 .genre_aliases_into(&hovered_name)
                         };
-                        let menu = panel::track_actions(
+                        let extras = panel::Extras {
+                            genre: (ixs.len() == 1).then(|| hovered_name.clone()),
+                            ..panel::Extras::default()
+                        };
+                        let menu = panel::track_actions_with(
                             menu,
                             state,
                             ids,
                             label,
+                            extras,
                             window,
                             cx,
                             move |_, cx| {

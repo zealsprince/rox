@@ -509,6 +509,7 @@ panel-filter-album = Filtrar por álbum
 panel-filter-artist = Filtrar por artista
 panel-show-album = Mostrar álbum
 panel-show-artist = Mostrar artista
+panel-show-genre = Mostrar gênero
 panel-remove-bookmarks = { $count ->
     [one] Remover marcador
    *[other] Remover { $count } marcadores
@@ -958,6 +959,17 @@ library-disc = Disco { $number }
 album-page-missing = Fora da biblioteca
 album-page-no-album = Sem álbum
 album-page-shuffle = Embaralhar
+genre-page-years-all = Mostrar todos os anos
+genre-page-years = { $from } a { $to }
+genre-page-through-years = Reproduzir ao longo dos anos
+genre-page-undated = { $count ->
+    [one] { $count } faixa não tem ano
+   *[other] { $count } faixas não têm ano
+}
+genre-page-more = Mostrar mais
+genre-page-fewer = Mostrar menos
+genre-page-related = Gêneros relacionados
+genre-page-queue-some = Adicionar { $count } de { $total } à fila
 library-empty-title = Abra uma pasta de música
 library-empty-note = Ela é escaneada para a biblioteca (flac, mp3, ogg, opus, m4a, aac, wav, aiff, wv, ape, mpc)
 library-empty-found-nothing = Nenhuma música nas pastas da biblioteca. Clique para adicionar outra

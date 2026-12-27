@@ -1,10 +1,11 @@
 //! Which tracks a play of something bigger than a queue holds takes: a genre, an artist or a
 //! selection of them. The player shuffles only what it's given, so the choice is made here.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use rox_core::settings::ShuffleMode;
 use rox_library::hash::album_group;
+use rox_library::order::pack_date;
 use rox_library::projection::Projection;
 use rox_playback::engine::{reservoir, shuffle_slice};
 
@@ -28,6 +29,85 @@ pub fn pick(
     kept.sort_unstable();
 
     kept.into_iter().map(|at| rows[at]).collect()
+}
+
+/// `cap` or fewer of `rows` from the oldest to the newest, by original release date where a track
+/// has one. Tracks with no year come last. Past the cap every year gives tracks in proportion to
+/// what it has, drawn at random, and at least one. An album's tracks from one year stay together
+/// and in order.
+pub fn through_years(projection: &Projection, rows: &[u32], cap: usize) -> Vec<u32> {
+    let date = |row: u32| projection.original_or_own(row as usize);
+    let album = |row: u32| {
+        let row = row as usize;
+        (projection.album_artist[row], projection.album[row])
+    };
+
+    // The years' tracks by their places in `rows`, the undated under a year past them all.
+    let mut years: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
+    for (at, &row) in rows.iter().enumerate() {
+        let year = match date(row).year {
+            0 => u32::MAX,
+            year => year.into(),
+        };
+        years.entry(year).or_default().push(at);
+    }
+
+    let sizes: Vec<usize> = years.values().map(Vec::len).collect();
+    let mut kept = Vec::with_capacity(rows.len().min(cap));
+    for (held, share) in years.into_values().zip(shares(&sizes, cap)) {
+        // An album is as old as its first track, and the places keep its tracks in order. A track
+        // on no album goes by its own date.
+        let when = |at: usize| {
+            let date = date(rows[at]);
+            pack_date(date.year, date.month, date.day)
+        };
+        let mut albums: HashMap<(u32, u32), (u64, usize)> = HashMap::new();
+        for &at in &held {
+            let first = albums.entry(album(rows[at])).or_insert((when(at), at));
+            first.0 = first.0.min(when(at));
+        }
+        let place = |at: usize| match projection.resolve(rows[at]).album {
+            "" => ((when(at), at), at),
+            _ => (albums[&album(rows[at])], at),
+        };
+
+        let mut drawn = match share < held.len() {
+            true => reservoir(held, share),
+            false => held,
+        };
+        drawn.sort_unstable_by_key(|&at| place(at));
+        kept.extend(drawn.into_iter().map(|at| rows[at]));
+    }
+
+    kept
+}
+
+/// How many of `cap` places each of the groups gets, in proportion to its size and at least one.
+/// With more groups than places the first ones get one each.
+fn shares(sizes: &[usize], cap: usize) -> Vec<usize> {
+    let total: usize = sizes.iter().sum();
+    if total <= cap {
+        return sizes.to_vec();
+    }
+    if sizes.len() >= cap {
+        return (0..sizes.len()).map(|ix| usize::from(ix < cap)).collect();
+    }
+
+    // One for each group, then the rest over what the groups still have.
+    let (left, over) = (cap - sizes.len(), total - sizes.len());
+    let mut shares: Vec<usize> = sizes
+        .iter()
+        .map(|size| 1 + left * (size - 1) / over)
+        .collect();
+
+    let mut by_rest: Vec<usize> = (0..sizes.len()).collect();
+    by_rest.sort_by_key(|&ix| std::cmp::Reverse(left * (sizes[ix] - 1) % over));
+    let short = cap - shares.iter().sum::<usize>();
+    for ix in by_rest.into_iter().take(short) {
+        shares[ix] += 1;
+    }
+
+    shares
 }
 
 /// Places in `rows` that hold albums at random, none of them cut. An album longer than `cap` only
@@ -65,6 +145,7 @@ mod tests {
     use std::collections::HashSet;
 
     use rox_library::rusqlite::Connection;
+    use rox_library::year::Date;
     use rox_library::{TrackRow, store};
 
     use super::*;
@@ -181,5 +262,81 @@ mod tests {
             rows[..7],
             "from the first track on"
         );
+    }
+
+    /// Tracks on an album, from a year, a month and an original year.
+    fn dated(tracks: &[(&str, u16, u8, u16)]) -> Projection {
+        let rows: Vec<TrackRow> = tracks
+            .iter()
+            .enumerate()
+            .map(|(ix, &(album, year, month, original))| TrackRow {
+                path: format!("/m/{ix:05}.mp3"),
+                title: format!("{ix:05}"),
+                album_artist: "A".into(),
+                album: album.into(),
+                year,
+                month,
+                original_date: Date {
+                    year: original,
+                    ..Date::default()
+                },
+                ..Default::default()
+            })
+            .collect();
+        let mut conn = Connection::open_in_memory().unwrap();
+        store::init_schema(&conn).unwrap();
+        store::insert_batch(&mut conn, &rows).unwrap();
+
+        Projection::load_serial(&conn, false).unwrap()
+    }
+
+    #[test]
+    fn the_years_go_oldest_first_with_albums_together_and_the_undated_last() {
+        let p = dated(&[
+            ("New", 2020, 0, 0),
+            ("None", 0, 0, 0),
+            ("Reissue", 2021, 0, 1977),
+            ("June", 1999, 6, 0),
+            ("March", 1999, 3, 0),
+            ("June", 1999, 6, 0),
+            ("March", 1999, 9, 0),
+        ]);
+
+        assert_eq!(
+            through_years(&p, &all(&p), 100),
+            [2, 4, 6, 3, 5, 0, 1],
+            "a later single from March stays with it"
+        );
+    }
+
+    #[test]
+    fn past_the_cap_every_year_gives_its_share() {
+        let mut tracks = vec![("Only", 1950, 0, 0)];
+        tracks.extend([("Some", 1980, 0, 0); 1000]);
+        tracks.extend([("Most", 2010, 0, 0); 3000]);
+        let p = dated(&tracks);
+
+        let kept = through_years(&p, &all(&p), 1000);
+        let from = |year| kept.iter().filter(|&&r| p.year[r as usize] == year).count();
+        assert_eq!(kept.len(), 1000);
+        assert_eq!((from(1950), from(1980), from(2010)), (1, 250, 749));
+        assert!(kept.is_sorted(), "each year in order, and once each");
+        assert!(kept.iter().any(|&row| row > 3500), "from all of a year");
+    }
+
+    #[test]
+    fn shares_fill_the_cap() {
+        assert_eq!(shares(&[2, 3], 10), [2, 3]);
+        assert_eq!(shares(&[1, 1, 1], 2), [1, 1, 0]);
+
+        for sizes in [vec![1, 1, 5000], vec![7, 11, 13, 400], vec![334; 3]] {
+            let got = shares(&sizes, 100);
+            assert_eq!(got.iter().sum::<usize>(), 100, "{sizes:?}");
+            assert!(
+                got.iter()
+                    .zip(&sizes)
+                    .all(|(got, size)| (1..=*size).contains(got))
+            );
+        }
     }
 }

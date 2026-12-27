@@ -261,6 +261,15 @@ impl Projection {
             .collect()
     }
 
+    /// The genre called `name` as [`Self::genre_terms`] spells it. A genre merged into another is
+    /// that other one.
+    pub fn genre_named(&self, name: &str) -> Option<&str> {
+        let terms = self.genre_terms();
+        let at = terms.find(&crate::genre::resolve(name), self.fold)?;
+
+        Some(&terms.strings[at as usize])
+    }
+
     pub fn filter_genre(&self, genre: &str) -> Vec<u32> {
         let ok = self.tags_holding(genre);
         if !ok.contains(&true) {

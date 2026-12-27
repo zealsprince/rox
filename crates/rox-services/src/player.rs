@@ -974,6 +974,8 @@ pub struct Player {
     sleep: Option<Instant>,
     similar_skips: u32,
     last_skip: Option<Instant>,
+    /// The session plays its queue as given, whatever shuffle is set to, until shuffle is changed.
+    in_order: bool,
     reseeded_at: Option<usize>,
     skip_reseed: SkipReseed,
     follow_rate: Option<u32>,
@@ -1052,6 +1054,7 @@ impl Player {
             sleep: None,
             similar_skips: 0,
             last_skip: None,
+            in_order: false,
             reseeded_at: None,
             skip_reseed: SkipReseed::Idle,
             follow_rate: None,
@@ -1233,6 +1236,19 @@ impl Player {
         self.play_carrying(queue, start, false, None, Vec::new(), cx);
     }
 
+    /// As [`Self::play_whole`], in the order given even with shuffle on. The setting stays as it
+    /// is, and changing it shuffles what's left.
+    pub fn play_in_order(&mut self, queue: Vec<TrackKey>, cx: &mut Context<Self>) {
+        if queue.is_empty() {
+            return;
+        }
+
+        let replaced = self.replaced_queue();
+        self.start_session(queue, 0, None, Vec::new(), true, cx);
+        self.in_order = true;
+        self.settle_play(0, Vec::new(), replaced, cx);
+    }
+
     fn play_carrying(
         &mut self,
         queue: Vec<TrackKey>,
@@ -1247,15 +1263,30 @@ impl Player {
         }
 
         let start = start.min(queue.len() - 1);
+        let replaced = self.replaced_queue();
+        self.start_session_with(queue, start, leads, None, Vec::new(), false, prefetched, cx);
+        self.settle_play(start, queued, replaced, cx);
+    }
+
+    /// The undo step for the queue a new play is about to replace.
+    fn replaced_queue(&mut self) -> Option<Op> {
         let heard = self.unheard_pick().is_none();
 
         // A play that never got its output passes on the step for the queue it had replaced.
-        let replaced = match self.order_model() {
+        match self.order_model() {
             Some(order) => order.rebuild_back(heard),
             None => self.pending.as_mut().and_then(PendingPlay::take_replaced),
-        };
-        self.start_session_with(queue, start, leads, None, Vec::new(), false, prefetched, cx);
+        }
+    }
 
+    /// Finishes a play that just started its session, or leaves that to the output's landing.
+    fn settle_play(
+        &mut self,
+        start: usize,
+        queued: Vec<TrackKey>,
+        replaced: Option<Op>,
+        cx: &mut Context<Self>,
+    ) {
         if self.session.is_some() {
             self.finish_play_at(start, queued, replaced, cx);
         } else if let Some(pending) = self.pending.as_mut() {
@@ -2254,6 +2285,7 @@ impl Player {
         self.continued_rev = None;
         self.rewinding = false;
 
+        self.in_order = false;
         self.reseeded_at = None;
         self.skip_reseed = SkipReseed::Idle;
         self.song_start = None;
@@ -2954,7 +2986,9 @@ impl Player {
     }
 
     fn similar_order(&self) -> bool {
-        self.settings.session.shuffle && self.shuffle_mode() == ShuffleMode::Similar
+        !self.in_order
+            && self.settings.session.shuffle
+            && self.shuffle_mode() == ShuffleMode::Similar
     }
 
     /// What happens once everything in the queue has played.
@@ -4230,7 +4264,7 @@ impl Player {
 
     fn skip(&mut self, cx: &mut Context<Self>) {
         self.send(Cmd::Next);
-        if !self.settings.session.shuffle || self.shuffle_mode() != ShuffleMode::Similar {
+        if !self.similar_order() {
             return;
         }
 
@@ -4691,6 +4725,8 @@ impl Player {
     }
 
     fn apply_shuffle_order(&mut self, cx: &mut Context<Self>) {
+        self.in_order = false;
+
         match self.shuffle_mode() {
             ShuffleMode::Random => self.send(Cmd::SetShuffle(true)),
             ShuffleMode::Albums => self.send(Cmd::ShuffleGroups),
@@ -5700,6 +5736,29 @@ mod tests {
             assert_eq!(all, names);
         }
         assert!(first.len() > 1, "always began on {first:?}");
+    }
+
+    #[gpui::test]
+    fn a_play_in_order_ignores_shuffle_until_it_changes(cx: &mut gpui::TestAppContext) {
+        let mut deck = Deck::new(cx);
+        let names: Vec<String> = (10..40).map(|ix| format!("a{ix}")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+
+        for mode in ShuffleMode::ALL {
+            deck.update(|player, _| {
+                player.settings.session.shuffle = true;
+                player.settings.session.shuffle_mode = mode;
+            });
+            let keys = deck.keys(&names);
+            deck.update(|player, cx| player.play_in_order(keys, cx));
+
+            deck.settles_on(&format!(">{}", names.join(" ")));
+            assert!(deck.update(|player, _| player.shuffle() && !player.similar_order()));
+        }
+
+        deck.update(|player, cx| player.shuffle_in_mode(ShuffleMode::Random, cx));
+        let whole = format!(">{}", names.join(" "));
+        deck.settles(|order| order != whole);
     }
 
     #[gpui::test]

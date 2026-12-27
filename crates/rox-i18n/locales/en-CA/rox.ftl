@@ -524,6 +524,7 @@ panel-filter-album = Filter Album
 panel-filter-artist = Filter Artist
 panel-show-album = Show Album
 panel-show-artist = Show Artist
+panel-show-genre = Show Genre
 panel-remove-bookmarks = { $count ->
     [one] Remove Bookmark
    *[other] Remove { $count } Bookmarks
@@ -983,6 +984,17 @@ library-disc = Disc { $number }
 album-page-missing = Not in the library
 album-page-no-album = No Album
 album-page-shuffle = Shuffle
+genre-page-years-all = Show All Years
+genre-page-years = { $from } to { $to }
+genre-page-through-years = Play Through the Years
+genre-page-undated = { $count ->
+    [one] { $count } track has no year
+   *[other] { $count } tracks have no year
+}
+genre-page-more = Show More
+genre-page-fewer = Show Fewer
+genre-page-related = Related Genres
+genre-page-queue-some = Add { $count } of { $total } to Queue
 library-empty-title = Open a music folder
 library-empty-note = It gets scanned into the library (flac, mp3, ogg, opus, m4a, aac, wav, aiff, wv, ape, mpc)
 library-empty-found-nothing = No music was found in the library's folders. Click to add another

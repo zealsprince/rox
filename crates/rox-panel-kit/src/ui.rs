@@ -785,11 +785,11 @@ pub fn init(cx: &mut App) {
         .detach();
 }
 
-fn focus_visible(cx: &App) -> bool {
+pub fn focus_visible(cx: &App) -> bool {
     cx.try_global::<FocusVisible>().map(|v| v.0).unwrap_or(true)
 }
 
-pub(crate) fn note_pointer_press(cx: &mut App) {
+pub fn note_pointer_press(cx: &mut App) {
     cx.set_global(FocusVisible(false));
 }
 

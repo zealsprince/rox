@@ -522,6 +522,7 @@ panel-filter-album = Фільтр за альбомом
 panel-filter-artist = Фільтр за виконавцем
 panel-show-album = Показати альбом
 panel-show-artist = Показати виконавця
+panel-show-genre = Показати жанр
 panel-remove-bookmarks = { $count ->
     [one] Вилучити закладку
     [few] Вилучити { $count } закладки
@@ -986,6 +987,14 @@ library-disc = Диск { $number }
 album-page-missing = Немає в бібліотеці
 album-page-no-album = Без альбому
 album-page-shuffle = Перемішати
+genre-page-years-all = Показати всі роки
+genre-page-years = з { $from } по { $to }
+genre-page-through-years = Відтворити за роками
+genre-page-undated = Треків без року: { $count }
+genre-page-more = Показати більше
+genre-page-fewer = Показати менше
+genre-page-related = Схожі жанри
+genre-page-queue-some = Додати в чергу { $count } з { $total }
 library-empty-title = Відкрийте музичну теку
 library-empty-note = Вона потрапить у медіатеку при скануванні (flac, mp3, ogg, opus, m4a, aac, wav, aiff, wv, ape, mpc)
 library-empty-found-nothing = У теках медіатеки музики не знайшлося. Натисніть, щоб додати іншу теку

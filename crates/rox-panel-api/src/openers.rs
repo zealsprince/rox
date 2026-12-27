@@ -103,6 +103,7 @@ pub struct Openers {
     pub pin_item: fn(PopupMenu, Pin, &mut Window, &mut App) -> PopupMenu,
     pub quick_play: fn(String, &mut Window, &mut App),
     pub show_page: fn(AppState, Pin, &mut Window, &mut App),
+    pub show_genre: fn(AppState, String, &mut Window, &mut App),
     pub power_search: fn(AppState, &str, &mut App),
     pub command_rows: fn() -> Arc<Vec<PickRow>>,
     pub command_label: fn(&str) -> Option<SharedString>,
@@ -282,6 +283,13 @@ pub fn quick_play(query: String, window: &mut Window, cx: &mut App) {
 pub fn show_page(state: AppState, pin: Pin, window: &mut Window, cx: &mut App) {
     if let Some(openers) = openers("an album or artist") {
         (openers.show_page)(state, pin, window, cx);
+    }
+}
+
+/// Shows the genre `name` on its page in Search.
+pub fn show_genre(state: AppState, name: String, window: &mut Window, cx: &mut App) {
+    if let Some(openers) = openers("a genre") {
+        (openers.show_genre)(state, name, window, cx);
     }
 }
 

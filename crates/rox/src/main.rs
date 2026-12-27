@@ -302,6 +302,7 @@ fn install_openers() {
         pin_item: panels::navigation::pins::pin_item,
         quick_play: workspace::open_quick_play,
         show_page: album_page::show,
+        show_genre: album_page::show_genre,
         power_search: search_window::open_with_query,
         command_rows: panels::controls::click_rows,
         command_label: |action| keymap::dispatches(action).then(|| keymap::action_label(action)),

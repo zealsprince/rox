@@ -115,6 +115,7 @@ commands:
                              many seconds behind it
   volume <0..1>               up to 2 with Volume Boost on
   speed <0.5..2>             1 is normal speed. A station always plays at 1
+  pitch <-12..12>            semitones up or down, 0 for none
   ab [mark|clear|<a> <b>]    A-B repeat: step the cycle (default), clear
                              it, or set a section in seconds outright
   queue                      the play order with entry ids
@@ -335,6 +336,8 @@ fn run(
         }
 
         "speed" => ("transport.set_speed".into(), speed_params(args)?),
+
+        "pitch" => ("transport.set_pitch".into(), pitch_params(args)?),
 
         "ab" => match args {
             [] => ("transport.ab".into(), json!({ "action": "mark" })),
@@ -650,7 +653,7 @@ fn run(
     shown::one_line_strings(&mut result);
     match command {
         "status" | "toggle" | "play" | "pause" | "next" | "prev" | "stop" | "seek" | "volume"
-        | "speed" => print_status(&result),
+        | "speed" | "pitch" => print_status(&result),
         "queue" => print_queue(&result),
         "search" => print_search(&result),
         "now" => print_now(&result),
@@ -920,6 +923,7 @@ fn add_arg(what: &str) -> String {
 }
 
 /// The speed is left out at normal speed, and Keep Pitch with it, since it changes nothing there.
+/// The pitch is left out when it isn't shifted.
 fn clock_line(status: &Value) -> String {
     let mut line = format!(
         "{} / {}  volume {:.2}",
@@ -935,6 +939,12 @@ fn clock_line(status: &Value) -> String {
         if status["keep_pitch"].as_bool().unwrap_or(false) {
             line.push_str("  pitch kept");
         }
+    }
+
+    let pitch = status["pitch"].as_f64().unwrap_or_default();
+    if pitch != 0.0 {
+        let tenths = (pitch * 10.0).round() / 10.0;
+        line.push_str(&format!("  pitch {tenths:+}"));
     }
     line
 }
@@ -1173,6 +1183,17 @@ fn speed_params(args: &[String]) -> Result<Value, String> {
     let speed: f64 = arg.parse().map_err(|_| format!("not a speed: {arg}"))?;
 
     Ok(json!({ "speed": speed }))
+}
+
+fn pitch_params(args: &[String]) -> Result<Value, String> {
+    let arg = args
+        .first()
+        .ok_or("pitch takes a number of semitones, -12 to 12")?;
+    let semitones: f64 = arg
+        .parse()
+        .map_err(|_| format!("not a number of semitones: {arg}"))?;
+
+    Ok(json!({ "pitch": semitones }))
 }
 
 fn track_params(args: &[String]) -> Result<Value, String> {
@@ -1576,6 +1597,26 @@ mod tests {
 
         status["keep_pitch"] = json!(false);
         assert_eq!(clock_line(&status), format!("{normal}  speed 1.25"));
+
+        status["speed"] = json!(1.0);
+        status["pitch"] = json!(0.0);
+        assert_eq!(clock_line(&status), normal);
+        status["pitch"] = json!(3.0);
+        assert_eq!(clock_line(&status), format!("{normal}  pitch +3"));
+        status["pitch"] = json!(f64::from(-1.3f32));
+        assert_eq!(clock_line(&status), format!("{normal}  pitch -1.3"));
+    }
+
+    #[test]
+    fn pitch_takes_semitones_with_either_sign() {
+        let params = |arg: &str| pitch_params(&[arg.to_string()]);
+
+        assert_eq!(params("-3").unwrap(), json!({ "pitch": -3.0 }));
+        assert_eq!(params("+2.5").unwrap(), json!({ "pitch": 2.5 }));
+        assert!(pitch_params(&[]).is_err());
+
+        let err = params("high").unwrap_err();
+        assert!(err.contains("high"), "{err}");
     }
 
     #[test]

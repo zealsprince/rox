@@ -319,6 +319,27 @@ impl SettingsWindow {
         )
     }
 
+    fn pitch_row(&self, cx: &mut Context<Self>) -> Div {
+        panel::setting_row(
+            rox_i18n::t!("settings-playback-pitch"),
+            Some(rox_i18n::t!("settings-playback-pitch.description")),
+            settings_ui::scalar(
+                &self.pitch_scrub,
+                &self.value_edit,
+                self.playback.read(cx).pitch(),
+                settings_ui::span(pace::PITCH_MIN as f32, pace::PITCH_MAX as f32, " st")
+                    .decimals(1)
+                    .hard(),
+                |this: &mut Self, semitones, cx| {
+                    this.playback
+                        .update(cx, |player, cx| player.set_pitch(semitones, cx));
+                    cx.notify();
+                },
+                cx,
+            ),
+        )
+    }
+
     fn keep_groupings_row(&self, cx: &mut Context<Self>) -> Div {
         panel::setting_row(
             rox_i18n::t!("settings-playback-keep-groupings"),
@@ -546,6 +567,21 @@ impl SettingsWindow {
                     rox_i18n::t!("settings-playback-keep-pitch.description").as_ref(),
                     &["speed", "tempo", "pitch", "stretch", "faster", "slower"],
                     || self.keep_pitch_row(cx).into_any_element(),
+                )
+                .described(
+                    rox_i18n::t!("settings-playback-pitch").as_ref(),
+                    rox_i18n::t!("settings-playback-pitch.description").as_ref(),
+                    &[
+                        "pitch",
+                        "semitones",
+                        "transpose",
+                        "key",
+                        "tuning",
+                        "shift",
+                        "higher",
+                        "lower",
+                    ],
+                    || self.pitch_row(cx).into_any_element(),
                 )
                 .toggle(&declared::RESUME_LONG_TRACKS, cx)
                 .when(resume, |rows| {

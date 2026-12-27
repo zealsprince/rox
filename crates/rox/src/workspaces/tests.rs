@@ -3056,7 +3056,7 @@ mod playback {
     #[test]
     fn each_playback_value_is_seen_changing_alone() {
         let base = Settings::default();
-        let edits: [(Playback, Edit); 12] = [
+        let edits: [(Playback, Edit); 13] = [
             (Playback::GainMode, |s| {
                 s.replay_gain.mode = GainModeSetting::Album
             }),
@@ -3076,6 +3076,7 @@ mod playback {
             (Playback::KeepPitch, |s| {
                 s.speed_keep_pitch = !s.speed_keep_pitch
             }),
+            (Playback::Pitch, |s| s.pitch += 1.0),
             (Playback::Step, |s| s.step_ms += 1.0),
             (Playback::StepPreview, |s| s.step_preview_ms += 1.0),
             (Playback::LiveBuffer, |s| s.live_buffer_secs += 1),

@@ -131,7 +131,8 @@ the next line answers its last call:
   event.track      The track's full tags when playback turns over; null
                    when it stops.
   event.playback   The player status when play state, volume, mute,
-                   speed, Keep Pitch, or the A-B section changes.
+                   speed, Keep Pitch, pitch, or the A-B section
+                   changes.
   event.queue      {"queue_rev": n} when the queue changes; fetch
                    queue.list for the contents.
 
@@ -143,8 +144,8 @@ Methods. Transport verbs return the full player status, so a caller sees
 what its command did without a second round trip:
 
   transport.status       Playing, position, duration, volume, mute,
-                         speed, Keep Pitch, A-B section, queue
-                         revision, current track.
+                         speed, Keep Pitch, pitch, A-B section,
+                         queue revision, current track.
   transport.toggle       Also .play .pause .next .prev .stop; all return
                          status.
   transport.seek         {"to": secs} or {"by": secs}
@@ -152,6 +153,8 @@ what its command did without a second round trip:
   transport.set_speed    {"speed": 0.5..2}; 1 is normal speed. The
                          setting speed_keep_pitch, through settings.set,
                          says whether the pitch stays as recorded.
+  transport.set_pitch    {"pitch": -12..12}, in semitones on top of
+                         what the speed does; 0 is no shift.
   transport.ab           {"action": "mark"/"clear"} steps or clears the
                          A-B repeat; {"a": secs, "b": secs} sets a
                          section outright.
@@ -344,8 +347,9 @@ The tools:
 
   now_playing      The playing track's tags, its position, and whether
                    audio is playing.
-  transport        action: toggle, play, pause, next, prev, stop, or
-                   set_speed (with speed, 0.5 to 2). Returns the
+  transport        action: toggle, play, pause, next, prev, stop,
+                   set_speed (with speed, 0.5 to 2), or set_pitch
+                   (with pitch, -12 to 12 semitones). Returns the
                    resulting player state.
   ab_repeat        action: mark, clear, or set (with a and b in track
                    seconds). Marks, clears, or sets the A-B section.

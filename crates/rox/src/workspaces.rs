@@ -2177,13 +2177,14 @@ enum Playback {
     CrossfadeAlbums,
     Speed,
     KeepPitch,
+    Pitch,
     Step,
     StepPreview,
     LiveBuffer,
 }
 
 impl Playback {
-    const ALL: [Playback; 12] = [
+    const ALL: [Playback; 13] = [
         Playback::GainMode,
         Playback::GainPreamp,
         Playback::GainFallback,
@@ -2193,6 +2194,7 @@ impl Playback {
         Playback::CrossfadeAlbums,
         Playback::Speed,
         Playback::KeepPitch,
+        Playback::Pitch,
         Playback::Step,
         Playback::StepPreview,
         Playback::LiveBuffer,
@@ -2209,6 +2211,7 @@ impl Playback {
             Playback::CrossfadeAlbums => "crossfade_albums",
             Playback::Speed => "speed",
             Playback::KeepPitch => "speed_keep_pitch",
+            Playback::Pitch => "pitch",
             Playback::Step => "step_ms",
             Playback::StepPreview => "step_preview_ms",
             Playback::LiveBuffer => "live_buffer_secs",
@@ -2228,6 +2231,7 @@ impl Playback {
             Playback::CrossfadeAlbums => before.crossfade_albums != edited.crossfade_albums,
             Playback::Speed => before.speed != edited.speed,
             Playback::KeepPitch => before.speed_keep_pitch != edited.speed_keep_pitch,
+            Playback::Pitch => before.pitch != edited.pitch,
             Playback::Step => before.step_ms != edited.step_ms,
             Playback::StepPreview => before.step_preview_ms != edited.step_preview_ms,
             Playback::LiveBuffer => before.live_buffer_secs != edited.live_buffer_secs,
@@ -2265,6 +2269,9 @@ impl Playback {
             }),
             Playback::KeepPitch => moved(player, cx, Player::keep_pitch, |p, cx| {
                 p.set_keep_pitch(edited.speed_keep_pitch, cx)
+            }),
+            Playback::Pitch => moved(player, cx, Player::pitch, |p, cx| {
+                p.set_pitch(edited.pitch, cx)
             }),
             Playback::Step => moved(player, cx, Player::step_ms, |p, cx| {
                 p.set_step_ms(edited.step_ms, cx)

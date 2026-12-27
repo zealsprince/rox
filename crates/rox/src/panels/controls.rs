@@ -29,7 +29,7 @@ use rox_panel_kit::{
     Align, PickRow, ScrubState, SearchPicker, Tip, icon_picker, justify, picker, search_picker,
     setting_row,
 };
-use rox_panels::transport::{SPEEDS, speed_label, volume_wheel, wheel_notches};
+use rox_panels::transport::{SPEEDS, pitch_label, speed_label, volume_wheel, wheel_notches};
 use rox_playback::pace;
 use rox_services::catalog::LibraryEvent;
 
@@ -97,15 +97,18 @@ pub enum WellItem {
 #[serde(rename_all = "lowercase")]
 pub enum Slider {
     Speed,
+    Pitch,
     Volume,
 }
 
 impl Slider {
-    const ALL: [Slider; 2] = [Slider::Speed, Slider::Volume];
+    const ALL: [Slider; 3] = [Slider::Speed, Slider::Pitch, Slider::Volume];
 
     fn label(self) -> SharedString {
         match self {
             Slider::Speed => rox_i18n::t!("controls-slider-speed"),
+
+            Slider::Pitch => rox_i18n::t!("controls-slider-pitch"),
 
             Slider::Volume => rox_i18n::t!("controls-slider-volume"),
         }
@@ -116,6 +119,8 @@ impl Slider {
         match self {
             Slider::Speed => rox_i18n::t!("playback-item-speed"),
 
+            Slider::Pitch => rox_i18n::t!("settings-playback-pitch"),
+
             Slider::Volume => rox_i18n::t!("playback-item-volume"),
         }
     }
@@ -124,6 +129,7 @@ impl Slider {
         panel::ArrangeEntry {
             id: match self {
                 Slider::Speed => "slider-speed".into(),
+                Slider::Pitch => "slider-pitch".into(),
                 Slider::Volume => "slider-volume".into(),
             },
             label: self.label(),
@@ -692,6 +698,7 @@ pub(crate) fn playback_menu() -> ControlsConfig {
             WellItem::Button(2),
             WellItem::Button(3),
             WellItem::Slider(Slider::Speed),
+            WellItem::Slider(Slider::Pitch),
             WellItem::Button(4),
             WellItem::Furniture(Furniture::Divider(DividerStyle::Stretch)),
             WellItem::Slider(Slider::Volume),
@@ -834,6 +841,7 @@ pub struct ControlsPanel {
     tips: HashMap<(u64, String), (Entity<InputState>, Subscription)>,
     open: HashSet<u64>,
     speed_scrub: ScrubState,
+    pitch_scrub: ScrubState,
     volume_scrub: ScrubState,
     marks: MarkCache,
     /// The button held down, by its id, while its command repeats.
@@ -877,6 +885,7 @@ impl ControlsPanel {
             tips: HashMap::new(),
             open: HashSet::new(),
             speed_scrub: ScrubState::default(),
+            pitch_scrub: ScrubState::default(),
             volume_scrub: ScrubState::default(),
             marks: MarkCache::default(),
             held: None,
@@ -1020,6 +1029,8 @@ impl ControlsPanel {
 
                 Placed::Slider(Slider::Speed) => self.speed_slider(cx),
 
+                Placed::Slider(Slider::Pitch) => self.pitch_slider(cx),
+
                 Placed::Slider(Slider::Volume) => self.volume_slider(cx),
             };
             children.push(child);
@@ -1048,6 +1059,8 @@ impl ControlsPanel {
                 Placed::Furniture(piece) => list::furniture(*piece).into_any_element(),
 
                 Placed::Slider(Slider::Speed) => self.speed_slider(cx),
+
+                Placed::Slider(Slider::Pitch) => self.pitch_slider(cx),
 
                 Placed::Slider(Slider::Volume) => self.volume_slider(cx),
             })
@@ -1084,6 +1097,39 @@ impl ControlsPanel {
             move |event, cx| {
                 let steps = wheel_notches(event);
                 player.update(cx, |player, cx| player.step_speed(f64::from(steps), cx));
+            },
+        )
+    }
+
+    fn pitch_slider(&self, cx: &mut Context<Self>) -> AnyElement {
+        let player = self.state.player.clone();
+        let pitch = player.read(cx).pitch();
+        let look = tokens::slider_look();
+
+        let set = {
+            let player = player.clone();
+            move |fraction: f32, cx: &mut App| {
+                let pitch = fraction_pitch(fraction);
+                player.update(cx, |player, cx| player.set_pitch(pitch, cx));
+            }
+        };
+        let reset = {
+            let player = player.clone();
+            move |cx: &mut App| player.update(cx, |player, cx| player.set_pitch(0.0, cx))
+        };
+        slider_element(
+            Slider::Pitch,
+            self.config.layout,
+            &self.pitch_scrub,
+            pitch_label(pitch),
+            move |bounds, window| {
+                panel::paint_slider(pitch_fraction(pitch), false, look, bounds, window)
+            },
+            set,
+            (pitch != 0.0).then_some(reset),
+            move |event, cx| {
+                let steps = wheel_notches(event);
+                player.update(cx, |player, cx| player.step_pitch(f64::from(steps), cx));
             },
         )
     }
@@ -1147,6 +1193,17 @@ fn fraction_speed(fraction: f32) -> f32 {
     (speed * 100.0).round() / 100.0
 }
 
+fn pitch_fraction(semitones: f32) -> f32 {
+    let (min, max) = (pace::PITCH_MIN as f32, pace::PITCH_MAX as f32);
+    ((semitones - min) / (max - min)).clamp(0.0, 1.0)
+}
+
+/// Whole semitones, so 0 is one of the stops.
+fn fraction_pitch(fraction: f32) -> f32 {
+    let (min, max) = (pace::PITCH_MIN as f32, pace::PITCH_MAX as f32);
+    (min + (max - min) * fraction.clamp(0.0, 1.0)).round()
+}
+
 /// In a strip, a slider with its value after it, as wide as the strip lets it be. In a list, a row
 /// of its own. `reset` is None with the value already at its usual.
 #[allow(clippy::too_many_arguments)]
@@ -1162,6 +1219,7 @@ fn slider_element(
 ) -> AnyElement {
     let (id, reset_id) = match slider {
         Slider::Speed => ("controls-speed", "controls-speed-reset"),
+        Slider::Pitch => ("controls-pitch", "controls-pitch-reset"),
         Slider::Volume => ("controls-volume", "controls-volume-reset"),
     };
 
@@ -2104,6 +2162,19 @@ mod tests {
         for speed in [0.5, 0.85, 1.0, 1.25, 1.5, 2.0] {
             let back = fraction_speed(speed_fraction(speed));
             assert!((back - speed).abs() < 0.001, "{speed} came back as {back}");
+        }
+    }
+
+    #[test]
+    fn the_pitch_slider_stops_on_whole_semitones_with_none_in_the_middle() {
+        assert_eq!(fraction_pitch(0.0), -12.0);
+        assert_eq!(fraction_pitch(0.5), 0.0);
+        assert_eq!(fraction_pitch(0.515), 0.0, "close enough lands on it");
+        assert_eq!(fraction_pitch(1.0), 12.0);
+
+        for semitones in -12i8..=12 {
+            let semitones = f32::from(semitones);
+            assert_eq!(fraction_pitch(pitch_fraction(semitones)), semitones);
         }
     }
 

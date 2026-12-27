@@ -4,8 +4,8 @@ mod track_info;
 mod volume;
 
 pub use playback::{
-    SPEEDS, TransportConfig, TransportPanel, builtin_presets as playback_presets, is_speed,
-    speed_label,
+    PITCHES, SPEEDS, TransportConfig, TransportPanel, builtin_presets as playback_presets,
+    is_speed, pitch_label, speed_label,
 };
 pub use seek::{SeekConfig, SeekStripPanel, builtin_presets as seek_presets};
 pub use track_info::{

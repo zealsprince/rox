@@ -54,6 +54,8 @@ pub(crate) enum MenuAction {
     Sleep(SleepPick),
     /// A speed in hundredths, so 150 is one and a half times.
     Speed(u16),
+    /// A pitch shift, as the Set Pitch command's argument holds it.
+    Pitch(&'static str),
     ToggleKeepPitch,
     Next,
     Previous,
@@ -130,6 +132,7 @@ impl MenuAction {
             MenuAction::GoToTime => "go-to-time".into(),
             MenuAction::Sleep(pick) => format!("sleep:{}", pick.id()),
             MenuAction::Speed(percent) => format!("speed:{percent}"),
+            MenuAction::Pitch(semitones) => format!("pitch:{semitones}"),
             MenuAction::ToggleKeepPitch => "toggle-keep-pitch".into(),
             MenuAction::Next => "next".into(),
             MenuAction::Previous => "previous".into(),
@@ -185,6 +188,12 @@ impl MenuAction {
                 .into_iter()
                 .map(|item| item.action)
                 .find(|action| matches!(action, MenuAction::Speed(p) if p.to_string() == percent));
+        }
+        if let Some(semitones) = id.strip_prefix("pitch:") {
+            return pitch_items()
+                .into_iter()
+                .map(|item| item.action)
+                .find(|action| matches!(action, MenuAction::Pitch(held) if *held == semitones));
         }
         if let Some(name) = id.strip_prefix("panel:") {
             return catalog::sections()

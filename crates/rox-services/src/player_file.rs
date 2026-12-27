@@ -26,6 +26,7 @@ pub(crate) const PLAYBACK: &[Kept] = &[
     kept!(crossfade_restore_secs),
     kept!(speed),
     kept!(speed_restore),
+    kept!(pitch),
     kept!(step_ms),
     kept!(step_preview_ms),
     kept!(replay_gain.preamp_db),

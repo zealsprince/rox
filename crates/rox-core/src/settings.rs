@@ -200,6 +200,8 @@ pub struct Settings {
     pub speed_restore: f32,
     /// A speed away from 1 plays at the pitch the track was recorded at.
     pub speed_keep_pitch: bool,
+    /// Semitones the pitch is shifted by, on top of what the speed does to it.
+    pub pitch: f32,
     pub step_ms: f32,
     pub step_preview_ms: f32,
     pub replay_gain: ReplayGainSettings,
@@ -1891,6 +1893,7 @@ impl Default for Settings {
             speed: 1.0,
             speed_restore: DEFAULT_SPEED_RESTORE,
             speed_keep_pitch: false,
+            pitch: 0.0,
             replay_gain: ReplayGainSettings::default(),
             output: OutputSettings::default(),
             broadcast: BroadcastSettings::default(),

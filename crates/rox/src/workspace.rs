@@ -1918,6 +1918,30 @@ mod tests {
     }
 
     #[test]
+    fn the_pitch_menu_is_the_transports_presets_and_each_round_trips() {
+        use super::{MenuAction, menu_model::keymap_command, pitch_items};
+
+        let mut shifts = Vec::new();
+        for item in pitch_items() {
+            let MenuAction::Pitch(semitones) = item.action else {
+                panic!("a row that isn't a shift");
+            };
+
+            let id = item.action.command_id().expect("a pitch row encodes");
+            let back = MenuAction::from_command_id(&id).expect("and decodes");
+            assert_eq!(back.command_id(), Some(id));
+            assert!(
+                keymap_command(item.action).is_some(),
+                "{semitones} has a key to show"
+            );
+            shifts.push(semitones);
+        }
+
+        assert_eq!(shifts, rox_panels::transport::PITCHES);
+        assert!(MenuAction::from_command_id("pitch:6").is_none());
+    }
+
+    #[test]
     fn denoise_strips_widened_f32_tails() {
         let mut v = json!({
             "sizes": [584.3106079101562f64, 429.8237609863281f64],

@@ -416,3 +416,152 @@ fn a_seek_at_half_speed_lands_where_it_was_asked() {
     let rise = (now - at) / (rig.consumed_secs() - from);
     assert!((rise - 0.5).abs() < 0.08, "{rise} track seconds a second");
 }
+
+/// Plays the queue to its end, checking the clock never steps back or leaps, and gives where
+/// each track after the first took over, in seconds played.
+fn watch_to_the_end(rig: &Rig, speed: f64, tracks: &[f64]) -> Vec<f64> {
+    let mut flips = Vec::new();
+    let mut last: Option<(usize, f64)> = None;
+
+    wait_for("the queue to end", || {
+        let played = rig.consumed_secs();
+        if let Some((track, secs)) = rig.audible() {
+            match last {
+                Some((was, _)) if was != track => flips.push(played),
+                Some((_, was)) => {
+                    assert!(secs >= was - 0.001, "back from {was} to {secs}");
+                    assert!(secs - was < 0.25, "a leap from {was} to {secs}");
+                }
+                None => {}
+            }
+            last = Some((track, secs));
+        }
+        rig.ended()
+    });
+
+    let total = rig.consumed_secs();
+    let want = tracks.iter().sum::<f64>() / speed;
+    assert!((total - want).abs() < 0.05, "{total}s for {want}s of queue");
+    flips
+}
+
+#[test]
+fn a_shifted_queue_takes_as_long_as_ever_and_sounds_higher_or_lower() {
+    for (speed, keep, semitones, heard_at) in [
+        (1.0, false, 7.0, TONE_HZ * (7.0f64 / 12.0).exp2()),
+        (1.0, true, -5.0, TONE_HZ * (-5.0f64 / 12.0).exp2()),
+        (1.25, true, 3.0, TONE_HZ * 0.25f64.exp2()),
+        (0.8, false, 3.0, TONE_HZ * 0.8 * 0.25f64.exp2()),
+    ] {
+        let fx = Fixtures::new("shift");
+        let rig = Rig::start(
+            vec![fx.tone("a.wav", 3.0), fx.tone("b.wav", 3.0)],
+            vec![
+                Cmd::SetKeepPitch(keep),
+                Cmd::SetSpeed(speed),
+                Cmd::SetPitch(semitones),
+            ],
+        );
+
+        let flips = watch_to_the_end(&rig, speed, &[3.0, 3.0]);
+        assert_eq!(flips.len(), 1);
+        assert!(
+            (flips[0] - 3.0 / speed).abs() < 0.2,
+            "flipped {flips:?}s in"
+        );
+
+        let heard = rig.heard();
+        let got = pitch(&heard[4_800..heard.len() - 9_600]);
+        assert!((got - heard_at).abs() < 3.0, "{got} Hz of {heard_at}");
+        assert!(
+            roughest(&heard[..heard.len() - 9_600]) < slope(heard_at / TONE_HZ) * 1.4,
+            "gapless still"
+        );
+    }
+}
+
+#[test]
+fn a_shift_moved_about_mid_track_keeps_the_clock_and_the_sound_unbroken() {
+    let fx = Fixtures::new("shift-change");
+    let rig = Rig::start(vec![fx.tone("a.wav", 9.0)], Vec::new());
+
+    let reached = |secs: f64| rig.audible().is_some_and(|(_, at)| at > secs);
+    for (n, semitones) in [1.0, 2.0, 5.0, 3.0, 0.0, -4.0, -4.1]
+        .into_iter()
+        .enumerate()
+    {
+        wait_for("a while more", || reached(0.5 + n as f64 * 0.8));
+        rig.send(Cmd::SetPitch(semitones));
+    }
+
+    watch_to_the_end(&rig, 1.0, &[9.0]);
+
+    let heard = rig.heard();
+    assert!(
+        roughest(&heard[..heard.len() - 9_600]) < slope((5.0f64 / 12.0).exp2()) * 1.3,
+        "no step at any change"
+    );
+
+    let got = pitch(&heard[heard.len() - 57_600..heard.len() - 9_600]);
+    let want = TONE_HZ * (-4.1f64 / 12.0).exp2();
+    assert!((got - want).abs() < 3.0, "{got} Hz at the end of {want}");
+}
+
+#[test]
+fn a_seek_and_a_repeated_section_land_where_asked_under_a_shift() {
+    let fx = Fixtures::new("shift-seek");
+    let rig = Rig::start(vec![fx.tone("a.wav", 8.0)], vec![Cmd::SetPitch(4.0)]);
+
+    wait_for("it to start", || {
+        rig.audible().is_some_and(|(_, secs)| secs > 0.1)
+    });
+    rig.send(Cmd::Seek(5.0));
+    wait_for("the seek to land", || {
+        rig.audible().is_some_and(|(_, secs)| secs >= 5.0)
+    });
+    let (_, landed) = rig.audible().unwrap();
+    assert!(landed < 5.3, "landed at {landed}");
+
+    // A second round a section, for longer than the rest of the track would last.
+    rig.send(Cmd::SetAbLoop(Some((5.0, 6.0))));
+    wait_for("the section to begin", || {
+        rig.audible().is_some_and(|(_, secs)| secs < 5.5)
+    });
+
+    let (from, mut rounds, mut last) = (rig.consumed_secs(), 0, 5.0);
+    wait_for("four seconds of it", || {
+        let (_, secs) = rig.audible().unwrap();
+        assert!((4.9..6.1).contains(&secs), "out of the section at {secs}");
+        rounds += u32::from(secs < last - 0.5);
+        last = secs;
+
+        rig.consumed_secs() - from > 4.0
+    });
+    assert!((3..=5).contains(&rounds), "{rounds} rounds in four seconds");
+}
+
+#[test]
+fn a_crossfade_under_a_shift_is_as_long_as_without_one() {
+    let played = |semitones: f64| {
+        let fx = Fixtures::new("shift-fade");
+        let rig = Rig::start(
+            vec![fx.tone("a.wav", 4.0), fx.tone("b.wav", 4.0)],
+            vec![
+                Cmd::SetCrossfade {
+                    secs: 1.0,
+                    albums: true,
+                },
+                Cmd::SetPitch(semitones),
+            ],
+        );
+        wait_for("the queue to end", || rig.ended());
+        rig.consumed_secs()
+    };
+
+    let (straight, shifted) = (played(0.0), played(5.0));
+    assert!(straight < 7.5, "{straight}s, so they overlapped");
+    assert!(
+        (straight - shifted).abs() < 0.05,
+        "{shifted}s shifted, {straight}s without"
+    );
+}

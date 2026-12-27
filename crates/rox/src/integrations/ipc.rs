@@ -7,7 +7,7 @@ use rox_ipc::{Request, Responder, RpcError};
 use rox_library::cue::TrackKey;
 use rox_panel_api::panel::AppState;
 use rox_playback::Shift;
-use rox_playback::pace::{SPEED_MAX, SPEED_MIN};
+use rox_playback::pace::{PITCH_MAX, PITCH_MIN, SPEED_MAX, SPEED_MIN};
 use rox_plugins::Kind;
 use rox_services::player::AbState;
 
@@ -62,6 +62,7 @@ struct Snapshot {
     muted: bool,
     speed: f32,
     keep_pitch: bool,
+    pitch: f32,
     queue_rev: Option<u64>,
     track: Option<TrackKey>,
     ab: AbState,
@@ -77,6 +78,7 @@ impl Snapshot {
             muted: player.muted(),
             speed: player.speed(),
             keep_pitch: player.keep_pitch(),
+            pitch: player.pitch(),
             queue_rev: player.queue_rev(),
             track: player.now_playing().map(|now| now.key),
             ab: player.ab_state(),
@@ -97,6 +99,7 @@ fn publish_events(state: &AppState, events: rox_ipc::Events, cx: &mut App) {
             || now.volume != seen.volume
             || now.speed != seen.speed
             || now.keep_pitch != seen.keep_pitch
+            || now.pitch != seen.pitch
             || now.ab != seen.ab
         {
             events.emit("event.playback", status(&state, cx));
@@ -262,6 +265,18 @@ fn route(state: &AppState, method: &str, params: &Value, cx: &mut App) -> Result
             state
                 .player
                 .update(cx, |player, cx| player.set_speed(speed as f32, cx));
+            Ok(status(state, cx))
+        }
+
+        "transport.set_pitch" => {
+            let semitones = params.get("pitch").and_then(Value::as_f64).ok_or_else(|| {
+                RpcError::invalid_params(format!(
+                    "set_pitch takes {{\"pitch\": {PITCH_MIN}..{PITCH_MAX}}}, in semitones"
+                ))
+            })?;
+            state
+                .player
+                .update(cx, |player, cx| player.set_pitch(semitones as f32, cx));
             Ok(status(state, cx))
         }
 
@@ -991,6 +1006,7 @@ fn status(state: &AppState, cx: &App) -> Value {
         "muted": player.muted(),
         "speed": player.speed(),
         "keep_pitch": player.keep_pitch(),
+        "pitch": player.pitch(),
         "stop_after": player.stop_after(),
         "queue_rev": player.queue_rev(),
         "ab": ab_json(player.ab_state()),

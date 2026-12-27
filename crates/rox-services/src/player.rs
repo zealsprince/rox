@@ -46,6 +46,7 @@ use rox_playback::shared::{QueueEntry, QueueSnapshot, Shared};
 use rox_viz::AudioFeed;
 
 use crate::catalog::Library;
+use crate::grouping_adds::Beside;
 use crate::pending_play::{LateOpen, PendingPlay, Then, late_open};
 use crate::player_file::{self, Kept, OnFile};
 pub use crate::queue_context::Shown;
@@ -1732,6 +1733,27 @@ impl Player {
         let after = self.enqueue_after();
         let undo = self.insert(after, keys, false, cx);
         self.record_queue(undo.into_iter().collect(), None);
+    }
+
+    /// What's on both sides of the place [`Player::play_next`] or [`Player::enqueue`] adds at.
+    pub fn beside_add(&self, next: bool) -> Beside {
+        let after = match next {
+            true => self.playing_after(),
+            false => self.enqueue_after(),
+        };
+        let (Some(session), Some(after)) = (self.session.as_ref(), after) else {
+            return Beside::default();
+        };
+
+        let snap = session.shared.queue_snapshot();
+        let Some(at) = snap.entries.iter().position(|entry| entry.id == after) else {
+            return Beside::default();
+        };
+        let (before, rest) = snap.entries.split_at(at + 1);
+        Beside {
+            before: before.iter().rev().map(|e| self.pool_id(e.idx)).collect(),
+            after: rest.iter().map(|e| self.pool_id(e.idx)).collect(),
+        }
     }
 
     fn audible_index(&self, snap: &QueueSnapshot) -> Option<usize> {

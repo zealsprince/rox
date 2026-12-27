@@ -19,6 +19,7 @@ use rox_dock::{OpenPanelSettings, Panel, PanelInfo, PanelState, PanelView, TabPa
 use serde::{Deserialize, Serialize};
 
 use crate::actions::{FocusSearch, SeekBackward, SeekForward, TogglePlayback};
+use crate::grouping_adds;
 use crate::pin::Pin;
 use crate::query::shared_query::SharedQuery;
 use crate::toast::{self, Toast};
@@ -1066,18 +1067,9 @@ pub fn shuffled_ids(
     ids
 }
 
+/// A person's own add, so one that holds part of a grouping may ask.
 pub fn queue_tracks(state: &AppState, ids: &[i64], next: bool, cx: &mut App) {
-    let keys = match state.library.read(cx).keys_for(ids) {
-        Ok(keys) if !keys.is_empty() => keys,
-        _ => return,
-    };
-    state.player.update(cx, |player, cx| {
-        if next {
-            player.play_next(keys, cx);
-        } else {
-            player.enqueue(keys, cx);
-        }
-    });
+    grouping_adds::queue_ids(state, ids, next, cx);
 }
 
 pub fn playlist_item(
@@ -1112,7 +1104,16 @@ pub fn playlist_item_deferred(
                 .on_click(move |_, _, cx| {
                     let state = new_state.clone();
                     new_ids(
-                        Box::new(move |ids, cx| crate::openers::playlist_create(state, ids, cx)),
+                        Box::new(move |ids, cx| {
+                            let made = state.clone();
+                            grouping_adds::playlist_ids(
+                                &state,
+                                ids,
+                                None,
+                                move |ids, cx| crate::openers::playlist_create(made, ids, cx),
+                                cx,
+                            );
+                        }),
                         cx,
                     );
                 }),
@@ -1149,9 +1150,7 @@ pub fn playlist_item_deferred(
                 let state = add_state.clone();
                 add_ids(
                     Box::new(move |ids, cx| {
-                        state.library.update(cx, |library, cx| {
-                            library.add_to_playlist(id, &ids, cx);
-                        });
+                        grouping_adds::add_to_playlist(&state, id, ids, cx);
                     }),
                     cx,
                 );

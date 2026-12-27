@@ -10,6 +10,7 @@ pub mod discord_presence;
 pub mod echoes;
 pub mod enrichment;
 pub mod ffmpeg;
+pub mod grouping_adds;
 pub mod history;
 pub mod lastfm;
 pub mod library_io;

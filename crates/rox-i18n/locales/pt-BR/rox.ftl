@@ -1803,6 +1803,8 @@ settings-playback-continuation-weighted = Ponderado
     .description = Sortear da biblioteca inteira, o que você nunca tocou primeiro e o que ouviu há pouco por último
 settings-playback-keep-groupings = Manter agrupamentos juntos
     .description = As faixas de um álbum com o mesmo agrupamento tocam uma depois da outra, na ordem do álbum, com a ordem de reprodução em Aleatória ou Similar. Para criar um grupo, selecione as faixas, edite as tags e dê a elas o mesmo agrupamento
+settings-playback-grouping-adds = Adicionar parte de um agrupamento
+    .description = Um agrupamento são as faixas de um álbum com a mesma tag Agrupamento. Isto é o que entra quando você adiciona algumas à fila ou a uma playlist e deixa o resto de fora. Tocar uma faixa nunca adiciona outras
 settings-playback-keep-playing = Continuar tocando
     .description = O que toca quando a fila acaba. O que ele escolhe entra na linha do tempo como qualquer outra coisa, onde você pode ver e remover. Com a Ordem de reprodução em Similar, ele continua achando faixas parecidas com a que está tocando, seja qual for esta opção
     .keywords = continuacao reabastecer reproducao automatica fila
@@ -4341,6 +4343,37 @@ smart-playlist-unit-days-ago = { $count ->
 smart-playlist-window-title = rox - { $verb }
 
 ## Playlist creation
+grouping-add-ask = Perguntar
+grouping-add-whole = Agrupamento inteiro
+grouping-add-onward = Da faixa em diante
+grouping-add-picked = Só o que eu escolher
+grouping-ask-intro = As faixas de um álbum com a mesma tag Agrupamento podem andar juntas, como músicas que emendam uma na outra. Você escolheu algumas e deixou o resto de fora.
+grouping-ask-name = Agrupamento: { $name } ({ $album })
+grouping-ask-reach = Esta tag na sua biblioteca: { $reach }
+grouping-ask-more-tracks = { $count ->
+    [one] Mais { $count } faixa
+   *[other] Mais { $count } faixas
+}
+grouping-ask-more-groupings = { $count ->
+    [one] Mais { $count } agrupamento
+   *[other] Mais { $count } agrupamentos
+}
+grouping-ask-others = Outras tags Agrupamento na sua biblioteca: { $count }
+grouping-ask-more = Mais { $count }
+grouping-ask-queue = O que deve entrar na fila quando você adiciona parte de um agrupamento?
+grouping-ask-playlist = O que deve entrar em uma playlist quando você adiciona parte de um agrupamento?
+grouping-ask-whole = Adiciona todas as faixas dele, na ordem do álbum.
+grouping-ask-onward = Adiciona a faixa que você escolheu e as que vêm depois.
+grouping-ask-picked = Adiciona as faixas que você escolheu e mais nada. Escolha isto se as suas tags Agrupamento forem gêneros ou climas.
+grouping-ask-adds = Desta vez também: { $titles }
+grouping-ask-adds-count = { $count ->
+    [one] Desta vez é mais { $count } faixa.
+   *[other] Desta vez são mais { $count } faixas.
+}
+grouping-ask-adds-none = Desta vez não há mais nada a adicionar.
+grouping-ask-queue-later = A partir de agora o rox faz isso quando você adiciona à fila e não pergunta de novo. Você pode mudar em Configurações > Reprodução.
+grouping-ask-playlist-later = A partir de agora o rox faz isso quando você adiciona a uma playlist e não pergunta de novo. Você pode mudar em Configurações > Reprodução.
+grouping-ask-add = Adicionar
 playlist-create-not-savable = Dê um nome à playlist para salvá-la
 playlist-create-placeholder = Nome da playlist
 playlist-create-rename-title = Renomear playlist

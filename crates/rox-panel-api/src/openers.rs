@@ -19,6 +19,7 @@ use rox_services::catalog::Library;
 use rox_services::lyrics::LyricsTarget;
 use rox_services::plugins::Target;
 
+use crate::grouping_adds::Ask;
 use crate::panel::AppState;
 use crate::panel::shader::edit::ShaderEditTarget;
 use crate::pin::Pin;
@@ -65,6 +66,7 @@ pub struct Openers {
     pub trash_tracks: fn(AppState, Vec<i64>, &mut App),
     pub confirm: fn(Confirm, &mut App),
     pub convert_available: fn() -> bool,
+    pub grouping_ask: fn(Ask, &mut App),
     pub playlist_create: fn(AppState, Vec<i64>, &mut App),
     pub playlist_rename: fn(AppState, i64, String, &mut App),
     pub playlist_create_in: fn(AppState, Option<i64>, &mut App),
@@ -205,6 +207,12 @@ pub fn convert_available() -> bool {
     match OPENERS.get() {
         Some(openers) => (openers.convert_available)(),
         None => false,
+    }
+}
+
+pub fn grouping_ask(ask: Ask, cx: &mut App) {
+    if let Some(openers) = openers("the question about a grouping") {
+        (openers.grouping_ask)(ask, cx);
     }
 }
 

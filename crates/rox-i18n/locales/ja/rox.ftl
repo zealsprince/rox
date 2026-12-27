@@ -1765,6 +1765,8 @@ settings-playback-continuation-weighted = 重み付き
     .description = ライブラリ全体から引く。一度も再生していないものが先、最近聴いたものが後
 settings-playback-keep-groupings = 同じグループの曲をまとめる
     .description = 再生順がランダムか似た曲のとき、アルバム内で「グループ」が同じ曲を、アルバムの曲順で続けて再生します。まとめるには、曲を選んでタグを編集し、同じ「グループ」を入力します
+settings-playback-grouping-adds = グループの一部を追加するとき
+    .description = アルバム内で「グループ」タグが同じ曲が、ひとつのグループです。その一部だけをキューやプレイリストに追加するときに、何を入れるかを選びます。再生で他の曲が追加されることはありません
 settings-playback-keep-playing = 再生を続ける
     .description = キューが尽きたときに何を鳴らすか。選ばれたものは他と同じくタイムラインに入り、見えるし外せる。再生順が「似た曲」なら、ここで何を選んでも再生中の曲に似た曲を探し続ける
     .keywords = 継続 補充 自動再生 キュー autoplay queue
@@ -4187,6 +4189,34 @@ smart-playlist-unit-days-ago = { $count ->
 smart-playlist-window-title = rox - { $verb }
 
 ## Playlist creation
+grouping-add-ask = 確認する
+grouping-add-whole = グループ全体
+grouping-add-onward = 選んだ曲から後ろ
+grouping-add-picked = 選んだ曲だけ
+grouping-ask-intro = アルバム内で「グループ」タグが同じ曲は、つながって流れる曲のように、ひとまとまりのことがあります。そのうちの一部だけが選ばれています。
+grouping-ask-name = グループ: { $name }（{ $album }）
+grouping-ask-reach = ライブラリ内のこのタグ: { $reach }
+grouping-ask-more-tracks = { $count ->
+   *[other] ほか { $count } 曲
+}
+grouping-ask-more-groupings = { $count ->
+   *[other] ほか { $count } グループ
+}
+grouping-ask-others = ライブラリ内のほかの「グループ」タグ: { $count }
+grouping-ask-more = ほか { $count } 件
+grouping-ask-queue = グループの一部を追加するとき、キューに何を入れますか？
+grouping-ask-playlist = グループの一部を追加するとき、プレイリストに何を入れますか？
+grouping-ask-whole = グループのすべての曲を、アルバムの曲順で追加します。
+grouping-ask-onward = 選んだ曲と、その後ろの曲を追加します。
+grouping-ask-picked = 選んだ曲だけを追加します。「グループ」タグにジャンルやムードを入れている場合はこちらを選んでください。
+grouping-ask-adds = 今回追加される曲: { $titles }
+grouping-ask-adds-count = { $count ->
+   *[other] 今回はさらに { $count } 曲を追加します。
+}
+grouping-ask-adds-none = 今回はほかに追加する曲はありません。
+grouping-ask-queue-later = 今後キューに追加するときはこの方法になり、次からは確認しません。設定 > 再生 で変更できます。
+grouping-ask-playlist-later = 今後プレイリストに追加するときはこの方法になり、次からは確認しません。設定 > 再生 で変更できます。
+grouping-ask-add = 追加
 playlist-create-not-savable = 保存するにはプレイリストに名前を付けてください
 playlist-create-placeholder = プレイリスト名
 playlist-create-rename-title = プレイリストの名前を変更

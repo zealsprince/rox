@@ -274,6 +274,12 @@ pub struct Settings {
     pub search_track: SearchTrack,
     /// Whether the search over the main window stays up after a pick.
     pub search_keep_open: bool,
+    /// What adding part of a grouping to the queue adds. It holds whether Keep Groupings Together is on or off.
+    #[serde(deserialize_with = "lenient::or_default")]
+    pub queue_groupings: GroupingAdd,
+    /// As `queue_groupings`, for a playlist.
+    #[serde(deserialize_with = "lenient::or_default")]
+    pub playlist_groupings: GroupingAdd,
     /// Whether the main window darkens behind the search.
     pub search_dim: bool,
     /// The key that runs a command while another program has the focus, by command.
@@ -645,6 +651,21 @@ pub enum SearchTrack {
     Play,
     Next,
     Queue,
+}
+
+/// What an add that holds part of a grouping puts in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GroupingAdd {
+    /// Nothing is chosen yet, so the first such add asks and saves the answer.
+    #[default]
+    Ask,
+    /// Every track of the grouping.
+    Whole,
+    /// The grouping from the first picked track to its end.
+    Onward,
+    /// The picked tracks alone.
+    Picked,
 }
 
 /// How the quick-play modal draws its result list.
@@ -1926,6 +1947,8 @@ impl Default for Settings {
             show_in: ShowIn::default(),
             search_track: SearchTrack::default(),
             search_keep_open: false,
+            queue_groupings: GroupingAdd::default(),
+            playlist_groupings: GroupingAdd::default(),
             search_dim: true,
             global_keys: BTreeMap::new(),
         }

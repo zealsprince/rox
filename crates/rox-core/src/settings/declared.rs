@@ -12,8 +12,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::{
-    AppearanceBundle, ChromeSide, ChromeStyle, RatingStyle, ReduceMotion, SearchTrack, SearchWhole,
-    Settings, ShowIn, Theme, ToastPlace,
+    AppearanceBundle, ChromeSide, ChromeStyle, GroupingAdd, RatingStyle, ReduceMotion, SearchTrack,
+    SearchWhole, Settings, ShowIn, Theme, ToastPlace,
 };
 
 /// The part of the settings a declared field lives in: the settings file, or the look a workspace
@@ -275,6 +275,15 @@ impl Pick for SearchTrack {
         (SearchTrack::Play, "play"),
         (SearchTrack::Next, "next"),
         (SearchTrack::Queue, "queue"),
+    ];
+}
+
+impl Pick for GroupingAdd {
+    const NAMES: &'static [(Self, &'static str)] = &[
+        (GroupingAdd::Ask, "ask"),
+        (GroupingAdd::Whole, "whole"),
+        (GroupingAdd::Onward, "onward"),
+        (GroupingAdd::Picked, "picked"),
     ];
 }
 

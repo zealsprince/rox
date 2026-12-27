@@ -1826,6 +1826,8 @@ settings-playback-continuation-weighted = Ponderado
     .description = Toma de toda la biblioteca, primero lo que nunca has puesto y al final lo que has oído hace poco
 settings-playback-keep-groupings = Mantener juntas las agrupaciones
     .description = Las pistas de un álbum con la misma agrupación suenan seguidas y en el orden del álbum, con el orden de reproducción en Al azar o Parecido. Para crear un grupo, selecciona las pistas, edita sus etiquetas y ponles la misma agrupación
+settings-playback-grouping-adds = Añadir parte de una agrupación
+    .description = Una agrupación son las pistas de un álbum con la misma etiqueta Agrupación. Esto es lo que entra cuando añades algunas a la cola o a una lista y dejas fuera el resto. Reproducir una pista nunca añade otras
 settings-playback-keep-playing = Seguir reproduciendo
     .description = Qué suena cuando se acaba la cola. Lo que elija entra en la línea de tiempo como todo lo demás, donde puedes verlo y quitarlo. Con el Orden de reproducción en Parecido sigue buscando pistas que suenen como la actual, sea cual sea esta opción
     .keywords = continuación rellenar reproducción automática cola
@@ -4407,6 +4409,37 @@ smart-playlist-unit-days-ago = { $count ->
 smart-playlist-window-title = rox - { $verb }
 
 ## Playlist creation
+grouping-add-ask = Preguntar
+grouping-add-whole = Toda la agrupación
+grouping-add-onward = Desde la pista en adelante
+grouping-add-picked = Solo lo que elijo
+grouping-ask-intro = Las pistas de un álbum con la misma etiqueta Agrupación pueden ir juntas, como las canciones que se enlazan entre sí. Has elegido algunas y has dejado fuera el resto.
+grouping-ask-name = Agrupación: { $name } ({ $album })
+grouping-ask-reach = Esta etiqueta en tu biblioteca: { $reach }
+grouping-ask-more-tracks = { $count ->
+    [one] { $count } pista más
+   *[other] { $count } pistas más
+}
+grouping-ask-more-groupings = { $count ->
+    [one] { $count } agrupación más
+   *[other] { $count } agrupaciones más
+}
+grouping-ask-others = Otras etiquetas Agrupación en tu biblioteca: { $count }
+grouping-ask-more = { $count } más
+grouping-ask-queue = ¿Qué debe entrar en la cola cuando añades parte de una agrupación?
+grouping-ask-playlist = ¿Qué debe entrar en una lista cuando añades parte de una agrupación?
+grouping-ask-whole = Añade todas sus pistas, en el orden del álbum.
+grouping-ask-onward = Añade la pista que elegiste y las que van después.
+grouping-ask-picked = Añade las pistas que elegiste y nada más. Elige esto si tus etiquetas Agrupación son géneros o estados de ánimo.
+grouping-ask-adds = Esta vez también: { $titles }
+grouping-ask-adds-count = { $count ->
+    [one] Esta vez es { $count } pista más.
+   *[other] Esta vez son { $count } pistas más.
+}
+grouping-ask-adds-none = Esta vez no hay nada más que añadir.
+grouping-ask-queue-later = A partir de ahora rox hace esto cuando añades algo a la cola y no vuelve a preguntar. Puedes cambiarlo en Ajustes > Reproducción.
+grouping-ask-playlist-later = A partir de ahora rox hace esto cuando añades algo a una lista y no vuelve a preguntar. Puedes cambiarlo en Ajustes > Reproducción.
+grouping-ask-add = Añadir
 playlist-create-not-savable = Ponle nombre a la lista para guardarla
 playlist-create-placeholder = Nombre de la lista
 playlist-create-rename-title = Renombrar lista

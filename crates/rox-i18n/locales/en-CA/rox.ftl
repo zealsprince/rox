@@ -1854,6 +1854,8 @@ settings-playback-continuation-weighted = Weighted
     .description = Draw from the whole library, what you've never played first and what you heard recently last
 settings-playback-keep-groupings = Keep Groupings Together
     .description = Tracks on an album with the same Grouping play one after another in album order, with Play Order on Random or Similar. To make a group, select the tracks, edit their tags and give them the same Grouping
+settings-playback-grouping-adds = Adding Part of a Grouping
+    .description = A grouping is the tracks on one album with the same Grouping tag. This is what goes in when you add some of them to the queue or a playlist and leave out the rest. Playing a track never adds others
 settings-playback-keep-playing = Keep Playing
     .description = What plays when the queue runs out. What it picks joins the timeline like anything else, where you can see and remove it. With Play Order on Similar it keeps finding tracks that sound like the one playing, whichever this is
     .keywords = continuation refill autoplay queue
@@ -4384,6 +4386,37 @@ smart-playlist-window-title = rox - { $verb }
 
 ## Playlist creation
 
+grouping-add-ask = Ask
+grouping-add-whole = Whole Grouping
+grouping-add-onward = From the Track On
+grouping-add-picked = Only What I Pick
+grouping-ask-intro = Tracks on an album with the same Grouping tag can belong together, such as songs that run into each other. You picked some of them and left out the rest.
+grouping-ask-name = Grouping: { $name } ({ $album })
+grouping-ask-reach = This tag in your library: { $reach }
+grouping-ask-more-tracks = { $count ->
+    [one] { $count } more track
+   *[other] { $count } more tracks
+}
+grouping-ask-more-groupings = { $count ->
+    [one] { $count } more grouping
+   *[other] { $count } more groupings
+}
+grouping-ask-others = Other Grouping tags in your library: { $count }
+grouping-ask-more = { $count } more
+grouping-ask-queue = What should go into the queue when you add part of a grouping?
+grouping-ask-playlist = What should go into a playlist when you add part of a grouping?
+grouping-ask-whole = Adds all of its tracks, in album order.
+grouping-ask-onward = Adds the track you picked and the ones after it.
+grouping-ask-picked = Adds the tracks you picked and nothing else. Choose this if your Grouping tags are genres or moods.
+grouping-ask-adds = This time also: { $titles }
+grouping-ask-adds-count = { $count ->
+    [one] This time that's { $count } more track.
+   *[other] This time that's { $count } more tracks.
+}
+grouping-ask-adds-none = This time that's nothing more.
+grouping-ask-queue-later = rox does this from now on when you add to the queue, and doesn't ask again. You can change it in Settings > Playback.
+grouping-ask-playlist-later = rox does this from now on when you add to a playlist, and doesn't ask again. You can change it in Settings > Playback.
+grouping-ask-add = Add
 playlist-create-not-savable = Name the playlist to save it
 playlist-create-placeholder = Playlist name
 playlist-create-rename-title = Rename Playlist

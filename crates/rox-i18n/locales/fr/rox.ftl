@@ -1838,6 +1838,8 @@ settings-playback-continuation-weighted = Pondéré
     .description = Piocher dans toute la bibliothèque, ce que tu n'as jamais joué en premier et ce que tu as écouté récemment en dernier
 settings-playback-keep-groupings = Garder les regroupements ensemble
     .description = Les pistes d'un album qui ont le même regroupement s'enchaînent dans l'ordre de l'album, quand l'ordre de lecture est sur Au hasard ou Proches. Pour créer un groupe, sélectionnez les pistes, modifiez leurs tags et donnez-leur le même regroupement
+settings-playback-grouping-adds = Ajout d'une partie d'un regroupement
+    .description = Un regroupement, ce sont les pistes d'un album qui ont le même tag Regroupement. Voici ce qui est ajouté quand vous en mettez certaines dans la file ou une playlist sans prendre les autres. Lire une piste n'en ajoute jamais d'autres
 settings-playback-keep-playing = Continuer la lecture
     .description = Ce qui joue quand la file se vide. Ce qu'il choisit rejoint la chronologie comme le reste, où tu peux le voir et le retirer. Avec l'Ordre de lecture sur Proches, il continue de trouver des pistes qui sonnent comme celle en cours, quel que soit ce choix
     .keywords = continuer remplir automatique file
@@ -4403,6 +4405,37 @@ smart-playlist-unit-days-ago = { $count ->
 smart-playlist-window-title = rox - { $verb }
 
 ## Playlist creation
+grouping-add-ask = Demander
+grouping-add-whole = Tout le regroupement
+grouping-add-onward = À partir de la piste
+grouping-add-picked = Seulement mon choix
+grouping-ask-intro = Les pistes d'un album qui ont le même tag Regroupement peuvent aller ensemble, comme des morceaux qui s'enchaînent. Vous en avez choisi certaines sans prendre les autres.
+grouping-ask-name = Regroupement : { $name } ({ $album })
+grouping-ask-reach = Ce tag dans votre bibliothèque : { $reach }
+grouping-ask-more-tracks = { $count ->
+    [one] { $count } autre piste
+   *[other] { $count } autres pistes
+}
+grouping-ask-more-groupings = { $count ->
+    [one] { $count } autre regroupement
+   *[other] { $count } autres regroupements
+}
+grouping-ask-others = Autres tags Regroupement dans votre bibliothèque : { $count }
+grouping-ask-more = { $count } de plus
+grouping-ask-queue = Que faut-il mettre dans la file quand vous ajoutez une partie d'un regroupement ?
+grouping-ask-playlist = Que faut-il mettre dans une playlist quand vous ajoutez une partie d'un regroupement ?
+grouping-ask-whole = Ajoute toutes ses pistes, dans l'ordre de l'album.
+grouping-ask-onward = Ajoute la piste choisie et celles qui la suivent.
+grouping-ask-picked = Ajoute les pistes choisies et rien d'autre. Prenez ce choix si vos tags Regroupement sont des genres ou des ambiances.
+grouping-ask-adds = Cette fois aussi : { $titles }
+grouping-ask-adds-count = { $count ->
+    [one] Cette fois, cela fait { $count } piste de plus.
+   *[other] Cette fois, cela fait { $count } pistes de plus.
+}
+grouping-ask-adds-none = Cette fois, rien de plus.
+grouping-ask-queue-later = rox fera désormais ainsi quand vous ajoutez à la file, sans redemander. Vous pouvez changer cela dans Réglages > Lecture.
+grouping-ask-playlist-later = rox fera désormais ainsi quand vous ajoutez à une playlist, sans redemander. Vous pouvez changer cela dans Réglages > Lecture.
+grouping-ask-add = Ajouter
 playlist-create-not-savable = Nomme la playlist pour l'enregistrer
 playlist-create-placeholder = Nom de la playlist
 playlist-create-rename-title = Renommer la playlist

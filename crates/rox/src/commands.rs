@@ -15,6 +15,7 @@ use rox_panel_api::buttons::{
     self, DAYCORE, DEFAULT_DEVICE, NIGHTCORE, minutes_arg, percent_arg, shuffle_name, stars_arg,
     theme_name,
 };
+use rox_panel_api::grouping_adds;
 use rox_panel_api::panel::{self, AppState, CopyText, Tone};
 use rox_panel_api::pin::Pin;
 use rox_panel_api::toast::{self, Toast};
@@ -836,9 +837,7 @@ fn add_to_playlist(
         return;
     };
 
-    ws.state.library.update(cx, |library, cx| {
-        library.add_to_playlist(playlist.id, &[id], cx)
-    });
+    grouping_adds::add_to_playlist(&ws.state, playlist.id, vec![id], cx);
 }
 
 #[cfg(test)]

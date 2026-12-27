@@ -1765,6 +1765,8 @@ settings-playback-continuation-weighted = 加权
     .description = 从整个媒体库里抽，没听过的排前面，最近听过的排最后
 settings-playback-keep-groupings = 同组曲目连续播放
     .description = 播放顺序为随机或相似时，同一专辑中“分组”相同的曲目会按专辑顺序接连播放。要建立一组，请选中这些曲目，编辑标签，填入相同的“分组”
+settings-playback-grouping-adds = 添加分组的一部分
+    .description = 同一专辑中“分组”标签相同的曲目就是一个分组。只把其中一部分加入队列或播放列表时，由这里决定加入哪些曲目。播放曲目时绝不会加入其他曲目
 settings-playback-keep-playing = 继续播放
     .description = 队列播完之后放什么。选出来的内容和其他内容一样进入时间线，看得见也删得掉。播放顺序设成“相似”时，无论这里选哪一个，它都会继续找和正在播放的听起来像的曲目
     .keywords = 续播 自动播放 队列 xubo duilie autoplay
@@ -4186,6 +4188,34 @@ smart-playlist-unit-days-ago = { $count ->
 smart-playlist-window-title = rox - { $verb }
 
 ## Playlist creation
+grouping-add-ask = 询问
+grouping-add-whole = 整个分组
+grouping-add-onward = 从该曲目往后
+grouping-add-picked = 仅所选曲目
+grouping-ask-intro = 同一专辑中“分组”标签相同的曲目可能是一个整体，比如前后相连的歌曲。你选了其中一部分，没有选其余的。
+grouping-ask-name = 分组：{ $name }（{ $album }）
+grouping-ask-reach = 这个标签在你的媒体库中：{ $reach }
+grouping-ask-more-tracks = { $count ->
+   *[other] 还有 { $count } 首曲目
+}
+grouping-ask-more-groupings = { $count ->
+   *[other] 还有 { $count } 个分组
+}
+grouping-ask-others = 媒体库中的其他“分组”标签：{ $count }
+grouping-ask-more = 还有 { $count } 个
+grouping-ask-queue = 添加分组的一部分时，要把什么加入队列？
+grouping-ask-playlist = 添加分组的一部分时，要把什么加入播放列表？
+grouping-ask-whole = 按专辑顺序加入分组的所有曲目。
+grouping-ask-onward = 加入所选曲目和它后面的曲目。
+grouping-ask-picked = 只加入所选曲目。如果你的“分组”标签存的是流派或情绪，请选这一项。
+grouping-ask-adds = 这次还会加入：{ $titles }
+grouping-ask-adds-count = { $count ->
+   *[other] 这次还会加入 { $count } 首曲目。
+}
+grouping-ask-adds-none = 这次没有其他曲目要加入。
+grouping-ask-queue-later = 以后加入队列时 rox 都会这样做，不再询问。你可以在设置 > 播放中更改。
+grouping-ask-playlist-later = 以后添加到播放列表时 rox 都会这样做，不再询问。你可以在设置 > 播放中更改。
+grouping-ask-add = 添加
 playlist-create-not-savable = 给播放列表起个名字才能保存
 playlist-create-placeholder = 播放列表名称
 playlist-create-rename-title = 重命名播放列表

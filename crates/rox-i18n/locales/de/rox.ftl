@@ -1797,6 +1797,8 @@ settings-playback-continuation-weighted = Gewichtet
     .description = Aus der ganzen Bibliothek ziehen, nie Gespieltes zuerst und kürzlich Gehörtes zuletzt
 settings-playback-keep-groupings = Gruppierungen zusammenhalten
     .description = Titel eines Albums mit derselben Gruppierung laufen nacheinander in Albumreihenfolge, wenn die Wiedergabereihenfolge auf Zufällig oder Ähnlich steht. Für eine Gruppe wählst du die Titel aus, bearbeitest ihre Tags und gibst ihnen dieselbe Gruppierung
+settings-playback-grouping-adds = Teil einer Gruppierung hinzufügen
+    .description = Eine Gruppierung sind die Titel eines Albums mit demselben Gruppierungs-Tag. Hier legst du fest, was dazukommt, wenn du einige davon zur Warteschlange oder zu einer Playlist hinzufügst und den Rest weglässt. Beim Abspielen eines Titels kommen nie andere dazu
 settings-playback-keep-playing = Weiterspielen
     .description = Was läuft, wenn die Warteschlange leer ist. Was es wählt, landet wie alles andere in der Zeitleiste, wo du es sehen und entfernen kannst. Steht die Wiedergabereihenfolge auf Ähnlich, findet es weiter Titel, die wie der laufende klingen, egal was hier gewählt ist
     .keywords = weiterspielen nachfuellen automatisch warteschlange
@@ -4323,6 +4325,37 @@ smart-playlist-unit-days-ago = { $count ->
 smart-playlist-window-title = rox - { $verb }
 
 ## Playlist creation
+grouping-add-ask = Fragen
+grouping-add-whole = Ganze Gruppierung
+grouping-add-onward = Ab dem Titel
+grouping-add-picked = Nur meine Auswahl
+grouping-ask-intro = Titel eines Albums mit demselben Gruppierungs-Tag können zusammengehören, etwa Songs, die ineinander übergehen. Du hast einige davon ausgewählt und den Rest weggelassen.
+grouping-ask-name = Gruppierung: { $name } ({ $album })
+grouping-ask-reach = Dieses Tag in deiner Bibliothek: { $reach }
+grouping-ask-more-tracks = { $count ->
+    [one] { $count } weiterer Titel
+   *[other] { $count } weitere Titel
+}
+grouping-ask-more-groupings = { $count ->
+    [one] { $count } weitere Gruppierung
+   *[other] { $count } weitere Gruppierungen
+}
+grouping-ask-others = Andere Gruppierungs-Tags in deiner Bibliothek: { $count }
+grouping-ask-more = { $count } weitere
+grouping-ask-queue = Was soll in die Warteschlange, wenn du einen Teil einer Gruppierung hinzufügst?
+grouping-ask-playlist = Was soll in eine Playlist, wenn du einen Teil einer Gruppierung hinzufügst?
+grouping-ask-whole = Fügt alle ihre Titel in Albumreihenfolge hinzu.
+grouping-ask-onward = Fügt den ausgewählten Titel und die danach hinzu.
+grouping-ask-picked = Fügt die ausgewählten Titel hinzu und sonst nichts. Nimm das, wenn deine Gruppierungs-Tags Genres oder Stimmungen sind.
+grouping-ask-adds = Diesmal auch: { $titles }
+grouping-ask-adds-count = { $count ->
+    [one] Diesmal ist das { $count } weiterer Titel.
+   *[other] Diesmal sind das { $count } weitere Titel.
+}
+grouping-ask-adds-none = Diesmal kommt nichts weiter dazu.
+grouping-ask-queue-later = rox macht das ab jetzt immer so, wenn du etwas zur Warteschlange hinzufügst, und fragt nicht mehr. Ändern kannst du es unter Einstellungen > Wiedergabe.
+grouping-ask-playlist-later = rox macht das ab jetzt immer so, wenn du etwas zu einer Playlist hinzufügst, und fragt nicht mehr. Ändern kannst du es unter Einstellungen > Wiedergabe.
+grouping-ask-add = Hinzufügen
 playlist-create-not-savable = Benenne die Playlist, um sie zu speichern
 playlist-create-placeholder = Playlistname
 playlist-create-rename-title = Playlist umbenennen

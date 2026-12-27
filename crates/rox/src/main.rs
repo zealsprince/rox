@@ -28,6 +28,7 @@ mod enable_card;
 mod eq_presets;
 mod eq_window;
 mod goto_dialog;
+mod grouping_ask;
 mod health_window;
 mod hold;
 mod icons_window;
@@ -288,6 +289,7 @@ fn install_openers() {
         trash_tracks: workspace::trash_tracks,
         confirm: workspace::confirm_delete,
         convert_available: rox_services::ffmpeg::available,
+        grouping_ask: grouping_ask::open,
         playlist_create: playlist_create::open,
         playlist_rename: playlist_create::open_rename,
         playlist_create_in: playlist_create::open_in,

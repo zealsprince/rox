@@ -1810,6 +1810,8 @@ settings-playback-continuation-weighted = Ponderato
     .description = Pesca da tutta la libreria, prima quello che non hai mai riprodotto e per ultimo quello che hai sentito di recente
 settings-playback-keep-groupings = Tieni insieme i raggruppamenti
     .description = Le tracce di un album con lo stesso raggruppamento suonano una dopo l'altra nell'ordine dell'album, con l'ordine di riproduzione su Casuale o Simili. Per creare un gruppo, seleziona le tracce, modifica i loro tag e assegna lo stesso raggruppamento
+settings-playback-grouping-adds = Aggiunta di parte di un raggruppamento
+    .description = Un raggruppamento è l'insieme delle tracce di un album con lo stesso tag Raggruppamento. Questo è ciò che entra quando ne aggiungi alcune alla coda o a una playlist e lasci fuori le altre. Riprodurre una traccia non ne aggiunge mai altre
 settings-playback-keep-playing = Continua a suonare
     .description = Cosa suona quando la coda finisce. Ciò che sceglie entra nella timeline come tutto il resto, dove puoi vederlo e toglierlo. Con l'Ordine di riproduzione su Simili continua a trovare tracce che suonano come quella in riproduzione, qualunque sia questa scelta
     .keywords = continua riempi automatico coda
@@ -4379,6 +4381,37 @@ smart-playlist-unit-days-ago = { $count ->
 smart-playlist-window-title = rox - { $verb }
 
 ## Playlist creation
+grouping-add-ask = Chiedi
+grouping-add-whole = Tutto il raggruppamento
+grouping-add-onward = Dalla traccia in poi
+grouping-add-picked = Solo ciò che scelgo
+grouping-ask-intro = Le tracce di un album con lo stesso tag Raggruppamento possono andare insieme, come i brani che si legano uno all'altro. Ne hai scelte alcune e hai lasciato fuori le altre.
+grouping-ask-name = Raggruppamento: { $name } ({ $album })
+grouping-ask-reach = Questo tag nella tua libreria: { $reach }
+grouping-ask-more-tracks = { $count ->
+    [one] { $count } altra traccia
+   *[other] { $count } altre tracce
+}
+grouping-ask-more-groupings = { $count ->
+    [one] { $count } altro raggruppamento
+   *[other] { $count } altri raggruppamenti
+}
+grouping-ask-others = Altri tag Raggruppamento nella tua libreria: { $count }
+grouping-ask-more = Altri { $count }
+grouping-ask-queue = Cosa deve entrare nella coda quando aggiungi parte di un raggruppamento?
+grouping-ask-playlist = Cosa deve entrare in una playlist quando aggiungi parte di un raggruppamento?
+grouping-ask-whole = Aggiunge tutte le sue tracce, nell'ordine dell'album.
+grouping-ask-onward = Aggiunge la traccia scelta e quelle che la seguono.
+grouping-ask-picked = Aggiunge le tracce scelte e nient'altro. Scegli questo se i tuoi tag Raggruppamento sono generi o stati d'animo.
+grouping-ask-adds = Stavolta anche: { $titles }
+grouping-ask-adds-count = { $count ->
+    [one] Stavolta è { $count } traccia in più.
+   *[other] Stavolta sono { $count } tracce in più.
+}
+grouping-ask-adds-none = Stavolta non c'è altro da aggiungere.
+grouping-ask-queue-later = D'ora in poi rox fa così quando aggiungi alla coda e non lo chiede più. Puoi cambiarlo in Impostazioni > Riproduzione.
+grouping-ask-playlist-later = D'ora in poi rox fa così quando aggiungi a una playlist e non lo chiede più. Puoi cambiarlo in Impostazioni > Riproduzione.
+grouping-ask-add = Aggiungi
 playlist-create-not-savable = Dai un nome alla playlist per salvarla
 playlist-create-placeholder = Nome della playlist
 playlist-create-rename-title = Rinomina playlist

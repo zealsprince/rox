@@ -1,5 +1,8 @@
 use super::*;
+use crate::grouping_ask;
 use crate::integrations::notifications;
+use rox_core::settings::GroupingAdd;
+use rox_panel_api::grouping_adds::Target;
 
 fn shuffle_modes() -> Vec<panel::ModeSpec<ShuffleMode>> {
     vec![
@@ -39,6 +42,40 @@ fn continuation_modes() -> Vec<panel::ModeSpec<continuation::Mode>> {
             value: continuation::Mode::Weighted,
         },
     ]
+}
+
+fn grouping_add_field(id: &'static str, caption: SharedString, target: Target) -> Div {
+    let current = target.setting().now();
+    let field = settings_ui::select_field(id, grouping_ask::label(current), false).dropdown_menu(
+        move |mut menu, _, _| {
+            for answer in [
+                GroupingAdd::Ask,
+                GroupingAdd::Whole,
+                GroupingAdd::Onward,
+                GroupingAdd::Picked,
+            ] {
+                menu = menu.item(
+                    PopupMenuItem::new(grouping_ask::label(answer))
+                        .checked(answer == current)
+                        .on_click(move |_, _, cx| target.setting().set(answer, cx)),
+                );
+            }
+            menu
+        },
+    );
+
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(tokens::SPACE_SM)
+        .child(
+            div()
+                .text_xs()
+                .text_color(palette::text_muted())
+                .child(caption),
+        )
+        .child(field)
 }
 
 impl SettingsWindow {
@@ -298,6 +335,29 @@ impl SettingsWindow {
         )
     }
 
+    fn grouping_adds_row(&self) -> Div {
+        panel::setting_block(
+            rox_i18n::t!("settings-playback-grouping-adds"),
+            Some(rox_i18n::t!("settings-playback-grouping-adds.description")),
+            None,
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .gap(tokens::SPACE_MD)
+                .child(grouping_add_field(
+                    "grouping-add-queue",
+                    rox_i18n::t!("settings-playback-section-queue"),
+                    Target::Queue,
+                ))
+                .child(grouping_add_field(
+                    "grouping-add-playlist",
+                    rox_i18n::t!("navigation-block-playlists"),
+                    Target::Playlist,
+                )),
+        )
+    }
+
     fn crossfade_albums_row(&self, cx: &mut Context<Self>) -> Div {
         let player = self.playback.read(cx);
         let on = player.crossfade_albums();
@@ -427,6 +487,12 @@ impl SettingsWindow {
                     rox_i18n::t!("settings-playback-keep-groupings.description").as_ref(),
                     &["shuffle", "grouping", "group", "medley", "together", "tag"],
                     || self.keep_groupings_row(cx).into_any_element(),
+                )
+                .described(
+                    rox_i18n::t!("settings-playback-grouping-adds").as_ref(),
+                    rox_i18n::t!("settings-playback-grouping-adds.description").as_ref(),
+                    declared::QUEUE_GROUPINGS.search,
+                    || self.grouping_adds_row().into_any_element(),
                 )
                 .described(
                     rox_i18n::t!("settings-playback-keep-playing").as_ref(),

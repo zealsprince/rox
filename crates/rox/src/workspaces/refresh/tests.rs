@@ -518,6 +518,62 @@ fn an_untouched_default_takes_the_new_lyrics_line() {
     }
 }
 
+/// Works on a copy of Evergreen without the title's action, so it holds whatever else a later
+/// version changes.
+#[test]
+fn an_evergreen_in_use_gains_the_titles_jump() {
+    fn strip_title(value: &mut Value) {
+        if panel_name(value) == Some("track info")
+            && let Some(config) = value["info"]["panel"].as_object_mut()
+        {
+            config.remove("piece_actions");
+        }
+
+        match value {
+            Value::Object(map) => map.values_mut().for_each(strip_title),
+            Value::Array(items) => items.iter_mut().for_each(strip_title),
+            _ => {}
+        }
+    }
+
+    let shipped = shipped_bundle("Evergreen").expect("Evergreen ships").0;
+    let mut before = shipped.clone();
+    for layout in &mut before.layouts {
+        strip_title(&mut layout.dump);
+    }
+    let past = [revision_of(&before)];
+
+    // In use, with the side column's bigger title turned down by the user.
+    let mut live = before.layouts[0].dump.clone();
+    let title = panel_mut(&mut live, "track info").unwrap();
+    title["info"]["panel"]["scales"] = json!([1.0, 1.0]);
+    let mut look = LookState {
+        active_layout: Some("Evergreen".into()),
+        layout: Some(live),
+        bundle: before,
+        ..LookState::default()
+    };
+
+    let done = refresh(
+        &mut look,
+        &mut PostShaderConfig::default(),
+        &shipped,
+        &past,
+        None,
+    );
+    assert_eq!(done.replaced, ["Evergreen"]);
+
+    let live = look.layout.as_ref().unwrap();
+    let titles = panels(live, "track info");
+    assert_eq!(titles[0]["info"]["panel"]["scales"], json!([1.0, 1.0]));
+    for title in titles {
+        assert_eq!(
+            title["info"]["panel"]["piece_actions"],
+            json!({ "title": { "action": "jump_to_playing:Songs", "click": "single" } })
+        );
+    }
+}
+
 /// Runs `change` on the settings of Default's one-line lyrics panel.
 fn strip_line(value: &mut Value, change: &mut impl FnMut(&mut Map<String, Value>)) {
     match value {

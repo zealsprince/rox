@@ -13,6 +13,7 @@ use rox_dock::{Panel, PanelEvent, PanelView, TabPanel};
 use serde::{Deserialize, Serialize};
 
 use crate::composite::{self, Slot};
+use crate::panels::navigation::tabs;
 use crate::workspace::Workspace;
 use rox_design::assets::icons;
 use rox_design::palette::Sides;
@@ -200,7 +201,16 @@ impl DrawerPanel {
         if let Some(drawer) = &self.slots[1] {
             drawer.set_active(self.active && open, window, cx);
         }
+        tabs::refresh(cx);
         cx.notify();
+    }
+
+    /// Whether `child` shows, when it's the panel in the drawer.
+    pub fn shows(&self, child: EntityId) -> Option<bool> {
+        self.slots[1]
+            .as_ref()
+            .filter(|drawer| drawer.view().entity_id() == child)
+            .map(|_| self.open)
     }
 
     /// Opens the drawer when `child` is the panel in it.
@@ -682,7 +692,7 @@ fn pointer_move(inside: bool, entered: bool, floating: bool) -> Move {
 /// Whether focus sits in an open menu or popover, matched by gpui-component's key contexts.
 /// Both take focus when they open. A pointer crossing between a menu and its submenu can pass
 /// over neither, so while one is open a move outside the drawer isn't read as leaving it.
-fn floating_open(contexts: &[KeyContext]) -> bool {
+pub(crate) fn floating_open(contexts: &[KeyContext]) -> bool {
     contexts
         .iter()
         .any(|context| context.contains("PopupMenu") || context.contains("Popover"))

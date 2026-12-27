@@ -1053,6 +1053,7 @@ impl Workspace {
         };
 
         this.refresh_selection_status(cx);
+        crate::panels::navigation::tabs::refresh(cx);
 
         // A window that adopts a playing player gets no player change to title it from.
         this.refresh_title(window, cx);

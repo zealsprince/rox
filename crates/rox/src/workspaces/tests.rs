@@ -328,6 +328,71 @@ fn the_shipped_default_carries_cinema_beside_its_roles() {
 }
 
 #[test]
+fn a_click_on_every_shipped_title_jumps_to_a_list_its_layout_holds() {
+    use rox_panels::transport::TrackInfoConfig;
+
+    /// Every panel of the layout, the ones in a canvas included, and every name in it.
+    fn collect(
+        node: &serde_json::Value,
+        titles: &mut Vec<serde_json::Value>,
+        names: &mut Vec<String>,
+    ) {
+        if node["panel_name"] == "track info" {
+            titles.push(node["info"]["panel"].clone());
+        }
+
+        for key in ["panel_name", "title", "name"] {
+            names.extend(node[key].as_str().map(str::to_string));
+        }
+
+        match node {
+            serde_json::Value::Object(fields) => {
+                fields.values().for_each(|v| collect(v, titles, names));
+            }
+
+            serde_json::Value::Array(items) => {
+                items.iter().for_each(|v| collect(v, titles, names));
+            }
+
+            _ => {}
+        }
+    }
+
+    for (stem, bytes) in assets::shipped_workspaces() {
+        let bundle: WorkspaceBundle = serde_json::from_slice(&bytes).unwrap();
+        let layouts = bundle.layouts.iter().filter(|layout| {
+            Some(&layout.name) == bundle.primary_layout.as_ref() || layout.name == "Cinema"
+        });
+
+        for layout in layouts {
+            let (mut titles, mut names) = (Vec::new(), Vec::new());
+            collect(&layout.dump["center"], &mut titles, &mut names);
+            assert!(!titles.is_empty(), "{stem} has no track info");
+
+            for title in titles {
+                let press = &title["piece_actions"]["title"];
+                assert_eq!(press["click"], "single", "{stem}");
+
+                let view = press["action"]
+                    .as_str()
+                    .and_then(|action| action.strip_prefix("jump_to_playing:"))
+                    .unwrap_or_else(|| panic!("{stem}'s title jumps nowhere"));
+                assert!(
+                    names.iter().any(|name| name == view),
+                    "{stem} holds no {view}"
+                );
+
+                let read: TrackInfoConfig = serde_json::from_value(title.clone()).unwrap();
+                assert_eq!(
+                    serde_json::to_value(&read.piece_actions).unwrap(),
+                    title["piece_actions"]
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn every_shipped_role_keeps_its_size() {
     for (stem, bytes) in assets::shipped_workspaces() {
         let bundle: WorkspaceBundle = serde_json::from_slice(&bytes).unwrap();
@@ -533,6 +598,18 @@ fn evergreens_bar_buttons_show_the_side_columns_views() {
     };
     assert_eq!(rail.edge, NavEdge::Left);
     assert_eq!(side.edge, NavEdge::None);
+
+    // Both titles, the bar's and the side column's, jump to a view only the rail holds.
+    let mut titles = Vec::new();
+    configs_named(&layout.dump["center"], "track info", &mut titles);
+    let jumps: Vec<&str> = titles
+        .iter()
+        .filter_map(|title| title.pointer("/piece_actions/title/action")?.as_str())
+        .collect();
+    assert_eq!(jumps, ["jump_to_playing:Songs"; 2]);
+    assert!(crate::keymap::dispatches(jumps[0]));
+    assert!(rail.views.iter().any(|v| v.name == "Songs"));
+    assert!(side.views.iter().all(|v| v.name != "Songs"));
 
     let side_views: Vec<&str> = side.views.iter().map(|v| v.name.as_str()).collect();
     assert_eq!(side_views, ["Now Playing", "Lyrics", "Queue"]);

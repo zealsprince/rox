@@ -302,6 +302,14 @@ fn install_openers() {
         quick_play: workspace::open_quick_play,
         show_page: album_page::show,
         power_search: search_window::open_with_query,
+        command_rows: panels::controls::click_rows,
+        command_label: |action| keymap::dispatches(action).then(|| keymap::action_label(action)),
+        command_argument: |action, own, cx| {
+            panels::controls::argument(action, || {
+                panels::navigation::steer::view_names(own, cx, None)
+            })
+        },
+        run_command: keymap::dispatch,
     });
 }
 

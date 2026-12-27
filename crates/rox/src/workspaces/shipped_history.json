@@ -602,6 +602,23 @@
           "14e008363cd5ae2588707ebbd0e10ff614a89e62a3fe75636827e5d66011e44e"
         ]
       ]
+    },
+    {
+      "print": "43760830725c79f30a4c5286bc960ca5abed81a555fc302e33697fdd5a94532e",
+      "layouts": [
+        [
+          "Default",
+          "dff350b765f9bddd6b0dc08909d2f3b1607208608bdf77cb41d78fad686af12b"
+        ],
+        [
+          "Default Mini",
+          "1edc09cd79a64c2a61f9414af8ee8734b9d1b6b89919b8f364cdc09e4f24ba83"
+        ],
+        [
+          "Cinema",
+          "22097e544ab3b6a4eb749b819e1bbb92d537ad3ed7ab593bc8f0c84f61ab9374"
+        ]
+      ]
     }
   ],
   "CaTRoX": [
@@ -775,6 +792,15 @@
         [
           "CaTRoX",
           "73cac6cfe4a9b25a8b3758fc3c3e8e51ea6008daa395ef28066523dfd4c77ddd"
+        ]
+      ]
+    },
+    {
+      "print": "37f751e7947392ebe62145cebbaaed5fa31679dda092243a72ff89f6cc60edc6",
+      "layouts": [
+        [
+          "CaTRoX",
+          "77d6377423025b4419577a577a73e184e82e995575be56e3da5fb05bcb9d5d6a"
         ]
       ]
     }
@@ -1016,6 +1042,19 @@
           "2dfae4430e60c5065be4d912d5c44f8103df68806095cc05f364816b8af5aee5"
         ]
       ]
+    },
+    {
+      "print": "49cd0c0133947384c8f11a90ce03c039c23d7c6fe94a5c43136146e9ce218802",
+      "layouts": [
+        [
+          "Critters",
+          "38201ece9d59158556bb58b7ba9d2c6b4335eccfba015e43819b97fba3ea25b2"
+        ],
+        [
+          "Critters Mini",
+          "2dfae4430e60c5065be4d912d5c44f8103df68806095cc05f364816b8af5aee5"
+        ]
+      ]
     }
   ],
   "Diffuse": [
@@ -1141,6 +1180,19 @@
           "9562f4e53150171e7e9d1b8c21abf644a69da776e2210ab45da9c807a50f67e6"
         ]
       ]
+    },
+    {
+      "print": "e8e8c484e2875f7086cb9f4b063922b9faa42b1ed90cd50bd9825d32acd33c24",
+      "layouts": [
+        [
+          "Diffuse",
+          "d1aba52bcdefe7c9e9cf4507757e3bca244469bafe37e506f143243f8d3242c7"
+        ]
+      ],
+      "parts": {
+        "appearance/hide_menubar": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b",
+        "shaders/Shadow": "c6df662078c1ec29e28b80657d83a9059aa95f1aeaec190a31bdad5bf90864a6"
+      }
     }
   ],
   "Evergreen": [
@@ -1320,6 +1372,19 @@
           "af469c84d75db71a824804d3b7d4150b4676d3b02459f86e225351cd069b8c19"
         ]
       ]
+    },
+    {
+      "print": "7195617b6dfe1b757ee158143f48f54147c7d7954106cfbe867488015170da75",
+      "layouts": [
+        [
+          "Evergreen",
+          "4e226c813a0798a2a9e244ea64d69cdb47d697de803473715490ed2a0a475faa"
+        ],
+        [
+          "Evergreen Mini",
+          "af469c84d75db71a824804d3b7d4150b4676d3b02459f86e225351cd069b8c19"
+        ]
+      ]
     }
   ],
   "Foobar": [
@@ -1479,6 +1544,15 @@
         [
           "Foobar",
           "2b7b9df29b1c6593e8c682383e2482229ab774d51b509e1057ce701966cb6e5f"
+        ]
+      ]
+    },
+    {
+      "print": "f25291863da24b01668448f66915d26d02547c62e882f63501543b7ab21050fa",
+      "layouts": [
+        [
+          "Foobar",
+          "4252b66316f836813376312b9e02accddfb2d0bbb75cf26b34d92579649f9459"
         ]
       ]
     }
@@ -1694,6 +1768,19 @@
         [
           "Llama",
           "1b1723d0bf186798434f29493fdcf289a2ac6edff22178a05148ed632c11b7e4"
+        ],
+        [
+          "Llama Shade",
+          "916f82bcee59535f650c02ee13d5f6fd6b8df452ae65e1da37b8ff8d4970fc29"
+        ]
+      ]
+    },
+    {
+      "print": "b9f0ea8e7c74740fd9e9579f51dbd0f208537b00b935149d76efcf2009c96a22",
+      "layouts": [
+        [
+          "Llama",
+          "77631164e6fe8d4b036771c4b592c1dcd8f18281057a33dc5f3f6be9c354c42a"
         ],
         [
           "Llama Shade",
@@ -1937,6 +2024,19 @@
       "parts": {
         "appearance/seams": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa"
       }
+    },
+    {
+      "print": "d86485d0bcd3b0656c62cec25ec4836febedfcb7f4bf0623df54e6cad7a1008c",
+      "layouts": [
+        [
+          "Metro",
+          "2d01ba9b966a6796323ae0f525e1bd66cd8a8a08477a020e94027e733e23204b"
+        ],
+        [
+          "Metro Mini",
+          "4bf87683eedbb1dfd9b16aebbc072b7d5c774fcf4b94b069322dc360c1559077"
+        ]
+      ]
     }
   ],
   "Phosphor": [
@@ -2182,6 +2282,19 @@
         [
           "Phosphor",
           "ec698a7771ec49cd610f0cd2d3389de2a9059c4b093f0a9fce8be3a3e5cfb140"
+        ],
+        [
+          "Phosphor Mini",
+          "efd0bd448a8ea99e0b5f973dbcd2555b0660a70f4761d239546af1b18f728815"
+        ]
+      ]
+    },
+    {
+      "print": "cfc6607dc5cc173ce4cb7a9e04340b4e65c65ecade2901bef875fae2ee5bb932",
+      "layouts": [
+        [
+          "Phosphor",
+          "00348d946d261c88fe099b0a9ab5a6eda2a8d910927409032db3165d3c5da9cb"
         ],
         [
           "Phosphor Mini",

@@ -49,7 +49,13 @@
                           "max_height": 24.0,
                           "align": "left",
                           "marquee": "loop",
-                          "output_tint": false
+                          "output_tint": false,
+                          "piece_actions": {
+                            "title": {
+                              "action": "jump_to_playing:library",
+                              "click": "single"
+                            }
+                          }
                         }
                       }
                     }

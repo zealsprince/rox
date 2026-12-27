@@ -3,16 +3,17 @@ use std::sync::{Arc, LazyLock};
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, Background, Bounds, Context, Corners, Div, Entity, EventEmitter, FocusHandle,
-    Focusable, FontFeatures, MouseButton, MouseMoveEvent, Pixels, Stateful, Subscription,
-    WeakEntity, Window, canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::*,
-    px, relative, size,
+    AnyElement, AnyWindowHandle, App, Background, Bounds, Context, Corners, Div, Entity,
+    EventEmitter, FocusHandle, Focusable, FontFeatures, MouseButton, MouseMoveEvent, Pixels,
+    Stateful, Subscription, WeakEntity, Window, canvas, div, fill, linear_color_stop,
+    linear_gradient, point, prelude::*, px, relative, size,
 };
 use gpui_component::menu::{ContextMenuExt, PopupMenu};
 use gpui_component::tooltip::Tooltip;
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_library::bookmarks::Bookmark;
 use rox_library::cue::{Origin, TrackKey};
+use rox_panel_api::piece_actions::{ActionSlots, PieceActions, PieceSlot};
 use rox_panel_api::{cue_ui, position_bound};
 use rox_playback::{LiveGap, LiveMark, Shift, StreamState};
 use rox_services::cues::{Cue, CuesChanged};
@@ -43,6 +44,19 @@ pub enum SeekItem {
     Spacer(GapLength),
     Divider(DividerStyle),
     Break,
+}
+
+impl SeekItem {
+    /// How its action is saved. The strip has none, since every press on it is a seek.
+    fn action_slot(self) -> Option<PieceSlot> {
+        match self {
+            SeekItem::Elapsed => Some(PieceSlot::readout("elapsed")),
+            SeekItem::Ending => Some(PieceSlot::readout("ending")),
+            SeekItem::Duration => Some(PieceSlot::readout("duration")),
+
+            SeekItem::Strip | SeekItem::Spacer(_) | SeekItem::Divider(_) | SeekItem::Break => None,
+        }
+    }
 }
 
 impl panel::ArrangeItem for SeekItem {
@@ -114,6 +128,9 @@ pub struct SeekConfig {
 
     #[serde(serialize_with = "panel::serialize_items")]
     pub items: Vec<SeekItem>,
+    /// The command a double-click on each piece runs.
+    #[serde(default, skip_serializing_if = "PieceActions::is_empty")]
+    pub piece_actions: PieceActions,
 }
 
 impl Default for SeekConfig {
@@ -134,6 +151,7 @@ impl Default for SeekConfig {
             live_dash_len: DASH_LEN_DEFAULT,
             live_sweep: false,
             items: vec![SeekItem::Elapsed, SeekItem::Strip, SeekItem::Ending],
+            piece_actions: PieceActions::default(),
         }
     }
 }
@@ -212,6 +230,8 @@ struct SeekConfigDump {
     live_sweep: bool,
     #[serde(default)]
     items: Option<Vec<panel::SavedItem<SeekItem>>>,
+    #[serde(default)]
+    piece_actions: PieceActions,
     #[serde(default = "default_true")]
     timings: bool,
 }
@@ -264,6 +284,7 @@ impl From<SeekConfigDump> for SeekConfig {
             live_dash_len: dump.live_dash_len,
             live_sweep: dump.live_sweep,
             items,
+            piece_actions: dump.piece_actions,
         }
     }
 }
@@ -321,6 +342,8 @@ pub struct SeekStripPanel {
     dash_scrub: ScrubState,
     insert_at_ms: Arc<AtomicU32>,
     epoch: Instant,
+    /// The window the panel draws in, since its settings draw in one of their own.
+    window: Option<AnyWindowHandle>,
     _player_changed: Subscription,
     _library_changed: Subscription,
     _cues_changed: Subscription,
@@ -389,6 +412,7 @@ impl SeekStripPanel {
             dash_scrub: ScrubState::default(),
             insert_at_ms: Arc::new(AtomicU32::new(0)),
             epoch: Instant::now(),
+            window: None,
             _player_changed,
             _library_changed,
             _cues_changed,
@@ -528,11 +552,17 @@ impl PanelSettings for SeekStripPanel {
                 let rows = rows.block(
                     "transport-pieces",
                     &["pieces", "order", "layout"],
-                    panel::arrange_rows_editor(
+                    panel::arrange_rows_editor_with_actions(
                         "seek-items",
                         ITEMS,
                         &editor_rows(&self.config.items),
                         None,
+                        ActionSlots {
+                            slot: SeekItem::action_slot,
+                            actions: |this: &mut Self| &mut this.config.piece_actions,
+                            window: |this| this.window,
+                        },
+                        &self.config.piece_actions,
                         |this: &mut Self, rows, cx| {
                             this.config.items = rows.join(&SeekItem::Break);
                             cx.notify();
@@ -1593,6 +1623,8 @@ fn paint_live_strip(look: StripLook, bounds: Bounds<Pixels>, window: &mut Window
 
 impl Render for SeekStripPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.window = Some(window.window_handle());
+
         let chrome = self.config.chrome.clone();
         let focus = self.focus.clone();
         panel::themed(&chrome, || self.body(window, cx).track_focus(&focus))
@@ -1878,10 +1910,21 @@ impl SeekStripPanel {
 
         let behind = behind_clock(shift.as_ref(), digits);
 
+        let reading = |item: SeekItem, text: String| {
+            let press = item
+                .action_slot()
+                .and_then(|slot| Some((slot.name, self.config.piece_actions.press(slot)?)));
+
+            match press {
+                Some((name, press)) => press.apply(name, clock(text)),
+                None => clock(text).into_any_element(),
+            }
+        };
+
         let mut track = Some(track);
         let mut piece = |item: &SeekItem| -> Option<AnyElement> {
             match item {
-                SeekItem::Elapsed => Some(clock(fmt_clock(elapsed, digits)).into_any_element()),
+                SeekItem::Elapsed => Some(reading(*item, fmt_clock(elapsed, digits))),
                 SeekItem::Strip => track.take().map(|t| t.into_any_element()),
                 SeekItem::Ending if live => Some(match &behind {
                     Some(behind) => behind_mark(behind.clone(), &self.state.player),
@@ -1903,14 +1946,14 @@ impl SeekStripPanel {
                     phase,
                     &self.state.player,
                 )),
-                SeekItem::Ending => Some(clock(ending.clone()).into_any_element()),
-                SeekItem::Duration => Some(
-                    clock(match now.duration_secs {
+                SeekItem::Ending => Some(reading(*item, ending.clone())),
+                SeekItem::Duration => Some(reading(
+                    *item,
+                    match now.duration_secs {
                         Some(d) => fmt_clock(d, digits),
                         None => "-:--".into(),
-                    })
-                    .into_any_element(),
-                ),
+                    },
+                )),
                 SeekItem::Spacer(length) => Some(panel::spacer(*length).into_any_element()),
                 SeekItem::Divider(style) => {
                     Some(panel::divider(*style, panel::bar_height(1.0)).into_any_element())
@@ -2316,5 +2359,15 @@ mod tests {
                 ]
         );
         assert_eq!(serde_json::to_value(&config).unwrap()["items"], saved);
+    }
+
+    #[test]
+    fn a_piece_saves_its_action_under_its_own_name() {
+        for spec in super::ITEMS {
+            if let Some(slot) = spec.value.action_slot() {
+                let saved = serde_json::to_value(spec.value).unwrap();
+                assert_eq!(saved.as_str(), Some(slot.name));
+            }
+        }
     }
 }

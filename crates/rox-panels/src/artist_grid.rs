@@ -398,7 +398,8 @@ impl ArtistGridPanel {
             },
         );
         let selection_ids = state.selection.read(cx).tracks().to_vec();
-        let _jumps = panel::follow_jumps(&state, Self::jump_to_playing, cx);
+        let _jumps =
+            panel::follow_jumps_opening(&state, Self::jump_to_playing, Self::open_on_playing, cx);
         let _selection_changed = cx.subscribe(
             &state.selection,
             |this: &mut Self, _, event: &SelectionEvent, cx| {
@@ -496,6 +497,11 @@ impl ArtistGridPanel {
         self.core.select_only(cell_ix);
         self.publish(cx);
         self.follow_playing(cx);
+    }
+
+    fn open_on_playing(&mut self, cx: &mut Context<Self>) {
+        self.jump_to_playing(cx);
+        self.core.open_on_playing();
     }
 
     /// Picks the playing artist when Select Playing has one due. Runs from a render, so a grid

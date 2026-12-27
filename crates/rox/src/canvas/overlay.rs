@@ -825,21 +825,6 @@ fn side_rows(
     (rows, limits)
 }
 
-fn command_choices() -> Arc<Vec<PickRow>> {
-    static ROWS: rox_i18n::LocaleCache<Arc<Vec<PickRow>>> = rox_i18n::LocaleCache::new();
-
-    ROWS.get(|| {
-        let mut rows = vec![PickRow {
-            label: rox_i18n::t!("canvas-item-on-click-none"),
-            value: None,
-            terms: Vec::new(),
-            icon: None,
-        }];
-        rows.extend(controls::command_rows().iter().cloned());
-        Arc::new(rows)
-    })
-}
-
 fn command_row(
     panel: &CanvasPanel,
     item: &CanvasItem,
@@ -885,38 +870,11 @@ fn command_row(
         Some(rox_i18n::t!("canvas-item-on-click.description")),
         picker,
     );
-    let (key, label, description, options) = if controls::takes_layout(&item.action) {
-        (
-            "canvas-item-layout",
-            rox_i18n::t!("button-editor-layout"),
-            rox_i18n::t!("button-editor-layout.description"),
-            controls::layout_options(arg),
-        )
-    } else if controls::takes_view(&item.action) {
+    let argument = controls::argument(&item.action, || {
         let here = panel.here(cx);
-        let names =
-            crate::panels::navigation::steer::view_names(window.window_handle(), cx, Some(&here));
-        (
-            "canvas-item-view",
-            rox_i18n::t!("button-editor-view"),
-            rox_i18n::t!("button-editor-view.description"),
-            controls::view_options(arg, &names),
-        )
-    } else if controls::takes_plugin_action(&item.action) {
-        (
-            "canvas-item-plugin-action",
-            rox_i18n::t!("button-editor-plugin-action"),
-            rox_i18n::t!("button-editor-plugin-action.description"),
-            crate::plugin_buttons::options(arg),
-        )
-    } else if controls::takes_speed(&item.action) {
-        (
-            "canvas-item-speed",
-            rox_i18n::t!("button-editor-speed"),
-            rox_i18n::t!("button-editor-speed.description"),
-            controls::speed_options(arg),
-        )
-    } else {
+        crate::panels::navigation::steer::view_names(window.window_handle(), cx, Some(&here))
+    });
+    let Some(argument) = argument else {
         return row.into_any_element();
     };
 

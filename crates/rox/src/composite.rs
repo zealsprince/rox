@@ -68,19 +68,25 @@ impl Drop for Nesting {
     }
 }
 
+/// Opens the settings of the panel with focus, or the host's own. A color picked on the host asks
+/// for the host's, wherever the focus is.
 pub fn open_slot_settings<'a, P: PanelSettings>(
     slots: impl IntoIterator<Item = &'a Slot>,
     window: &mut Window,
     cx: &mut Context<P>,
 ) {
+    let host = cx.entity();
     let focused = slots
         .into_iter()
         .flatten()
         .find(|child| child.focus_handle(cx).contains_focused(window, cx))
         .cloned();
+
     match focused {
         Some(child) => child.open_settings(window, cx),
-        None => rox_panel_api::panel_settings::open(cx.entity(), cx),
+
+        // Deferred: `open` reads the host, which is being updated here.
+        None => cx.defer(move |cx| rox_panel_api::panel_settings::open(host, cx)),
     }
 }
 
@@ -982,6 +988,29 @@ pub(crate) fn reveal(
     if let Ok(drawer) = view.downcast::<crate::panels::drawer::DrawerPanel>() {
         drawer.update(cx, |drawer, cx| drawer.reveal(id, window, cx));
     }
+}
+
+/// Whether `child` is the one `host` has up, or None for an arrangement that draws it always.
+pub(crate) fn shows(
+    host: &Arc<dyn PanelView>,
+    child: &Arc<dyn PanelView>,
+    cx: &App,
+) -> Option<bool> {
+    let id = child.view().entity_id();
+    let view = host.view();
+    if let Ok(navigation) = view
+        .clone()
+        .downcast::<crate::panels::navigation::NavigationPanel>()
+    {
+        return navigation.read(cx).shows(id);
+    }
+    if let Ok(slide) = view.clone().downcast::<crate::panels::slide::SlidePanel>() {
+        return slide.read(cx).shows(id);
+    }
+    if let Ok(drawer) = view.downcast::<crate::panels::drawer::DrawerPanel>() {
+        return drawer.read(cx).shows(id);
+    }
+    None
 }
 
 pub fn hosted_children(panel: &Arc<dyn PanelView>, cx: &App) -> Option<Vec<Slot>> {

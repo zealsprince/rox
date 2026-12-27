@@ -53,6 +53,7 @@
                           "font_size": 12.9214,
                           "line_spacing": 3.0,
                           "follow": true,
+                          "wheel": "browse",
                           "pre_scroll": true,
                           "fade_lines": true,
                           "word_by_word": "synced",
@@ -264,7 +265,13 @@
                               "swap": true,
                               "swap_secs": 4.0,
                               "show_output": false,
-                              "output_tint": false
+                              "output_tint": false,
+                              "piece_actions": {
+                                "title": {
+                                  "action": "jump_to_playing:library",
+                                  "click": "single"
+                                }
+                              }
                             }
                           }
                         }

@@ -34,7 +34,13 @@
                           "marquee_delay": 2.0,
                           "swap": false,
                           "swap_secs": 4.0,
-                          "output_tint": false
+                          "output_tint": false,
+                          "piece_actions": {
+                            "title": {
+                              "action": "jump_to_playing:library",
+                              "click": "single"
+                            }
+                          }
                         }
                       }
                     }
@@ -148,6 +154,7 @@
                           "font_size": 14.0,
                           "line_spacing": 1.9,
                           "follow": true,
+                          "wheel": "browse",
                           "pre_scroll": true,
                           "fade_lines": false,
                           "word_by_word": "synced",

@@ -3,13 +3,15 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Corner, Div, EventEmitter, FocusHandle, Focusable,
-    MouseButton, MouseUpEvent, Pixels, Subscription, WeakEntity, Window, anchored, canvas, div,
-    point, prelude::*, px, svg,
+    AnyElement, AnyWindowHandle, App, Bounds, Context, Corner, Div, EventEmitter, FocusHandle,
+    Focusable, MouseButton, MouseUpEvent, Pixels, Subscription, WeakEntity, Window, anchored,
+    canvas, div, point, prelude::*, px, svg,
 };
 use gpui_component::menu::PopupMenu;
+use gpui_component::tooltip::Tooltip;
 use rox_design::palette::deferred;
 use rox_dock::{Panel, PanelEvent, TabPanel};
+use rox_panel_api::piece_actions::{ActionSlots, PieceActions, PiecePress, PieceSlot, tip_with};
 use serde::{Deserialize, Serialize};
 
 use crate::assets::icons;
@@ -40,6 +42,19 @@ pub enum VolumeItem {
     Percent,
     Spacer(GapLength),
     Divider(DividerStyle),
+}
+
+impl VolumeItem {
+    /// How its action is saved.
+    fn action_slot(self) -> Option<PieceSlot> {
+        match self {
+            VolumeItem::Percent => Some(PieceSlot::readout("percent")),
+
+            VolumeItem::Icon => Some(PieceSlot::button("icon")),
+
+            VolumeItem::Slider | VolumeItem::Spacer(_) | VolumeItem::Divider(_) => None,
+        }
+    }
 }
 
 impl panel::ArrangeItem for VolumeItem {
@@ -91,6 +106,9 @@ pub struct VolumeConfig {
     pub hover_took_slider: bool,
     #[serde(serialize_with = "panel::serialize_items")]
     pub items: Vec<VolumeItem>,
+    /// The command a double-click on each piece runs.
+    #[serde(default, skip_serializing_if = "PieceActions::is_empty")]
+    pub piece_actions: PieceActions,
 }
 
 impl Default for VolumeConfig {
@@ -103,6 +121,7 @@ impl Default for VolumeConfig {
             hover_slider: false,
             hover_took_slider: false,
             items: vec![VolumeItem::Icon, VolumeItem::Slider, VolumeItem::Percent],
+            piece_actions: PieceActions::default(),
         }
     }
 }
@@ -172,6 +191,8 @@ struct VolumeConfigDump {
     #[serde(default)]
     items: Option<Vec<panel::SavedItem<VolumeItem>>>,
     #[serde(default)]
+    piece_actions: PieceActions,
+    #[serde(default)]
     icon_only: bool,
     #[serde(default = "piece_on")]
     icon: PieceDump,
@@ -229,6 +250,7 @@ impl From<VolumeConfigDump> for VolumeConfig {
             hover_slider: false,
             hover_took_slider: false,
             items,
+            piece_actions: dump.piece_actions,
         };
 
         // A saved hover slider can still list the slider in its row: the hover wins.
@@ -331,6 +353,8 @@ pub struct VolumePanel {
     focus: FocusHandle,
     tab_panel: Option<WeakEntity<TabPanel>>,
     items_stash: Option<Vec<VolumeItem>>,
+    /// The window the panel draws in, since its settings draw in one of their own.
+    window: Option<AnyWindowHandle>,
     _player_changed: Subscription,
 }
 
@@ -345,6 +369,7 @@ impl VolumePanel {
             focus: cx.focus_handle().tab_stop(true),
             tab_panel: None,
             items_stash: None,
+            window: None,
             _player_changed,
         }
     }
@@ -456,10 +481,16 @@ impl PanelSettings for VolumePanel {
             .block(
                 "volume-pieces",
                 &["order", "reorder", "hide", "show"],
-                panel::arrange_editor(
+                panel::arrange_editor_with_actions(
                     "volume-items",
                     ITEMS,
                     &self.config.items,
+                    ActionSlots {
+                        slot: VolumeItem::action_slot,
+                        actions: |this: &mut Self| &mut this.config.piece_actions,
+                        window: |this| this.window,
+                    },
+                    &self.config.piece_actions,
                     |this: &mut Self, items, cx| {
                         this.config.set_items(items, &mut this.items_stash);
                         cx.notify();
@@ -535,6 +566,8 @@ fn volume_scroll(
 
 impl Render for VolumePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.window = Some(window.window_handle());
+
         let chrome = self.config.chrome.clone();
         let focus = self.focus.clone();
         panel::themed(&chrome, || self.body(window, cx).track_focus(&focus))
@@ -605,6 +638,8 @@ impl VolumePanel {
             })
         };
 
+        let icon_press = self.press(VolumeItem::Icon);
+
         // A tooltip would sit over the pop-out the hover opens.
         let icon = if hover {
             icon.id("volume-icon")
@@ -613,7 +648,11 @@ impl VolumePanel {
                 }))
                 .children(mark(anchor_on_icon))
         } else {
-            panel::Tip::keyed("volume-icon", tip).apply(icon)
+            panel::Tip::keyed("volume-icon", tip_with(tip, icon_press.as_ref())).apply(icon)
+        };
+        let icon = match &icon_press {
+            Some(press) => press.listen(icon),
+            None => icon,
         };
 
         let scrub = self.scrub.clone();
@@ -659,6 +698,7 @@ impl VolumePanel {
                 .size_full(),
             );
 
+        let press = self.press(VolumeItem::Percent);
         let readout = div()
             .id("volume-level")
             .w(px(if self.config.percent_db { 64. } else { 40. }) * palette::row_scale())
@@ -672,7 +712,19 @@ impl VolumePanel {
                     this.pop_hover(PopPart::Level, *hovered, cx);
                 }))
             })
-            .children(mark(!anchor_on_icon));
+            .children(mark(!anchor_on_icon))
+            .map(|level| match &press {
+                Some(press) => press.listen(level),
+                None => level,
+            });
+
+        // The level opens the pop-out too, so its tip goes the same way as the speaker's.
+        let readout = match press.filter(|_| !hover) {
+            Some(press) => {
+                readout.tooltip(move |window, cx| Tooltip::new(press.tip.clone()).build(window, cx))
+            }
+            None => readout,
+        };
 
         let mut icon = Some(icon);
         let mut slider = Some(slider);
@@ -707,6 +759,10 @@ impl VolumePanel {
             .on_scroll_wheel(cx.listener(volume_scroll))
             .children(pieces)
             .children(pop_out)
+    }
+
+    fn press(&self, item: VolumeItem) -> Option<PiecePress> {
+        self.config.piece_actions.press(item.action_slot()?)
     }
 
     /// The vertical slider, with the level when the row doesn't show it, opening from the
@@ -1065,5 +1121,15 @@ mod tests {
                 ]
         );
         assert_eq!(serde_json::to_value(&config).unwrap()["items"], saved);
+    }
+
+    #[test]
+    fn a_piece_saves_its_action_under_its_own_name() {
+        for spec in super::ITEMS {
+            if let Some(slot) = spec.value.action_slot() {
+                let saved = serde_json::to_value(spec.value).unwrap();
+                assert_eq!(saved.as_str(), Some(slot.name));
+            }
+        }
     }
 }

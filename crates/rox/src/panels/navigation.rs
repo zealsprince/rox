@@ -13,6 +13,7 @@
 mod history;
 pub mod pins;
 pub mod steer;
+pub(crate) mod tabs;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -1220,6 +1221,12 @@ impl NavigationPanel {
         };
         self.go(next, window, cx);
         true
+    }
+
+    /// Whether `child` is the view showing. None for the panel in the end slot, which always is.
+    pub fn shows(&self, child: EntityId) -> Option<bool> {
+        let ix = self.deck.view_of(child)?;
+        Some(ix == self.deck.config.active)
     }
 
     /// Shows the view holding `child`, for a search that found a panel there.

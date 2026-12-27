@@ -1,11 +1,12 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, Context, DismissEvent, Div, ElementId, Entity, Focusable, MouseButton, MouseDownEvent,
-    Pixels, Point, SharedString, Stateful, Subscription, Window, anchored, div, prelude::*, px,
-    svg,
+    AnyElement, App, Context, DismissEvent, Div, ElementId, Entity, FocusHandle, Focusable,
+    KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Stateful, Subscription,
+    Window, anchored, div, prelude::*, px, svg,
 };
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
+use gpui_component::tooltip::Tooltip;
 use rox_design::palette::deferred;
 use serde::de::{self, DeserializeOwned};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, ser};
@@ -13,6 +14,8 @@ use serde_json::Value;
 
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
+
+use crate::piece_actions::{ActionSlots, PieceActions};
 
 pub struct ArrangeSpec<V: 'static> {
     pub key: &'static str,
@@ -475,34 +478,17 @@ impl RenderOnce for VariantChip {
 
         let overlay = state.read(cx).0.as_ref().map(|(position, menu, _)| {
             let close = state.clone();
-            let shut = move |_: &MouseDownEvent, _: &mut Window, cx: &mut App| {
+            let shut = move |cx: &mut App| {
                 close.update(cx, |open, cx| {
                     open.0 = None;
                     cx.notify();
                 });
             };
-            deferred(
-                anchored().child(
-                    div()
-                        .w(window.bounds().size.width)
-                        .h(window.bounds().size.height)
-                        .occlude()
-                        .on_mouse_down(MouseButton::Left, shut.clone())
-                        .on_mouse_down(MouseButton::Right, shut.clone())
-                        .on_mouse_down(MouseButton::Middle, shut)
-                        .child(
-                            anchored()
-                                .position(*position)
-                                .snap_to_window_with_margin(px(8.))
-                                .child(menu.clone()),
-                        ),
-                ),
-            )
-            .with_priority(1)
+            over_window(*position, menu.clone(), shut, window)
         });
 
         let left = open.clone();
-        self.chip
+        hinted(self.chip, overlay.is_some())
             .on_click(move |event, window, cx| left(event.position(), window, cx))
             .on_mouse_down(MouseButton::Right, move |event, window, cx| {
                 cx.stop_propagation();
@@ -510,6 +496,148 @@ impl RenderOnce for VariantChip {
             })
             .children(overlay)
     }
+}
+
+/// Says how to open the chip, until it's open: the tip would draw over what the press opened.
+fn hinted(chip: Stateful<Div>, open: bool) -> Stateful<Div> {
+    if open {
+        return chip;
+    }
+
+    let tip = rox_i18n::t!("arrange-chip-tip");
+    chip.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+}
+
+/// `face` over everything at `position`. A press anywhere off it calls `shut`.
+fn over_window(
+    position: Point<Pixels>,
+    face: impl IntoElement,
+    shut: impl Fn(&mut App) + Clone + 'static,
+    window: &Window,
+) -> gpui::Deferred {
+    let size = window.bounds().size;
+    let press = move |_: &MouseDownEvent, _: &mut Window, cx: &mut App| {
+        cx.stop_propagation();
+        shut(cx);
+    };
+
+    deferred(
+        anchored().child(
+            div()
+                .w(size.width)
+                .h(size.height)
+                .occlude()
+                .on_mouse_down(MouseButton::Left, press.clone())
+                .on_mouse_down(MouseButton::Right, press.clone())
+                .on_mouse_down(MouseButton::Middle, press)
+                .child(
+                    anchored()
+                        .position(position)
+                        .snap_to_window_with_margin(px(8.))
+                        .child(face),
+                ),
+        ),
+    )
+    .with_priority(1)
+}
+
+type CardBuild = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+
+#[derive(Default)]
+struct PieceCard(Option<(Point<Pixels>, FocusHandle)>);
+
+/// A chip that opens a card of its piece's settings, which stays up while they change.
+#[derive(IntoElement)]
+struct PieceChip {
+    id: ElementId,
+    chip: Stateful<Div>,
+    card: CardBuild,
+}
+
+impl RenderOnce for PieceChip {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state = window.use_keyed_state(self.id, cx, |_, _| PieceCard::default());
+
+        let shut = {
+            let state = state.clone();
+            move |cx: &mut App| {
+                state.update(cx, |card, cx| {
+                    card.0 = None;
+                    cx.notify();
+                });
+            }
+        };
+        let open = {
+            let state = state.clone();
+            move |position: Point<Pixels>, window: &mut Window, cx: &mut App| {
+                state.update(cx, |card, cx| {
+                    let focus = cx.focus_handle();
+                    focus.focus(window);
+                    card.0 = Some((position, focus));
+                    cx.notify();
+                });
+            }
+        };
+
+        let held = state.read(cx).0.clone();
+        let overlay = held.map(|(position, focus)| {
+            let escape = shut.clone();
+            let face = div()
+                .track_focus(&focus)
+                .on_key_down(move |event: &KeyDownEvent, _, cx| {
+                    if event.keystroke.key == "escape" {
+                        cx.stop_propagation();
+                        escape(cx);
+                    }
+                })
+                .occlude()
+                .cursor_default()
+                .p(tokens::SPACE_SM)
+                .rounded(tokens::RADIUS)
+                .border_1()
+                .border_color(palette::border_light())
+                .bg(palette::bg_elevated_opaque())
+                .shadow_md()
+                .child((self.card)(window, cx));
+
+            over_window(position, face, shut, window)
+        });
+
+        let left = open.clone();
+        hinted(self.chip, overlay.is_some())
+            .on_click(move |event, window, cx| left(event.position(), window, cx))
+            .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                cx.stop_propagation();
+                open(event.position, window, cx);
+            })
+            .children(overlay)
+    }
+}
+
+/// One look a piece can have, as a row of its card.
+fn look_row(ix: usize, label: SharedString, picked: bool) -> Stateful<Div> {
+    div()
+        .id(("piece-look", ix))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(tokens::SPACE_SM)
+        .px(tokens::SPACE_SM)
+        .py(tokens::SPACE_XS)
+        .rounded(tokens::RADIUS)
+        .text_sm()
+        .cursor_pointer()
+        .hover(|row| row.bg(palette::bg_menu_hover()))
+        .child(label)
+        .when(picked, |row| {
+            row.child(
+                svg()
+                    .path(icons::CHECK)
+                    .size(px(12.))
+                    .flex_none()
+                    .text_color(palette::accent()),
+            )
+        })
 }
 
 fn chip(label: SharedString, icon: Option<&'static str>, dimmed: bool) -> Div {
@@ -646,6 +774,14 @@ fn removed_at<V: Copy>(rows: &[Vec<V>], at: (usize, usize)) -> Vec<Vec<V>> {
     rows
 }
 
+fn with_look<V: Copy>(rows: &[Vec<V>], at: (usize, usize), look: V) -> Vec<Vec<V>> {
+    let mut rows = rows.to_vec();
+    if let Some(slot) = rows.get_mut(at.0).and_then(|row| row.get_mut(at.1)) {
+        *slot = look;
+    }
+    rows
+}
+
 fn removed_row<V: Copy>(rows: &[Vec<V>], at: usize) -> Vec<Vec<V>> {
     let mut rows = rows.to_vec();
     if rows.len() > 1 && at < rows.len() {
@@ -774,6 +910,29 @@ pub fn arrange_editor<P: 'static, V: PartialEq + Copy + 'static>(
         &[items.to_vec()],
         Some(1),
         Manner::shown(),
+        None,
+        move |this, rows, cx| apply(this, rows.into_iter().next().unwrap_or_default(), cx),
+        cx,
+    )
+}
+
+/// [`arrange_editor`] where a piece can also run a command on a double-click.
+pub fn arrange_editor_with_actions<P: 'static, V: PartialEq + Copy + 'static>(
+    id: &'static str,
+    registry: impl Into<Arrangement<V>>,
+    items: &[V],
+    slots: ActionSlots<P, V>,
+    set: &PieceActions,
+    apply: impl Fn(&mut P, Vec<V>, &mut Context<P>) + Clone + 'static,
+    cx: &mut Context<P>,
+) -> Stateful<Div> {
+    rows_editor(
+        id,
+        registry,
+        &[items.to_vec()],
+        Some(1),
+        Manner::shown(),
+        Some((slots, set)),
         move |this, rows, cx| apply(this, rows.into_iter().next().unwrap_or_default(), cx),
         cx,
     )
@@ -796,6 +955,7 @@ pub fn arrange_editor_captioned<P: 'static, V: PartialEq + Copy + 'static>(
         &[items.to_vec()],
         Some(1),
         Manner::sequence(captions),
+        None,
         move |this, rows, cx| apply(this, rows.into_iter().next().unwrap_or_default(), cx),
         cx,
     )
@@ -809,7 +969,33 @@ pub fn arrange_rows_editor<P: 'static, V: PartialEq + Copy + 'static>(
     apply: impl Fn(&mut P, Vec<Vec<V>>, &mut Context<P>) + Clone + 'static,
     cx: &mut Context<P>,
 ) -> Stateful<Div> {
-    rows_editor(id, registry, rows, max_rows, Manner::shown(), apply, cx)
+    let manner = Manner::shown();
+    rows_editor(id, registry, rows, max_rows, manner, None, apply, cx)
+}
+
+/// [`arrange_rows_editor`] where a piece can also run a command on a double-click.
+#[allow(clippy::too_many_arguments)]
+pub fn arrange_rows_editor_with_actions<P: 'static, V: PartialEq + Copy + 'static>(
+    id: &'static str,
+    registry: impl Into<Arrangement<V>>,
+    rows: &[Vec<V>],
+    max_rows: Option<usize>,
+    slots: ActionSlots<P, V>,
+    set: &PieceActions,
+    apply: impl Fn(&mut P, Vec<Vec<V>>, &mut Context<P>) + Clone + 'static,
+    cx: &mut Context<P>,
+) -> Stateful<Div> {
+    let manner = Manner::shown();
+    rows_editor(
+        id,
+        registry,
+        rows,
+        max_rows,
+        manner,
+        Some((slots, set)),
+        apply,
+        cx,
+    )
 }
 
 /// Where the plus on a tray entry puts it in its row.
@@ -844,12 +1030,14 @@ impl Manner {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn rows_editor<P: 'static, V: PartialEq + Copy + 'static>(
     id: &'static str,
     registry: impl Into<Arrangement<V>>,
     rows: &[Vec<V>],
     max_rows: Option<usize>,
     manner: Manner,
+    slots: Option<(ActionSlots<P, V>, &PieceActions)>,
     apply: impl Fn(&mut P, Vec<Vec<V>>, &mut Context<P>) + Clone + 'static,
     cx: &mut Context<P>,
 ) -> Stateful<Div> {
@@ -877,7 +1065,11 @@ fn rows_editor<P: 'static, V: PartialEq + Copy + 'static>(
                 label: entry.label.clone(),
                 icon: entry.icon,
             };
-            let picks = !entry.variants.is_empty();
+            let named = slots.and_then(|(slots, _)| Some((slots, (slots.slot)(value)?)));
+            let picks = !entry.variants.is_empty() || named.is_some();
+            let acts = slots
+                .zip(named)
+                .is_some_and(|((_, set), (_, piece))| set.has(piece));
             let variant_label = entry
                 .variants
                 .iter()
@@ -925,6 +1117,15 @@ fn rows_editor<P: 'static, V: PartialEq + Copy + 'static>(
                             .child(label),
                     )
                 })
+                .when(acts, |chip| {
+                    chip.child(
+                        svg()
+                            .path(icons::POINTER)
+                            .size(px(10.))
+                            .flex_none()
+                            .text_color(palette::accent()),
+                    )
+                })
                 .child(chip_action(icons::CLOSE).on_mouse_down(
                     gpui::MouseButton::Left,
                     cx.listener(move |this, _, _, cx| {
@@ -943,6 +1144,47 @@ fn rows_editor<P: 'static, V: PartialEq + Copy + 'static>(
             let pick_rows = rows.clone();
             let pick_apply = apply.clone();
             let variants = entry.variants.clone();
+
+            if let Some((slots, piece)) = named {
+                let label = entry.label.clone();
+                let card: CardBuild = Rc::new(move |window, cx| {
+                    let Some(this) = weak.upgrade() else {
+                        return div().into_any_element();
+                    };
+
+                    let looks = variants.iter().enumerate().map(|(at, (label, variant))| {
+                        let variant = *variant;
+                        let weak = weak.clone();
+                        let rows = pick_rows.clone();
+                        let apply = pick_apply.clone();
+                        look_row(at, label.clone(), variant == value).on_click(move |_, _, cx| {
+                            let rows = with_look(&rows, (row_ix, ix), variant);
+                            if let Some(this) = weak.upgrade() {
+                                this.update(cx, |this, cx| apply(this, rows, cx));
+                            }
+                        })
+                    });
+                    let looks =
+                        (!variants.is_empty()).then(|| div().flex().flex_col().children(looks));
+                    let fields = slots.fields(&this, piece, window, cx);
+
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(tokens::SPACE_SM)
+                        .child(div().text_sm().child(label.clone()))
+                        .children(looks)
+                        .child(fields)
+                        .into_any_element()
+                });
+                bar = bar.child(PieceChip {
+                    id: chip_id,
+                    chip: placed,
+                    card,
+                });
+                continue;
+            }
+
             let menu: MenuBuild = Rc::new(move |mut menu, _, _| {
                 for (label, variant) in &variants {
                     let variant = *variant;
@@ -953,12 +1195,7 @@ fn rows_editor<P: 'static, V: PartialEq + Copy + 'static>(
                         PopupMenuItem::new(label.clone())
                             .checked(variant == value)
                             .on_click(move |_, _, cx| {
-                                let mut rows = rows.clone();
-                                if let Some(slot) =
-                                    rows.get_mut(row_ix).and_then(|row| row.get_mut(ix))
-                                {
-                                    *slot = variant;
-                                }
+                                let rows = with_look(&rows, (row_ix, ix), variant);
                                 if let Some(this) = weak.upgrade() {
                                     this.update(cx, |this, cx| apply(this, rows, cx));
                                 }

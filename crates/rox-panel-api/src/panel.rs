@@ -18,7 +18,7 @@ use rox_design::palette::deferred;
 use rox_dock::{OpenPanelSettings, Panel, PanelInfo, PanelState, PanelView, TabPanel};
 use serde::{Deserialize, Serialize};
 
-use crate::actions::{FocusSearch, JumpToPlaying, SeekBackward, SeekForward, TogglePlayback};
+use crate::actions::{FocusSearch, SeekBackward, SeekForward, TogglePlayback};
 use crate::pin::Pin;
 use crate::query::shared_query::SharedQuery;
 use crate::toast::{self, Toast};
@@ -132,11 +132,31 @@ impl TabHosts {
 #[derive(Default)]
 pub struct Jumps;
 
-impl EventEmitter<JumpToPlaying> for Jumps {}
+/// One jump to the playing track, as the panels following it hear it.
+pub struct Jump {
+    /// The panels it moves. None moves every panel in the window.
+    within: Option<Vec<EntityId>>,
+    /// The view holding them comes on screen with this jump.
+    opening: bool,
+}
+
+impl EventEmitter<Jump> for Jumps {}
 
 impl Jumps {
     pub fn jump(&mut self, cx: &mut Context<Self>) {
-        cx.emit(JumpToPlaying);
+        cx.emit(Jump {
+            within: None,
+            opening: false,
+        });
+    }
+
+    /// Jumps in `panels` alone. A grid elsewhere would replace the shared selection with its
+    /// own pick, or filter the library by it.
+    pub fn jump_within(&mut self, panels: Vec<EntityId>, opening: bool, cx: &mut Context<Self>) {
+        cx.emit(Jump {
+            within: Some(panels),
+            opening,
+        });
     }
 }
 
@@ -146,8 +166,32 @@ pub fn follow_jumps<T: 'static>(
     jump: fn(&mut T, &mut Context<T>),
     cx: &mut Context<T>,
 ) -> Subscription {
-    cx.subscribe(&state.jumps, move |this, _, _: &JumpToPlaying, cx| {
-        jump(this, cx)
+    follow_jumps_opening(state, jump, jump, cx)
+}
+
+/// [`follow_jumps`] for a panel that glides or leaves a visible row where it is. `open` runs
+/// when the jump also brings the panel on screen, and puts the track in place by its first frame.
+pub fn follow_jumps_opening<T: 'static>(
+    state: &AppState,
+    jump: fn(&mut T, &mut Context<T>),
+    open: fn(&mut T, &mut Context<T>),
+    cx: &mut Context<T>,
+) -> Subscription {
+    let own = cx.entity_id();
+
+    cx.subscribe(&state.jumps, move |this, _, event: &Jump, cx| {
+        if event
+            .within
+            .as_ref()
+            .is_some_and(|panels| !panels.contains(&own))
+        {
+            return;
+        }
+
+        match event.opening {
+            true => open(this, cx),
+            false => jump(this, cx),
+        }
     })
 }
 
@@ -2119,7 +2163,7 @@ impl Element for Themed {
         &mut self,
         _id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
+        bounds: Bounds<Pixels>,
         _request_layout: &mut Self::RequestLayoutState,
         window: &mut Window,
         cx: &mut App,
@@ -2263,7 +2307,7 @@ impl Render for PopoutHost {
         let player = self.state.player.entity_id();
         palette::note_focus(player, window.is_window_active(), cx);
         window_body(player, || {
-            div()
+            let body = div()
                 .flex()
                 .flex_col()
                 .size_full()

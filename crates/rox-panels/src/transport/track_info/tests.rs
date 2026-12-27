@@ -3,17 +3,25 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Context, FocusHandle, IntoElement, Modifiers, Render, TestAppContext, Window, div, point,
-    prelude::*, px,
+    App, Context, FocusHandle, IntoElement, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
+    Render, TestAppContext, Window, div, point, prelude::*, px,
 };
 
+use rox_panel_api::piece_actions::{PieceClick, PieceSlot};
+
 use super::{
-    CountText, DividerStyle, GapLength, InfoPiece, MarqueeScroll, Motion, PieceTexts, RowBit,
-    RowCycle, ScrobbleStyle, TrackInfoConfig, editor_rows, heart, icons, opening_alpha,
-    reveal_alphas, row_bits,
+    CountText, DividerStyle, GapLength, InfoPiece, MarqueeScroll, Motion, PiecePress, PieceTexts,
+    Presses, RowBit, RowCycle, ScrobbleStyle, Segment, TrackInfoConfig, editor_rows, heart, icons,
+    opening_alpha, reveal_alphas, row_bits, run_line,
 };
 use crate::marks::Marks;
 use crate::panel::Align;
+
+fn read(run: &[Segment]) -> Vec<(String, bool)> {
+    run.iter()
+        .map(|segment| (segment.text(), segment.muted))
+        .collect()
+}
 
 fn texts() -> PieceTexts {
     PieceTexts {
@@ -47,7 +55,9 @@ fn scrobble_counts_join_the_byline_and_drop_out_until_known() {
     let pieces = [InfoPiece::Artist, ARTIST_TEXT, TRACK_TEXT];
 
     let bits = row_bits(&pieces, &texts(), None);
-    assert!(matches!(&bits[..], [RowBit::Run(run)] if run == &vec![("USAO".to_string(), true)]));
+    assert!(
+        matches!(&bits[..], [RowBit::Run(run)] if read(run) == vec![("USAO".to_string(), true)])
+    );
 
     let mut known = texts();
     known.artist_scrobbles = counted("1,364 artist scrobbles", "1,364");
@@ -57,10 +67,11 @@ fn scrobble_counts_join_the_byline_and_drop_out_until_known() {
         panic!("expected one run");
     };
     assert!(
-        run == &vec![(
-            "USAO - 1,364 artist scrobbles - 42 track scrobbles".to_string(),
-            true
-        )]
+        read(run)
+            == vec![(
+                "USAO - 1,364 artist scrobbles - 42 track scrobbles".to_string(),
+                true
+            )]
     );
 }
 
@@ -223,8 +234,8 @@ fn each_count_draws_its_own_variant() {
             RowBit::Badge(InfoPiece::ArtistScrobbles(ScrobbleStyle::Badge), count),
             RowBit::Run(track),
         ] if count == "1,364"
-            && artist == &vec![("USAO".to_string(), true)]
-            && track == &vec![("42 track scrobbles".to_string(), true)]
+            && read(artist) == vec![("USAO".to_string(), true)]
+            && read(track) == vec![("42 track scrobbles".to_string(), true)]
     ));
 }
 
@@ -337,10 +348,11 @@ fn the_stock_row_reads_as_the_classic_line() {
         panic!("expected a run");
     };
     assert!(
-        run == &vec![
-            ("05. Level Up (2:17)".to_string(), false),
-            ("USAO - REVOLUTION BEATZ".to_string(), true),
-        ]
+        read(run)
+            == vec![
+                ("05. Level Up (2:17)".to_string(), false),
+                ("USAO - REVOLUTION BEATZ".to_string(), true),
+            ]
     );
 }
 
@@ -360,7 +372,7 @@ fn fixed_pieces_cut_runs_and_empty_fields_drop() {
         panic!("expected a run");
     };
 
-    assert!(run == &vec![("USAO".to_string(), true)]);
+    assert!(read(run) == vec![("USAO".to_string(), true)]);
 }
 
 #[test]
@@ -377,10 +389,11 @@ fn the_source_mark_trails_the_row_it_marks() {
         panic!("expected a run");
     };
     assert!(
-        run == &vec![
-            ("Level Up".to_string(), false),
-            ("USAO - REVOLUTION BEATZ".to_string(), true),
-        ]
+        read(run)
+            == vec![
+                ("Level Up".to_string(), false),
+                ("USAO - REVOLUTION BEATZ".to_string(), true),
+            ]
     );
     assert!(matches!(&bits[1], RowBit::Glyph(path) if path == icons::RADIO));
 
@@ -587,6 +600,7 @@ impl Render for HeartBar {
             self.marks,
             1.,
             &self.focus,
+            None,
             toggle,
         ))
     }
@@ -611,4 +625,205 @@ fn a_press_on_the_heart_still_focuses_its_panel(cx: &mut TestAppContext) {
         assert!(cx.update(|window, _| focus.is_focused(window)));
         assert_eq!(toggles.get(), usize::from(id.is_some()));
     }
+}
+
+#[test]
+fn a_saved_panel_without_actions_stays_as_it_is() {
+    let config: TrackInfoConfig = serde_json::from_str("{}").unwrap();
+    assert!(config.piece_actions.is_empty());
+
+    let saved = serde_json::to_value(&config).unwrap();
+    assert!(saved.get("piece_actions").is_none());
+
+    let mut set = config;
+    set.piece_actions
+        .set_action(PieceSlot::readout("title"), "jump_to_playing:Songs".into());
+    let saved = serde_json::to_value(&set).unwrap();
+    let back: TrackInfoConfig = serde_json::from_value(saved).unwrap();
+    assert!(back.piece_actions == set.piece_actions);
+}
+
+#[test]
+fn a_piece_saves_its_action_under_its_own_name() {
+    for spec in super::ITEMS {
+        let Some(slot) = spec.value.action_slot() else {
+            continue;
+        };
+        let saved = serde_json::to_value(spec.value).unwrap();
+        let own = saved
+            .as_str()
+            .map(str::to_string)
+            .or_else(|| saved.as_object()?.keys().next().cloned());
+        assert_eq!(own.as_deref(), Some(slot.name));
+    }
+}
+
+thread_local! {
+    static RUNS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// A title on an anchored panel, which zooms the window on a second press.
+struct TitleBar {
+    piece: &'static str,
+    click: PieceClick,
+    focus: FocusHandle,
+    firsts: Rc<Cell<usize>>,
+    zooms: Rc<Cell<usize>>,
+}
+
+impl Render for TitleBar {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let press = PiecePress {
+            action: "jump_to_playing".into(),
+            click: self.click,
+            tip: "Double-click: Jump to Playing".into(),
+            run: |_, _: &mut Window, _: &mut App| {
+                RUNS.set(RUNS.get() + 1);
+                true
+            },
+        };
+        let (firsts, zooms) = (self.firsts.clone(), self.zooms.clone());
+        let presses = Presses(vec![(self.piece, press)]);
+        let segments = [
+            Segment {
+                muted: false,
+                parts: vec![(Some(InfoPiece::Title), "Level Up".into())],
+            },
+            Segment {
+                muted: true,
+                parts: vec![
+                    (Some(InfoPiece::Artist), "USAO".into()),
+                    (Some(InfoPiece::Album), "REVOLUTION BEATZ".into()),
+                ],
+            },
+        ];
+
+        div()
+            .track_focus(&self.focus)
+            .size(px(300.))
+            .on_mouse_down(MouseButton::Left, move |event, _, _| {
+                let count = if event.click_count == 2 {
+                    &zooms
+                } else {
+                    &firsts
+                };
+                count.set(count.get() + 1);
+            })
+            .child(run_line(&segments, &presses, 0))
+    }
+}
+
+#[gpui::test]
+fn a_double_click_on_the_title_runs_once_and_leaves_the_window_alone(cx: &mut TestAppContext) {
+    let (firsts, zooms) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+    let (bar, cx) = cx.add_window_view(|_, cx| TitleBar {
+        piece: "title",
+        click: PieceClick::Double,
+        focus: cx.focus_handle(),
+        firsts: firsts.clone(),
+        zooms: zooms.clone(),
+    });
+    let focus = bar.read_with(cx, |bar, _| bar.focus.clone());
+    let press = |x: f32, click_count: usize| MouseDownEvent {
+        button: MouseButton::Left,
+        position: point(px(x), px(8.)),
+        click_count,
+        ..MouseDownEvent::default()
+    };
+    RUNS.set(0);
+
+    // The panel under the title still gets the first press, for its focus and its drag.
+    cx.simulate_event(press(6., 1));
+    assert_eq!((RUNS.get(), firsts.get(), zooms.get()), (0, 1, 0));
+    assert!(cx.update(|window, _| focus.is_focused(window)));
+
+    cx.simulate_event(press(6., 2));
+    assert_eq!((RUNS.get(), firsts.get(), zooms.get()), (1, 1, 0));
+
+    // Off the title the panel keeps its own double-click.
+    cx.simulate_event(press(290., 2));
+    assert_eq!((RUNS.get(), zooms.get()), (1, 1));
+}
+
+#[gpui::test]
+fn a_picked_press_is_the_only_one_that_runs(cx: &mut TestAppContext) {
+    for click in [PieceClick::Single, PieceClick::Middle] {
+        let (firsts, zooms) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        let (_, cx) = cx.add_window_view(|_, cx| TitleBar {
+            piece: "title",
+            click,
+            focus: cx.focus_handle(),
+            firsts: firsts.clone(),
+            zooms: zooms.clone(),
+        });
+        let mut press = |button: MouseButton, up: f32, click_count: usize| {
+            RUNS.set(0);
+            cx.simulate_event(MouseDownEvent {
+                button,
+                position: point(px(6.), px(8.)),
+                click_count,
+                ..MouseDownEvent::default()
+            });
+            cx.simulate_event(MouseUpEvent {
+                button,
+                position: point(px(up), px(8.)),
+                click_count,
+                ..MouseUpEvent::default()
+            });
+            RUNS.get()
+        };
+
+        let (left, middle) = match click {
+            PieceClick::Middle => (0, 1),
+            _ => (1, 0),
+        };
+        assert_eq!(press(MouseButton::Left, 6., 1), left);
+        assert_eq!(press(MouseButton::Middle, 6., 1), middle);
+        assert_eq!(press(MouseButton::Right, 6., 1), 0);
+        assert_eq!(
+            firsts.get(),
+            1,
+            "the panel gets the left press for its drag"
+        );
+
+        // Let go off the piece, as after a drag.
+        assert_eq!(press(MouseButton::Left, 290., 1), 0);
+
+        // A quick second click is one more click on the piece, and the window's own otherwise.
+        assert_eq!(press(MouseButton::Left, 6., 2), left);
+        assert_eq!(zooms.get(), 1 - left);
+    }
+}
+
+#[gpui::test]
+fn each_piece_of_one_text_runs_only_its_own_action(cx: &mut TestAppContext) {
+    let (firsts, zooms) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+    let (_, cx) = cx.add_window_view(|_, cx| TitleBar {
+        piece: "artist",
+        click: PieceClick::Double,
+        focus: cx.focus_handle(),
+        firsts: firsts.clone(),
+        zooms: zooms.clone(),
+    });
+    RUNS.set(0);
+
+    // Across the title, the artist and the album in steps finer than any of them.
+    let mut ran = Vec::new();
+    for step in 0..75 {
+        let before = RUNS.get();
+        cx.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position: point(px(step as f32 * 4.), px(8.)),
+            click_count: 2,
+            ..MouseDownEvent::default()
+        });
+        ran.push(RUNS.get() > before);
+    }
+
+    let first = ran.iter().position(|ran| *ran).unwrap();
+    let last = ran.iter().rposition(|ran| *ran).unwrap();
+    assert!(first > 0, "the title before it has no action");
+    assert!(last < 74, "nor has the album after it");
+    assert!(ran[first..=last].iter().all(|ran| *ran));
+    assert_eq!(zooms.get(), 75 - (last - first + 1));
 }

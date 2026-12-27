@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use gpui::{
-    App, Axis, Context, Div, EntityId, EventEmitter, FocusHandle, Focusable, WeakEntity, Window,
-    canvas, div, prelude::*, px, relative,
+    AnyWindowHandle, App, Axis, Context, Div, EntityId, EventEmitter, FocusHandle, Focusable,
+    WeakEntity, Window, canvas, div, prelude::*, px, relative,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
@@ -17,12 +17,32 @@ use rox_design::palette;
 use rox_design::tokens;
 use rox_panel_api::panel::{self, AppState, PanelChrome, PanelSettings};
 use rox_panel_api::panel_settings;
+use rox_panel_api::piece_actions::{
+    ActionFields, ActionSlots, PieceActions, PiecePress, PieceSlot,
+};
+use rox_panel_kit::ui::{Query, Section};
 
 const DIVIDER_W: f32 = 5.0;
 
 const TITLE_H: f32 = 40.0;
 
 const SHARE_MIN: f32 = 0.05;
+
+/// A heading's action goes by its slot. The slots past these have headings that can't be clicked.
+const HEADINGS: [PieceSlot; 12] = [
+    PieceSlot::readout("0"),
+    PieceSlot::readout("1"),
+    PieceSlot::readout("2"),
+    PieceSlot::readout("3"),
+    PieceSlot::readout("4"),
+    PieceSlot::readout("5"),
+    PieceSlot::readout("6"),
+    PieceSlot::readout("7"),
+    PieceSlot::readout("8"),
+    PieceSlot::readout("9"),
+    PieceSlot::readout("10"),
+    PieceSlot::readout("11"),
+];
 
 fn default_ratio() -> f32 {
     0.5
@@ -42,6 +62,9 @@ pub struct GroupConfig {
     /// Each cell whose panel has a custom title shows it as a heading above the panel.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub titles: bool,
+    /// What a click on a heading runs, by the number of its slot.
+    #[serde(default, skip_serializing_if = "PieceActions::is_empty")]
+    pub title_actions: PieceActions,
 }
 
 impl Default for GroupConfig {
@@ -52,6 +75,7 @@ impl Default for GroupConfig {
             ratio: default_ratio(),
             dividers: Vec::new(),
             titles: false,
+            title_actions: PieceActions::default(),
         }
     }
 }
@@ -83,6 +107,8 @@ pub struct GroupPanel {
     focus: FocusHandle,
     tab_panel: Option<WeakEntity<TabPanel>>,
     introduced: bool,
+    /// The window the panel draws in, since its settings draw in one of their own.
+    window: Option<AnyWindowHandle>,
 }
 
 impl GroupPanel {
@@ -116,6 +142,7 @@ impl GroupPanel {
             focus: cx.focus_handle(),
             tab_panel: None,
             introduced: false,
+            window: None,
         }
     }
 
@@ -136,6 +163,11 @@ impl GroupPanel {
     }
 
     fn set_slot(&mut self, ix: usize, slot: Slot, cx: &mut Context<Self>) {
+        if slot.is_none()
+            && let Some(&heading) = HEADINGS.get(ix)
+        {
+            self.config.title_actions.set_action(heading, String::new());
+        }
         self.slots[ix] = slot;
         self.slots_changed(cx);
     }
@@ -175,6 +207,12 @@ impl GroupPanel {
             return;
         }
         self.slots.remove(ix);
+
+        // The empty slot had no heading. Each one after it moves up a place.
+        for pair in HEADINGS.windows(2).skip(ix) {
+            self.config.title_actions.swap(pair[0], pair[1]);
+        }
+
         let seam = ix.min(self.config.dividers.len() - 1);
         self.config.dividers.remove(seam);
         self.dividers.pop();
@@ -189,6 +227,9 @@ impl GroupPanel {
             return;
         }
         self.slots.swap(ix, other);
+        if let (Some(&a), Some(&b)) = (HEADINGS.get(ix), HEADINGS.get(other)) {
+            self.config.title_actions.swap(a, b);
+        }
         composite::layout_changed(&self.tab_panel, cx);
         cx.notify();
     }
@@ -213,7 +254,7 @@ impl GroupPanel {
         cx.notify();
     }
 
-    fn title(&self, ix: usize, cx: &App) -> Option<gpui::SharedString> {
+    fn heading(&self, ix: usize, cx: &App) -> Option<gpui::SharedString> {
         if !self.config.titles {
             return None;
         }
@@ -234,7 +275,7 @@ impl GroupPanel {
     ) -> Option<(gpui::Size<gpui::Pixels>, gpui::Size<gpui::Pixels>)> {
         let child = self.slots[ix].as_ref()?;
         let (mut min, mut max) = (child.min_size(cx), child.max_size(cx));
-        if self.title(ix, cx).is_some() {
+        if self.heading(ix, cx).is_some() {
             min.height += px(TITLE_H);
             if max.height < gpui::Pixels::MAX {
                 max.height += px(TITLE_H);
@@ -247,8 +288,13 @@ impl GroupPanel {
         let content = match &self.slots[ix] {
             Some(child) => {
                 let slot = composite::menu_routed_slot(child, &self.tab_panel, window, cx);
-                match self.title(ix, cx) {
-                    Some(title) => titled(title, slot),
+                match self.heading(ix, cx) {
+                    Some(title) => {
+                        let press = HEADINGS
+                            .get(ix)
+                            .and_then(|&heading| self.config.title_actions.press(heading));
+                        titled(ix, title, press, slot)
+                    }
                     None => slot,
                 }
             }
@@ -561,8 +607,13 @@ impl GroupPanel {
 }
 
 /// Sits on the panel's own inset, so the heading lines up with what the panel draws under it.
-fn titled(title: gpui::SharedString, slot: Div) -> Div {
+fn titled(ix: usize, title: gpui::SharedString, press: Option<PiecePress>, slot: Div) -> Div {
     let inset = rox_core::settings::app_frame().margin.positive().left;
+    let title = div().truncate().child(title);
+    let title = match press {
+        Some(press) => press.apply(("group-heading", ix), title),
+        None => title.into_any_element(),
+    };
 
     div()
         .size_full()
@@ -580,7 +631,7 @@ fn titled(title: gpui::SharedString, slot: Div) -> Div {
                 .text_lg()
                 .font_weight(gpui::FontWeight::BOLD)
                 .text_color(palette::text_bright())
-                .child(div().truncate().child(title)),
+                .child(title),
         )
         .child(div().flex_1().min_h_0().child(slot))
 }
@@ -600,6 +651,85 @@ impl PanelSettings for GroupPanel {
 
     fn chrome_mut(&mut self) -> &mut PanelChrome {
         &mut self.config.chrome
+    }
+
+    fn behavior_section(
+        &mut self,
+        q: &Query,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<Section> {
+        let headings: Vec<_> = (0..self.slots.len())
+            .filter_map(|ix| Some((ix, *HEADINGS.get(ix)?, self.heading(ix, cx)?)))
+            .collect();
+        let panel = cx.entity().downgrade();
+        let slots = ActionSlots {
+            slot: |ix: usize| HEADINGS.get(ix).copied(),
+            actions: |this: &mut Self| &mut this.config.title_actions,
+            window: |this| this.window,
+        };
+
+        vec![Section::bare(q, |rows| {
+            let rows = rows
+                .keyed(
+                    "group-panel-split",
+                    &["stacked", "side", "row", "column", "direction"],
+                    panel::choices_shared(
+                        &[
+                            (rox_i18n::t!("group-panel-side-by-side"), false),
+                            (rox_i18n::t!("group-panel-stacked"), true),
+                        ],
+                        self.config.stacked,
+                        |this: &mut Self, stacked, cx| {
+                            composite::edit_config(
+                                &mut this.config,
+                                &this.tab_panel,
+                                cx,
+                                |config| config.stacked = stacked,
+                            );
+                            cx.notify();
+                        },
+                        cx,
+                    ),
+                )
+                .keyed(
+                    "group-panel-show-titles",
+                    &["heading", "name"],
+                    panel::toggle(
+                        self.config.titles,
+                        |this: &mut Self, on, cx| {
+                            composite::edit_config(
+                                &mut this.config,
+                                &this.tab_panel,
+                                cx,
+                                |config| config.titles = on,
+                            );
+                            cx.notify();
+                        },
+                        cx,
+                    ),
+                );
+
+            headings
+                .into_iter()
+                .fold(rows, |rows, (ix, heading, title)| {
+                    let fields = ActionFields {
+                        slots,
+                        panel: panel.clone(),
+                        piece: heading,
+                    };
+
+                    rows.labelled(&title.clone(), &["heading", "click"], || {
+                        rox_panel_kit::setting_block(
+                            title,
+                            Some(rox_i18n::t!("group-panel-title-action")),
+                            None,
+                            div().id(("group-heading-action", ix)).child(fields),
+                        )
+                        .into_any_element()
+                    })
+                })
+        })]
     }
 
     fn set_custom_title(&mut self, title: Option<String>, cx: &mut Context<Self>) {
@@ -854,6 +984,8 @@ impl Render for GroupPanel {
         );
         composite::lead_strip(self.strip_lead(), cx);
 
+        self.window = Some(window.window_handle());
+
         let chrome = self.config.chrome.clone();
         panel::themed(&chrome, || self.body(window, cx))
     }
@@ -861,7 +993,22 @@ impl Render for GroupPanel {
 
 #[cfg(test)]
 mod tests {
-    use super::reshapes;
+    use super::{GroupConfig, HEADINGS, reshapes};
+
+    #[test]
+    fn headings_that_trade_places_keep_their_actions() {
+        let mut config = GroupConfig::default();
+        let actions = &mut config.title_actions;
+        actions.set_action(HEADINGS[1], "show_view:Queue".into());
+        actions.swap(HEADINGS[1], HEADINGS[2]);
+
+        assert_eq!(actions.action(HEADINGS[1]), "");
+        assert_eq!(actions.action(HEADINGS[2]), "show_view:Queue");
+
+        for (ix, heading) in HEADINGS.iter().enumerate() {
+            assert_eq!(serde_json::json!(ix).to_string(), heading.name);
+        }
+    }
 
     #[test]
     fn a_locked_layout_or_group_offers_no_arrangement_edits() {

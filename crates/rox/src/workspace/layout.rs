@@ -593,6 +593,8 @@ impl Workspace {
     }
 
     pub(crate) fn save_layout_soon(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        crate::panels::navigation::tabs::refresh(cx);
+
         self.save_task = Some(cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(SAVE_DEBOUNCE).await;
             this.update_in(cx, |this, window, cx| this.persist(window, cx))

@@ -2,8 +2,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    App, Context, Entity, Focusable as _, MouseButton, Pixels, ScrollStrategy, SharedString,
-    Subscription, UniformListScrollHandle, Window, div, prelude::*, px, svg, uniform_list,
+    App, Context, Entity, Focusable as _, Length, MouseButton, Pixels, ScrollStrategy,
+    SharedString, Subscription, UniformListScrollHandle, Window, div, prelude::*, px, svg,
+    uniform_list,
 };
 use gpui_component::input::{Enter, Input, InputEvent, InputState, MoveDown, MoveUp};
 use gpui_component::popover::Popover;
@@ -43,7 +44,7 @@ pub fn search_picker<P, A>(
     empty: SharedString,
     apply: A,
     cx: &mut Context<P>,
-) -> impl IntoElement + use<P, A>
+) -> SearchPicker
 where
     P: 'static,
     A: Fn(&mut P, Option<String>, &mut Context<P>) + 'static,
@@ -196,7 +197,7 @@ impl Search {
 }
 
 #[derive(IntoElement)]
-pub(crate) struct SearchPicker {
+pub struct SearchPicker {
     id: &'static str,
     rows: Arc<Vec<PickRow>>,
     label: SharedString,
@@ -204,7 +205,7 @@ pub(crate) struct SearchPicker {
     placeholder: SharedString,
     empty: SharedString,
     glyph: Option<SharedString>,
-    width: Option<Pixels>,
+    width: Option<Length>,
     pick: Pick,
 }
 
@@ -221,7 +222,13 @@ impl SearchPicker {
     }
 
     pub(crate) fn width(mut self, width: Pixels) -> Self {
-        self.width = Some(width);
+        self.width = Some(width.into());
+        self
+    }
+
+    /// As wide as what it's in.
+    pub fn full_width(mut self) -> Self {
+        self.width = Some(Length::Auto);
         self
     }
 }

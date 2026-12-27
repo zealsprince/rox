@@ -311,7 +311,8 @@ impl GenreGridPanel {
             },
         );
         let selection_ids = state.selection.read(cx).tracks().to_vec();
-        let _jumps = panel::follow_jumps(&state, Self::jump_to_playing, cx);
+        let _jumps =
+            panel::follow_jumps_opening(&state, Self::jump_to_playing, Self::open_on_playing, cx);
         let _selection_changed = cx.subscribe(
             &state.selection,
             |this: &mut Self, _, event: &SelectionEvent, cx| {
@@ -399,6 +400,11 @@ impl GenreGridPanel {
         self.core.select_only(cell_ix);
         self.publish(cx);
         self.follow_playing(cx);
+    }
+
+    fn open_on_playing(&mut self, cx: &mut Context<Self>) {
+        self.jump_to_playing(cx);
+        self.core.open_on_playing();
     }
 
     fn touch_resume(&mut self, cx: &mut Context<Self>) {
@@ -1611,6 +1617,7 @@ impl GenreGridPanel {
         let lanes = self.lanes();
         let line_count = self.cells.len().div_ceil(lanes);
         let side = self.tile_side();
+        self.core.settle_follow(lanes);
 
         let dt = self.core.last_tick.elapsed().as_secs_f32().min(0.05);
         self.core.last_tick = Instant::now();

@@ -460,7 +460,8 @@ impl ArtPanel {
             },
         );
         let selection_ids = state.selection.read(cx).tracks().to_vec();
-        let _jumps = panel::follow_jumps(&state, Self::jump_to_playing, cx);
+        let _jumps =
+            panel::follow_jumps_opening(&state, Self::jump_to_playing, Self::open_on_playing, cx);
         let _selection_changed = cx.subscribe(
             &state.selection,
             |this: &mut Self, _, event: &SelectionEvent, cx| {
@@ -598,6 +599,12 @@ impl ArtPanel {
         };
         self.select_only(cell_ix, cx);
         self.follow_playing(cx);
+    }
+
+    fn open_on_playing(&mut self, cx: &mut Context<Self>) {
+        self.jump_to_playing(cx);
+        self.pos = self.goal;
+        self.centered = self.playing_ix;
     }
 
     fn touch_resume(&mut self, cx: &mut Context<Self>) {

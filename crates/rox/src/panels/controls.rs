@@ -16,6 +16,7 @@ use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_panel_api::buttons::{self, StateSpec};
 use rox_panel_api::marks::{MarkCache, Marks};
+use rox_panel_api::openers::CommandArgument;
 use rox_panel_api::panel::{
     self, AppState, DividerStyle, GapLength, PageBody, PanelChrome, PanelSettings, Query, Section,
 };
@@ -30,8 +31,9 @@ use rox_panels::transport::{SPEEDS, speed_label};
 use rox_services::catalog::LibraryEvent;
 
 use crate::hold::Hold;
-use crate::keymap::{self, Group};
+use crate::keymap::{self, Group, Takes};
 use crate::panels::navigation::steer;
+use crate::panels::navigation::tabs::{self, Named};
 use rox_panel_kit::PlaceholderKey as _;
 
 const GLYPH: f32 = 16.0;
@@ -283,7 +285,7 @@ fn missing_layout(name: &str) -> SharedString {
 
 /// The layouts a layout button can name. One the look has lost stays listed, marked missing,
 /// so the picker still shows what the button holds.
-pub(crate) fn layout_options(current: Option<&str>) -> Vec<(String, SharedString)> {
+fn layout_options(current: Option<&str>) -> Vec<(String, SharedString)> {
     let names = rox_core::settings::layouts::names();
 
     let mut options = vec![(String::new(), rox_i18n::t!("button-editor-layout-none"))];
@@ -301,22 +303,35 @@ pub(crate) fn layout_options(current: Option<&str>) -> Vec<(String, SharedString
     options
 }
 
-/// The views a view button can name: those the window's Navigations hold. One the window has
+/// The views and tabs a view button can name. One the window has
 /// lost stays listed, marked missing, so the picker still shows what the button holds.
-pub(crate) fn view_options(current: Option<&str>, names: &[String]) -> Vec<(String, SharedString)> {
-    let mut options = vec![(String::new(), rox_i18n::t!("button-editor-view-none"))];
+fn view_options(
+    none: SharedString,
+    current: Option<&str>,
+    names: &[Named],
+) -> Vec<(String, SharedString)> {
+    let mut options = vec![(String::new(), none)];
     if let Some(current) = current
-        && !names.iter().any(|name| name == current)
+        && !names
+            .iter()
+            .any(|named| named.offered && named.name == current)
     {
-        options.push((
-            current.to_string(),
-            rox_i18n::t!("button-view-missing", name = current.to_string()),
-        ));
+        // A name the picker doesn't offer can still be in the window, such as a panel inside a
+        // Navigation's view.
+        let label = match names.iter().find(|named| named.name == current) {
+            Some(named) => named.label.clone(),
+            None => rox_i18n::t!(
+                "button-view-missing",
+                name = tabs::label(current).to_string()
+            ),
+        };
+        options.push((current.to_string(), label));
     }
     options.extend(
         names
             .iter()
-            .map(|name| (name.clone(), SharedString::from(name.clone()))),
+            .filter(|named| named.offered)
+            .map(|named| (named.name.clone(), named.label.clone())),
     );
 
     options
@@ -324,7 +339,7 @@ pub(crate) fn view_options(current: Option<&str>, names: &[String]) -> Vec<(Stri
 
 /// The speeds a speed button can play at: the Speed menu's presets. One written by hand stays
 /// listed, so the picker still shows what the button holds.
-pub(crate) fn speed_options(current: Option<&str>) -> Vec<(String, SharedString)> {
+fn speed_options(current: Option<&str>) -> Vec<(String, SharedString)> {
     let mut speeds: Vec<String> = SPEEDS.iter().map(f32::to_string).collect();
     if let Some(current) = current
         && !speeds.iter().any(|speed| speed == current)
@@ -339,6 +354,53 @@ pub(crate) fn speed_options(current: Option<&str>) -> Vec<(String, SharedString)
     }));
 
     options
+}
+
+/// The argument a stored command takes, for the row that picks it. `views` are the names of the
+/// window's views, asked for when the command takes one.
+pub(crate) fn argument(
+    action: &str,
+    views: impl FnOnce() -> Vec<Named>,
+) -> Option<CommandArgument> {
+    let (id, arg) = keymap::split(action);
+
+    let (label, description, options) = match keymap::command(id)?.takes? {
+        Takes::Layout => (
+            rox_i18n::t!("button-editor-layout"),
+            rox_i18n::t!("button-editor-layout.description"),
+            layout_options(arg),
+        ),
+
+        Takes::View if id == keymap::JUMP_TO_PLAYING => (
+            rox_i18n::t!("button-editor-view"),
+            rox_i18n::t!("button-editor-jump-view-description"),
+            view_options(rox_i18n::t!("button-editor-jump-view-none"), arg, &views()),
+        ),
+
+        Takes::View => (
+            rox_i18n::t!("button-editor-view"),
+            rox_i18n::t!("button-editor-view.description"),
+            view_options(rox_i18n::t!("button-editor-view-none"), arg, &views()),
+        ),
+
+        Takes::PluginAction => (
+            rox_i18n::t!("button-editor-plugin-action"),
+            rox_i18n::t!("button-editor-plugin-action.description"),
+            crate::plugin_buttons::options(arg),
+        ),
+
+        Takes::Speed => (
+            rox_i18n::t!("button-editor-speed"),
+            rox_i18n::t!("button-editor-speed.description"),
+            speed_options(arg),
+        ),
+    };
+
+    Some(CommandArgument {
+        label,
+        description,
+        options,
+    })
 }
 
 /// The window's layout, for buttons that follow one. The views showing are left for a caller
@@ -419,24 +481,19 @@ fn seed_cases(spec: Option<&StateSpec>, held: &[ButtonCase]) -> Vec<ButtonCase> 
         .collect()
 }
 
-pub(crate) fn takes_layout(action: &str) -> bool {
+fn takes_layout(action: &str) -> bool {
     keymap::command(keymap::split(action).0)
-        .is_some_and(|command| command.takes == Some(keymap::Takes::Layout))
+        .is_some_and(|command| command.takes == Some(Takes::Layout))
 }
 
-pub(crate) fn takes_view(action: &str) -> bool {
+fn takes_view(action: &str) -> bool {
     keymap::command(keymap::split(action).0)
-        .is_some_and(|command| command.takes == Some(keymap::Takes::View))
+        .is_some_and(|command| command.takes == Some(Takes::View))
 }
 
-pub(crate) fn takes_plugin_action(action: &str) -> bool {
+fn takes_speed(action: &str) -> bool {
     keymap::command(keymap::split(action).0)
-        .is_some_and(|command| command.takes == Some(keymap::Takes::PluginAction))
-}
-
-pub(crate) fn takes_speed(action: &str) -> bool {
-    keymap::command(keymap::split(action).0)
-        .is_some_and(|command| command.takes == Some(keymap::Takes::Speed))
+        .is_some_and(|command| command.takes == Some(Takes::Speed))
 }
 
 pub(crate) fn prefill_action(action: &mut String, spec: Option<&StateSpec>) {
@@ -459,6 +516,22 @@ pub(crate) fn command_rows() -> Arc<Vec<PickRow>> {
                 rows.push(command_row(command));
             }
         }
+        Arc::new(rows)
+    })
+}
+
+/// [`command_rows`] with a row for no command first.
+pub(crate) fn click_rows() -> Arc<Vec<PickRow>> {
+    static ROWS: rox_i18n::LocaleCache<Arc<Vec<PickRow>>> = rox_i18n::LocaleCache::new();
+
+    ROWS.get(|| {
+        let mut rows = vec![PickRow {
+            label: rox_i18n::t!("canvas-item-on-click-none"),
+            value: None,
+            terms: Vec::new(),
+            icon: None,
+        }];
+        rows.extend(command_rows().iter().cloned());
         Arc::new(rows)
     })
 }
@@ -932,12 +1005,7 @@ impl ControlsPanel {
         }
     }
 
-    fn button_block(
-        &self,
-        index: usize,
-        views: &[String],
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    fn button_block(&self, index: usize, views: &[Named], cx: &mut Context<Self>) -> Stateful<Div> {
         let def = &self.config.buttons[index];
         let id = def.id;
         let last = self.config.buttons.len() - 1;
@@ -1021,35 +1089,11 @@ impl ControlsPanel {
             return block;
         }
 
-        if takes_layout(&def.action) {
+        if let Some(argument) = argument(&def.action, || views.to_vec()) {
             block = block.child(setting_row(
-                rox_i18n::t!("button-editor-layout"),
-                Some(rox_i18n::t!("button-editor-layout.description")),
-                self.layout_field(id, def, cx),
-            ));
-        }
-
-        if takes_view(&def.action) {
-            block = block.child(setting_row(
-                rox_i18n::t!("button-editor-view"),
-                Some(rox_i18n::t!("button-editor-view.description")),
-                self.view_field(id, def, views, cx),
-            ));
-        }
-
-        if takes_plugin_action(&def.action) {
-            block = block.child(setting_row(
-                rox_i18n::t!("button-editor-plugin-action"),
-                Some(rox_i18n::t!("button-editor-plugin-action.description")),
-                self.plugin_action_field(id, def, cx),
-            ));
-        }
-
-        if takes_speed(&def.action) {
-            block = block.child(setting_row(
-                rox_i18n::t!("button-editor-speed"),
-                Some(rox_i18n::t!("button-editor-speed.description")),
-                self.speed_field(id, def, cx),
+                argument.label.clone(),
+                Some(argument.description.clone()),
+                self.argument_field(id, def, argument, cx),
             ));
         }
 
@@ -1068,100 +1112,26 @@ impl ControlsPanel {
         block
     }
 
-    fn layout_field(&self, id: u64, def: &CustomButton, cx: &mut Context<Self>) -> AnyElement {
-        let (command, arg) = keymap::split(&def.action);
-        let command = command.to_string();
-
-        picker(
-            "button-layout",
-            arg.unwrap_or_default().to_string(),
-            layout_options(arg),
-            false,
-            move |this: &mut Self, name: String, cx| {
-                if let Some(def) = this.button_mut(id) {
-                    def.action = match name.is_empty() {
-                        true => command.clone(),
-                        false => keymap::with_arg(&command, &name),
-                    };
-                }
-                cx.notify();
-            },
-            cx,
-        )
-        .into_any_element()
-    }
-
-    fn view_field(
+    fn argument_field(
         &self,
         id: u64,
         def: &CustomButton,
-        views: &[String],
+        argument: CommandArgument,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (command, arg) = keymap::split(&def.action);
         let command = command.to_string();
 
         picker(
-            "button-view",
+            "button-argument",
             arg.unwrap_or_default().to_string(),
-            view_options(arg, views),
+            argument.options,
             false,
             move |this: &mut Self, name: String, cx| {
                 if let Some(def) = this.button_mut(id) {
                     def.action = match name.is_empty() {
                         true => command.clone(),
                         false => keymap::with_arg(&command, &name),
-                    };
-                }
-                cx.notify();
-            },
-            cx,
-        )
-        .into_any_element()
-    }
-
-    fn plugin_action_field(
-        &self,
-        id: u64,
-        def: &CustomButton,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let (command, arg) = keymap::split(&def.action);
-        let command = command.to_string();
-
-        picker(
-            "button-plugin-action",
-            arg.unwrap_or_default().to_string(),
-            crate::plugin_buttons::options(arg),
-            false,
-            move |this: &mut Self, name: String, cx| {
-                if let Some(def) = this.button_mut(id) {
-                    def.action = match name.is_empty() {
-                        true => command.clone(),
-                        false => keymap::with_arg(&command, &name),
-                    };
-                }
-                cx.notify();
-            },
-            cx,
-        )
-        .into_any_element()
-    }
-
-    fn speed_field(&self, id: u64, def: &CustomButton, cx: &mut Context<Self>) -> AnyElement {
-        let (command, arg) = keymap::split(&def.action);
-        let command = command.to_string();
-
-        picker(
-            "button-speed",
-            arg.unwrap_or_default().to_string(),
-            speed_options(arg),
-            false,
-            move |this: &mut Self, speed: String, cx| {
-                if let Some(def) = this.button_mut(id) {
-                    def.action = match speed.is_empty() {
-                        true => command.clone(),
-                        false => keymap::with_arg(&command, &speed),
                     };
                 }
                 cx.notify();
@@ -1199,10 +1169,12 @@ impl ControlsPanel {
                     }
 
                     // A layout, view or speed button lights for its own unless it was told to
-                    // follow another state.
+                    // follow another state. A jump goes to its view and never lights for it.
                     let own = if takes_layout(&def.action) {
                         Some(buttons::LAYOUT_STATE)
-                    } else if takes_view(&def.action) {
+                    } else if takes_view(&def.action)
+                        && keymap::split(&def.action).0 != keymap::JUMP_TO_PLAYING
+                    {
                         Some(buttons::VIEW_STATE)
                     } else if takes_speed(&def.action) {
                         Some(buttons::SPEED_STATE)
@@ -1652,16 +1624,33 @@ mod tests {
         assert!(keymap::dispatches(&back.action));
 
         rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
-        let names = ["Songs".to_string(), "Lyrics".to_string()];
-        let held: Vec<String> = view_options(Some("Lyrics"), &names)
+        let names = ["Songs", "Lyrics"].map(|name| Named::view(name.into()));
+        let held: Vec<String> = view_options("".into(), Some("Lyrics"), &names)
             .into_iter()
             .map(|(value, _)| value)
             .collect();
         assert_eq!(held, ["", "Songs", "Lyrics"]);
 
-        let lost = view_options(Some("Gone"), &names);
+        let lost = view_options("".into(), Some("Gone"), &names);
         assert_eq!(lost[1].0, "Gone", "a view the window lost stays listed");
         assert_eq!(lost.len(), 4);
+    }
+
+    #[test]
+    fn a_jump_button_can_name_a_view_or_leave_it() {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+        let names = || vec![Named::view("Songs".into()), Named::view("Lyrics".into())];
+
+        let bare = argument("jump_to_playing", names).expect("a jump takes a view");
+        let named = argument("jump_to_playing:Songs", names).expect("a jump takes a view");
+        for picked in [bare, named] {
+            let values: Vec<&str> = picked.options.iter().map(|(v, _)| v.as_str()).collect();
+            assert_eq!(values, ["", "Songs", "Lyrics"]);
+            assert_eq!(picked.options[0].1.as_ref(), "Keep the current view");
+        }
+
+        assert!(argument("toggle_playback", names).is_none());
+        assert!(argument("", names).is_none());
     }
 
     #[test]

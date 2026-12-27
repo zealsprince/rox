@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::{LazyLock, PoisonError, RwLock};
 
-use gpui::{Action, App, Global, KeyBinding, Keystroke, SharedString, Window};
+use gpui::{Action, App, Global, KeyBinding, Keystroke, Modifiers, SharedString, Window};
 
 use rox_core::settings::Settings;
 
@@ -22,8 +22,9 @@ use crate::panels::canvas::{
     NudgeRightFar, NudgeUp, NudgeUpFar, Redo, SelectAllItems, StepOut, Undo, UngroupItem,
 };
 use crate::panels::navigation::steer::{
-    NextView, PrevView, ShowView, ToggleNavigationFold, ViewBack, ViewForward,
+    JumpToPlayingIn, NextView, PrevView, ShowView, ToggleNavigationFold, ViewBack, ViewForward,
 };
+use crate::panels::navigation::tabs;
 
 use crate::workspace::{
     AbClear, AbRepeat, AbortScan, AddBookmark, AddNamedBookmark, AddToQueue, AnalyzeTempo,
@@ -134,6 +135,8 @@ pub struct Command {
     /// What the command's argument names. None for a command that takes none.
     pub takes: Option<Takes>,
     carry: Option<Carry>,
+    /// Whether it runs with no argument.
+    bare: bool,
     /// Whether a button held on it runs it over and over.
     repeats: bool,
 }
@@ -185,8 +188,15 @@ pub fn action_label(action: &str) -> SharedString {
             rox_i18n::t!("keymap-switch-layout-to", name = name.to_string())
         }
 
+        (Some(Takes::View), Some(name)) if id == JUMP_TO_PLAYING => {
+            rox_i18n::t!(
+                "keymap-jump-to-playing-in",
+                name = tabs::label(name).to_string()
+            )
+        }
+
         (Some(Takes::View), Some(name)) => {
-            rox_i18n::t!("keymap-show-view-to", name = name.to_string())
+            rox_i18n::t!("keymap-show-view-to", name = tabs::label(name).to_string())
         }
 
         (Some(Takes::PluginAction), Some(name)) => crate::plugin_buttons::label(name)
@@ -217,6 +227,20 @@ impl Command {
         }
     }
 
+    /// Lets a command that runs on its own carry an argument too.
+    fn taking(self, takes: Takes, carry: Carry) -> Self {
+        Command {
+            takes: Some(takes),
+            carry: Some(carry),
+            ..self
+        }
+    }
+
+    /// Whether it takes modifiers alone, held for as long as it's wanted.
+    pub fn holds(&self) -> bool {
+        self.id == PICK_COLOR
+    }
+
     fn binding(&self, chord: &str) -> Option<KeyBinding> {
         let context = bound_context(chord, self.scope(chord));
         parses(chord).then(|| (self.build)(chord, context.as_deref()))
@@ -231,13 +255,17 @@ impl Command {
     }
 }
 
-/// The command a stored action runs, when it's global and carries exactly the argument it
-/// takes.
+/// The command a stored action runs, when it's global and carries the argument it needs, or
+/// one it can do without.
 fn runnable(action: &str) -> Option<(&'static Command, Option<&str>)> {
     let (id, arg) = split(action);
     let command = command(id).filter(|command| command.reach == Reach::Global)?;
 
-    (command.carry.is_some() == arg.is_some()).then_some((command, arg))
+    let runs = match arg {
+        Some(_) => command.carry.is_some(),
+        None => command.bare,
+    };
+    runs.then_some((command, arg))
 }
 
 pub fn dispatch(action: &str, window: &mut Window, cx: &mut App) -> bool {
@@ -331,6 +359,7 @@ macro_rules! command {
             build: |keys, ctx| KeyBinding::new(keys, $action, ctx),
             takes: None,
             carry: None,
+            bare: true,
             repeats: false,
         }
     };
@@ -381,6 +410,7 @@ mod defaults {
     pub const PLAY_RANDOM: &[&str] = &["cmd-r"];
     pub const MUTE: &[&str] = &["cmd-shift-m"];
     pub const DESIGN_MODE: &[&str] = &["cmd-shift-d"];
+    pub const PICK_COLOR: &[&str] = &["alt-shift-cmd"];
     pub const THEME: &[&str] = &["cmd-shift-t"];
     pub const CANVAS_UNDO: &[&str] = &["cmd-z"];
     pub const CANVAS_REDO: &[&str] = &["cmd-shift-z"];
@@ -425,6 +455,7 @@ mod defaults {
     pub const PLAY_RANDOM: &[&str] = &["ctrl-r"];
     pub const MUTE: &[&str] = &["ctrl-shift-m"];
     pub const DESIGN_MODE: &[&str] = &["ctrl-shift-d"];
+    pub const PICK_COLOR: &[&str] = &["ctrl-alt-shift"];
     pub const THEME: &[&str] = &["ctrl-shift-t"];
     pub const CANVAS_UNDO: &[&str] = &["ctrl-z"];
     pub const CANVAS_REDO: &[&str] = &["ctrl-shift-z", "ctrl-y"];
@@ -795,6 +826,7 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
                 action: |speed| Box::new(SetSpeed { speed }),
                 bind: |keys, ctx, speed| KeyBinding::new(keys, SetSpeed { speed }, ctx),
             }),
+            bare: false,
             repeats: false,
         },
         command!(
@@ -1098,6 +1130,13 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             &[],
             JumpToPlaying,
             "keymap-jump-to-playing.description"
+        )
+        .taking(
+            Takes::View,
+            Carry {
+                action: |view| Box::new(JumpToPlayingIn { view }),
+                bind: |keys, ctx, view| KeyBinding::new(keys, JumpToPlayingIn { view }, ctx),
+            },
         ),
         command!(
             "pick_order",
@@ -1575,6 +1614,7 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
                 action: |name| Box::new(SwitchLayout { name }),
                 bind: |keys, ctx, name| KeyBinding::new(keys, SwitchLayout { name }, ctx),
             }),
+            bare: false,
             repeats: false,
         },
         command!(
@@ -1637,6 +1677,7 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
                 action: |name| Box::new(ShowView { name }),
                 bind: |keys, ctx, name| KeyBinding::new(keys, ShowView { name }, ctx),
             }),
+            bare: false,
             repeats: false,
         },
         Command {
@@ -1654,6 +1695,7 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
                 action: |name| Box::new(RunPluginAction { name }),
                 bind: |keys, ctx, name| KeyBinding::new(keys, RunPluginAction { name }, ctx),
             }),
+            bare: false,
             repeats: false,
         },
         command!(
@@ -1866,6 +1908,8 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
 
 const SET_SPEED: &str = "set_speed";
 
+pub(crate) const JUMP_TO_PLAYING: &str = "jump_to_playing";
+
 /// The Speed menu's presets, each `set_speed` with its argument as a command of its own, so
 /// each gets a row to bind a key on.
 static SPEED_PRESETS: LazyLock<Vec<Command>> = LazyLock::new(|| {
@@ -1889,13 +1933,13 @@ pub fn speed_preset(speed: f32) -> Option<&'static str> {
         .map(|(command, _)| command.id)
 }
 
-/// The commands the Keymap page can bind. One that takes an argument is left out, except for
+/// The commands the Keymap page can bind. One that needs an argument is left out, except for
 /// the arguments known ahead of time.
 pub fn bindable() -> impl Iterator<Item = &'static Command> {
     COMMANDS.iter().flat_map(|command| match command.takes {
-        None => std::slice::from_ref(command),
+        _ if command.bare => std::slice::from_ref(command),
         Some(Takes::Speed) => SPEED_PRESETS.as_slice(),
-        Some(_) => &[],
+        _ => &[],
     })
 }
 
@@ -2036,7 +2080,7 @@ fn rebuild(overrides: &BTreeMap<String, Vec<String>>, cx: &mut App) {
     let mut bindings = layers.library.clone();
     bindings.extend(fixed());
 
-    for command in COMMANDS.iter().filter(|command| command.carry.is_none()) {
+    for command in COMMANDS.iter().filter(|command| command.bare) {
         let chords = chords(command, overrides);
         bindings.extend(chords.iter().filter_map(|chord| command.binding(chord)));
     }
@@ -2052,7 +2096,7 @@ fn rebuild(overrides: &BTreeMap<String, Vec<String>>, cx: &mut App) {
 
 /// The first key of each command that has one, as a menu row shows it.
 fn shown(overrides: &BTreeMap<String, Vec<String>>) -> BTreeMap<&'static str, String> {
-    let plain = COMMANDS.iter().filter(|command| command.carry.is_none());
+    let plain = COMMANDS.iter().filter(|command| command.bare);
 
     plain
         .chain(SPEED_PRESETS.iter())
@@ -2165,9 +2209,8 @@ pub fn display(chord: &str) -> String {
         .join(" ")
 }
 
-fn display_keystroke(keystroke: &Keystroke) -> String {
-    let mut parts: Vec<&str> = Vec::new();
-    let modifiers = keystroke.modifiers;
+fn modifier_labels(modifiers: Modifiers) -> Vec<&'static str> {
+    let mut parts = Vec::new();
     if modifiers.control {
         parts.push(rox_i18n::t_static("keymap-mod-ctrl"));
     }
@@ -2191,6 +2234,11 @@ fn display_keystroke(keystroke: &Keystroke) -> String {
     if modifiers.function {
         parts.push(rox_i18n::t_static("keymap-mod-fn"));
     }
+    parts
+}
+
+fn display_keystroke(keystroke: &Keystroke) -> String {
+    let mut parts = modifier_labels(keystroke.modifiers);
     let key = key_label(&keystroke.key);
     parts.push(&key);
     parts.join("+")
@@ -2690,6 +2738,59 @@ mod tests {
     }
 
     #[test]
+    fn a_jump_runs_with_a_view_and_without_one() {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+
+        assert!(dispatches("jump_to_playing"));
+        assert!(dispatches("jump_to_playing:Songs"));
+        assert!(bindable().any(|command| command.id == JUMP_TO_PLAYING));
+        assert_eq!(action_label("jump_to_playing").as_ref(), "Jump to Playing");
+        assert_eq!(
+            action_label("jump_to_playing:Songs").as_ref(),
+            "Jump to Playing in Songs"
+        );
+    }
+
+    #[gpui::test]
+    fn a_saved_jump_key_stays_and_one_with_a_view_binds_beside_it(cx: &mut TestAppContext) {
+        let mut overrides = BTreeMap::new();
+        overrides.insert(
+            "jump_to_playing".to_string(),
+            vec!["ctrl-alt-j".to_string()],
+        );
+        overrides.insert(
+            "jump_to_playing:Songs".to_string(),
+            vec!["ctrl-alt-k".to_string()],
+        );
+
+        cx.update(|cx| {
+            seed(cx);
+            rebuild(&overrides, cx);
+
+            let bound = |chord: &str| {
+                let typed = [Keystroke::parse(chord).unwrap()];
+                cx.key_bindings()
+                    .borrow()
+                    .bindings()
+                    .filter(|binding| binding.match_keystrokes(&typed) == Some(false))
+                    .map(|binding| binding.action().boxed_clone())
+                    .collect::<Vec<_>>()
+            };
+
+            let bare = bound("ctrl-alt-j");
+            assert!(bare.len() == 1 && bare[0].partial_eq(&JumpToPlaying));
+
+            let named = bound("ctrl-alt-k");
+            assert!(
+                named.len() == 1
+                    && named[0].partial_eq(&JumpToPlayingIn {
+                        view: "Songs".to_string()
+                    })
+            );
+        });
+    }
+
+    #[test]
     fn a_view_switch_is_labelled_by_its_view() {
         rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
 
@@ -2939,6 +3040,14 @@ mod tests {
 
     #[test]
     fn display_reads_as_keycaps() {
+        assert_eq!(
+            display("ctrl-shift"),
+            format!(
+                "{}+{}",
+                rox_i18n::t_static("keymap-mod-ctrl"),
+                rox_i18n::t_static("keymap-mod-shift")
+            )
+        );
         assert_eq!(
             display("ctrl-shift-s"),
             format!(

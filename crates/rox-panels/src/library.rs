@@ -2462,7 +2462,8 @@ impl LibraryPanel {
         );
 
         let selection_ids = state.selection.read(cx).tracks().to_vec();
-        let _jumps = panel::follow_jumps(&state, Self::jump_to_playing, cx);
+        let _jumps =
+            panel::follow_jumps_opening(&state, Self::jump_to_playing, Self::open_on_playing, cx);
         let _selection_changed = cx.subscribe(
             &state.selection,
             |this: &mut Self, _, event: &SelectionEvent, cx| {
@@ -3079,10 +3080,10 @@ impl LibraryPanel {
         }
     }
 
-    fn set_cursor_on_playing(&mut self, cx: &mut Context<Self>) {
-        let row = self.table.read(cx).delegate().playing_row;
-        if let Some(row) = row {
-            self.set_cursor(row, false, cx);
+    fn open_on_playing(&mut self, cx: &mut Context<Self>) {
+        if self.reveal_playing(cx) {
+            self.jump_on_view = true;
+            return;
         }
 
         self.center_on_playing(cx);

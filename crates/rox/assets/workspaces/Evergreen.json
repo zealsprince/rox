@@ -23,7 +23,7 @@
                           "locked": true,
                           "anchor": true,
                           "max_width": 48.0,
-                          "align": "left"
+                          "align": "center"
                         }
                       }
                     }
@@ -682,7 +682,13 @@
                                     1.25,
                                     1.0
                                   ],
-                                  "min_height": 72.0
+                                  "min_height": 72.0,
+                                  "piece_actions": {
+                                    "title": {
+                                      "action": "jump_to_playing:Songs",
+                                      "click": "single"
+                                    }
+                                  }
                                 }
                               }
                             },
@@ -692,6 +698,12 @@
                               "info": {
                                 "panel": {
                                   "max_height": 56.0,
+                                  "wheel": "browse",
+                                  "word_by_word": "synced",
+                                  "word_style": "build",
+                                  "word_accent": true,
+                                  "word_dim": 1.0,
+                                  "hide_upcoming": true,
                                   "one_line": true,
                                   "align": "left",
                                   "font_size": 15.0,
@@ -776,7 +788,13 @@
                                 0.98
                               ],
                               "ratio": 0.4,
-                              "titles": true
+                              "titles": true,
+                              "title_actions": {
+                                "3": {
+                                  "action": "show_view:Queue",
+                                  "click": "single"
+                                }
+                              }
                             }
                           }
                         },
@@ -786,6 +804,10 @@
                           "info": {
                             "panel": {
                               "theme": {
+                                "colors": {
+                                  "bg_root": "bg_panel",
+                                  "text_bright": "accent"
+                                },
                                 "padding": {
                                   "top": 24.0,
                                   "right": 8.0,
@@ -793,6 +815,9 @@
                                   "left": 8.0
                                 }
                               },
+                              "wheel": "browse",
+                              "word_by_word": "synced",
+                              "word_style": "fill",
                               "align": "center",
                               "font_size": 24.0,
                               "bold": true,
@@ -921,7 +946,13 @@
                             "favourite",
                             "break",
                             "artist"
-                          ]
+                          ],
+                          "piece_actions": {
+                            "title": {
+                              "action": "jump_to_playing:Songs",
+                              "click": "single"
+                            }
+                          }
                         }
                       }
                     }

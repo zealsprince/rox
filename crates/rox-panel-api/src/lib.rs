@@ -13,6 +13,8 @@ pub mod order;
 pub mod pace;
 pub mod panel;
 pub mod panel_settings;
+pub mod picker;
+pub mod piece_actions;
 pub mod pin;
 pub mod plugin_actions;
 pub mod plugin_library;

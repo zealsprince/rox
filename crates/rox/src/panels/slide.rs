@@ -183,6 +183,15 @@ impl SlidePanel {
         cx.notify();
     }
 
+    /// Whether `child` is the slide showing, when there's more than one.
+    pub fn shows(&self, child: EntityId) -> Option<bool> {
+        (self.slides.len() > 1).then(|| {
+            self.slides
+                .get(self.config.active)
+                .is_some_and(|slide| slide.view().entity_id() == child)
+        })
+    }
+
     /// Moves to the slide that is `child`.
     pub fn reveal(&mut self, child: EntityId, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(ix) = self

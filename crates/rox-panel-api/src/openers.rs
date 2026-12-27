@@ -2,7 +2,10 @@
 
 use std::sync::{Arc, OnceLock};
 
-use gpui::{AnyWeakEntity, App, Div, Entity, EntityId, SharedString, WeakEntity, Window, div};
+use gpui::{
+    AnyWeakEntity, AnyWindowHandle, App, Div, Entity, EntityId, SharedString, WeakEntity, Window,
+    div,
+};
 use gpui_component::menu::PopupMenu;
 use rox_core::settings::PanelPreset;
 use rox_core::settings::panel_presets::PresetEntry;
@@ -10,6 +13,7 @@ use rox_dock::{PanelState, PanelView, TabPanel};
 use rox_library::cue::TrackKey;
 use rox_library::lyrics::Subject;
 use rox_library::playlist_folders::Item;
+use rox_panel_kit::PickRow;
 use rox_services::backdrop::NowPlayingArt;
 use rox_services::catalog::Library;
 use rox_services::lyrics::LyricsTarget;
@@ -100,6 +104,18 @@ pub struct Openers {
     pub quick_play: fn(String, &mut Window, &mut App),
     pub show_page: fn(AppState, Pin, &mut Window, &mut App),
     pub power_search: fn(AppState, &str, &mut App),
+    pub command_rows: fn() -> Arc<Vec<PickRow>>,
+    pub command_label: fn(&str) -> Option<SharedString>,
+    pub command_argument: fn(&str, AnyWindowHandle, &App) -> Option<CommandArgument>,
+    pub run_command: fn(&str, &mut Window, &mut App) -> bool,
+}
+
+/// What a stored command's argument can be, for the settings row that picks it.
+pub struct CommandArgument {
+    pub label: SharedString,
+    pub description: SharedString,
+    /// Each argument with its name, an empty one first for none.
+    pub options: Vec<(String, SharedString)>,
 }
 
 static OPENERS: OnceLock<Openers> = OnceLock::new();
@@ -266,6 +282,36 @@ pub fn quick_play(query: String, window: &mut Window, cx: &mut App) {
 pub fn show_page(state: AppState, pin: Pin, window: &mut Window, cx: &mut App) {
     if let Some(openers) = openers("an album or artist") {
         (openers.show_page)(state, pin, window, cx);
+    }
+}
+
+/// The commands a click can run, a row for none first.
+pub fn command_rows() -> Arc<Vec<PickRow>> {
+    match openers("the command list") {
+        Some(openers) => (openers.command_rows)(),
+        None => Arc::default(),
+    }
+}
+
+/// What a stored command does, or None when it can't run.
+pub fn command_label(action: &str) -> Option<SharedString> {
+    if action.is_empty() {
+        return None;
+    }
+
+    (openers("a command's label")?.command_label)(action)
+}
+
+/// The argument a stored command takes. `own` is the window its panel draws in, whose views
+/// a view command names.
+pub fn command_argument(action: &str, own: AnyWindowHandle, cx: &App) -> Option<CommandArgument> {
+    (openers("a command's argument")?.command_argument)(action, own, cx)
+}
+
+pub fn run_command(action: &str, window: &mut Window, cx: &mut App) -> bool {
+    match openers("a command") {
+        Some(openers) => (openers.run_command)(action, window, cx),
+        None => false,
     }
 }
 

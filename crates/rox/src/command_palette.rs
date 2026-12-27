@@ -565,7 +565,7 @@ impl CommandPalette {
             )
             .child(
                 svg()
-                    .path(command.group.icon())
+                    .path(glyph(command, live))
                     .flex_none()
                     .size(px(16.))
                     .text_color(if ready || chosen {
@@ -1037,6 +1037,18 @@ fn switch(id: &str) -> Option<&'static StateSpec> {
     let takes = keymap::command(id)?.takes.is_some();
 
     spec(id).filter(|_| !takes && !NOT_SWITCHES.contains(&id))
+}
+
+/// A command's glyph, the one of the state it's in where it has any. Shuffle's off state is
+/// an ordered list, which nobody looks for under Toggle Shuffle.
+fn glyph(command: &Command, live: &buttons::Live) -> &'static str {
+    spec(command.id)
+        .filter(|_| command.takes.is_none() && command.id != "toggle_shuffle")
+        .and_then(|spec| {
+            let case = (spec.read)(live);
+            spec.cases.iter().find(|held| held.id == case)
+        })
+        .map_or_else(|| command.icon(), |case| case.icon)
 }
 
 fn stays(action: &str) -> bool {

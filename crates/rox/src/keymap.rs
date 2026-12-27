@@ -236,6 +236,92 @@ impl Command {
         }
     }
 
+    /// The glyph the command palette draws. A command with a state has that state's own.
+    pub fn icon(&self) -> &'static str {
+        use rox_design::assets::icons;
+
+        match self.id {
+            // ── Playback ──
+            "seek_backward" => icons::REWIND,
+            "seek_forward" => icons::FAST_FORWARD,
+            "step_backward" => icons::STEP_BACK,
+            "step_forward" => icons::STEP_FORWARD,
+            "previous_track" => icons::SKIP_BACK,
+            "next_track" => icons::SKIP_FORWARD,
+            "go_to_time" => icons::CLOCK,
+            "ab_clear" | "cue_clear" | "flatten_eq" => icons::RESET,
+            "bookmark" | "bookmark_named" | "prev_bookmark" | "next_bookmark" => icons::BOOKMARK,
+            "cue" | "cue_prev" | "cue_next" => icons::FLAG,
+            "play_random" => icons::DICE,
+            "play_similar" => icons::WAND_SPARKLES,
+            "clear_queue" => icons::LIST_X,
+            "volume_up" => icons::VOLUME_2,
+            "volume_down" => icons::VOLUME_1,
+            "speed_up" | "speed_down" => icons::GAUGE,
+
+            // ── Library ──
+            "rename_track" => icons::PENCIL,
+            "trash_selection" => icons::TRASH,
+            "edit_tags" | "tag_genres" => icons::TAG,
+            "play_next" | "add_to_queue" => icons::LIST_MUSIC,
+            "rescan_library" => icons::REFRESH_CW,
+            "abort_scan" => icons::BAN,
+            "measure_replaygain" => icons::GAUGE,
+            "analyze_tempo" | "open_health" => icons::ACTIVITY,
+            "build_acoustic" => icons::AUDIO_WAVEFORM,
+            "fill_sort_names" => icons::ALIGN_LEFT,
+            "romanize_library" => icons::GLOBE,
+            "find_duplicates" => icons::COPY,
+            "open_power_search" | "open_quick_play" | "focus_search" => icons::SEARCH,
+            "export_listens" => icons::UPLOAD,
+            "open_command_palette" | "open_console" => icons::SQUARE_TERMINAL,
+            "run_plugin_action" => icons::PLUG,
+
+            // ── Browsing ──
+            "reopen_closed_panel" => icons::HISTORY,
+            "jump_to_playing" => icons::LOCATE,
+            "pick_order" => icons::LIST_ORDERED,
+
+            // ── Windows ──
+            "new_window" => icons::PLUS,
+            "new_empty_window" => icons::SQUARE_DASHED,
+            "open_tasks" => icons::LIST_CHECKS,
+            "open_addons" => icons::GALLERY,
+            "open_equalizer" => icons::AUDIO_LINES,
+            "open_preset_picker" | "random_milkdrop_preset" => icons::SPARKLES,
+            "open_welcome" => icons::INFO,
+            "open_about" => icons::LOGO,
+            "report_issue" => icons::BUG,
+            "open_chat" => icons::HASH,
+            "open_discord" => icons::DISCORD,
+            "open_settings" | "open_panel_settings" => icons::SETTINGS,
+            "open_stats" => icons::CHART_PIE,
+            "open_recap" => icons::CALENDAR,
+            "open_signals" => icons::AUDIO_WAVEFORM,
+            "open_composition" => icons::LAYERS,
+            "import_workspace" => icons::DOWNLOAD,
+            "save_layout" | "save_workspace" => icons::SAVE,
+            "close_window" => icons::CLOSE,
+            "quit" => icons::POWER,
+            "hide_app" => icons::EYE_OFF,
+
+            // ── View ──
+            "toggle_zoom" => icons::MAXIMIZE,
+            "increase_font_size" | "decrease_font_size" | "reset_font_size" => icons::A_LARGE_SMALL,
+            "pick_color" | "toggle_art_tint" => icons::PALETTE,
+            "convert_layout_to_canvas" | "switch_layout" => icons::LAYOUT_DASHBOARD,
+            "view_back" | "prev_view" => icons::CHEVRON_LEFT,
+            "view_forward" | "next_view" => icons::CHEVRON_RIGHT,
+            "toggle_navigation_fold" => icons::PANEL_LEFT,
+
+            _ => rox_panel_api::buttons::STATES
+                .iter()
+                .find(|spec| spec.action == self.id)
+                .and_then(|spec| spec.cases.first())
+                .map_or(self.group.icon(), |case| case.icon),
+        }
+    }
+
     pub fn runs_bare(&self) -> bool {
         self.bare
     }
@@ -3208,6 +3294,26 @@ mod tests {
             Some(&display("ctrl-alt-c"))
         );
         assert!(!shown.contains_key("switch_layout"));
+    }
+
+    /// A new global command would show its group's glyph and look like every other one in it.
+    #[test]
+    fn every_command_the_palette_lists_has_a_glyph_of_its_own() {
+        // These are what their group's glyph shows.
+        const PLAIN: &[&str] = &[
+            "browse_workspaces",
+            "show_view",
+            "toggle_menubar",
+            "toggle_playback",
+        ];
+
+        let plain: Vec<&str> = global_commands()
+            .filter(|command| command.icon() == command.group.icon())
+            .map(|command| command.id)
+            .filter(|id| !PLAIN.contains(id))
+            .collect();
+
+        assert!(plain.is_empty(), "{plain:?}");
     }
 
     #[test]

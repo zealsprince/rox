@@ -48,13 +48,18 @@ query-source-selection = Selezione
 
 ## Signals and routes
 signal-source = Sorgente
-    .description = Cosa ascolta il segnale: Banda segue un intervallo di frequenze, Livello tutto il mix, Attacco pulsa a ogni colpo nell'intervallo, Battito pulsa a ogni battito nell'intervallo anche quando la musica è densa e forte, Trigger lancia un impulso quando l'intervallo raggiunge la soglia, Totale somma un altro segnale nel tempo, Nuova traccia pulsa quando inizia una nuova traccia
 signal-kind-band = Banda
+    .description = Segue l'energia in un intervallo di frequenze
 signal-kind-level = Livello
+    .description = Segue il volume di tutto il mix
 signal-kind-onset = Attacco
+    .description = Pulsa a ogni colpo nell'intervallo
 signal-kind-trigger = Trigger
+    .description = Pulsa quando l'intervallo raggiunge la soglia
 signal-kind-total = Totale
+    .description = Sale finché un altro segnale è alto e riparte da 0 quando arriva a 1
 signal-kind-track = Nuova traccia
+    .description = Pulsa quando inizia una nuova traccia
 
 # A signal's name until the user gives it one, worded from its source.
 # $range is a band's span in hertz, the unit written once when both ends
@@ -70,15 +75,15 @@ signal-response = Risposta
 signal-response-pulse = Quanto a lungo ogni impulso risuona prima di spegnersi
 signal-response-drift = 0 scatta con la musica, 100 le va dietro
 signal-threshold = Soglia
-signal-threshold-trigger = Il livello che l'intervallo deve raggiungere per lanciare l'impulso; non riparte finché il livello non ricade sotto il segno sul misuratore sopra
-signal-threshold-gate = Sotto questa soglia il segnale conta come zero; sopra, l'uscita risale da zero, così le parti silenziose non muovono la manopola. Il segno sul misuratore qui sopra indica dov'è
+signal-threshold-trigger = Quanto deve diventare forte l'intervallo per pulsare. Deve tornare sotto prima di pulsare di nuovo
+signal-threshold-gate = Tutto ciò che è più debole conta come zero
 signal-kind-beat = Battito
+    .description = Pulsa a ogni battito nell'intervallo, anche con musica densa e forte
 signal-label-beat = { signal-kind-beat } { $range }
-signal-threshold-beat = Il livello che l'intervallo deve raggiungere perché un battito conti, così le parti silenziose restano ferme. Il segno sul misuratore qui sopra indica dov'è
+signal-threshold-beat = I battiti più deboli non contano
 signal-low-bound = Limite inferiore
 signal-high-bound = Limite superiore
 signal-adds-up = Somma
-    .description = Quale segnale somma questo totale; sale mentre quello sta alto e si ferma quando tace
 signal-aggregate-nothing = Niente da seguire
 signal-aggregate-pick = Scegli un segnale
 signal-aggregate-alone = Non c'è nessun altro segnale nel pool da sommare, quindi resta a zero. Aggiungine uno e comparirà nella lista.
@@ -3280,12 +3285,9 @@ console-reveal = Mostra
 console-window-title = rox - Console
 
 ## Signals window
-signals-about-toggle = Informazioni sui segnali
-signals-blurb-marked = I pannelli contrassegnati così nei menu si possono collegare ai segnali: gli slot di uno shader dal suo elenco di Route, e posizione, rotazione, scala e opacità di un elemento della tela facendo clic destro sul valore nell'ispettore e scegliendo un segnale.
-signals-blurb-shared = Quello che si regola qui è condiviso: una modifica vale per ogni parametro instradato su quel segnale, in ogni pannello e finestra.
-signals-blurb-total = Un Totale somma un altro segnale nel tempo e arrivato a 1 riparte da 0, quindi sale finché la musica è forte e si ferma quando è piano. Usalo per una fase che si muove col brano invece che con l'orologio.
-signals-blurb-what = Un segnale trasforma ciò che sta suonando in un numero tra 0 e 1: l'energia in una banda di frequenza, il livello dell'intero mix, o un impulso a ogni colpo dentro una banda. Risposta imposta quanto in fretta segue, Soglia lo zittisce sotto un livello che scegli tu.
+signals-intro = Un segnale trasforma la musica in un numero tra 0 e 1 che può muovere le cose sullo schermo. Scegli cosa seguire:
 signals-no-library = Non c'è nessuna finestra della libreria aperta, quindi questi non mostrano audio. Le modifiche si salvano lo stesso.
+signals-use = Per usare un segnale, fai clic destro su un valore nell'ispettore della tela, oppure aggiungi una route nelle impostazioni di un pannello shader. Modificare un segnale qui modifica tutto ciò che lo segue.
 signals-window-title = rox - Segnali
 
 ## Equaliser
@@ -5783,9 +5785,9 @@ group-panel-stacked = Impilati
 group-panel-show-titles = Mostra titoli
     .description = Mostra il nome di ogni pannello rinominato come titolo sopra di esso
 group-panel-title-action = Cosa fa un clic su questo titolo
+group-panel-titles-note = Qui compaiono solo i pannelli con un nome proprio. Per aggiungerne uno, apri le sue impostazioni e compila Nome in Aspetto.
 group-panel-split-side-by-side = Dividi affiancati
 group-panel-split-stacked = Dividi impilati
-group-panel-titles-note = Qui compaiono solo i pannelli con un nome proprio. Per aggiungerne uno, apri le sue impostazioni e compila Nome in Aspetto.
 group-panel-swap-panels = Scambia i pannelli
 group-panel-title = Gruppo
 navigation-active-mark = Segno attivo
@@ -5904,7 +5906,6 @@ duplicates-scanning = Scansione in corso
 duplicates-section = Duplicati
 about-copyright = Copyright © 2026
 signal-name-placeholder = Nome del segnale
-signals-empty = Ancora nessun segnale. Aggiungine uno, oppure fai clic destro su una manopola collegabile.
 signal-add = Aggiungi segnale
 panel-approve = Approva
 panel-turn-off = Disattiva

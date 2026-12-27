@@ -1331,11 +1331,15 @@ fn band_mark(orientation: Orientation, frac: f32, text: &str, color: Rgba, far: 
             rule.top_0().bottom_0().left(relative(frac)).border_l_1()
         };
 
-        rule.flex().flex_col().justify_start().child(if far {
-            label.pr(px(3.)).pt(px(2.)).mt(rems(1.))
-        } else {
-            label.pl(px(3.)).pt(px(2.))
-        })
+        // Backed, since the bars draw under it.
+        let label = label
+            .px(px(3.))
+            .bg(palette::alpha(palette::bg_root_solid(), 0xcc));
+
+        rule.flex()
+            .flex_col()
+            .justify_start()
+            .child(if far { label.mt(rems(1.)) } else { label })
     } else {
         let rule = if far {
             rule.left_0()

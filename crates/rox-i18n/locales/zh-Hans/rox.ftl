@@ -47,13 +47,18 @@ query-source-selection = 选中
 
 ## Signals and routes
 signal-source = 来源
-    .description = 信号跟随什么：频段跟一段频率范围，电平跟整个混音，起音在这段范围内每次击打时脉冲一下，节拍在音乐密集响亮时也会在这段范围内的每一拍脉冲一下，触发在范围达到阈值时发出脉冲，累加把另一个信号随时间加起来，新曲目在新曲目开始时脉冲一下
 signal-kind-band = 频段
+    .description = 跟随一段频率范围的能量
 signal-kind-level = 电平
+    .description = 跟随整个混音的响度
 signal-kind-onset = 起音
+    .description = 在这段范围内每次击打时脉冲
 signal-kind-trigger = 触发
+    .description = 在这段范围达到阈值时脉冲
 signal-kind-total = 累加
+    .description = 另一个信号高时上升，到 1 后从 0 重新开始
 signal-kind-track = 新曲目
+    .description = 在新曲目开始时脉冲
 
 # A signal's name until the user gives it one, worded from its source.
 # $range is a band's span in hertz, the unit written once when both ends
@@ -69,15 +74,15 @@ signal-response = 响应
 signal-response-pulse = 每次脉冲衰减前会响多久
 signal-response-drift = 0 紧贴音乐，100 拖在后面
 signal-threshold = 阈值
-signal-threshold-trigger = 这段范围要达到多高才触发脉冲；在电平回落到上方表盘的刻度以下之前，它不会再触发
-signal-threshold-gate = 低于此值信号读作零，高于它输出重新从零开始上升，安静的段落就推不动旋钮。上方表盘上的刻度标出了它的位置
+signal-threshold-trigger = 这段范围要多响才会脉冲。必须先回落到此值以下，才能再次脉冲
+signal-threshold-gate = 比这更安静的都算作零
 signal-kind-beat = 节拍
+    .description = 在这段范围内每一拍脉冲，音乐密集响亮时也一样
 signal-label-beat = { signal-kind-beat } { $range }
-signal-threshold-beat = 这段范围要达到多高，一次节拍才算数，安静的段落就保持平静。上方表盘上的刻度标出了它的位置
+signal-threshold-beat = 比这更轻的节拍不算数
 signal-low-bound = 低端
 signal-high-bound = 高端
 signal-adds-up = 累加对象
-    .description = 这里累加哪个信号；那个信号读数高时它往上升，安静时它停住
 signal-aggregate-nothing = 没有可跟随的信号
 signal-aggregate-pick = 选一个信号
 signal-aggregate-alone = 信号池里没有别的信号可以累加，所以这里保持为零。加一个，它就会出现在列表里。
@@ -3182,12 +3187,9 @@ console-reveal = 在文件管理器中显示
 console-window-title = rox - 控制台
 
 ## Signals window
-signals-about-toggle = 关于信号
-signals-blurb-marked = 菜单里带这个标记的面板可以绑定信号：着色器的槽位在它的路由列表里绑定，画布项目的位置、旋转、缩放和不透明度在检查器里右键该数值，选一个信号。
-signals-blurb-shared = 在这里调的东西是共享的：一处改动会作用到路由到那个信号的每个参数上，跨面板、跨窗口都一样。
-signals-blurb-total = 累加把另一个信号随时间加起来，到 1 就回绕，所以音乐响时它往上升，安静时它停住。需要一个跟着歌走而不是跟着时钟走的相位时，就用它。
-signals-blurb-what = 一个信号把正在播放的内容变成 0 到 1 之间的一个数：某个频段的能量、整个混音的电平，或者某个频段里每次击打的脉冲。“响应”决定它跟得多快，“阈值”让它在你挑的电平以下保持安静。
+signals-intro = 信号把音乐变成 0 到 1 之间的一个数，可以让屏幕上的东西动起来。选择要跟随的内容：
 signals-no-library = 没有打开的媒体库窗口，所以这些看不到音频。编辑照样保存。
+signals-use = 要使用信号，请在画布的检查器中右键点击一个数值，或在着色器面板的设置中添加一条路由。在这里更改信号，会改变所有跟随它的东西。
 signals-window-title = rox - 信号
 
 ## Equaliser
@@ -5536,9 +5538,9 @@ group-panel-stacked = 堆叠
 group-panel-show-titles = 显示标题
     .description = 在每个重命名过的面板上方以标题显示其名称
 group-panel-title-action = 点击此标题时执行的操作
+group-panel-titles-note = 这里只列出有自己名称的面板。要添加面板，请打开它的面板设置，在“外观”下填写“名称”。
 group-panel-split-side-by-side = 左右分隔
 group-panel-split-stacked = 上下分隔
-group-panel-titles-note = 这里只列出有自己名称的面板。要添加面板，请打开它的面板设置，在“外观”下填写“名称”。
 group-panel-swap-panels = 交换面板
 group-panel-title = 分组
 navigation-active-mark = 当前标记
@@ -5656,7 +5658,6 @@ duplicates-scanning = 正在扫描
 duplicates-section = 重复曲目
 about-copyright = 版权所有 © 2026
 signal-name-placeholder = 信号名称
-signals-empty = 还没有信号。加一个，或者右键任意可绑定的旋钮。
 signal-add = 添加信号
 panel-approve = 批准
 panel-turn-off = 关闭

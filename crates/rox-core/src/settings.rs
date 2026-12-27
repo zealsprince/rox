@@ -1702,22 +1702,11 @@ pub struct SearchWindowState {
     pub sort: serde_json::Value,
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SignalsWindowState {
     pub width: f32,
     pub height: f32,
-    pub about: bool,
-}
-
-impl Default for SignalsWindowState {
-    fn default() -> Self {
-        SignalsWindowState {
-            width: 0.,
-            height: 0.,
-            about: true,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]

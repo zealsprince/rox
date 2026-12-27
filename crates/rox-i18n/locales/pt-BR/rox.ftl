@@ -48,13 +48,18 @@ query-source-selection = Seleção
 
 ## Signals and routes
 signal-source = Fonte
-    .description = O que o sinal segue: Banda acompanha uma faixa de frequência, Nível a mistura inteira, Onset pulsa a cada batida na faixa, Batida pulsa em cada tempo da faixa mesmo quando a música é densa e alta, Gatilho dispara um pulso quando a faixa atinge seu limiar, Total soma outro sinal ao longo do tempo, Nova faixa pulsa quando uma nova faixa começa
 signal-kind-band = Banda
+    .description = Segue a energia de uma faixa de frequência
 signal-kind-level = Nível
+    .description = Segue o volume da mistura inteira
 signal-kind-onset = Onset
+    .description = Pulsa a cada golpe na faixa
 signal-kind-trigger = Gatilho
+    .description = Pulsa quando a faixa atinge o limiar
 signal-kind-total = Total
+    .description = Sobe enquanto outro sinal está alto e recomeça do 0 ao chegar a 1
 signal-kind-track = Nova faixa
+    .description = Pulsa quando uma nova faixa de música começa
 
 # A signal's name until the user gives it one, worded from its source.
 # $range is a band's span in hertz, the unit written once when both ends
@@ -70,15 +75,15 @@ signal-response = Resposta
 signal-response-pulse = Quanto tempo cada pulso ressoa antes de se apagar
 signal-response-drift = 0 gruda na música, 100 vem arrastado atrás dela
 signal-threshold = Limiar
-signal-threshold-trigger = O nível que a faixa precisa alcançar para disparar o pulso; ele só dispara de novo depois que o nível cai abaixo da marca no medidor acima
-signal-threshold-gate = Abaixo disso o sinal é lido como zero, e acima dele a saída volta a subir a partir do zero, para que os trechos quietos não mexam no controle. A marca no medidor acima mostra onde ele está
+signal-threshold-trigger = O volume que a faixa precisa atingir para pulsar. Ela tem que voltar a ficar abaixo antes de pulsar de novo
+signal-threshold-gate = Tudo que for mais baixo conta como zero
 signal-kind-beat = Batida
+    .description = Pulsa a cada batida na faixa, mesmo com música densa e alta
 signal-label-beat = { signal-kind-beat } { $range }
-signal-threshold-beat = O nível que a faixa precisa alcançar para uma batida contar, para que os trechos quietos fiquem parados. A marca no medidor acima mostra onde ele está
+signal-threshold-beat = Batidas mais fracas não contam
 signal-low-bound = Limite inferior
 signal-high-bound = Limite superior
 signal-adds-up = Soma
-    .description = Qual sinal este total acumula; ele sobe enquanto aquele está alto e empaca enquanto está quieto
 signal-aggregate-nothing = Nada para seguir
 signal-aggregate-pick = Escolha um sinal
 signal-aggregate-alone = Não há outro sinal no conjunto para somar, então este fica em zero. Adicione um e ele aparece na lista.
@@ -3269,12 +3274,9 @@ console-reveal = Mostrar
 console-window-title = rox - Console
 
 ## Signals window
-signals-about-toggle = Sobre os sinais
-signals-blurb-marked = Os painéis marcados com isto nos menus podem ser vinculados a sinais: os slots de um shader pela lista de Rotas dele, e a posição, rotação, escala e opacidade de um item do canvas clicando com o botão direito no valor no inspetor e escolhendo um sinal.
-signals-blurb-shared = O que é ajustado aqui é compartilhado: uma mudança se aplica a todo parâmetro roteado para aquele sinal, em todo painel e em toda janela.
-signals-blurb-total = Um Total soma outro sinal ao longo do tempo e dá a volta em 1, então sobe enquanto a música está alta e empaca enquanto está baixa. Use para uma fase que anda com a música em vez de com o relógio.
-signals-blurb-what = Um sinal transforma o que está tocando num número entre 0 e 1: a energia numa banda de frequência, o nível da mistura inteira, ou um pulso a cada batida dentro de uma banda. Resposta define a rapidez com que ele segue, Limiar o silencia abaixo de um nível que você escolhe.
+signals-intro = Um sinal transforma a música num número entre 0 e 1 que pode mover coisas na tela. Escolha o que seguir:
 signals-no-library = Nenhuma janela de biblioteca está aberta, então estes não mostram áudio. As edições continuam sendo salvas.
+signals-use = Para usar um sinal, clique com o botão direito num valor no inspetor do canvas ou adicione uma rota nas configurações de um painel de shader. Mudar um sinal aqui muda tudo que o segue.
 signals-window-title = rox - Sinais
 
 ## Equaliser
@@ -5752,9 +5754,9 @@ group-panel-stacked = Empilhados
 group-panel-show-titles = Mostrar títulos
     .description = Mostra o nome de cada painel renomeado como título acima dele
 group-panel-title-action = O que um clique neste título faz
+group-panel-titles-note = Só os painéis com nome próprio aparecem aqui. Para adicionar um, abra as configurações dele e preencha Nome em Aparência.
 group-panel-split-side-by-side = Dividir lado a lado
 group-panel-split-stacked = Dividir empilhado
-group-panel-titles-note = Só os painéis com nome próprio aparecem aqui. Para adicionar um, abra as configurações dele e preencha Nome em Aparência.
 group-panel-swap-panels = Trocar os painéis
 group-panel-title = Grupo
 navigation-active-mark = Marca ativa
@@ -5873,7 +5875,6 @@ duplicates-scanning = Escaneando
 duplicates-section = Duplicatas
 about-copyright = Copyright © 2026
 signal-name-placeholder = Nome do sinal
-signals-empty = Nenhum sinal ainda. Adicione um, ou clique com o botão direito em qualquer controle vinculável.
 signal-add = Adicionar sinal
 panel-approve = Aprovar
 panel-turn-off = Desligar

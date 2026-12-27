@@ -53,13 +53,18 @@ query-source-selection = Selection
 ## Signals and routes
 
 signal-source = Source
-    .description = What the signal follows: Band tracks one frequency range, Level the whole mix, Onset pulses on each hit in the range, Beat pulses on each beat in the range even when the music is dense and loud, Trigger fires a pulse when the range reaches its threshold, Total adds up another signal over time, New Track pulses when a new track starts
 signal-kind-band = Band
+    .description = Follows the energy in one frequency range
 signal-kind-level = Level
+    .description = Follows how loud the whole mix is
 signal-kind-onset = Onset
+    .description = Pulses on each hit in the range
 signal-kind-trigger = Trigger
+    .description = Pulses when the range reaches the threshold
 signal-kind-total = Total
+    .description = Climbs while another signal is high, and starts over from 0 when it reaches 1
 signal-kind-track = New Track
+    .description = Pulses when a new track starts
 
 # A signal's name until the user gives it one, worded from its source.
 # $range is a band's span in hertz, the unit written once when both ends
@@ -75,15 +80,15 @@ signal-response = Response
 signal-response-pulse = How long each pulse rings before it dies away
 signal-response-drift = 0 snaps to the music, 100 drifts after it
 signal-threshold = Threshold
-signal-threshold-trigger = The level the range has to reach to fire the pulse; it can't fire again until the level falls back under the mark on the meter above
-signal-threshold-gate = Under this the signal reads as nothing, and above it the output climbs from zero again, so quiet parts don't move the knob. The mark on the meter above shows where it is
+signal-threshold-trigger = How loud the range has to get to pulse. It has to drop back under before it can pulse again
+signal-threshold-gate = Anything quieter than this reads as zero
 signal-kind-beat = Beat
+    .description = Pulses on each beat in the range, even in dense, loud music
 signal-label-beat = { signal-kind-beat } { $range }
-signal-threshold-beat = The level the range has to reach for a beat to count, so quiet parts stay calm. The mark on the meter above shows where it is
+signal-threshold-beat = Beats quieter than this don't count
 signal-low-bound = Low Bound
 signal-high-bound = High Bound
 signal-adds-up = Adds Up
-    .description = Which signal this totals; it climbs while that one reads high and stalls while it's quiet
 signal-aggregate-nothing = Nothing to follow
 signal-aggregate-pick = Pick a signal
 signal-aggregate-alone = There's no other signal in the pool to add up, so this stays at zero. Add one and it shows up in the list.
@@ -3344,12 +3349,9 @@ console-window-title = rox - Console
 
 ## Signals window
 
-signals-about-toggle = About Signals
-signals-blurb-marked = Panels marked with this in the menus can be bound to signals: a shader's slots through its Routes list, and a canvas item's position, rotation, scale and opacity by right-clicking the value in the inspector and picking a signal.
-signals-blurb-shared = What's tuned here is shared: a change applies to every parameter routed to that signal, in every panel and window.
-signals-blurb-total = A Total adds up another signal over time and wraps at 1, so it climbs while the music is loud and stalls while it's quiet. Use it for a phase that moves with the song rather than the clock.
-signals-blurb-what = A signal turns what's playing into one number between 0 and 1: the energy in a frequency band, the level of the whole mix, or a pulse on every hit inside a band. Response sets how fast it follows, Threshold silences it under a level you pick.
+signals-intro = A signal turns the music into a number between 0 and 1 that can move things on screen. Pick what to follow:
 signals-no-library = No library window is open, so these show no audio. Edits still save.
+signals-use = To use a signal, right-click a value in the canvas inspector, or add a route in a shader panel's settings. Changing a signal here changes everything that follows it.
 signals-window-title = rox - Signals
 
 ## Equaliser
@@ -5836,9 +5838,9 @@ group-panel-stacked = Stacked
 group-panel-show-titles = Show Titles
     .description = Show the name of each renamed panel as a heading above it
 group-panel-title-action = What a click on this heading does
+group-panel-titles-note = Only panels with a name of their own are listed here. To add one, open its Panel Settings and fill in Name under Appearance.
 group-panel-split-side-by-side = Split Side by Side
 group-panel-split-stacked = Split Stacked
-group-panel-titles-note = Only panels with a name of their own are listed here. To add one, open its Panel Settings and fill in Name under Appearance.
 group-panel-swap-panels = Swap Panels
 group-panel-title = Group
 navigation-active-mark = Active Mark
@@ -5957,7 +5959,6 @@ duplicates-scanning = Scanning
 duplicates-section = Duplicates
 about-copyright = Copyright © 2026
 signal-name-placeholder = Signal name
-signals-empty = No signals yet. Add one, or right-click any bindable knob.
 signal-add = Add Signal
 panel-approve = Approve
 panel-turn-off = Turn Off

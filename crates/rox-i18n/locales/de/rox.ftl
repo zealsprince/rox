@@ -47,13 +47,18 @@ query-source-selection = Auswahl
 
 ## Signals and routes
 signal-source = Quelle
-    .description = Worauf das Signal reagiert: Band folgt einem Frequenzbereich, Pegel der ganzen Mischung, Onset pulst bei jedem Schlag im Bereich, Beat pulst auf jedem Beat im Bereich, auch wenn die Musik dicht und laut ist, Trigger löst einen Impuls aus, wenn der Bereich seinen Schwellwert erreicht, Summe zählt ein anderes Signal über die Zeit zusammen, Neuer Titel pulst, wenn ein neuer Titel beginnt
 signal-kind-band = Band
+    .description = Folgt der Energie in einem Frequenzbereich
 signal-kind-level = Pegel
+    .description = Folgt der Lautstärke der ganzen Mischung
 signal-kind-onset = Onset
+    .description = Pulst bei jedem Schlag im Bereich
 signal-kind-trigger = Trigger
+    .description = Pulst, wenn der Bereich den Schwellwert erreicht
 signal-kind-total = Summe
+    .description = Steigt, solange ein anderes Signal hoch ist, und beginnt bei 1 wieder von 0
 signal-kind-track = Neuer Titel
+    .description = Pulst, wenn ein neuer Titel beginnt
 
 # A signal's name until the user gives it one, worded from its source.
 # $range is a band's span in hertz, the unit written once when both ends
@@ -69,15 +74,15 @@ signal-response = Reaktion
 signal-response-pulse = Wie lange jeder Impuls nachklingt
 signal-response-drift = 0 folgt der Musik sofort, 100 zieht träge hinterher
 signal-threshold = Schwellwert
-signal-threshold-trigger = Der Pegel, den der Bereich erreichen muss, um den Impuls auszulösen; er feuert erst wieder, wenn der Pegel unter die Marke auf der Anzeige darüber fällt
-signal-threshold-gate = Darunter steht das Signal auf null, darüber klettert die Ausgabe wieder von null hoch, damit leise Stellen den Regler nicht bewegen. Die Marke auf der Anzeige darüber zeigt, wo der Schwellwert liegt
+signal-threshold-trigger = Wie laut der Bereich für einen Impuls werden muss. Für den nächsten muss er erst wieder darunter fallen
+signal-threshold-gate = Alles, was leiser ist, zählt als null
 signal-kind-beat = Beat
+    .description = Pulst auf jedem Beat im Bereich, auch bei dichter, lauter Musik
 signal-label-beat = { signal-kind-beat } { $range }
-signal-threshold-beat = Der Pegel, den der Bereich erreichen muss, damit ein Beat zählt, sodass leise Stellen ruhig bleiben. Die Marke auf der Anzeige darüber zeigt, wo er liegt
+signal-threshold-beat = Leisere Beats zählen nicht
 signal-low-bound = Untergrenze
 signal-high-bound = Obergrenze
 signal-adds-up = Zählt zusammen
-    .description = Welches Signal hier summiert wird; es klettert, solange das andere hoch steht, und stockt, solange es leise ist
 signal-aggregate-nothing = Kein Signal zum Folgen
 signal-aggregate-pick = Signal wählen
 signal-aggregate-alone = Es gibt kein anderes Signal im Pool, das hier summiert werden könnte, also bleibt es bei null. Füge eines hinzu, und es taucht in der Liste auf.
@@ -3260,12 +3265,9 @@ console-reveal = Zeigen
 console-window-title = rox - Konsole
 
 ## Signals window
-signals-about-toggle = Über Signale
-signals-blurb-marked = Panels, die in den Menüs damit markiert sind, lassen sich an Signale binden: die Slots eines Shaders über seine Liste der Routen, und Position, Drehung, Skalierung und Deckkraft eines Leinwand-Elements per Rechtsklick auf den Wert im Inspektor und Wahl eines Signals.
-signals-blurb-shared = Was hier eingestellt wird, ist geteilt: eine Änderung gilt für jeden Parameter, der auf dieses Signal geroutet ist, in jedem Panel und jedem Fenster.
-signals-blurb-total = Eine Summe zählt ein anderes Signal über die Zeit zusammen und läuft bei 1 um, also klettert sie, solange die Musik laut ist, und steht still, solange sie leise ist. Nimm sie für eine Phase, die sich mit dem Song bewegt statt mit der Uhr.
-signals-blurb-what = Ein Signal macht aus dem, was läuft, eine Zahl zwischen 0 und 1: die Energie in einem Frequenzband, den Pegel der ganzen Mischung, oder einen Impuls bei jedem Schlag in einem Band. Reaktion setzt, wie schnell es folgt, Schwellwert stellt es unter einem Pegel still, den du wählst.
+signals-intro = Ein Signal macht aus der Musik eine Zahl zwischen 0 und 1, die Dinge auf dem Bildschirm bewegen kann. Wähle, worauf es reagiert:
 signals-no-library = Es ist kein Bibliotheksfenster offen, also zeigen diese kein Audio. Änderungen werden trotzdem gespeichert.
+signals-use = Um ein Signal zu nutzen, klicke mit rechts auf einen Wert im Inspektor der Leinwand oder füge in den Einstellungen eines Shader-Panels eine Route hinzu. Änderst du ein Signal hier, ändert sich alles, was ihm folgt.
 signals-window-title = rox - Signale
 
 ## Equaliser
@@ -5724,9 +5726,9 @@ group-panel-stacked = Übereinander
 group-panel-show-titles = Titel zeigen
     .description = Zeigt den Namen jedes umbenannten Panels als Überschrift darüber
 group-panel-title-action = Was ein Klick auf diese Überschrift macht
+group-panel-titles-note = Hier stehen nur Panels mit eigenem Namen. Um eins hinzuzufügen, öffne seine Panel-Einstellungen und trage unter Aussehen einen Namen ein.
 group-panel-split-side-by-side = Nebeneinander teilen
 group-panel-split-stacked = Übereinander teilen
-group-panel-titles-note = Hier stehen nur Panels mit eigenem Namen. Um eins hinzuzufügen, öffne seine Panel-Einstellungen und trage unter Aussehen einen Namen ein.
 group-panel-swap-panels = Panels tauschen
 group-panel-title = Gruppe
 navigation-active-mark = Aktiv-Markierung
@@ -5845,7 +5847,6 @@ duplicates-scanning = Suche läuft
 duplicates-section = Duplikate
 about-copyright = Copyright © 2026
 signal-name-placeholder = Signalname
-signals-empty = Noch keine Signale. Füge eines hinzu, oder klicke mit rechts auf einen bindbaren Regler.
 signal-add = Signal hinzufügen
 panel-approve = Freigeben
 panel-turn-off = Ausschalten

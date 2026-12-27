@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use gpui::{
-    App, Bounds, Context, Div, Entity, Global, MouseButton, ScrollHandle, SharedString,
-    Subscription, Window, WindowHandle, div, prelude::*, px, size, svg,
+    App, Bounds, Context, Div, Entity, Global, ScrollHandle, Subscription, Window, WindowHandle,
+    div, prelude::*, px, size,
 };
 use gpui_component::Root;
 use gpui_component::scroll::Scrollbar;
@@ -10,7 +10,6 @@ use gpui_component::scroll::Scrollbar;
 use rox_viz::signal::SignalHub;
 
 use rox_core::settings::{Settings, SignalsWindowState};
-use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_panel_api::panel::{self, AppState};
 use rox_panel_api::signal_ui::{self, SignalHost, SignalUi};
@@ -50,14 +49,13 @@ fn open_now(cx: &mut App) {
         .filter(|s| s.width >= f32::from(MIN.width) && s.height >= f32::from(MIN.height))
         .map(|s| (s.width, s.height))
         .unwrap_or((720., 700.));
-    let about = saved.map(|s| s.about).unwrap_or(true);
     let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
     let handle = panel::open_child_window(
         cx,
         || rox_i18n::t!("signals-window-title"),
         bounds,
         Some(MIN),
-        move |window, cx| cx.new(|cx| SignalsWindow::new(state, about, window, cx)),
+        move |window, cx| cx.new(|cx| SignalsWindow::new(state, window, cx)),
     );
     cx.set_global(OpenSignals(handle));
 }
@@ -69,19 +67,15 @@ struct SignalsWindow {
     value_edit: ValueEdit,
     spectrum: Option<Entity<SpectrumPanel>>,
     spectrum_config: SpectrumConfig,
-    about: bool,
+    /// How many signals last drew, so a new one at the foot scrolls into view.
+    shown: usize,
     scroll: ScrollHandle,
     _player_changed: Option<Subscription>,
     _pool_changed: Subscription,
 }
 
 impl SignalsWindow {
-    fn new(
-        state: Option<AppState>,
-        about: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    fn new(state: Option<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         rox_panel_api::windows::on_close(window, cx, |window, _| {
             let frame = window.window_bounds().get_bounds();
             Settings::update(move |s| {
@@ -118,69 +112,11 @@ impl SignalsWindow {
             value_edit: ValueEdit::default(),
             spectrum,
             spectrum_config,
-            about,
+            shown: usize::MAX,
             scroll: ScrollHandle::new(),
             _player_changed,
             _pool_changed: signal_ui::observe_pool(cx),
         }
-    }
-
-    fn toggle_about(&mut self, cx: &mut Context<Self>) {
-        self.about = !self.about;
-        let about = self.about;
-        Settings::update(move |s| {
-            s.windows
-                .signals
-                .get_or_insert_with(SignalsWindowState::default)
-                .about = about;
-        });
-        cx.notify();
-    }
-
-    fn about_section(&self, cx: &mut Context<Self>) -> Div {
-        let open = self.about;
-        div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .gap(tokens::SPACE_SM)
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .pb(tokens::SPACE_XS)
-                    .border_b_1()
-                    .border_color(palette::border())
-                    .text_xs()
-                    .text_color(palette::text_muted())
-                    .cursor_pointer()
-                    .hover(|d| d.text_color(palette::text()))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| this.toggle_about(cx)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(tokens::SPACE_XS)
-                            .child(
-                                svg()
-                                    .path(if open {
-                                        icons::CHEVRON_DOWN
-                                    } else {
-                                        icons::CHEVRON_RIGHT
-                                    })
-                                    .size(px(12.))
-                                    .flex_none(),
-                            )
-                            .child(rox_i18n::t!("signals-about-toggle")),
-                    ),
-            )
-            .when(open, |d| d.child(blurb()))
     }
 
     fn transport(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -241,11 +177,18 @@ impl Render for SignalsWindow {
             window.request_animation_frame();
         }
         signal_ui::sync(self);
+
+        let count = self.hub.pool().len();
+        if count > self.shown {
+            self.scroll.scroll_to_bottom();
+        }
+        self.shown = count;
+
         let orphaned = self.state.is_none();
         // Everything builds inside the closure, or it reads the palette before the tint.
         panel::window_body(player, || {
-            let page = signal_ui::signals_page(self, cx);
-            let about = self.about_section(cx);
+            let header = signal_ui::signals_header(self, cx);
+            let list = signal_ui::signals_list(self, cx);
             let transport = self.transport(cx);
             let config = &self.spectrum_config;
             let bands: Vec<Div> = signal_ui::open_bands(self)
@@ -290,6 +233,13 @@ impl Render for SignalsWindow {
                 })
                 .child(
                     div()
+                        .flex_none()
+                        .px(tokens::SPACE_MD)
+                        .pt(tokens::SPACE_MD)
+                        .child(header),
+                )
+                .child(
+                    div()
                         .flex_1()
                         .min_h_0()
                         .relative()
@@ -303,8 +253,7 @@ impl Render for SignalsWindow {
                                 .p(tokens::SPACE_MD)
                                 .overflow_y_scroll()
                                 .track_scroll(&self.scroll)
-                                .child(about)
-                                .child(page),
+                                .child(list),
                         )
                         .child(
                             div()
@@ -329,45 +278,4 @@ impl Render for SignalsWindow {
                 .into_any_element()
         })
     }
-}
-
-fn blurb() -> Div {
-    let line = |text: SharedString| {
-        div()
-            .flex_none()
-            .text_xs()
-            .text_color(palette::text_muted())
-            .child(text)
-    };
-
-    let marked = div()
-        .flex()
-        .flex_row()
-        .items_start()
-        .gap(tokens::SPACE_XS)
-        .text_xs()
-        .text_color(palette::text_muted())
-        .child(
-            svg()
-                .path(icons::AUDIO_WAVEFORM)
-                .size_3()
-                .flex_none()
-                .mt(px(2.))
-                .text_color(palette::text()),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(rox_i18n::t!("signals-blurb-marked")),
-        );
-    div()
-        .flex()
-        .flex_col()
-        .flex_none()
-        .gap(tokens::SPACE_XS)
-        .child(line(rox_i18n::t!("signals-blurb-what")))
-        .child(line(rox_i18n::t!("signals-blurb-total")))
-        .child(marked)
-        .child(line(rox_i18n::t!("signals-blurb-shared")))
 }

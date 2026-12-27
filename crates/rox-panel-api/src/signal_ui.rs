@@ -14,6 +14,7 @@ use gpui::{
 use gpui_component::button::Button;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{ContextMenuExt, DropdownMenu as _, PopupMenuItem};
+use gpui_component::tooltip::Tooltip;
 use gpui_component::{Disableable as _, Icon, Sizable as _};
 
 use rox_viz::signal::{
@@ -25,7 +26,7 @@ use crate::panel::{self, ScrubState, ValueEdit, toggle};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_panel_kit::PlaceholderKey as _;
-use rox_panel_kit::ui::{self as settings_ui, SECTION_GAP, section};
+use rox_panel_kit::ui::{self as settings_ui, SECTION_GAP};
 
 const SLIDER_MIN_HZ: f32 = 20.0;
 const SLIDER_MAX_HZ: f32 = 20_000.0;
@@ -249,7 +250,10 @@ pub fn open_bands<P: SignalHost>(host: &P) -> Vec<BandMark> {
             };
             let scrubs = ui.signal_scrubs.get(&signal.id);
             Some(BandMark {
-                label: signal_label(signal),
+                label: match signal.given_name() {
+                    Some(name) => name.to_owned(),
+                    None => SourceKind::of(&signal.source).label().to_string(),
+                },
                 lo,
                 hi,
                 dragging: scrubs.is_some_and(|s| s.lo.is_dragging() || s.hi.is_dragging()),
@@ -307,6 +311,11 @@ pub fn signal_label(signal: &Signal) -> String {
         return name.to_owned();
     }
 
+    source_label(signal)
+}
+
+/// What a signal follows, as an unnamed one is called.
+fn source_label(signal: &Signal) -> String {
     let label = match signal.source {
         Source::Band { lo, hi } => rox_i18n::t!("signal-label-band", range = hz_range(lo, hi)),
         Source::Onset { lo, hi } => rox_i18n::t!("signal-label-onset", range = hz_range(lo, hi)),
@@ -335,17 +344,73 @@ enum SourceKind {
     Track,
 }
 
-fn source_choices() -> Vec<(SharedString, SourceKind)> {
-    vec![
-        (rox_i18n::t!("signal-kind-band"), SourceKind::Band),
-        (rox_i18n::t!("signal-kind-level"), SourceKind::Level),
-        (rox_i18n::t!("signal-kind-onset"), SourceKind::Onset),
-        (rox_i18n::t!("signal-kind-beat"), SourceKind::Beat),
-        (rox_i18n::t!("signal-kind-trigger"), SourceKind::Trigger),
-        (rox_i18n::t!("signal-kind-total"), SourceKind::Aggregate),
-        (rox_i18n::t!("signal-kind-track"), SourceKind::Track),
-    ]
+impl SourceKind {
+    const ALL: [SourceKind; 7] = [
+        SourceKind::Band,
+        SourceKind::Level,
+        SourceKind::Onset,
+        SourceKind::Beat,
+        SourceKind::Trigger,
+        SourceKind::Aggregate,
+        SourceKind::Track,
+    ];
+
+    fn of(source: &Source) -> SourceKind {
+        match source {
+            Source::Band { .. } => SourceKind::Band,
+            Source::Level => SourceKind::Level,
+            Source::Onset { .. } => SourceKind::Onset,
+            Source::Beat { .. } => SourceKind::Beat,
+            Source::Trigger { .. } => SourceKind::Trigger,
+            Source::Aggregate { .. } => SourceKind::Aggregate,
+            Source::Track => SourceKind::Track,
+        }
+    }
+
+    fn label(self) -> SharedString {
+        match self {
+            SourceKind::Band => rox_i18n::t!("signal-kind-band"),
+            SourceKind::Level => rox_i18n::t!("signal-kind-level"),
+            SourceKind::Onset => rox_i18n::t!("signal-kind-onset"),
+            SourceKind::Beat => rox_i18n::t!("signal-kind-beat"),
+            SourceKind::Trigger => rox_i18n::t!("signal-kind-trigger"),
+            SourceKind::Aggregate => rox_i18n::t!("signal-kind-total"),
+            SourceKind::Track => rox_i18n::t!("signal-kind-track"),
+        }
+    }
+
+    fn description(self) -> SharedString {
+        match self {
+            SourceKind::Band => rox_i18n::t!("signal-kind-band.description"),
+            SourceKind::Level => rox_i18n::t!("signal-kind-level.description"),
+            SourceKind::Onset => rox_i18n::t!("signal-kind-onset.description"),
+            SourceKind::Beat => rox_i18n::t!("signal-kind-beat.description"),
+            SourceKind::Trigger => rox_i18n::t!("signal-kind-trigger.description"),
+            SourceKind::Aggregate => rox_i18n::t!("signal-kind-total.description"),
+            SourceKind::Track => rox_i18n::t!("signal-kind-track.description"),
+        }
+    }
+
+    fn source(self, (lo, hi): (f32, f32), (of, rate): (u64, f32)) -> Source {
+        match self {
+            SourceKind::Band => Source::Band { lo, hi },
+            SourceKind::Onset => Source::Onset { lo, hi },
+            SourceKind::Beat => Source::Beat { lo, hi },
+            SourceKind::Trigger => Source::Trigger { lo, hi },
+            SourceKind::Level => Source::Level,
+            SourceKind::Aggregate => Source::Aggregate { of, rate },
+            SourceKind::Track => Source::Track,
+        }
+    }
 }
+
+fn source_choices() -> Vec<(SharedString, SourceKind)> {
+    SourceKind::ALL.map(|kind| (kind.label(), kind)).to_vec()
+}
+
+const ABOUT_W: Pixels = px(320.);
+
+const BAND_SEED: (f32, f32) = (30.0, 120.0);
 
 const TRIGGER_SEED: f32 = 0.5;
 
@@ -556,7 +621,9 @@ fn begin_rename<P: SignalHost>(host: &mut P, id: u64, window: &mut Window, cx: &
             _ => {}
         },
     );
-    window.focus(&input.read(cx).focus_handle(cx));
+    // The pencil takes the focus once its press is through, so the field's turn is after that.
+    let focus = input.read(cx).focus_handle(cx);
+    window.defer(cx, move |window, _| window.focus(&focus));
     host.signal_ui_mut().rename = Some((id, input, sub));
     cx.notify();
 }
@@ -582,42 +649,130 @@ fn remove_signal<P: SignalHost>(host: &mut P, id: u64, cx: &mut Context<P>) {
     cx.notify();
 }
 
-pub fn signals_page<P: SignalHost>(host: &P, cx: &mut Context<P>) -> Div {
+/// The signal a new total starts on.
+fn first_to_total(hub: &SignalHub, not: Option<u64>) -> u64 {
+    hub.pool()
+        .iter()
+        .find(|s| Some(s.id) != not && s.aggregate().is_none())
+        .map(|s| s.id)
+        .unwrap_or(0)
+}
+
+/// Adds one and leaves it as the only one open.
+fn add_signal<P: SignalHost>(host: &mut P, kind: SourceKind, cx: &mut Context<P>) {
+    let of = first_to_total(host.hub(), None);
+    let (id, _) = host
+        .hub()
+        .add(kind.source(BAND_SEED, (of, AGGREGATE_RATE)), 0.3);
+    if kind == SourceKind::Trigger {
+        edit_signal(host.hub(), id, |signal| signal.threshold = TRIGGER_SEED, cx);
+    }
+
+    host.signal_ui_mut().open = HashSet::from([id]);
+    persist_pool_soon(host.hub(), cx);
+    cx.notify();
+}
+
+/// The heading over the signals, with how to use one behind its icon and the kinds under Add.
+pub fn signals_header<P: SignalHost>(host: &P, cx: &mut Context<P>) -> Div {
+    let about = (!host.hub().pool().is_empty()).then(|| {
+        div()
+            .id("signals-about")
+            .flex_none()
+            .ml(tokens::SPACE_XS)
+            .child(
+                svg()
+                    .path(icons::INFO)
+                    .size(px(13.))
+                    .text_color(palette::text_muted()),
+            )
+            .tooltip(|window, cx| {
+                Tooltip::element(|_, _| div().max_w(ABOUT_W).child(rox_i18n::t!("signals-use")))
+                    .build(window, cx)
+            })
+    });
+    let title = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .child(rox_i18n::t!("panel-section-signals"))
+        .children(about);
+
+    let weak = cx.entity().downgrade();
+    let add = Button::new("signal-add")
+        .label(rox_i18n::t!("signal-add"))
+        .icon(Icon::default().path(icons::PLUS))
+        .small()
+        .outline()
+        .dropdown_menu(move |menu, _, _| {
+            SourceKind::ALL.into_iter().fold(menu, |menu, kind| {
+                let weak = weak.clone();
+                menu.item(PopupMenuItem::new(kind.label()).on_click(move |_, _, cx| {
+                    weak.update(cx, |this, cx| add_signal(this, kind, cx)).ok();
+                }))
+            })
+        });
+
+    settings_ui::block_header(title, add)
+}
+
+/// The signals, or the kinds to start from while there are none.
+pub fn signals_list<P: SignalHost>(host: &P, cx: &mut Context<P>) -> Div {
     let pool = host.hub().pool();
-    let add = settings_ui::small_button(
-        rox_i18n::t!("signal-add"),
-        icons::PLUS,
-        false,
-        cx.listener(|this: &mut P, _, _, cx| {
-            let (id, _) = this.hub().add(
-                Source::Band {
-                    lo: 30.0,
-                    hi: 120.0,
-                },
-                0.3,
-            );
-            this.signal_ui_mut().open.insert(id);
-            persist_pool_soon(this.hub(), cx);
-            cx.notify();
-        }),
-    );
-    let mut list = div().flex().flex_col().gap(tokens::SPACE_MD);
+    let list = div().flex().flex_col();
     if pool.is_empty() {
-        list = list.child(
-            div()
-                .text_xs()
-                .text_color(palette::text_muted())
-                .child(rox_i18n::t!("signals-empty")),
-        );
+        return list
+            .gap(tokens::SPACE_MD)
+            .child(rox_i18n::t!("signals-intro"))
+            .child(kind_rows(cx))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(palette::text_muted())
+                    .child(rox_i18n::t!("signals-use")),
+            );
     }
-    for signal in &pool {
-        list = list.child(signal_block(host, signal.id, cx));
-    }
-    div().flex().flex_col().gap(SECTION_GAP).child(section(
-        rox_i18n::t!("panel-section-signals"),
-        Some(add.into_any_element()),
-        list,
-    ))
+
+    list.gap(SECTION_GAP)
+        .children(pool.iter().map(|signal| signal_block(host, signal.id, cx)))
+}
+
+/// Every kind with what it follows, a click on one adding it. A total has nothing to add up yet.
+fn kind_rows<P: SignalHost>(cx: &mut Context<P>) -> Div {
+    let kinds = SourceKind::ALL
+        .into_iter()
+        .filter(|kind| *kind != SourceKind::Aggregate);
+
+    div().flex().flex_col().children(kinds.map(|kind| {
+        div()
+            .id(SharedString::from(format!("signal-kind-{}", kind as usize)))
+            .flex()
+            .flex_row()
+            .items_center()
+            .px(tokens::SPACE_SM)
+            .py(tokens::SPACE_XS)
+            .rounded(tokens::RADIUS)
+            .cursor_pointer()
+            .hover(|row| row.bg(palette::bg_control_hover()))
+            .on_click(cx.listener(move |this: &mut P, _, _, cx| add_signal(this, kind, cx)))
+            .child(
+                svg()
+                    .path(icons::PLUS)
+                    .size(px(12.))
+                    .flex_none()
+                    .mr(tokens::SPACE_SM)
+                    .text_color(palette::text_muted()),
+            )
+            .child(div().flex_none().w(px(110.)).child(kind.label()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_xs()
+                    .text_color(palette::text_muted())
+                    .child(kind.description()),
+            )
+    }))
 }
 
 fn signal_block<P: SignalHost>(host: &P, id: u64, cx: &mut Context<P>) -> Div {
@@ -671,14 +826,31 @@ fn signal_block<P: SignalHost>(host: &P, id: u64, cx: &mut Context<P>) -> Div {
                 .child(Input::new(input).small().w_full())
                 .into_any_element()
         }
-        _ => div()
-            .text_xs()
-            .text_color(palette::text_muted())
-            .child(signal_label(signal))
-            .into_any_element(),
+        _ => {
+            // A named one also says what it follows.
+            let follows = signal.given_name().map(|_| {
+                div()
+                    .flex_none()
+                    .ml(tokens::SPACE_SM)
+                    .text_xs()
+                    .text_color(palette::text_muted())
+                    .child(source_label(signal))
+            });
+
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .min_w_0()
+                .child(div().min_w_0().truncate().child(signal_label(signal)))
+                .children(follows)
+                .into_any_element()
+        }
     };
 
     let name = div()
+        .flex_1()
+        .min_w_0()
         .flex()
         .flex_row()
         .items_center()
@@ -701,9 +873,11 @@ fn signal_block<P: SignalHost>(host: &P, id: u64, cx: &mut Context<P>) -> Div {
                 cx.listener(move |this: &mut P, _, _, cx| toggle_signal(this, id, cx)),
             )
         });
-    let header = settings_ui::block_header(
-        name,
+    // The meter underlines it, in place of a divider.
+    let header = div().flex().flex_row().items_center().child(name).child(
         div()
+            .flex_none()
+            .ml(tokens::SPACE_MD)
             .flex()
             .flex_row()
             .items_center()
@@ -719,16 +893,24 @@ fn signal_block<P: SignalHost>(host: &P, id: u64, cx: &mut Context<P>) -> Div {
                         )),
                 )
             })
-            .child(settings_ui::icon_button(
-                icons::PENCIL,
-                false,
-                cx.listener(move |this: &mut P, _, window, cx| begin_rename(this, id, window, cx)),
-            ))
-            .child(settings_ui::icon_button(
-                icons::TRASH,
-                false,
-                cx.listener(move |this: &mut P, _, _, cx| remove_signal(this, id, cx)),
-            )),
+            .child(
+                settings_ui::icon_button(
+                    icons::PENCIL,
+                    false,
+                    cx.listener(move |this: &mut P, _, window, cx| {
+                        begin_rename(this, id, window, cx)
+                    }),
+                )
+                .keyed(("signal-rename", id)),
+            )
+            .child(
+                settings_ui::icon_button(
+                    icons::TRASH,
+                    false,
+                    cx.listener(move |this: &mut P, _, _, cx| remove_signal(this, id, cx)),
+                )
+                .keyed(("signal-remove", id)),
+            ),
     );
     div()
         .flex()
@@ -741,7 +923,9 @@ fn signal_block<P: SignalHost>(host: &P, id: u64, cx: &mut Context<P>) -> Div {
             palette::accent(),
             gate_mark(signal),
         ))
-        .when(open, |d| d.child(signal_tuning(host, id, cx)))
+        .when(open, |d| {
+            d.child(settings_ui::nested(signal_tuning(host, id, cx)))
+        })
 }
 
 fn signal_tuning<P: SignalHost>(host: &P, id: u64, cx: &mut Context<P>) -> Div {
@@ -779,18 +963,12 @@ fn signal_tuning<P: SignalHost>(host: &P, id: u64, cx: &mut Context<P>) -> Div {
         .gap(tokens::SPACE_SM)
         .child(panel::setting_row_wrap(
             rox_i18n::t!("signal-source"),
-            Some(rox_i18n::t!("signal-source.description")),
+            Some(kind.description()),
             panel::choices_shared(
                 &source_choices(),
                 kind,
                 move |this: &mut P, kind, cx| {
-                    let first_other = this
-                        .hub()
-                        .pool()
-                        .iter()
-                        .find(|s| s.id != id && s.aggregate().is_none())
-                        .map(|s| s.id)
-                        .unwrap_or(0);
+                    let first_other = first_to_total(this.hub(), Some(id));
                     edit_signal(
                         this.hub(),
                         id,
@@ -801,22 +979,14 @@ fn signal_tuning<P: SignalHost>(host: &P, id: u64, cx: &mut Context<P>) -> Div {
                                 | Source::Beat { lo, hi }
                                 | Source::Trigger { lo, hi } => (lo, hi),
                                 Source::Level | Source::Aggregate { .. } | Source::Track => {
-                                    (30.0, 120.0)
+                                    BAND_SEED
                                 }
                             };
                             let (of, rate) = match signal.source {
                                 Source::Aggregate { of, rate } => (of, rate),
                                 _ => (first_other, AGGREGATE_RATE),
                             };
-                            signal.source = match kind {
-                                SourceKind::Band => Source::Band { lo, hi },
-                                SourceKind::Onset => Source::Onset { lo, hi },
-                                SourceKind::Beat => Source::Beat { lo, hi },
-                                SourceKind::Trigger => Source::Trigger { lo, hi },
-                                SourceKind::Level => Source::Level,
-                                SourceKind::Aggregate => Source::Aggregate { of, rate },
-                                SourceKind::Track => Source::Track,
-                            };
+                            signal.source = kind.source((lo, hi), (of, rate));
                             if kind == SourceKind::Trigger && signal.threshold <= 0.0 {
                                 signal.threshold = TRIGGER_SEED;
                             }
@@ -1035,7 +1205,7 @@ fn aggregate_rows<P: SignalHost>(col: Div, host: &P, id: u64, cx: &mut Context<P
 
     col.child(panel::setting_row_wrap(
         rox_i18n::t!("signal-adds-up"),
-        Some(rox_i18n::t!("signal-adds-up.description")),
+        None,
         picker,
     ))
     .when(alone, |d| {

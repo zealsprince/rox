@@ -48,13 +48,18 @@ query-source-selection = Sélection
 
 ## Signals and routes
 signal-source = Source
-    .description = Ce que le signal écoute : Bande suit une plage de fréquences, Niveau tout le mixage, Attaque pulse à chaque frappe dans la plage, Pulsation pulse sur chaque temps de la plage même quand la musique est dense et forte, Déclencheur lance une impulsion quand la plage atteint son seuil, Total cumule un autre signal dans le temps, Nouvelle piste pulse quand une nouvelle piste commence
 signal-kind-band = Bande
+    .description = Suit l'énergie d'une plage de fréquences
 signal-kind-level = Niveau
+    .description = Suit le volume de tout le mixage
 signal-kind-onset = Attaque
+    .description = Pulse à chaque frappe dans la plage
 signal-kind-trigger = Déclencheur
+    .description = Pulse quand la plage atteint le seuil
 signal-kind-total = Total
+    .description = Monte tant qu'un autre signal est haut, et repart de 0 en arrivant à 1
 signal-kind-track = Nouvelle piste
+    .description = Pulse quand une nouvelle piste commence
 
 # A signal's name until the user gives it one, worded from its source.
 # $range is a band's span in hertz, the unit written once when both ends
@@ -70,15 +75,15 @@ signal-response = Réponse
 signal-response-pulse = Combien de temps chaque impulsion résonne avant de s'éteindre
 signal-response-drift = 0 colle à la musique, 100 dérive derrière elle
 signal-threshold = Seuil
-signal-threshold-trigger = Le niveau que la plage doit atteindre pour lancer l'impulsion ; elle ne repart pas tant que le niveau n'est pas redescendu sous la marque du vumètre au-dessus
-signal-threshold-gate = En dessous, le signal est coupé ; au-dessus, la sortie remonte depuis zéro, donc les passages calmes ne font pas bouger le bouton. La marque sur le vumètre au-dessus montre où il se trouve
+signal-threshold-trigger = Le volume que la plage doit atteindre pour pulser. Elle doit repasser en dessous avant de pulser à nouveau
+signal-threshold-gate = Tout ce qui est plus faible compte comme zéro
 signal-kind-beat = Pulsation
+    .description = Pulse à chaque pulsation dans la plage, même quand la musique est dense et forte
 signal-label-beat = { signal-kind-beat } { $range }
-signal-threshold-beat = Le niveau que la plage doit atteindre pour qu'une pulsation compte, pour que les passages doux restent tranquilles. La marque sur le vumètre au-dessus montre où il se trouve
+signal-threshold-beat = Les pulsations plus faibles ne comptent pas
 signal-low-bound = Limite basse
 signal-high-bound = Limite haute
 signal-adds-up = Cumule
-    .description = Quel signal est totalisé ici ; il monte tant que celui-là est fort et cale tant qu'il est calme
 signal-aggregate-nothing = Rien à suivre
 signal-aggregate-pick = Choisir un signal
 signal-aggregate-alone = Il n'y a aucun autre signal à cumuler, donc il reste à zéro. Ajoutes-en un et il apparaîtra dans la liste.
@@ -3323,12 +3328,9 @@ console-reveal = Afficher
 console-window-title = rox - Console
 
 ## Signals window
-signals-about-toggle = À propos des signaux
-signals-blurb-marked = Les panneaux marqués de ceci dans les menus peuvent être liés à des signaux : les emplacements d'un shader depuis sa liste de Routes, et la position, la rotation, l'échelle et l'opacité d'un élément du canevas d'un clic droit sur la valeur dans l'inspecteur, en choisissant un signal.
-signals-blurb-shared = Ce qui se règle ici est partagé : un changement s'applique à chaque paramètre routé vers ce signal, dans chaque panneau et chaque fenêtre.
-signals-blurb-total = Un Total cumule un autre signal dans le temps et boucle à 1, donc il monte tant que la musique est forte et cale quand elle est calme. À utiliser pour une phase qui suit le morceau plutôt que l'horloge.
-signals-blurb-what = Un signal transforme ce qui joue en un seul nombre entre 0 et 1 : l'énergie dans une bande de fréquences, le niveau du mixage entier, ou une impulsion à chaque frappe dans une bande. Réponse règle la vitesse à laquelle il suit, Seuil le fait taire sous un niveau que tu choisis.
+signals-intro = Un signal transforme la musique en un nombre entre 0 et 1 qui peut faire bouger des choses à l'écran. Choisis quoi suivre :
 signals-no-library = Aucune fenêtre de bibliothèque n'est ouverte, donc ceux-ci n'affichent aucun audio. Les modifications s'enregistrent quand même.
+signals-use = Pour utiliser un signal, fais un clic droit sur une valeur dans l'inspecteur du canevas, ou ajoute une route dans les réglages d'un panneau de shader. Modifier un signal ici modifie tout ce qui le suit.
 signals-window-title = rox - Signaux
 
 ## Equaliser
@@ -5816,9 +5818,9 @@ group-panel-stacked = Empilés
 group-panel-show-titles = Afficher les titres
     .description = Affiche le nom de chaque panneau renommé en titre au-dessus de lui
 group-panel-title-action = Ce que fait un clic sur ce titre
+group-panel-titles-note = Seuls les panneaux qui ont leur propre nom figurent ici. Pour en ajouter un, ouvrez ses réglages et remplissez Nom sous Apparence.
 group-panel-split-side-by-side = Diviser côte à côte
 group-panel-split-stacked = Diviser en pile
-group-panel-titles-note = Seuls les panneaux qui ont leur propre nom figurent ici. Pour en ajouter un, ouvrez ses réglages et remplissez Nom sous Apparence.
 group-panel-swap-panels = Échanger les panneaux
 group-panel-title = Groupe
 navigation-active-mark = Marque active
@@ -5937,7 +5939,6 @@ duplicates-scanning = Analyse en cours
 duplicates-section = Doublons
 about-copyright = Copyright © 2026
 signal-name-placeholder = Nom du signal
-signals-empty = Aucun signal pour l'instant. Ajoutes-en un, ou fais un clic droit sur n'importe quel bouton qui accepte une liaison.
 signal-add = Ajouter un signal
 panel-approve = Approuver
 panel-turn-off = Désactiver

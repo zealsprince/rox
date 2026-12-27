@@ -48,13 +48,18 @@ query-source-selection = 選択
 
 ## Signals and routes
 signal-source = ソース
-    .description = シグナルが何を追うか。バンドは一つの周波数帯、レベルはミックス全体、オンセットはその帯域の打点ごとにパルスを出し、ビートは音が密で大きくてもその帯域の拍ごとにパルスを出し、トリガーは帯域がしきい値に達したときにパルスを出し、トータルは別のシグナルを時間で積み上げる、新しいトラックは次のトラックが始まったときにパルスを出す
 signal-kind-band = バンド
+    .description = 一つの周波数帯のエネルギーに追従します
 signal-kind-level = レベル
+    .description = ミックス全体の音量に追従します
 signal-kind-onset = オンセット
+    .description = 帯域内の打点ごとにパルスを出します
 signal-kind-trigger = トリガー
+    .description = 帯域がしきい値に達するとパルスを出します
 signal-kind-total = トータル
+    .description = 別のシグナルが高いあいだ上がり、1 に達すると 0 からやり直します
 signal-kind-track = 新しいトラック
+    .description = 新しいトラックが始まるとパルスを出します
 
 # A signal's name until the user gives it one, worded from its source.
 # $range is a band's span in hertz, the unit written once when both ends
@@ -70,15 +75,15 @@ signal-response = 応答
 signal-response-pulse = 各パルスが消えるまで鳴り残る長さ
 signal-response-drift = 0 は音に張り付き、100 は遅れて追う
 signal-threshold = しきい値
-signal-threshold-trigger = パルスを出すために帯域が達しなければならないレベル。上のメーターの目印より下に戻るまで再発火しない
-signal-threshold-gate = これより下ではシグナルはゼロ扱い、上では出力がまたゼロから登るので、静かな部分でつまみが動かない。上のメーターの目印がその位置
+signal-threshold-trigger = パルスを出すために帯域が達する必要のある音量。いったんこれを下回るまで、次のパルスは出ません
+signal-threshold-gate = これより小さい音はゼロとして扱います
 signal-kind-beat = ビート
+    .description = 音が密で大きくても、帯域内の拍ごとにパルスを出します
 signal-label-beat = { signal-kind-beat } { $range }
-signal-threshold-beat = ビートとして数えるために帯域が達しなければならないレベル。静かな部分は落ち着いたまま。上のメーターの目印がその位置
+signal-threshold-beat = これより小さいビートは数えません
 signal-low-bound = 下限
 signal-high-bound = 上限
 signal-adds-up = 積み上げ元
-    .description = どのシグナルを合算するか。そのシグナルが高いあいだ登り、静かなあいだは止まる
 signal-aggregate-nothing = 追えるシグナルがない
 signal-aggregate-pick = シグナルを選ぶ
 signal-aggregate-alone = プールに合算できる他のシグナルがないので、ここはゼロのままです。追加すればリストに出てきます。
@@ -3183,12 +3188,9 @@ console-reveal = 場所を開く
 console-window-title = rox - コンソール
 
 ## Signals window
-signals-about-toggle = シグナルについて
-signals-blurb-marked = メニューでこの印が付いたパネルはシグナルに結び付けられます。シェーダーのスロットはルートの一覧から、キャンバスの項目の位置、回転、拡大率、不透明度はインスペクターで値を右クリックしてシグナルを選びます。
-signals-blurb-shared = ここでの調整は共有されます。変更は、そのシグナルにつながるすべてのパネル・ウィンドウのパラメーターに届きます。
-signals-blurb-total = トータルは別のシグナルを時間で積み上げて 1 で折り返すので、音が大きいあいだ登り、静かなあいだは止まります。時計ではなく曲に合わせて進む位相に使ってください。
-signals-blurb-what = シグナルは、再生中の音を 0 から 1 のひとつの数字に変えます。ある周波数帯のエネルギー、ミックス全体のレベル、帯域内の打点ごとのパルスのいずれかです。応答で追従の速さを決め、しきい値で指定したレベル以下を黙らせます。
+signals-intro = シグナルは、音楽を 0 から 1 の数値に変え、画面上のものを動かせるようにします。追従するものを選んでください:
 signals-no-library = ライブラリのウィンドウが開いていないので、音は出ません。編集は保存されます。
+signals-use = シグナルを使うには、キャンバスのインスペクターで値を右クリックするか、シェーダーパネルの設定でルートを追加します。ここでシグナルを変更すると、それに追従するすべてが変わります。
 signals-window-title = rox - シグナル
 
 ## Equaliser
@@ -5537,9 +5539,9 @@ group-panel-stacked = 上下に重ねる
 group-panel-show-titles = タイトルを表示
     .description = 名前を変更した各パネルの上に、その名前を見出しとして表示します
 group-panel-title-action = この見出しをクリックしたときの動作
+group-panel-titles-note = ここには、独自の名前を付けたパネルだけが表示されます。追加するには、そのパネルの設定を開き、「外観」の「名前」を入力してください。
 group-panel-split-side-by-side = 左右に分割
 group-panel-split-stacked = 上下に分割
-group-panel-titles-note = ここには、独自の名前を付けたパネルだけが表示されます。追加するには、そのパネルの設定を開き、「外観」の「名前」を入力してください。
 group-panel-swap-panels = パネルを入れ替え
 group-panel-title = グループ
 navigation-active-mark = 選択中の目印
@@ -5657,7 +5659,6 @@ duplicates-scanning = スキャン中
 duplicates-section = 重複
 about-copyright = Copyright © 2026
 signal-name-placeholder = シグナル名
-signals-empty = シグナルがまだありません。追加するか、結び付けられるつまみを右クリックしてください。
 signal-add = シグナルを追加
 panel-approve = 承認
 panel-turn-off = オフにする

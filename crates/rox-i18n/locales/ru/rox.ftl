@@ -2,6 +2,14 @@
 ### в rox-i18n за этим следит. Ключи в kebab-case с префиксом по
 ### поверхности; описание строки — это атрибут её сообщения.
 
+## Language
+
+# Which language this file is in. An imported file is read by these two:
+# language-code is the language's BCP 47 tag, like sv, pt-BR or zh-Hans, and
+# language-name is the language's own name for itself.
+language-code = ru
+language-name = Русский
+
 ## Shared widgets
 tracking-title = Слежение
 tracking-follow = Следовать за воспроизведением
@@ -331,9 +339,43 @@ unsaved-discard = Не сохранять
 ## Settings: language
 settings-language = Язык
     .description = Язык интерфейса. Системный сверяется со списком ОС и откатывается к английскому, когда ничего не совпало
-    .keywords = перевод локаль язык интерфейс
+    .keywords = перевод локаль язык интерфейс импорт импортировать ftl
 settings-language-system = (Системный язык)
 settings-language-search = Поиск языков
+settings-language-imported = { $name } (импортирован)
+settings-language-missing = { $language } (недоступен)
+settings-language-import = Импортировать язык...
+settings-language-get = Найти языки
+settings-language-imported-title = Импортированные языки
+settings-language-count = Переведено текстов: { $done } из { $total }
+settings-language-added = Добавлен язык: { $name }
+settings-language-added-part = Переведено текстов: { $done } из { $total }. Остальные показаны на английском.
+settings-language-left-out = { $count ->
+    [one] { $count } текст из файла нельзя использовать.
+    [few] { $count } текста из файла нельзя использовать.
+    [many] { $count } текстов из файла нельзя использовать.
+   *[other] { $count } текста из файла нельзя использовать.
+}
+settings-language-left-out-first = Строка { $line }, { $key }: { $reason }
+settings-language-skipped = Не удалось загрузить { $file }
+settings-language-remove-body = Копия, которую хранит rox, удаляется. Импортированный файл остаётся на своём месте.
+settings-language-remove-failed = Не удалось удалить { $file }: { $reason }
+settings-language-too-large = Файл больше { $mib } МБ
+settings-language-not-text = Файл не является текстом в UTF-8
+settings-language-character = В строке { $line } есть символ, который нельзя показать
+settings-language-syntax = Не удалось прочитать строку { $line }: { $reason }
+settings-language-deep = В строке { $line } слишком много вложенных друг в друга частей
+settings-language-no-code = В файле не указано, на каком он языке. Добавьте в него сообщение language-code или назовите файл по коду языка, например sv.ftl.
+settings-language-bad-code = «{ $code }» не является кодом языка. Он должен выглядеть как sv или pt-BR.
+settings-language-nothing = В файле нет ни одного текста, который использует rox
+settings-language-why-variable = у rox нет значения для { $name } в этом тексте
+settings-language-why-reference = он ссылается на { $name }, а в файле этого нет
+settings-language-why-loop = он ссылается сам на себя
+settings-language-why-long = он слишком длинный
+settings-language-why-function = он использует функцию { $name }, а в rox функций нет
+settings-language-why-character = в нём есть символ, который нельзя показать
+settings-language-why-number = в нём есть слишком длинное число
+settings-language-why-twice = он встречается в файле дважды
 picker-no-matches = Нет совпадений
 command-palette-recent = Недавние
 command-palette-unavailable = Сейчас недоступно

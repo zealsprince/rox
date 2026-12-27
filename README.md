@@ -32,7 +32,7 @@ start in under a second, it isn't rox.
 | History   | A full listen log driving the history panel and stats window, Last.fm, ListenBrainz, and Libre.fm scrobbling at one shared threshold, with Last.fm favourites and loved tracks synced in both directions                                                                          |
 | Playlists | Favourites, drag reorder across playlists, M3U, PLS, and XSPF import and export, smart playlists that stay a query with their own sort and limit, entries that persist when their files leave and come back                            |
 | Sharing   | Discord rich presence whose card lines are patterns over the playing track, with optional Last.fm and YouTube buttons and a pick of which line shows beside your name in the member list, and an Icecast source client that pushes what rox plays out as MP3, connecting outward only so an unreachable server never touches local playback |
-| Language  | Nine translations besides the English source (German, French, Italian, Spanish, Brazilian Portuguese, Russian, Ukrainian, Japanese, Simplified Chinese), following the OS by default, with numbers, dates, and plurals rendered per locale |
+| Language  | Follows the OS by default, with numbers, dates, and plurals rendered per locale, and imports any [language from a file](#languages): German, French, Italian, Spanish, Brazilian Portuguese, Russian, Ukrainian, Japanese, and Simplified Chinese come with each release |
 | Control   | A JSON-RPC socket keyed to the data directory that reads the library, drives the transport and queue, and pushes playback, track, and queue events, with a `rox-mcp` proxy beside the app so an MCP client can ask what's playing, search the library, work the transport, read the queue, and start scans and analysis passes. The proxy stays off until you turn AI features on, and every tool call rechecks the toggle |
 | System    | Tray with quit-to-tray, one instance per data directory, portable mode, a self-updater that checksum-verifies the release and stages it beside the running build (notify-only where the install folder isn't writable), a keymap where every shortcut rebinds, chords included, and a tasks window for the long library jobs with time estimates measured on your own machine |
 
@@ -221,6 +221,35 @@ workspaces and asks before it replaces the look. An object joins your objects an
 offered to the canvas in front. A plugin or a renderer lists on its own settings page,
 switched off until you switch it on.
 Shaders inside a workspace or an object are approved the same way.
+
+## Languages
+
+rox follows the system's language, and Settings > Appearance > Language picks another. The
+list there can grow: Import a Language takes an `.ftl` file, adds the language and switches to
+it. Get Languages opens the release your rox came from, where `rox-<version>-languages.zip`
+holds a file for each language. Unpack it and import the one you want.
+
+rox keeps its own copy in the `languages` folder of its data folder. Import a newer file for the
+same language to replace it, and use Remove under Imported Languages to take it out. A file for
+a language that's built in is used instead of the built-in text until you remove it. Texts a
+file doesn't have are shown in English. The file words every button and question in rox, so
+import one only from someone you trust.
+
+To translate rox or try out a change, copy
+[`en-CA/rox.ftl`](crates/rox-i18n/locales/en-CA/rox.ftl), which is in the
+[Fluent](https://projectfluent.org) format, and set the two messages at its top:
+
+```
+language-code = sv
+language-name = Svenska
+```
+
+`language-code` is the language's tag, like `sv` or `pt-BR`, and `language-name` is what the
+language calls itself. Without a `language-code` the file's name says the language, as in
+`sv.ftl`. It doesn't have to be a language rox comes with. Import the file, and import it again
+after each change. A file rox can't read is refused with the line that's wrong. A message that
+uses a variable the English one doesn't, or refers to something that isn't there, is left out
+and listed in the log.
 
 ## Plugins
 

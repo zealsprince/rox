@@ -33,6 +33,11 @@ assets = [
     ["../../licenses/*", "usr/share/doc/rox/licenses/", "644"],
 ]
 
+[features]
+# Compiles in only the languages listed in rox-i18n's `VERIFIED`. The others
+# can still be imported.
+verified-languages = ["rox-i18n/verified-languages"]
+
 [dependencies]
 gpui = { workspace = true }
 gpui-component = { workspace = true }

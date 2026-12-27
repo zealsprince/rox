@@ -284,6 +284,10 @@ enum Pending {
         id: String,
         file: String,
     },
+    RemoveLanguage {
+        file: String,
+        name: String,
+    },
     DeleteDictionary(&'static rox_romanize::dictionary::Dictionary),
     DeleteFfmpeg {
         size: u64,
@@ -321,6 +325,7 @@ impl Pending {
             | Pending::DeletePreset(_)
             | Pending::DeletePanelPreset { .. }
             | Pending::RemoveAsset { .. }
+            | Pending::RemoveLanguage { .. }
             | Pending::DeleteDictionary(_)
             | Pending::DeleteFfmpeg { .. }
             | Pending::DeleteModel(_)
@@ -2301,6 +2306,10 @@ mod tests {
             Pending::RemoveAsset {
                 id: "a".into(),
                 file: "a.png".into(),
+            },
+            Pending::RemoveLanguage {
+                file: "rox-sv.ftl".into(),
+                name: "a".into(),
             },
             Pending::DeleteDictionary(&rox_romanize::dictionary::IPADIC),
             Pending::DeleteFfmpeg { size: 1 },

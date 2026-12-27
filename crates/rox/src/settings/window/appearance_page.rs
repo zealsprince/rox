@@ -2,6 +2,7 @@ use super::*;
 use crate::canvas::{target, target_settings};
 use crate::enable_card::EnableCard;
 use gpui::ScrollAnchor;
+use rox_core::settings::languages::{self, Stored};
 use rox_core::settings::visuals;
 use rox_design::palette::{ArtTint, HighContrast, WindowBackground};
 use rox_panel_api::pace::{self, VisualRows as _};
@@ -102,6 +103,70 @@ impl SettingsWindow {
         self.language = language.clone();
         Settings::update(move |s| s.language = language);
         cx.notify();
+    }
+
+    /// The files kept, each with a way to remove it, the ones that didn't load included.
+    fn imported_languages(
+        &self,
+        label: SharedString,
+        stored: &[Stored],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let rows = stored.iter().map(|held| {
+            let (name, note, ink) = match &held.state {
+                Ok(loaded) => (
+                    format!("{} ({})", loaded.name, loaded.id),
+                    rox_i18n::t!(
+                        "settings-language-count",
+                        done = loaded.strings as u64,
+                        total = loaded.total as u64
+                    ),
+                    palette::text_muted(),
+                ),
+                Err(refusal) => (
+                    held.file.clone(),
+                    crate::languages::refusal_text(refusal),
+                    palette::tone_bad(),
+                ),
+            };
+            let pending = (held.file.clone(), name.clone());
+
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(tokens::SPACE_MD)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(name)
+                        .child(div().text_xs().text_color(ink).child(note)),
+                )
+                .child(
+                    small_button(
+                        rox_i18n::t!("settings-common-remove"),
+                        icons::TRASH,
+                        false,
+                        cx.listener(move |this, _, _, cx| {
+                            let (file, name) = pending.clone();
+                            this.pending = Some(Pending::RemoveLanguage { file, name });
+                            cx.notify();
+                        }),
+                    )
+                    .keyed(SharedString::from(format!("language-remove-{}", held.file))),
+                )
+        });
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(tokens::SPACE_XS)
+            .child(label)
+            .child(settings_ui::nested(
+                div().flex().flex_col().gap(tokens::SPACE_SM).children(rows),
+            ))
+            .into_any_element()
     }
 
     fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
@@ -852,6 +917,7 @@ impl SettingsWindow {
     ) -> PageBody {
         let anchor = self.role_anchor(window, cx);
         let colors = self.colors_section(q, columns, anchor, cx);
+        let stored = languages::stored();
 
         PageBody::new()
             .section(Section::new(
@@ -863,14 +929,23 @@ impl SettingsWindow {
                     let (motion_key, motion) = self.reduce_motion_control(cx);
                     rows.keyed(
                         "settings-language",
-                        &["language", "locale", "translation"],
+                        &["language", "locale", "translation", "import", "ftl"],
                         panel::language_picker(
                             "app-language",
                             self.language.clone(),
+                            crate::languages::picker_actions(),
                             Self::set_language,
                             cx,
                         ),
                     )
+                    .when(!stored.is_empty(), |rows| {
+                        let label = rox_i18n::t!("settings-language-imported-title");
+                        rows.labelled(
+                            &label,
+                            &["language", "locale", "translation", "import", "ftl"],
+                            || self.imported_languages(label.clone(), &stored, cx),
+                        )
+                    })
                     .toggle(&declared::DESIGN_MODE, cx)
                     .toggle(&declared::RESIZE_LOCK, cx)
                     .toggle(&declared::HIDE_MENUBAR, cx)

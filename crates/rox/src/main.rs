@@ -35,6 +35,7 @@ mod hold;
 mod icons_window;
 mod integrations;
 mod keymap;
+mod languages;
 mod lastfm;
 mod listen_play;
 mod lyrics;
@@ -529,6 +530,7 @@ fn main() {
     // Before anything can write settings.json.
     note_first_run();
     let early = Settings::load();
+    rox_core::settings::languages::load();
     rox_i18n::set_locale(early.language.as_deref());
     declared::FOLD_CASE.prime(early.fold_case);
     declared::NAMELESS_LAST.prime(early.nameless_last);

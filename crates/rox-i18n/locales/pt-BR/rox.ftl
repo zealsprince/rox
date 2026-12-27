@@ -3,6 +3,14 @@
 ### kebab-case com prefixo de superfície; a descrição de uma linha é
 ### um atributo da mensagem do rótulo.
 
+## Language
+
+# Which language this file is in. An imported file is read by these two:
+# language-code is the language's BCP 47 tag, like sv, pt-BR or zh-Hans, and
+# language-name is the language's own name for itself.
+language-code = pt-BR
+language-name = Português
+
 ## Shared widgets
 tracking-title = Acompanhamento
 tracking-follow = Seguir reprodução
@@ -330,9 +338,41 @@ unsaved-discard = Descartar
 ## Settings: language
 settings-language = Idioma
     .description = O idioma da interface. Sistema compara com a lista do sistema operacional e cai no inglês quando nada bate
-    .keywords = idioma traducao localizacao lingua
+    .keywords = idioma traducao localizacao lingua importar ftl
 settings-language-system = (Idioma do sistema)
 settings-language-search = Buscar idiomas
+settings-language-imported = { $name } (importado)
+settings-language-missing = { $language } (não disponível)
+settings-language-import = Importar um idioma...
+settings-language-get = Obter idiomas
+settings-language-imported-title = Idiomas importados
+settings-language-count = { $done } de { $total } textos traduzidos
+settings-language-added = { $name } adicionado
+settings-language-added-part = { $done } de { $total } textos estão traduzidos. O resto está em inglês.
+settings-language-left-out = { $count ->
+    [one] { $count } texto do arquivo não pode ser usado.
+   *[other] { $count } textos do arquivo não podem ser usados.
+}
+settings-language-left-out-first = Linha { $line }, { $key }: { $reason }
+settings-language-skipped = Não foi possível carregar { $file }
+settings-language-remove-body = A cópia que o rox guarda é excluída. O arquivo importado fica onde está.
+settings-language-remove-failed = Não foi possível remover { $file }: { $reason }
+settings-language-too-large = O arquivo tem mais de { $mib } MB
+settings-language-not-text = O arquivo não é texto UTF-8
+settings-language-character = A linha { $line } contém um caractere que não pode ser mostrado
+settings-language-syntax = Não foi possível ler a linha { $line }: { $reason }
+settings-language-deep = A linha { $line } tem partes demais uma dentro da outra
+settings-language-no-code = O arquivo não diz em que idioma está. Adicione uma mensagem language-code a ele, ou dê a ele o código do idioma como nome, por exemplo sv.ftl.
+settings-language-bad-code = "{ $code }" não é um código de idioma. Deveria ser como sv ou pt-BR.
+settings-language-nothing = O arquivo não tem nenhum dos textos que o rox usa
+settings-language-why-variable = o rox não tem um valor para { $name } neste texto
+settings-language-why-reference = ele se refere a { $name }, que não está no arquivo
+settings-language-why-loop = ele se refere a si mesmo
+settings-language-why-long = ele é longo demais
+settings-language-why-function = ele usa a função { $name }, e o rox não tem nenhuma
+settings-language-why-character = ele contém um caractere que não pode ser mostrado
+settings-language-why-number = ele contém um número longo demais
+settings-language-why-twice = ele aparece duas vezes no arquivo
 picker-no-matches = Nenhum resultado
 command-palette-recent = Recentes
 command-palette-unavailable = Indisponível agora

@@ -5,6 +5,7 @@ pub mod declared;
 mod files;
 pub mod guard;
 pub mod icons;
+pub mod languages;
 pub mod layouts;
 mod legacy;
 mod live;

@@ -1217,6 +1217,12 @@ impl SettingsWindow {
                 rox_i18n::t!("settings-common-delete"),
                 None,
             ),
+            Pending::RemoveLanguage { name, .. } => (
+                rox_i18n::t!("workspace-dialog-remove-title", name = name.as_str()),
+                rox_i18n::t!("settings-language-remove-body"),
+                rox_i18n::t!("settings-common-remove"),
+                None,
+            ),
             Pending::DeleteDictionary(dictionary) => (
                 rox_i18n::t!("workspace-dialog-delete-title", name = dictionary.label),
                 rox_i18n::t!(
@@ -1412,6 +1418,9 @@ impl SettingsWindow {
             Some(Pending::RemoveAsset { id, .. }) => {
                 assets::remove(&id);
                 cx.notify();
+            }
+            Some(Pending::RemoveLanguage { file, .. }) => {
+                crate::languages::remove(&file, window.window_handle(), cx);
             }
             Some(Pending::DeleteDictionary(dictionary)) => self.delete_dictionary(dictionary, cx),
             Some(Pending::DeleteFfmpeg { .. }) => self.delete_ffmpeg(cx),

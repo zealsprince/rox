@@ -3,6 +3,14 @@
 ### enforces. Keys are surface-prefixed kebab-case; a row's description
 ### is an attribute on the label's message.
 
+## Language
+
+# Which language this file is in. An imported file is read by these two:
+# language-code is the language's BCP 47 tag, like sv, pt-BR or zh-Hans, and
+# language-name is the language's own name for itself.
+language-code = en-CA
+language-name = English
+
 ## Shared widgets
 
 # The tracking section in every scrolling panel's panel settings window.
@@ -341,9 +349,41 @@ unsaved-discard = Discard
 
 settings-language = Language
     .description = The interface language. System matches against the OS's list and falls back to English when nothing matches
-    .keywords = translation locale language
+    .keywords = translation locale language import ftl
 settings-language-system = (System Language)
 settings-language-search = Search languages
+settings-language-imported = { $name } (Imported)
+settings-language-missing = { $language } (Not Available)
+settings-language-import = Import a Language...
+settings-language-get = Get Languages
+settings-language-imported-title = Imported Languages
+settings-language-count = { $done } of { $total } texts translated
+settings-language-added = Added { $name }
+settings-language-added-part = { $done } of { $total } texts are translated. The rest are in English.
+settings-language-left-out = { $count ->
+    [one] { $count } text in the file can't be used.
+   *[other] { $count } texts in the file can't be used.
+}
+settings-language-left-out-first = Line { $line }, { $key }: { $reason }
+settings-language-skipped = Couldn't load { $file }
+settings-language-remove-body = The copy rox keeps is deleted. The file you imported stays where it is.
+settings-language-remove-failed = Couldn't remove { $file }: { $reason }
+settings-language-too-large = The file is over { $mib } MB
+settings-language-not-text = The file isn't UTF-8 text
+settings-language-character = Line { $line } holds a character that can't be shown
+settings-language-syntax = Line { $line } can't be read: { $reason }
+settings-language-deep = Line { $line } has too many parts inside each other
+settings-language-no-code = The file doesn't say which language it's in. Add a language-code message to it, or name it after the language's code, like sv.ftl.
+settings-language-bad-code = "{ $code }" isn't a language code. It should look like sv or pt-BR.
+settings-language-nothing = The file has none of the texts rox uses
+settings-language-why-variable = rox has no value for { $name } in this text
+settings-language-why-reference = it refers to { $name }, which the file doesn't have
+settings-language-why-loop = it refers to itself
+settings-language-why-long = it's too long
+settings-language-why-function = it uses the function { $name }, and rox has none
+settings-language-why-character = it holds a character that can't be shown
+settings-language-why-number = it holds a number that's too long
+settings-language-why-twice = the file has it twice
 picker-no-matches = No matches
 command-palette-recent = Recent
 command-palette-unavailable = Not available right now

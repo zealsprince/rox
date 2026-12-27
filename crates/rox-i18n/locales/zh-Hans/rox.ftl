@@ -2,6 +2,14 @@
 ### 会检查这一点。键名是按界面区域加前缀的 kebab-case；每一行的说明
 ### 是标签消息上的一个属性。
 
+## Language
+
+# Which language this file is in. An imported file is read by these two:
+# language-code is the language's BCP 47 tag, like sv, pt-BR or zh-Hans, and
+# language-name is the language's own name for itself.
+language-code = zh-Hans
+language-name = 简体中文
+
 ## Shared widgets
 tracking-title = 跟随
 tracking-follow = 跟随播放
@@ -328,9 +336,40 @@ unsaved-discard = 放弃
 ## Settings: language
 settings-language = 语言
     .description = 界面语言。“系统”会与操作系统的语言列表匹配，没有匹配项时回退到英语
-    .keywords = 语言 翻译 本地化 区域 yuyan fanyi language locale
+    .keywords = 语言 翻译 本地化 区域 yuyan fanyi language locale 导入 daoru import ftl
 settings-language-system = （系统语言）
 settings-language-search = 搜索语言
+settings-language-imported = { $name }（已导入）
+settings-language-missing = { $language }（不可用）
+settings-language-import = 导入语言...
+settings-language-get = 获取语言
+settings-language-imported-title = 已导入的语言
+settings-language-count = 已翻译 { $done } 条，共 { $total } 条
+settings-language-added = 已添加{ $name }
+settings-language-added-part = 共 { $total } 条文本，已翻译 { $done } 条，其余显示为英文。
+settings-language-left-out = { $count ->
+   *[other] 文件中有 { $count } 条文本无法使用。
+}
+settings-language-left-out-first = 第 { $line } 行，{ $key }：{ $reason }
+settings-language-skipped = 无法加载 { $file }
+settings-language-remove-body = rox 保存的副本会被删除，你导入的原文件不受影响。
+settings-language-remove-failed = 无法移除 { $file }：{ $reason }
+settings-language-too-large = 文件超过 { $mib } MB
+settings-language-not-text = 文件不是 UTF-8 文本
+settings-language-character = 第 { $line } 行有无法显示的字符
+settings-language-syntax = 无法读取第 { $line } 行：{ $reason }
+settings-language-deep = 第 { $line } 行嵌套的层数太多
+settings-language-no-code = 文件没有说明是哪种语言。请在其中添加 language-code 消息，或用语言代码命名文件，例如 sv.ftl。
+settings-language-bad-code = “{ $code }”不是语言代码。它应该类似 sv 或 pt-BR。
+settings-language-nothing = 文件中没有 rox 使用的文本
+settings-language-why-variable = rox 在这条文本里没有 { $name } 的值
+settings-language-why-reference = 它引用了 { $name }，但文件里没有
+settings-language-why-loop = 它引用了自己
+settings-language-why-long = 它太长了
+settings-language-why-function = 它使用了函数 { $name }，但 rox 没有函数
+settings-language-why-character = 它含有无法显示的字符
+settings-language-why-number = 它含有过长的数字
+settings-language-why-twice = 它在文件中出现了两次
 picker-no-matches = 无匹配项
 command-palette-recent = 最近使用
 command-palette-unavailable = 当前不可用

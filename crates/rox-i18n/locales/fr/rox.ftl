@@ -3,6 +3,14 @@
 ### surface ; la description d'une ligne est un attribut sur le
 ### message de son libellé.
 
+## Language
+
+# Which language this file is in. An imported file is read by these two:
+# language-code is the language's BCP 47 tag, like sv, pt-BR or zh-Hans, and
+# language-name is the language's own name for itself.
+language-code = fr
+language-name = Français
+
 ## Shared widgets
 tracking-title = Suivi
 tracking-follow = Suivre la lecture
@@ -330,9 +338,41 @@ unsaved-discard = Abandonner
 ## Settings: language
 settings-language = Langue
     .description = La langue de l'interface ; Système se cale sur la liste du système d'exploitation et retombe sur l'anglais si rien ne correspond
-    .keywords = langue traduction localisation
+    .keywords = langue traduction localisation importer import ftl
 settings-language-system = (Langue du système)
 settings-language-search = Rechercher une langue
+settings-language-imported = { $name } (importé)
+settings-language-missing = { $language } (indisponible)
+settings-language-import = Importer une langue...
+settings-language-get = Obtenir des langues
+settings-language-imported-title = Langues importées
+settings-language-count = { $done } textes traduits sur { $total }
+settings-language-added = { $name } ajouté
+settings-language-added-part = { $done } textes sur { $total } sont traduits. Les autres sont en anglais.
+settings-language-left-out = { $count ->
+    [one] { $count } texte du fichier est inutilisable.
+   *[other] { $count } textes du fichier sont inutilisables.
+}
+settings-language-left-out-first = Ligne { $line }, { $key } : { $reason }
+settings-language-skipped = Impossible de charger { $file }
+settings-language-remove-body = La copie gardée par rox est supprimée. Le fichier importé reste où il est.
+settings-language-remove-failed = Impossible de retirer { $file } : { $reason }
+settings-language-too-large = Le fichier dépasse { $mib } Mo
+settings-language-not-text = Le fichier n'est pas du texte UTF-8
+settings-language-character = La ligne { $line } contient un caractère impossible à afficher
+settings-language-syntax = Impossible de lire la ligne { $line } : { $reason }
+settings-language-deep = La ligne { $line } a trop de parties imbriquées
+settings-language-no-code = Le fichier ne dit pas dans quelle langue il est. Ajoute-lui un message language-code, ou donne-lui comme nom le code de la langue, par exemple sv.ftl.
+settings-language-bad-code = « { $code } » n'est pas un code de langue. Il devrait ressembler à sv ou pt-BR.
+settings-language-nothing = Le fichier ne contient aucun des textes que rox utilise
+settings-language-why-variable = rox n'a pas de valeur pour { $name } dans ce texte
+settings-language-why-reference = il renvoie à { $name }, absent du fichier
+settings-language-why-loop = il renvoie à lui-même
+settings-language-why-long = il est trop long
+settings-language-why-function = il utilise la fonction { $name }, et rox n'en a aucune
+settings-language-why-character = il contient un caractère impossible à afficher
+settings-language-why-number = il contient un nombre trop long
+settings-language-why-twice = il figure deux fois dans le fichier
 picker-no-matches = Aucun résultat
 command-palette-recent = Récentes
 command-palette-unavailable = Indisponible pour le moment

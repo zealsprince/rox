@@ -11,7 +11,7 @@ use gpui::{
 use gpui_component::tooltip::Tooltip;
 
 use rox_core::release::{self, LAST_V1};
-use rox_core::settings::app_font;
+use rox_core::settings::{app_font, languages};
 use rox_design::assets::{Assets, icons};
 use rox_design::{palette, tokens};
 use rox_panel_api::panel;
@@ -147,6 +147,7 @@ impl From<KeepFailed> for Refusal {
 
 /// Says why on stderr, shows the window when there's a display, and exits.
 pub fn show(refusal: Refusal, folder: PathBuf) -> ! {
+    languages::load_from(&folder.join(languages::DIR));
     rox_i18n::set_locale(language_in(&folder).as_deref());
     eprintln!("{}", refusal.lines(&folder));
 

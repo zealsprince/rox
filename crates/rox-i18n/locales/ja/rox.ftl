@@ -3,6 +3,14 @@
 ### キーは画面ごとの接頭辞付き kebab-case。行の説明文はラベルの
 ### メッセージに付く属性。
 
+## Language
+
+# Which language this file is in. An imported file is read by these two:
+# language-code is the language's BCP 47 tag, like sv, pt-BR or zh-Hans, and
+# language-name is the language's own name for itself.
+language-code = ja
+language-name = 日本語
+
 ## Shared widgets
 tracking-title = 追従
 tracking-follow = 再生中を追う
@@ -329,9 +337,40 @@ unsaved-discard = 破棄
 ## Settings: language
 settings-language = 言語
     .description = 画面の表示言語。システムは OS の言語リストと照合し、一致しなければ英語に戻る
-    .keywords = 言語 げんご gengo 翻訳 ほんやく honyaku ロケール locale language translation
+    .keywords = 言語 げんご gengo 翻訳 ほんやく honyaku ロケール locale language translation インポート いんぽーと inpooto 追加 import ftl
 settings-language-system = (システムの言語)
 settings-language-search = 言語を検索
+settings-language-imported = { $name } (インポート済み)
+settings-language-missing = { $language } (利用できません)
+settings-language-import = 言語をインポート...
+settings-language-get = 言語を入手
+settings-language-imported-title = インポートした言語
+settings-language-count = { $total } 件中 { $done } 件を翻訳済み
+settings-language-added = { $name } を追加しました
+settings-language-added-part = { $total } 件中 { $done } 件が翻訳されています。残りは英語で表示されます。
+settings-language-left-out = { $count ->
+   *[other] ファイル内の { $count } 件のテキストは使えません。
+}
+settings-language-left-out-first = { $line } 行目、{ $key }: { $reason }
+settings-language-skipped = { $file } を読み込めませんでした
+settings-language-remove-body = rox が保管しているコピーを削除します。インポート元のファイルはそのまま残ります。
+settings-language-remove-failed = { $file } を削除できませんでした: { $reason }
+settings-language-too-large = ファイルが { $mib } MB を超えています
+settings-language-not-text = ファイルが UTF-8 のテキストではありません
+settings-language-character = { $line } 行目に表示できない文字があります
+settings-language-syntax = { $line } 行目を読み取れません: { $reason }
+settings-language-deep = { $line } 行目の入れ子が深すぎます
+settings-language-no-code = ファイルに言語の指定がありません。language-code メッセージを追加するか、sv.ftl のように言語コードをファイル名にしてください。
+settings-language-bad-code = "{ $code }" は言語コードではありません。sv や pt-BR のような形にしてください。
+settings-language-nothing = ファイルに rox が使うテキストがひとつもありません
+settings-language-why-variable = このテキストでは { $name } に入る値がありません
+settings-language-why-reference = ファイルにない { $name } を参照しています
+settings-language-why-loop = 自分自身を参照しています
+settings-language-why-long = 長すぎます
+settings-language-why-function = 関数 { $name } を使っていますが、rox に関数はありません
+settings-language-why-character = 表示できない文字があります
+settings-language-why-number = 長すぎる数値があります
+settings-language-why-twice = ファイル内に 2 回あります
 picker-no-matches = 一致なし
 command-palette-recent = 最近使ったコマンド
 command-palette-unavailable = 今は使えません

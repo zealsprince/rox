@@ -42,7 +42,7 @@ pub use icon_picker::{OwnIcon, compact_icon_picker, icon_picker, icon_picker_or_
 mod language_picker;
 pub use language_picker::language_picker;
 mod search_picker;
-pub use search_picker::{PickRow, SearchPicker, search_picker};
+pub use search_picker::{PickAction, PickRow, SearchPicker, search_picker};
 
 mod edge_scroll;
 pub use edge_scroll::EdgeScroll;

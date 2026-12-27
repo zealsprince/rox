@@ -2,7 +2,7 @@
 //! with its fixtures inlined. The reference counts in milliseconds and UTF-16 units; these
 //! read seconds and byte ranges back into the same terms.
 
-use crate::lyrics::{Line, Sheet, Warning, parse_sheet};
+use crate::lyrics::{Format, Line, Sheet, Warning, parse_sheet};
 
 const BASIC: &str = "[ti:Basic Song]
 [ar:Example Artist]
@@ -426,4 +426,38 @@ fn a_bom_and_crlf_rows_read_like_plain_ones() {
     assert_eq!(sheet.lines[0].translations[0].text, "I");
     assert!(sheet.is_xlrc());
     assert!(!parse_sheet("[00:01.00]plain\n").is_xlrc());
+}
+
+#[test]
+fn an_lrc_with_numbered_voices_is_read_as_a_duet_and_stays_an_lrc() {
+    let text = "[00:00.56]v1: <00:00.56>My <00:00.90>goodies\n\
+                [00:05.17]v2: <00:05.17>I <00:05.37>got\n\
+                [00:07.70]v2:All I need\n\
+                [00:09.00]v: is a letter\n\
+                [00:10.00]vs: the rest\n";
+    let sheet = parse_sheet(text);
+    let read: Vec<(Option<&str>, &str)> = sheet
+        .lines
+        .iter()
+        .map(|line| (line.voice.as_deref(), line.text.as_str()))
+        .collect();
+
+    assert_eq!(
+        read,
+        [
+            (Some("v1"), "My goodies"),
+            (Some("v2"), "I got"),
+            (Some("v2"), "All I need"),
+            (None, "v: is a letter"),
+            (None, "vs: the rest"),
+        ]
+    );
+    assert_eq!(sheet.lines[0].words[0].range, 0..2);
+    assert_eq!(sheet.format(), Format::Lrc);
+    assert!(sheet.warnings.is_empty());
+
+    assert_eq!(
+        parse_sheet("v1: no times here").lines[0].text,
+        "v1: no times here"
+    );
 }

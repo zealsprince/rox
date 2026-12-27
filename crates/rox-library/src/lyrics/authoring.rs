@@ -6,7 +6,9 @@
 
 use std::ops::Range;
 
-use super::{bracket, format_stamp, parse_sheet, parse_time, stamp_body, strip_leading_stamps};
+use super::{
+    bracket, format_stamp, parse_sheet, parse_time, stamp_body, strip_leading_stamps, voice_mark,
+};
 use super::{xlrc, xlrc::is_kanji};
 
 /// A text after an edit, with where the cursor goes as a byte offset into it.
@@ -62,9 +64,10 @@ fn head(row: &str) -> Head<'_> {
     }
     let stamps_end = at;
 
-    let voice = bracket(&row[at..])
-        .and_then(|inner| inner.strip_prefix("v:"))
-        .map(|label| (at..at + label.len() + 4, label));
+    // Without a stamp, `v1:` is words.
+    let voice = voice_mark(&row[at..])
+        .filter(|mark| mark.tagged || stamped)
+        .map(|mark| (at..at + mark.len, mark.label));
     if let Some((range, _)) = &voice {
         at = range.end;
         at += row[at..].len() - row[at..].trim_start().len();

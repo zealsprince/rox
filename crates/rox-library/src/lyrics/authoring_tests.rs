@@ -405,3 +405,18 @@ fn edits_leave_a_sheet_the_parser_reads_cleanly() {
     assert_eq!(sheet.meta.langs, ["ja", "en"]);
     assert_eq!(sheet.format(), Format::Xlrc);
 }
+
+#[test]
+fn a_numbered_voice_is_replaced_or_taken_off_like_any_other() {
+    let text = "[00:01.00]v1: <00:01.00>one\nv2: two";
+    assert_eq!(voices(text), ["v1"]);
+
+    assert_eq!(
+        set_voice(text, 0..1, Some("A")).text,
+        "[00:01.00][v:A] <00:01.00>one\nv2: two"
+    );
+    assert_eq!(
+        set_voice(text, 0..1, None).text,
+        "[00:01.00]<00:01.00>one\nv2: two"
+    );
+}

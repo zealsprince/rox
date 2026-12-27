@@ -156,17 +156,24 @@ pub struct Sheet {
     pub synced: bool,
     pub meta: Meta,
     pub warnings: Vec<(usize, Warning)>,
+    /// A line names its voice as XLRC writes it.
+    tagged_voices: bool,
 }
 
 impl Sheet {
     /// Whether the sheet uses anything LRC can't carry.
     pub fn is_xlrc(&self) -> bool {
         let meta = &self.meta;
-        let lines = self.lines.iter().any(|line| {
-            line.voice.is_some() || !line.ruby.is_empty() || !line.translations.is_empty()
-        });
+        let lines = self
+            .lines
+            .iter()
+            .any(|line| !line.ruby.is_empty() || !line.translations.is_empty());
 
-        lines || meta.lang.is_some() || !meta.langs.is_empty() || meta.version.is_some()
+        self.tagged_voices
+            || lines
+            || meta.lang.is_some()
+            || !meta.langs.is_empty()
+            || meta.version.is_some()
     }
 
     pub fn format(&self) -> Format {
@@ -564,6 +571,7 @@ pub fn parse_sheet(text: &str) -> Sheet {
     let mut timed: Vec<Line> = Vec::new();
     // The lines the last timed row made, which the translation rows under it attach to.
     let mut parent = 0..0;
+    let mut tagged_voices = false;
 
     for (ix, raw) in text.lines().enumerate() {
         let row = ix + 1;
@@ -591,8 +599,13 @@ pub fn parse_sheet(text: &str) -> Sheet {
             continue;
         }
 
-        let (times, voice, body) = match scan_head(line) {
-            Head::Timed { times, voice, body } => (times, voice, body),
+        let (times, voice, tagged, body) = match scan_head(line) {
+            Head::Timed {
+                times,
+                voice,
+                tagged,
+                body,
+            } => (times, voice, tagged, body),
 
             Head::Malformed => {
                 warnings.push((row, Warning::MalformedTimestamp));
@@ -616,6 +629,7 @@ pub fn parse_sheet(text: &str) -> Sheet {
             }
             label => label.map(str::to_string),
         };
+        tagged_voices |= tagged && voice.is_some();
         let body = scan_body(body, row, &mut warnings);
 
         // A repeated stamp sings the line again, so its word clock moves with it.
@@ -651,6 +665,7 @@ pub fn parse_sheet(text: &str) -> Sheet {
             synced: true,
             meta,
             warnings,
+            tagged_voices,
         };
     }
 
@@ -667,6 +682,7 @@ pub fn parse_sheet(text: &str) -> Sheet {
         synced: false,
         meta,
         warnings,
+        tagged_voices: false,
     }
 }
 
@@ -690,14 +706,15 @@ enum Head<'a> {
     Timed {
         times: Vec<f64>,
         voice: Option<&'a str>,
+        /// The voice is a `[v:label]`, never the `v1:` of an LRC.
+        tagged: bool,
         body: &'a str,
     },
     Untimed,
     Malformed,
 }
 
-/// The stamps that open a line, then an optional `[v:label]`. The first other bracket starts
-/// the body, so `[Chorus]` after a stamp stays in the words.
+/// The stamps that open a line, then an optional voice. The first other bracket starts the body, so `[Chorus]` after a stamp stays in the words.
 fn scan_head(line: &str) -> Head<'_> {
     let mut rest = line.trim_start();
     let mut times = Vec::new();
@@ -713,16 +730,45 @@ fn scan_head(line: &str) -> Head<'_> {
         return Head::Untimed;
     }
 
-    let voice = bracket(rest).and_then(|inner| inner.strip_prefix("v:"));
-    if let Some(label) = voice {
-        rest = rest["[v:".len() + label.len() + 1..].trim_start();
+    let mark = voice_mark(rest);
+    if let Some(mark) = &mark {
+        rest = rest[mark.len..].trim_start();
     }
 
     Head::Timed {
         times,
-        voice,
+        voice: mark.as_ref().map(|mark| mark.label),
+        tagged: mark.is_some_and(|mark| mark.tagged),
         body: rest,
     }
+}
+
+struct VoiceMark<'a> {
+    label: &'a str,
+    /// Bytes the mark takes, brackets and colon included.
+    len: usize,
+    tagged: bool,
+}
+
+/// The voice a stamped line opens with: XLRC's `[v:label]`, or the `v1:` that word-synced LRC
+/// from other tools has.
+fn voice_mark(rest: &str) -> Option<VoiceMark<'_>> {
+    if let Some(label) = bracket(rest).and_then(|inner| inner.strip_prefix("v:")) {
+        return Some(VoiceMark {
+            label,
+            len: "[v:]".len() + label.len(),
+            tagged: true,
+        });
+    }
+
+    let (label, _) = rest.split_once(':')?;
+    let number = label.strip_prefix('v')?;
+    let numbered = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
+    numbered.then_some(VoiceMark {
+        label,
+        len: label.len() + 1,
+        tagged: false,
+    })
 }
 
 fn bracket(text: &str) -> Option<&str> {

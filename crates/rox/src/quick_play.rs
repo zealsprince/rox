@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::hash::{BuildHasher, RandomState};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -15,7 +16,6 @@ use rox_core::QUEUE_CAP;
 use rox_core::fmt::fmt_ms;
 use rox_library::cue::{Origin, TrackKey};
 use rox_library::projection::{GenreHit, Projection, QUERY_FIELDS, QueryField};
-use rox_playback::engine::shuffle_slice;
 
 use rox_core::settings::declared::{self, Shard};
 use rox_core::settings::{SearchTrack, SearchWhole};
@@ -194,6 +194,13 @@ fn found_heads(projection: &Projection, query: &str) -> Vec<Head> {
 }
 
 /// Whether a window has room for the modal with a page in it.
+/// By track id, so a library update doesn't deal the list again.
+fn shuffled(order: &[u32], ids: &[i64], shuffle: &RandomState) -> Vec<u32> {
+    let mut rows = order.to_vec();
+    rows.sort_by_cached_key(|&row| shuffle.hash_one(ids[row as usize]));
+    rows
+}
+
 pub(crate) fn page_fits(window: &Window) -> bool {
     let frame = frame_size(window);
     frame.width >= px(PAGE_MIN.0) && frame.height >= px(PAGE_MIN.1)
@@ -258,6 +265,8 @@ pub struct QuickPlay {
     state: AppState,
     search: Entity<SearchBox>,
     query: String,
+    /// Orders the tracks shown for an empty search, the same way until the search is reopened.
+    shuffle: RandomState,
     heads: Vec<Head>,
     hits: Arc<Vec<u32>>,
     cursor: usize,
@@ -309,6 +318,7 @@ impl QuickPlay {
             state,
             search,
             query: String::new(),
+            shuffle: RandomState::new(),
             heads: Vec::new(),
             hits: Arc::new(Vec::new()),
             cursor: 0,
@@ -386,8 +396,7 @@ impl QuickPlay {
 
                         (heads, Arc::new(projection.search_all(&self.query)))
                     } else {
-                        let mut rows = library.order().as_ref().clone();
-                        shuffle_slice(&mut rows);
+                        let rows = shuffled(&library.order(), &projection.db_id, &self.shuffle);
                         (Vec::new(), Arc::new(rows))
                     }
                 }
@@ -413,7 +422,14 @@ impl QuickPlay {
     ) {
         match event {
             SearchEvent::Changed => {
-                self.query = search.read(cx).query().to_string();
+                let query = search.read(cx).query().to_string();
+
+                // Backspace in an empty box is a change event too.
+                if query == self.query && self.page.is_none() {
+                    return;
+                }
+
+                self.query = query;
                 if let Some(command) = self.query.strip_prefix('>') {
                     crate::workspace::open_command_palette(command.to_string(), window, cx);
                     return;
@@ -1400,6 +1416,24 @@ mod tests {
                 Head::Album { album, .. } => format!("album {}", p.albums.strings[album as usize]),
             })
             .collect()
+    }
+
+    #[test]
+    fn an_empty_search_keeps_its_order_when_the_library_changes() {
+        let shuffle = RandomState::new();
+        let ids: Vec<i64> = (0..200).collect();
+        let rows: Vec<u32> = (0..200).collect();
+        let first = shuffled(&rows, &ids, &shuffle);
+
+        // The same tracks at other rows, as after a reload.
+        let moved: Vec<i64> = ids.iter().rev().copied().collect();
+        let again = shuffled(&rows, &moved, &shuffle);
+
+        let named = |rows: &[u32], ids: &[i64]| -> Vec<i64> {
+            rows.iter().map(|&row| ids[row as usize]).collect()
+        };
+        assert_eq!(named(&first, &ids), named(&again, &moved));
+        assert_ne!(first, rows);
     }
 
     #[test]

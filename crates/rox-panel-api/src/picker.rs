@@ -13,10 +13,12 @@ use gpui::{
     AnyElement, App, BorderStyle, Bounds, CursorStyle, Decorations, DispatchPhase, EntityId,
     Global, Hitbox, HitboxBehavior, Hsla, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, Painted, PaintedKind, Pixels, Point, ShapedLine, SharedString, Size,
-    Subscription, TextRun, Window, WindowId, canvas, div, fill, point, prelude::*, px, quad, size,
+    Subscription, TextRun, TransformationMatrix, Window, WindowId, canvas, div, fill, point,
+    prelude::*, px, quad, size,
 };
 
 use rox_core::settings;
+use rox_design::assets::icons;
 use rox_design::palette::{self, ROLES, Sources};
 use rox_design::tokens;
 use rox_dock::PanelView;
@@ -337,6 +339,14 @@ impl Use {
             Use::Shape => rox_i18n::t!("picker-shape"),
             Use::Picture => rox_i18n::t!("picker-picture"),
             Use::Shader => rox_i18n::t!("picker-shader"),
+        }
+    }
+
+    /// Stands where the swatch would, for pixels that aren't a color of their own.
+    fn icon(self) -> &'static str {
+        match self {
+            Use::Shader => icons::BLEND,
+            _ => icons::IMAGE,
         }
     }
 }
@@ -798,6 +808,7 @@ const NEAR: Pixels = px(120.);
 
 const PAD: Pixels = px(8.);
 const SWATCH: Pixels = px(10.);
+const ICON: Pixels = px(12.);
 const OFF_POINTER: Pixels = px(16.);
 
 /// The window without the margin it draws its own shadow in.
@@ -871,7 +882,7 @@ fn draw(found: &Found, window: &mut Window, cx: &mut App) {
         palette::text_muted_opaque().into(),
         window,
     );
-    let rows: Vec<(Option<Hsla>, ShapedLine)> = found
+    let rows: Vec<(Use, Option<Hsla>, ShapedLine)> = found
         .rows
         .iter()
         .enumerate()
@@ -881,14 +892,14 @@ fn draw(found: &Found, window: &mut Window, cx: &mut App) {
                 _ => palette::text(),
             };
             let text = row_text(row, panel, cx);
-            (row.color, shape(text, color.into(), window))
+            (row.used, row.color, shape(text, color.into(), window))
         })
         .collect();
 
     let line_height = palette::scaled_px(18.);
     let widest = rows
         .iter()
-        .map(|(_, text)| text.width + SWATCH + px(6.))
+        .map(|(_, _, text)| text.width + SWATCH + px(6.))
         .fold(head.width, |widest, width| widest.max(width));
     let card = size(
         widest + PAD * 2.,
@@ -918,7 +929,7 @@ fn draw(found: &Found, window: &mut Window, cx: &mut App) {
     let left = card.left() + PAD;
     let mut top = card.top() + PAD;
     head.paint(point(left, top), line_height, window, cx).ok();
-    for (color, text) in rows {
+    for (used, color, text) in rows {
         top += line_height;
 
         if let Some(color) = color {
@@ -928,7 +939,22 @@ fn draw(found: &Found, window: &mut Window, cx: &mut App) {
             };
             window.paint_quad(fill(swatch, color).corner_radii(px(2.)));
             window.paint_quad(line(swatch, px(1.), palette::text_faint().into()));
+        } else {
+            let icon = Bounds {
+                origin: point(left - (ICON - SWATCH) / 2., top + (line_height - ICON) / 2.),
+                size: size(ICON, ICON),
+            };
+            window
+                .paint_svg(
+                    icon,
+                    used.icon().into(),
+                    TransformationMatrix::unit(),
+                    palette::text_muted_opaque().into(),
+                    cx,
+                )
+                .ok();
         }
+
         let start = point(left + SWATCH + px(6.), top);
         text.paint(start, line_height, window, cx).ok();
     }

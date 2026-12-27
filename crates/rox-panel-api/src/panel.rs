@@ -986,6 +986,25 @@ pub fn copy_ids_submenu(
 /// The tracks to play all of `rows` with, which are in the order they play in. More than a queue
 /// holds is cut to the first ones, or with shuffle on to a pick from all of them.
 pub fn whole_ids(state: &AppState, rows: &[u32], cx: &App) -> Vec<i64> {
+    picked_ids(state, rows, whole_pick::pick, cx)
+}
+
+/// As [`whole_ids`] for the tracks of a genre, which come as shuffled albums with shuffle off.
+pub fn genre_ids(state: &AppState, rows: &[u32], cx: &App) -> Vec<i64> {
+    picked_ids(state, rows, whole_pick::pick_genre, cx)
+}
+
+fn picked_ids(
+    state: &AppState,
+    rows: &[u32],
+    pick: fn(
+        &rox_library::projection::Projection,
+        &[u32],
+        Option<rox_core::settings::ShuffleMode>,
+        usize,
+    ) -> Vec<u32>,
+    cx: &App,
+) -> Vec<i64> {
     let library = state.library.read(cx);
     let Some(projection) = library.projection() else {
         return Vec::new();
@@ -993,7 +1012,7 @@ pub fn whole_ids(state: &AppState, rows: &[u32], cx: &App) -> Vec<i64> {
     let player = state.player.read(cx);
     let shuffle = player.shuffle().then(|| player.shuffle_mode());
 
-    whole_pick::pick(projection, rows, shuffle, QUEUE_CAP)
+    pick(projection, rows, shuffle, QUEUE_CAP)
         .into_iter()
         .map(|row| projection.db_id[row as usize])
         .collect()

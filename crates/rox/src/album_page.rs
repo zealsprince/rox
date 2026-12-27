@@ -768,7 +768,7 @@ impl AlbumPage {
     fn play_all(&mut self, cx: &mut Context<Self>) {
         let ids = match &self.page {
             Some(page) if matches!(page.body, Body::Genre(_)) => {
-                panel::whole_ids(&self.state, &page.rows, cx)
+                panel::genre_ids(&self.state, &page.rows, cx)
             }
             _ => self.all_ids(),
         };

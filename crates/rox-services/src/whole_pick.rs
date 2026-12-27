@@ -1,7 +1,7 @@
 //! Which tracks a play of something bigger than a queue holds takes: a genre, an artist or a
 //! selection of them. The player shuffles only what it's given, so the choice is made here.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use rox_core::settings::ShuffleMode;
 use rox_library::hash::album_group;
@@ -29,6 +29,31 @@ pub fn pick(
     kept.sort_unstable();
 
     kept.into_iter().map(|at| rows[at]).collect()
+}
+
+/// `cap` or fewer of a genre's `rows`. With shuffle off they're whole albums in a random order,
+/// since the first of thousands would always be the same ones.
+pub fn pick_genre(
+    projection: &Projection,
+    rows: &[u32],
+    shuffle: Option<ShuffleMode>,
+    cap: usize,
+) -> Vec<u32> {
+    // Two genres played together can share a track.
+    let mut seen = HashSet::new();
+    let rows: Vec<u32> = rows
+        .iter()
+        .copied()
+        .filter(|row| seen.insert(*row))
+        .collect();
+
+    match shuffle {
+        None => whole_albums(projection, &rows, cap)
+            .into_iter()
+            .map(|at| rows[at])
+            .collect(),
+        Some(_) => pick(projection, &rows, shuffle, cap),
+    }
 }
 
 /// `cap` or fewer of `rows` from the oldest to the newest, by original release date where a track
@@ -142,8 +167,6 @@ fn whole_albums(projection: &Projection, rows: &[u32], cap: usize) -> Vec<usize>
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
-
     use rox_library::rusqlite::Connection;
     use rox_library::year::Date;
     use rox_library::{TrackRow, store};
@@ -338,5 +361,29 @@ mod tests {
                     .all(|(got, size)| (1..=*size).contains(got))
             );
         }
+    }
+
+    #[test]
+    fn a_genre_plays_whole_albums_in_another_order_each_time() {
+        let names: Vec<String> = (0..60).flat_map(|n| vec![format!("{n:02}"); 10]).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let p = library(&names);
+        let rows = all(&p);
+
+        let first = pick_genre(&p, &rows, None, 200);
+        assert_eq!(first.len(), 200);
+        for album in first.chunks(10) {
+            let start = album[0];
+            assert_eq!(start % 10, 0, "an album starts at its first track");
+            assert_eq!(album, (start..start + 10).collect::<Vec<_>>());
+        }
+        assert_ne!(first, pick_genre(&p, &rows, None, 200));
+
+        // Fewer than a queue holds come shuffled too, all of them and each once.
+        let twice = [&rows[..], &rows[..]].concat();
+        let mut every = pick_genre(&p, &twice, None, 1000);
+        assert_ne!(every, rows);
+        every.sort_unstable();
+        assert_eq!(every, rows);
     }
 }

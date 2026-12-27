@@ -621,7 +621,7 @@ pub enum ShowIn {
     Search,
 }
 
-/// What picking an album or artist does in a search.
+/// What picking an album, artist or genre does in a search.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SearchWhole {

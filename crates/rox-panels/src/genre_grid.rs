@@ -820,7 +820,7 @@ impl GenreGridPanel {
             .flat_map(|cell| self.rows(cell))
             .copied()
             .collect();
-        let ids = panel::whole_ids(&self.state, &rows, cx);
+        let ids = panel::genre_ids(&self.state, &rows, cx);
         let name = match ixs[..] {
             [ix] => self.cells.get(ix).map(|cell| cell.name.clone()),
             _ => None,

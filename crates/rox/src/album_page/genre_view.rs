@@ -265,7 +265,7 @@ impl AlbumPage {
     pub(super) fn queue_all(&mut self, cx: &mut Context<Self>) {
         let ids = match &self.page {
             Some(page) if matches!(page.body, Body::Genre(_)) => {
-                panel::whole_ids(&self.state, &page.rows, cx)
+                panel::genre_ids(&self.state, &page.rows, cx)
             }
             _ => self.all_ids(),
         };
@@ -385,15 +385,19 @@ impl AlbumPage {
         let moved = at != self.genre.focused;
         self.genre.focused = at;
 
-        let above = [Some(div().child(header)), years, artists, Some(albums)];
-        let count = above.iter().flatten().count();
+        let above = [
+            Some(div().child(header)),
+            years,
+            artists,
+            related,
+            Some(albums),
+        ];
         let above: Vec<Div> = above
             .into_iter()
             .flatten()
             .enumerate()
             .map(|(ix, part)| self.followed(ix, part, moved, window, cx))
             .collect();
-        let related = related.map(|part| self.followed(count + 1, part, moved, window, cx));
 
         div()
             .relative()
@@ -409,8 +413,7 @@ impl AlbumPage {
                     .overflow_y_scroll()
                     .track_scroll(&self.genre.scroll)
                     .children(above)
-                    .child(wall)
-                    .children(related),
+                    .child(wall),
             )
             .child(
                 div()

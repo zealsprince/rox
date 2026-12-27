@@ -476,9 +476,10 @@ impl QuickPlay {
 
     /// What playing the row takes: from an artist's, album's or genre's tracks, or from a track on.
     fn play_ids(&self, ix: usize, cx: &App) -> Vec<i64> {
-        match self.head_rows(ix, cx) {
-            Some(rows) => panel::whole_ids(&self.state, &rows, cx),
-            None => self.hit_ids(ix, QUEUE_CAP, cx),
+        match (self.head_rows(ix, cx), self.heads.get(ix)) {
+            (Some(rows), Some(Head::Genre { .. })) => panel::genre_ids(&self.state, &rows, cx),
+            (Some(rows), _) => panel::whole_ids(&self.state, &rows, cx),
+            (None, _) => self.hit_ids(ix, QUEUE_CAP, cx),
         }
     }
 
@@ -641,13 +642,12 @@ impl QuickPlay {
         }
     }
 
-    /// What a click or Enter on a row does, which the settings choose. A genre always plays.
-    /// Its page has a button on the row.
+    /// What a click or Enter on a row does, which the settings choose.
     fn activate(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(head) = self.heads.get(ix) {
-            match (head, declared::SEARCH_WHOLE.now()) {
-                (Head::Genre { .. }, _) | (_, SearchWhole::Play) => self.play(ix, cx),
-                (_, SearchWhole::Show) => self.show(ix, window, cx),
+        if ix < self.heads.len() {
+            match declared::SEARCH_WHOLE.now() {
+                SearchWhole::Play => self.play(ix, cx),
+                SearchWhole::Show => self.show(ix, window, cx),
             }
             return;
         }
@@ -900,16 +900,20 @@ impl QuickPlay {
                             .flex_none()
                             // The row acts on a press.
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .when(is_genre, |d| {
-                                d.child(self.row_button(
-                                    ix,
-                                    "quick-play-show",
-                                    icons::TAG,
-                                    rox_i18n::t!("panel-show-genre"),
-                                    Self::show,
-                                    cx,
-                                ))
-                            })
+                            // A click opens the page unless the settings have it play.
+                            .when(
+                                is_genre && declared::SEARCH_WHOLE.now() == SearchWhole::Play,
+                                |d| {
+                                    d.child(self.row_button(
+                                        ix,
+                                        "quick-play-show",
+                                        icons::TAG,
+                                        rox_i18n::t!("panel-show-genre"),
+                                        Self::show,
+                                        cx,
+                                    ))
+                                },
+                            )
                             .child(self.row_button(
                                 ix,
                                 "quick-play-play",

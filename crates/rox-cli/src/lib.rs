@@ -136,7 +136,7 @@ commands:
   rescan                     scan the library folders again
   tasks                      the long analysis passes and their progress
   task-start <pass>          start a pass: acoustic, replaygain, tempo,
-                             sortnames, romanize, recordings
+                             sortnames, romanize, recordings, lyrics
   task-stop <pass>           stop a running pass at the next file
   watch                      follow playback, track, and queue events
   art <path> <out-file>      save a track's cover art
@@ -385,13 +385,13 @@ fn run(
         "tasks" => ("tasks.status".into(), json!({})),
         "task-start" => {
             let pass = args.first().ok_or(
-                "task-start takes acoustic, replaygain, tempo, sortnames, romanize, or recordings",
+                "task-start takes acoustic, replaygain, tempo, sortnames, romanize, recordings, or lyrics",
             )?;
             ("tasks.start".into(), json!({ "pass": pass }))
         }
         "task-stop" => {
             let pass = args.first().ok_or(
-                "task-stop takes acoustic, replaygain, tempo, sortnames, romanize, or recordings",
+                "task-stop takes acoustic, replaygain, tempo, sortnames, romanize, recordings, or lyrics",
             )?;
             ("tasks.stop".into(), json!({ "pass": pass }))
         }
@@ -1393,6 +1393,7 @@ fn print_tasks(result: &Value) {
         "sortnames",
         "romanize",
         "recordings",
+        "lyrics",
     ] {
         let task = &result[pass];
         let missing = task["missing"].as_u64().unwrap_or_default();

@@ -1531,6 +1531,9 @@ impl Render for Workspace {
                 .on_action(cx.listener(|this, _: &RomanizeLibrary, _, cx| {
                     this.start_pass_prompt(pass_prompt::Pass::Romanize, cx);
                 }))
+                .on_action(cx.listener(|this, _: &DownloadLyrics, _, cx| {
+                    this.start_pass_prompt(pass_prompt::Pass::Lyrics, cx);
+                }))
                 .on_action(cx.listener(|this, _: &FindDuplicates, _, cx| {
                     this.open_duplicates(cx);
                 }))
@@ -1812,7 +1815,7 @@ mod tests {
             );
             rows += 1;
         }
-        assert_eq!(rows, 12, "the menu grew or shrank without this test");
+        assert_eq!(rows, 13, "the menu grew or shrank without this test");
     }
 
     #[test]

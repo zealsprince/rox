@@ -1735,14 +1735,34 @@ impl Library {
 
     /// A sheet was saved, deleted or marked away inside rox.
     pub fn lyrics_saved(&mut self, subject: &Subject, cx: &mut Context<Self>) {
+        self.lyrics_saved_all(std::slice::from_ref(subject), cx);
+    }
+
+    /// Keeps the watcher from reading the files again for a sheet `lyrics_saved_all` is still
+    /// to be told of.
+    pub fn note_lyrics_write(&mut self, subject: &Subject) {
+        if let Some(path) = subject.file() {
+            let mut written = lyrics::sidecar_candidates(path);
+            written.push(path.to_path_buf());
+            self.note_self_write(written);
+        }
+    }
+
+    /// `lyrics_saved` for many at once, with one update for all of them.
+    pub fn lyrics_saved_all(&mut self, subjects: &[Subject], cx: &mut Context<Self>) {
         let Some(conn) = self.conn.as_mut() else {
             return;
         };
 
-        let settled = held::tracks(conn, subject).and_then(|ids| {
-            held::settle(conn, &ids, &lyrics_dir())?;
-            Ok(ids)
-        });
+        let settled = subjects
+            .iter()
+            .map(|subject| held::tracks(conn, subject))
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .and_then(|ids| {
+                let ids = ids.concat();
+                held::settle(conn, &ids, &lyrics_dir())?;
+                Ok(ids)
+            });
         let ids = match settled {
             Ok(ids) => ids,
             Err(e) => {
@@ -1757,8 +1777,8 @@ impl Library {
         // A save into the tag changed the file, which the library reads again. One beside the
         // file is settled already, so the watcher's word of it is dropped too.
         let mut written = Vec::new();
-        if let Some(path) = subject.file() {
-            written = lyrics::sidecar_candidates(path);
+        for path in subjects.iter().filter_map(Subject::file) {
+            written.extend(lyrics::sidecar_candidates(path));
             if scanner::is_stale(conn, path) {
                 written.push(path.to_path_buf());
                 self.pending.insert(path.to_path_buf());

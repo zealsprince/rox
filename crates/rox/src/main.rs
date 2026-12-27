@@ -37,6 +37,7 @@ mod keymap;
 mod lastfm;
 mod listen_play;
 mod lyrics;
+mod lyrics_job;
 mod milkdrop_picker;
 mod milkdrop_shipped;
 mod needs;

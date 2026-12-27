@@ -11,8 +11,8 @@ use gpui_component::scroll::Scrollbar;
 
 use crate::lastfm::{import, plays_import};
 use crate::{
-    bake, convert, embeddings, pass_prompt, recordings_job, replaygain_job, romanize_job,
-    sortnames_job, tempo_job,
+    bake, convert, embeddings, lyrics_job, pass_prompt, recordings_job, replaygain_job,
+    romanize_job, sortnames_job, tempo_job,
 };
 use rox_core::settings::{LayoutSize, Settings};
 use rox_design::assets::icons;
@@ -44,6 +44,7 @@ pub fn repaint_while_running(cx: &mut App) {
                     || sortnames_job::progress(cx).is_some()
                     || romanize_job::progress(cx).is_some()
                     || recordings_job::progress(cx).is_some()
+                    || lyrics_job::progress(cx).is_some()
                     || import::progress(cx).is_some()
                     || plays_import::progress(cx).is_some()
                     || convert::progress(cx).is_some()
@@ -105,6 +106,16 @@ pub fn control<P: 'static>(cx: &mut Context<P>) -> Stateful<Div> {
             Job::Recordings.icon(),
             rox_i18n::t!(
                 "tasks-identifying",
+                progress = share(job.done(), job.total())
+            )
+            .to_string(),
+        ));
+    }
+    if let Some(job) = lyrics_job::progress(cx) {
+        live.push((
+            Job::Lyrics.icon(),
+            rox_i18n::t!(
+                "tasks-lyrics-running",
                 progress = share(job.done(), job.total())
             )
             .to_string(),
@@ -266,6 +277,7 @@ enum Job {
     SortNames,
     Romanize,
     Recordings,
+    Lyrics,
     LovedImport,
     PlaysImport,
     Convert,
@@ -273,7 +285,7 @@ enum Job {
     Plugin(u64),
 }
 
-const JOBS: [Job; 7] = [
+const JOBS: [Job; 8] = [
     Job::Scan,
     Job::Acoustic,
     Job::ReplayGain,
@@ -281,6 +293,7 @@ const JOBS: [Job; 7] = [
     Job::SortNames,
     Job::Romanize,
     Job::Recordings,
+    Job::Lyrics,
 ];
 
 /// Rows that only show while they run or while their last result stands, above the fixed ones.
@@ -291,7 +304,7 @@ impl Job {
     fn counted(self) -> bool {
         matches!(
             self,
-            Job::Acoustic | Job::ReplayGain | Job::Tempo | Job::Recordings
+            Job::Acoustic | Job::ReplayGain | Job::Tempo | Job::Recordings | Job::Lyrics
         )
     }
 
@@ -304,6 +317,7 @@ impl Job {
             Job::SortNames => rox_i18n::t!("tasks-job-sortnames"),
             Job::Romanize => rox_i18n::t!("tasks-job-romanize"),
             Job::Recordings => rox_i18n::t!("tasks-job-recordings"),
+            Job::Lyrics => rox_i18n::t!("tasks-job-lyrics"),
             Job::LovedImport => rox_i18n::t!("tasks-job-loved-import"),
             Job::PlaysImport => rox_i18n::t!("tasks-job-plays-import"),
             Job::Convert => rox_i18n::t!("tasks-job-convert"),
@@ -323,6 +337,7 @@ impl Job {
             Job::SortNames => icons::ALIGN_LEFT,
             Job::Romanize => icons::GLOBE,
             Job::Recordings => icons::LINK,
+            Job::Lyrics => icons::MIC,
             Job::LovedImport => icons::HEART,
             Job::PlaysImport => icons::PLAY,
             Job::Convert => icons::AUDIO_LINES,
@@ -340,6 +355,10 @@ impl Job {
             Job::SortNames => Some((rox_i18n::t!("tasks-start-fill-missing"), icons::ALIGN_LEFT)),
             Job::Romanize => Some((rox_i18n::t!("tasks-start-romanize"), icons::GLOBE)),
             Job::Recordings => Some((rox_i18n::t!("tasks-start-identify"), icons::LINK)),
+            Job::Lyrics => Some((
+                rox_i18n::t!("tasks-start-download-missing"),
+                icons::DOWNLOAD,
+            )),
             Job::LovedImport | Job::PlaysImport => None,
             Job::Convert => None,
             Job::Bake => None,
@@ -360,6 +379,7 @@ impl Job {
             Job::SortNames => sortnames_job::stop(cx),
             Job::Romanize => romanize_job::stop(cx),
             Job::Recordings => recordings_job::stop(cx),
+            Job::Lyrics => lyrics_job::stop(cx),
             Job::LovedImport => import::stop(cx),
             Job::PlaysImport => plays_import::stop(cx),
             Job::Convert => convert::stop(cx),
@@ -516,6 +536,19 @@ impl Snapshot {
         }
     }
 
+    fn lyrics(job: &lyrics_job::Progress) -> Snapshot {
+        Snapshot {
+            done: job.done(),
+            total: job.total(),
+            failed: job.failed(),
+            current: job.current(),
+            current_is_path: false,
+            eta: job.eta_secs(),
+            stopping: job.stopping(),
+            opaque: false,
+        }
+    }
+
     fn replaygain(job: &replaygain_job::Progress) -> Snapshot {
         Snapshot {
             done: job.done(),
@@ -590,6 +623,7 @@ fn snapshot(job: Job, library: Option<&Entity<Library>>, cx: &App) -> Option<Sna
         Job::Recordings => recordings_job::progress(cx)
             .as_deref()
             .map(Snapshot::recordings),
+        Job::Lyrics => lyrics_job::progress(cx).as_deref().map(Snapshot::lyrics),
         Job::LovedImport => import::progress(cx).as_deref().map(Snapshot::import),
         Job::PlaysImport => plays_import::progress(cx)
             .as_deref()
@@ -645,6 +679,7 @@ struct Live {
     sortnames: Option<Arc<sortnames_job::Progress>>,
     romanize: Option<Arc<romanize_job::Progress>>,
     recordings: Option<Arc<recordings_job::Progress>>,
+    lyrics: Option<Arc<lyrics_job::Progress>>,
 }
 
 /// What the Tasks window and `tasks.status` count off the UI thread: the coverage counts and
@@ -654,12 +689,14 @@ pub(crate) struct TaskCounts {
     pub coverage: Coverage,
     pub sort: sortnames_job::Coverage,
     pub romanize: romanize_job::Coverage,
+    pub lyrics: lyrics_job::Coverage,
 }
 
 pub(crate) fn count_tasks(
     conn: &Connection,
     model: &str,
     projection: Option<&Projection>,
+    lyrics_providers: &[String],
 ) -> rusqlite::Result<TaskCounts> {
     let romanize = match projection {
         Some(projection) => romanize_job::coverage(Some(projection), &romanize_job::stale_in(conn)),
@@ -670,6 +707,7 @@ pub(crate) fn count_tasks(
         coverage: count_coverage(conn, model, true)?,
         sort: sortnames_job::coverage(projection),
         romanize,
+        lyrics: lyrics_job::coverage(conn, lyrics_providers)?,
     })
 }
 
@@ -698,6 +736,9 @@ struct Facts {
     recordings_missing: u64,
     recordings_estimate: Option<String>,
     recordings_unavailable: Option<recordings_job::Unavailable>,
+    lyrics: lyrics_job::Coverage,
+    lyrics_estimate: Option<String>,
+    lyrics_providers: Vec<String>,
 }
 
 struct TasksWindow {
@@ -714,6 +755,8 @@ struct TasksWindow {
     recordings_done: Option<Finished>,
     recordings_found: usize,
     recordings_key_refused: bool,
+    lyrics_done: Option<Finished>,
+    lyrics_found: usize,
     facts: Facts,
     counts: TaskCounts,
     counts_read: LibraryRead,
@@ -816,6 +859,8 @@ impl TasksWindow {
             recordings_done: None,
             recordings_found: 0,
             recordings_key_refused: false,
+            lyrics_done: None,
+            lyrics_found: 0,
             facts: Facts::default(),
             counts: TaskCounts::default(),
             counts_read: LibraryRead::default(),
@@ -844,12 +889,13 @@ impl TasksWindow {
     fn count(&mut self, library: &Entity<Library>, cx: &mut Context<Self>) {
         let model = rox_services::acoustic::acoustic_source().id().to_string();
         let projection = library.read(cx).projection().cloned();
+        let lyrics_providers = self.facts.lyrics_providers.clone();
         self.counts_read.read(
             library,
             "tasks",
             cx,
             |this| &mut this.counts_read,
-            move |conn| count_tasks(conn, &model, projection.as_deref()),
+            move |conn| count_tasks(conn, &model, projection.as_deref(), &lyrics_providers),
             |this, counts, cx| {
                 this.counts = counts;
                 this.build_facts(cx);
@@ -874,6 +920,7 @@ impl TasksWindow {
                 },
             sort,
             romanize,
+            lyrics,
         } = self.counts;
         let recordings = recordings.unwrap_or(0);
         self.facts =
@@ -911,6 +958,9 @@ impl TasksWindow {
                 recordings_missing: recordings,
                 recordings_estimate: priced(recordings_job::PACE, recordings, 1),
                 recordings_unavailable: recordings_job::unavailable(library),
+                lyrics,
+                lyrics_estimate: priced(lyrics_job::PACE, lyrics.missing, 1),
+                lyrics_providers: rox_services::enrichment::lyrics_providers(),
             };
     }
 
@@ -979,12 +1029,24 @@ impl TasksWindow {
             self.recordings_key_refused = job.key_refused();
             ended = true;
         }
+        if let Some(job) = self.live.lyrics.take()
+            && lyrics_job::progress(cx).is_none()
+        {
+            self.lyrics_done = Some(Finished {
+                done: job.done(),
+                failed: job.failed(),
+                stopped: job.stopping(),
+            });
+            self.lyrics_found = job.found();
+            ended = true;
+        }
         self.live.acoustic = embeddings::progress(cx);
         self.live.replaygain = replaygain_job::progress(cx);
         self.live.tempo = tempo_job::progress(cx);
         self.live.sortnames = sortnames_job::progress(cx);
         self.live.romanize = romanize_job::progress(cx);
         self.live.recordings = recordings_job::progress(cx);
+        self.live.lyrics = lyrics_job::progress(cx);
 
         if self.live.acoustic.is_some() {
             self.acoustic_done = None;
@@ -1003,6 +1065,9 @@ impl TasksWindow {
         }
         if self.live.recordings.is_some() {
             self.recordings_done = None;
+        }
+        if self.live.lyrics.is_some() {
+            self.lyrics_done = None;
         }
         if ended {
             self.read_facts(cx);
@@ -1217,6 +1282,51 @@ impl TasksWindow {
                     );
                 }
             }
+            Job::Lyrics => {
+                let coverage = self.facts.lyrics;
+                if coverage.total == 0 {
+                    lines.push(rox_i18n::t!("tasks-sortnames-nothing").to_string());
+                } else if coverage.missing == 0 {
+                    lines.push(rox_i18n::t!("tasks-lyrics-none").to_string());
+                } else {
+                    let mut line = rox_i18n::t!(
+                        "tasks-lyrics-partial",
+                        missing = coverage.missing,
+                        total = coverage.total
+                    )
+                    .to_string();
+                    if let Some(estimate) = &self.facts.lyrics_estimate {
+                        line.push_str(&rox_i18n::t!(
+                            "tasks-lyrics-takes",
+                            estimate = estimate.clone()
+                        ));
+                    }
+                    lines.push(line);
+                }
+                if coverage.no_match > 0 {
+                    lines.push(
+                        rox_i18n::t!(
+                            "tasks-lyrics-no-match",
+                            count = coverage.no_match,
+                            days = lyrics_job::KEPT_DAYS
+                        )
+                        .to_string(),
+                    );
+                }
+                if let Some(reason) = lyrics_job::last_failure(cx) {
+                    lines.push(
+                        rox_i18n::t!("tasks-last-pass-stopped", reason = reason.to_string())
+                            .to_string(),
+                    );
+                }
+                if let Some(done) = &self.lyrics_done {
+                    lines.push(done.line());
+                    lines.push(
+                        rox_i18n::t!("tasks-lyrics-found", count = self.lyrics_found as u64)
+                            .to_string(),
+                    );
+                }
+            }
             Job::Romanize => {
                 if self.facts.romanize_total == 0 {
                     lines.push(rox_i18n::t!("tasks-romanize-nothing").to_string());
@@ -1362,6 +1472,10 @@ impl TasksWindow {
                 }
                 None => (self.facts.recordings_missing == 0).then_some(Blocked(None)),
             },
+            Job::Lyrics if self.facts.lyrics_providers.is_empty() => {
+                Some(Blocked(Some(rox_i18n::t!("tasks-lyrics-no-provider"))))
+            }
+            Job::Lyrics => (self.facts.lyrics.missing == 0).then_some(Blocked(None)),
             Job::LovedImport | Job::PlaysImport | Job::Convert | Job::Bake | Job::Plugin(_) => None,
         }
     }
@@ -1530,6 +1644,7 @@ impl TasksWindow {
             ),
             Job::Romanize => pass_prompt::raise(self, pass_prompt::Pass::Romanize, library, cx),
             Job::Recordings => pass_prompt::raise(self, pass_prompt::Pass::Recordings, library, cx),
+            Job::Lyrics => pass_prompt::raise(self, pass_prompt::Pass::Lyrics, library, cx),
             Job::LovedImport | Job::PlaysImport | Job::Convert | Job::Bake | Job::Plugin(_) => {}
         }
     }
@@ -1662,7 +1777,13 @@ mod tests {
                     !this.counts_read.landed(),
                     "the count is out, nothing landed yet"
                 );
-                for job in [Job::Acoustic, Job::ReplayGain, Job::Tempo, Job::Recordings] {
+                for job in [
+                    Job::Acoustic,
+                    Job::ReplayGain,
+                    Job::Tempo,
+                    Job::Recordings,
+                    Job::Lyrics,
+                ] {
                     assert_eq!(this.idle_lines(job, cx), wait, "{}", job.label());
                     assert!(
                         this.blocked(job, cx).is_some(),

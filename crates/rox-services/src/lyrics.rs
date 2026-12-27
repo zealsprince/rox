@@ -126,13 +126,17 @@ fn shared_subject(library: &Entity<Library>, key: &TrackKey, cx: &App) -> Option
         return None;
     }
     let files = library.read(cx).group_files(&key.path);
-    let dir = lyrics_dir();
     let subjects: Vec<Subject> = files.into_iter().map(Subject::File).collect();
 
-    subjects
+    sheet_holder(&subjects, &lyrics_dir())
+}
+
+/// The one of a group of linked files that holds their sheet, or is to.
+pub fn sheet_holder(group: &[Subject], dir: &Path) -> Option<Subject> {
+    group
         .iter()
-        .find(|subject| lyrics::has_sheet_file(subject, Some(&dir)))
-        .or(subjects.first())
+        .find(|subject| lyrics::has_sheet_file(subject, Some(dir)))
+        .or(group.first())
         .cloned()
 }
 

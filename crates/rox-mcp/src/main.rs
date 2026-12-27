@@ -318,7 +318,7 @@ fn base_tools() -> Value {
             "name": "get_tasks",
             "description": format!(
                 "The long library passes (acoustic, ReplayGain, tempo, sort names, \
-                 romanize, recordings): whether each could start, how much it would work through, \
+                 romanize, recordings, lyrics): whether each could start, how much it would work through, \
                  and live progress while one runs. While plugins are allowed, \
                  plugin_jobs lists the jobs plugin actions are running, each with the \
                  job number stop_task takes. {PLUGIN_TEXT}"
@@ -346,11 +346,17 @@ fn base_tools() -> Value {
                             recording id but share a title and artist with a track \
                             on another album, and stores the id so the two link. \
                             It needs linking switched on and an AcoustID key, and \
-                            get_tasks says which is missing.",
+                            get_tasks says which is missing. The \
+                            lyrics pass asks the lyrics providers that are \
+                            switched on about every track without lyrics, one a \
+                            second, and saves only a match rox is sure of, where \
+                            Settings > Providers says: rox's data folder, a file \
+                            beside the track, or the track's own tags. The answer's \
+                            save field says which.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "pass": { "type": "string", "enum": ["acoustic", "replaygain", "tempo", "sortnames", "romanize", "recordings"] },
+                    "pass": { "type": "string", "enum": ["acoustic", "replaygain", "tempo", "sortnames", "romanize", "recordings", "lyrics"] },
                 },
                 "required": ["pass"],
             },
@@ -365,7 +371,7 @@ fn base_tools() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "pass": { "type": "string", "enum": ["acoustic", "replaygain", "tempo", "sortnames", "romanize", "recordings"] },
+                    "pass": { "type": "string", "enum": ["acoustic", "replaygain", "tempo", "sortnames", "romanize", "recordings", "lyrics"] },
                     "job": { "type": "integer", "minimum": 1 },
                 },
             },

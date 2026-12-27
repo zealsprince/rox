@@ -132,6 +132,9 @@ impl Workspace {
             MenuAction::RomanizeLibrary => {
                 self.start_pass_prompt(crate::pass_prompt::Pass::Romanize, cx)
             }
+            MenuAction::DownloadLyrics => {
+                self.start_pass_prompt(crate::pass_prompt::Pass::Lyrics, cx)
+            }
             MenuAction::FindDuplicates => self.open_duplicates(cx),
             MenuAction::TagGenres => self.open_genre_tagger(cx),
             MenuAction::OpenSignals => crate::signals_window::open(cx),

@@ -24,7 +24,7 @@ const SURE_CONFIDENCE: f32 = 0.9;
 pub struct LyricsSaved(pub Subject);
 
 #[derive(Debug, PartialEq)]
-enum Found {
+pub enum Found {
     Sure(String),
     Unsure(usize),
     Nothing,
@@ -276,6 +276,12 @@ fn decide(
         log::warn!("lyrics lookup: {e}");
         Vec::new()
     });
+
+    judge(found)
+}
+
+/// What to make of a lookup's matches: the one sure enough to save, if any.
+pub fn judge(found: Vec<LyricsCandidate>) -> Found {
     let count = found.len();
 
     // A word-timed sheet can be ranked ahead of a slightly better match, so the first one over

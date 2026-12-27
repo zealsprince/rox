@@ -2,9 +2,11 @@ use std::borrow::Cow;
 
 use serde::Deserialize;
 
-use super::{LyricsCandidate, LyricsProvider, TrackQuery, agent, net_reason};
+use std::time::Duration;
 
-const API: &str = "https://lrclib.net/api/search";
+use super::{LookupFailure, LyricsCandidate, LyricsProvider, TrackQuery, agent, net_reason};
+
+pub const API: &str = "https://lrclib.net/api/search";
 
 pub struct Lrclib;
 
@@ -14,53 +16,81 @@ impl LyricsProvider for Lrclib {
     }
 
     fn search(&self, query: &TrackQuery) -> Result<Vec<LyricsCandidate>, String> {
-        let text = agent()
-            .get(API)
-            .query("artist_name", &query.artist)
-            .query("track_name", &query.title)
-            .call()
-            .map_err(|e| net_reason(&e))?
-            .into_string()
-            .map_err(|e| e.to_string())?;
-        let results: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-        let Some(array) = results.as_array() else {
-            return Ok(Vec::new());
-        };
-        let mut out = Vec::with_capacity(array.len());
-        for item in array {
-            let str_field = |name: &str| {
-                item.get(name)
-                    .and_then(|v| v.as_str())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string)
-            };
-            let words = item.get("hasWordSync").and_then(|v| v.as_bool()) == Some(true);
-            let synced = str_field("lyricsfile")
-                .filter(|_| words)
-                .and_then(|file| word_timed(&file))
-                .or_else(|| str_field("syncedLyrics"));
-
-            let Some((text, is_synced)) = synced
-                .map(|s| (s, true))
-                .or_else(|| str_field("plainLyrics").map(|s| (s, false)))
-            else {
-                continue;
-            };
-            out.push(LyricsCandidate {
-                provider: self.name(),
-                artist: str_field("artistName").unwrap_or_default(),
-                title: str_field("trackName").unwrap_or_default(),
-                album: str_field("albumName").unwrap_or_default(),
-                duration_secs: item.get("duration").and_then(|v| v.as_f64()),
-                synced: is_synced,
-                text,
-                confidence: 0.0,
-                hint: None,
-            });
-        }
-        Ok(out)
+        search_at(API, query).map_err(|e| e.to_string())
     }
+}
+
+pub(super) fn search_at(
+    api: &str,
+    query: &TrackQuery,
+) -> Result<Vec<LyricsCandidate>, LookupFailure> {
+    let text = agent()
+        .get(api)
+        .query("artist_name", &query.artist)
+        .query("track_name", &query.title)
+        .call()
+        .map_err(|e| failure(&e))?
+        .into_string()
+        .map_err(|e| LookupFailure::Failed(e.to_string()))?;
+
+    read_results(&text).map_err(LookupFailure::Failed)
+}
+
+fn failure(e: &ureq::Error) -> LookupFailure {
+    match e {
+        ureq::Error::Status(code @ (429 | 503), response) => LookupFailure::Busy {
+            code: *code,
+            wait: response
+                .header("retry-after")
+                .and_then(|v| v.trim().parse().ok())
+                .map(Duration::from_secs),
+        },
+
+        ureq::Error::Status(code @ (400 | 404), _) => LookupFailure::Refused(*code),
+
+        _ => LookupFailure::Failed(net_reason(e)),
+    }
+}
+
+fn read_results(text: &str) -> Result<Vec<LyricsCandidate>, String> {
+    let results: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let Some(array) = results.as_array() else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::with_capacity(array.len());
+    for item in array {
+        let str_field = |name: &str| {
+            item.get(name)
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        };
+        let words = item.get("hasWordSync").and_then(|v| v.as_bool()) == Some(true);
+        let synced = str_field("lyricsfile")
+            .filter(|_| words)
+            .and_then(|file| word_timed(&file))
+            .or_else(|| str_field("syncedLyrics"));
+
+        let Some((text, is_synced)) = synced
+            .map(|s| (s, true))
+            .or_else(|| str_field("plainLyrics").map(|s| (s, false)))
+        else {
+            continue;
+        };
+        out.push(LyricsCandidate {
+            provider: Lrclib.name(),
+            artist: str_field("artistName").unwrap_or_default(),
+            title: str_field("trackName").unwrap_or_default(),
+            album: str_field("albumName").unwrap_or_default(),
+            duration_secs: item.get("duration").and_then(|v| v.as_f64()),
+            synced: is_synced,
+            text,
+            confidence: 0.0,
+            hint: None,
+        });
+    }
+    Ok(out)
 }
 
 /// The parts of a Lyricsfile that hold its timings, all in milliseconds.

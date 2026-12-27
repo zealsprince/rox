@@ -482,11 +482,12 @@ fn remove_folder(state: &AppState, params: &Value, cx: &mut App) -> Result<Value
 fn pass_param(params: &Value) -> Result<&str, RpcError> {
     match params.get("pass").and_then(Value::as_str) {
         Some(
-            pass @ ("acoustic" | "replaygain" | "tempo" | "sortnames" | "romanize" | "recordings"),
+            pass @ ("acoustic" | "replaygain" | "tempo" | "sortnames" | "romanize" | "recordings"
+            | "lyrics"),
         ) => Ok(pass),
         _ => Err(RpcError::invalid_params(
             "takes {\"pass\": \"acoustic\" | \"replaygain\" | \"tempo\" | \"sortnames\" \
-             | \"romanize\" | \"recordings\"}",
+             | \"romanize\" | \"recordings\" | \"lyrics\"}",
         )),
     }
 }
@@ -557,12 +558,22 @@ fn tasks_status(state: &AppState, request: Request, cx: &mut App) {
             "eta_secs": p.eta_secs(),
         })
     });
+    let lyrics = crate::lyrics_job::progress(cx).map(|p| {
+        json!({
+            "done": p.done(), "total": p.total(), "failed": p.failed(),
+            "found": p.found(), "current": p.current(), "stopping": p.stopping(),
+            "eta_secs": p.eta_secs(),
+        })
+    });
+    let lyrics_failure = crate::lyrics_job::last_failure(cx).map(|why| why.to_string());
+    let lyrics_providers = rox_services::enrichment::lyrics_providers();
     let dictionary = crate::romanize_job::dictionary_installed();
     let plugin_jobs = super::ipc_plugins::jobs();
 
     // None while the library opens. The counts read as zero then.
+    let asked = lyrics_providers.clone();
     let counts = rox_services::library_io::read(&state.library, cx, move |conn| {
-        crate::tasks_window::count_tasks(conn, &model, projection.as_deref())
+        crate::tasks_window::count_tasks(conn, &model, projection.as_deref(), &asked)
     });
 
     cx.background_executor()
@@ -584,6 +595,7 @@ fn tasks_status(state: &AppState, request: Request, cx: &mut App) {
                     },
                 sort,
                 romanize,
+                lyrics: sheets,
             } = counts;
 
             responder.respond(Ok(json!({
@@ -627,6 +639,17 @@ fn tasks_status(state: &AppState, request: Request, cx: &mut App) {
                     }),
                     recordings,
                 ),
+                "lyrics": pass_json(
+                    !lyrics_providers.is_empty(),
+                    sheets.missing,
+                    json!({
+                        "total": sheets.total,
+                        "no_match": sheets.no_match,
+                        "blocked": lyrics_providers.is_empty().then_some(NO_LYRICS_PROVIDER),
+                        "last_failure": lyrics_failure,
+                    }),
+                    lyrics,
+                ),
                 "plugin_jobs": plugin_jobs,
             })));
         })
@@ -659,12 +682,16 @@ fn tasks_start(state: &AppState, request: Request, cx: &mut App) {
     }
 }
 
+const NO_LYRICS_PROVIDER: &str =
+    "no lyrics provider is switched on; turn on LRCLIB on Settings > Providers first";
+
 fn running_message(pass: &str) -> &'static str {
     match pass {
         "acoustic" => "the acoustic pass is already running",
         "replaygain" => "the ReplayGain pass is already running",
         "sortnames" => "the sort-name pass is already running",
         "recordings" => "the recording lookup is already running",
+        "lyrics" => "the lyrics lookup is already running",
         "romanize" => "the romanization pass is already running",
         _ => "the tempo pass is already running",
     }
@@ -677,6 +704,7 @@ fn already_running(pass: &str, cx: &App) -> Option<RpcError> {
         "sortnames" => crate::sortnames_job::progress(cx).is_some(),
         "recordings" => crate::recordings_job::progress(cx).is_some(),
         "romanize" => crate::romanize_job::progress(cx).is_some(),
+        "lyrics" => crate::lyrics_job::progress(cx).is_some(),
         _ => crate::tempo_job::progress(cx).is_some(),
     };
     running.then(|| RpcError::app(running_message(pass)))
@@ -711,7 +739,7 @@ struct StartPlan {
     detail: Value,
 }
 
-/// The checks and reply detail for acoustic, ReplayGain, tempo and recordings, read before the
+/// The checks and reply detail for acoustic, ReplayGain, tempo, recordings and lyrics, read before the
 /// count. Any other name is tempo, as `pass_param` leaves nothing else.
 fn plan_start(
     pass: &str,
@@ -766,6 +794,19 @@ fn plan_start(
             })
         }
 
+        "lyrics" => {
+            if !rox_services::enrichment::lyrics_available() {
+                return Err(RpcError::app(NO_LYRICS_PROVIDER));
+            }
+            Ok(StartPlan {
+                name: "lyrics",
+                pass: Pass::Lyrics,
+                workers: 1,
+                pace: crate::lyrics_job::PACE,
+                detail: json!({ "save": settings.accounts.providers.lyrics_save }),
+            })
+        }
+
         _ => {
             if !settings.tempo_analysis {
                 return Err(RpcError::app(
@@ -817,6 +858,7 @@ fn start_counted_pass(state: &AppState, plan: StartPlan, responder: Responder, c
                 Pass::Tempo { retry_refused } => {
                     crate::tempo_job::start(library, retry_refused, cx)
                 }
+                Pass::Lyrics => crate::lyrics_job::start(library, cx),
                 _ => crate::recordings_job::start(library, cx),
             }
             started_reply(missing, plan.workers, plan.pace, plan.detail)
@@ -898,6 +940,7 @@ fn tasks_stop(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
         "sortnames" => crate::sortnames_job::progress(cx).is_some(),
         "romanize" => crate::romanize_job::progress(cx).is_some(),
         "recordings" => crate::recordings_job::progress(cx).is_some(),
+        "lyrics" => crate::lyrics_job::progress(cx).is_some(),
         _ => crate::tempo_job::progress(cx).is_some(),
     };
     if !running {
@@ -909,6 +952,7 @@ fn tasks_stop(params: &Value, cx: &mut App) -> Result<Value, RpcError> {
         "sortnames" => crate::sortnames_job::stop(cx),
         "romanize" => crate::romanize_job::stop(cx),
         "recordings" => crate::recordings_job::stop(cx),
+        "lyrics" => crate::lyrics_job::stop(cx),
         _ => crate::tempo_job::stop(cx),
     }
     Ok(json!({ "stopping": true }))
@@ -1300,6 +1344,7 @@ mod tests {
             ("replaygain", "the ReplayGain pass is already running"),
             ("tempo", "the tempo pass is already running"),
             ("recordings", "the recording lookup is already running"),
+            ("lyrics", "the lyrics lookup is already running"),
             ("romanize", "the romanization pass is already running"),
             ("sortnames", "the sort-name pass is already running"),
         ] {

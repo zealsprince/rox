@@ -7,8 +7,10 @@ use gpui::{
     prelude::*, px,
 };
 
-use crate::{embeddings, recordings_job, replaygain_job, romanize_job, sortnames_job, tempo_job};
-use rox_core::settings::{AcousticSave, ReplayGainSave, Settings};
+use crate::{
+    embeddings, lyrics_job, recordings_job, replaygain_job, romanize_job, sortnames_job, tempo_job,
+};
+use rox_core::settings::{AcousticSave, LyricsSave, ReplayGainSave, Settings};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_library::projection::Projection;
@@ -29,6 +31,7 @@ pub enum Pass {
     SortNames { scope: sortnames_job::Scope },
     Romanize,
     Recordings,
+    Lyrics,
 }
 
 pub trait Host: 'static + Sized {
@@ -53,6 +56,7 @@ pub struct Prompt {
     model: String,
     save: ReplayGainSave,
     acoustic_save: AcousticSave,
+    lyrics_save: LyricsSave,
     probing: bool,
     error: Option<String>,
     sort_scopes: (u64, u64),
@@ -77,13 +81,14 @@ impl Prompt {
 
             // One worker: AcoustID's rate limit is the pace.
             Pass::Recordings => {}
+            Pass::Lyrics => {}
         }
     }
 
     fn takes_workers(&self) -> bool {
         !matches!(
             self.pass,
-            Pass::SortNames { .. } | Pass::Romanize | Pass::Recordings
+            Pass::SortNames { .. } | Pass::Romanize | Pass::Recordings | Pass::Lyrics
         )
     }
 
@@ -95,6 +100,9 @@ impl Prompt {
                     kanji = self.kanji,
                     total = self.missing
                 ))
+            }
+            Pass::Lyrics if !rox_services::enrichment::lyrics_available() => {
+                Some(rox_i18n::t!("tasks-lyrics-no-provider"))
             }
             _ => None,
         }
@@ -157,6 +165,12 @@ pub(crate) fn count_backlog(
             })
         }),
         Pass::Recordings => library_io::read(library, cx, rox_library::links::unidentified_count),
+        Pass::Lyrics => {
+            let providers = rox_services::enrichment::lyrics_providers();
+            library_io::read(library, cx, move |conn| {
+                Ok(lyrics_job::coverage(conn, &providers)?.missing)
+            })
+        }
         Pass::SortNames { .. } | Pass::Romanize => None,
     }
 }
@@ -170,12 +184,14 @@ fn raise_with<V: Host>(
     cx: &mut Context<V>,
 ) {
     let counted = match pass {
-        Pass::Acoustic | Pass::ReplayGain | Pass::Tempo { .. } | Pass::Recordings => {
-            count_backlog(&library, pass, cx).map(|read| {
-                cx.background_executor()
-                    .spawn(async move { read.await.map(Counted::of) })
-            })
-        }
+        Pass::Acoustic
+        | Pass::ReplayGain
+        | Pass::Tempo { .. }
+        | Pass::Recordings
+        | Pass::Lyrics => count_backlog(&library, pass, cx).map(|read| {
+            cx.background_executor()
+                .spawn(async move { read.await.map(Counted::of) })
+        }),
 
         // Not library_io, which refuses while the library opens: this prompt opens then too,
         // and `stale` reads the refused open as nothing stale.
@@ -277,6 +293,7 @@ fn open<V: Host>(
         ),
         Pass::Romanize => (counted.missing, settings.session.romanize_pace, 1),
         Pass::Recordings => (counted.missing, recordings_job::PACE, 1),
+        Pass::Lyrics => (counted.missing, lyrics_job::PACE, 1),
     };
     *this.prompt_mut() = Some(Prompt {
         pass,
@@ -288,6 +305,7 @@ fn open<V: Host>(
         model: source.label(),
         save: settings.replay_gain.save,
         acoustic_save: settings.acoustic_save,
+        lyrics_save: settings.accounts.providers.lyrics_save,
         probing: false,
         error: None,
         sort_scopes,
@@ -333,6 +351,7 @@ fn start<V: Host>(this: &mut V, cx: &mut Context<V>) {
         Pass::SortNames { scope } => sortnames_job::start(prompt.library.clone(), scope, cx),
         Pass::Romanize => romanize_job::start(prompt.library.clone(), cx),
         Pass::Recordings => recordings_job::start(prompt.library.clone(), cx),
+        Pass::Lyrics => lyrics_job::start(prompt.library.clone(), cx),
     }
     this.pass_changed(cx);
 
@@ -389,6 +408,12 @@ fn probe<V: Host>(this: &mut V, cx: &mut Context<V>) {
                     (Pass::Recordings, _) => Err(
                         "the recording lookup is paced by AcoustID's rate limit, so there's \
                          nothing to time here"
+                            .to_string(),
+                    ),
+
+                    (Pass::Lyrics, _) => Err(
+                        "the lyrics lookup is paced by LRCLIB's rate limit, so there's nothing \
+                         to time here"
                             .to_string(),
                     ),
                 }
@@ -561,6 +586,22 @@ fn copy(prompt: &Prompt) -> Copy {
             body: rox_i18n::t!("pass-recordings-body"),
             action: rox_i18n::t!("pass-identify"),
         },
+        Pass::Lyrics => {
+            let lands = match prompt.lyrics_save {
+                LyricsSave::Store => rox_i18n::t!("pass-lyrics-lands-store"),
+                LyricsSave::Sidecar => rox_i18n::t!("pass-lyrics-lands-sidecar"),
+                LyricsSave::Tag => rox_i18n::t!("pass-lyrics-lands-tag"),
+            };
+            Copy {
+                title: rox_i18n::t!("pass-lyrics-title", count = prompt.missing),
+                body: rox_i18n::t!(
+                    "pass-lyrics-body",
+                    lands = lands.to_string(),
+                    days = lyrics_job::KEPT_DAYS
+                ),
+                action: rox_i18n::t!("pass-download"),
+            }
+        }
     }
 }
 

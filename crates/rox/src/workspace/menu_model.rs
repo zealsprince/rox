@@ -179,6 +179,11 @@ pub(crate) const MENUS: &[Menu] = &[
                 icon: icons::GLOBE,
                 action: MenuAction::RomanizeLibrary,
             }),
+            MenuEntry::Item(MenuItem {
+                label: "menu-download-lyrics",
+                icon: icons::MIC,
+                action: MenuAction::DownloadLyrics,
+            }),
             MenuEntry::Section("menu-section-maintain"),
             MenuEntry::Item(MenuItem {
                 label: "menu-find-duplicates",
@@ -706,6 +711,7 @@ pub(super) fn keymap_command(action: MenuAction) -> Option<&'static str> {
         MenuAction::BuildAcoustic => "build_acoustic",
         MenuAction::FillSortNames => "fill_sort_names",
         MenuAction::RomanizeLibrary => "romanize_library",
+        MenuAction::DownloadLyrics => "download_lyrics",
         MenuAction::FindDuplicates => "find_duplicates",
         MenuAction::TagGenres => "tag_genres",
         MenuAction::OpenConsole => "open_console",

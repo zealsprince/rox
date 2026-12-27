@@ -20,7 +20,7 @@ use rox_library::cue::TrackKey;
 use gpui::rgba;
 use gpui_component::Icon;
 use gpui_component::input::{Input, InputEvent, InputState};
-use gpui_component::menu::PopupMenu;
+use gpui_component::menu::{PopupMenu, SubmenuAim};
 use gpui_component::scroll::Scrollbar;
 
 use crate::composite;
@@ -543,6 +543,8 @@ pub struct Workspace {
     menu_layouts: Vec<String>,
     open_subgroup: Option<usize>,
     menu_surfaces: [Option<Bounds<Pixels>>; 3],
+    /// Menu aim, indexed by the level of the flyout aimed at.
+    menu_aims: [SubmenuAim; 4],
     menubar_collapsed: bool,
     menubar_need_w: Pixels,
     menubar_bounds: Option<Bounds<Pixels>>,
@@ -994,6 +996,7 @@ impl Workspace {
             menu_layouts: Vec::new(),
             open_subgroup: None,
             menu_surfaces: [None; 3],
+            menu_aims: Default::default(),
             menubar_collapsed: false,
             menubar_need_w: Pixels::ZERO,
             menubar_bounds: None,

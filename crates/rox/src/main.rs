@@ -34,6 +34,8 @@ mod keymap;
 mod lastfm;
 mod listen_play;
 mod lyrics;
+#[cfg(test)]
+mod menu_aim_tests;
 mod milkdrop_picker;
 mod milkdrop_shipped;
 mod needs;

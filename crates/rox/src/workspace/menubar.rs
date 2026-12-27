@@ -1,6 +1,6 @@
 use super::*;
 
-use gpui::{Corner, MouseDownEvent, Stateful, anchored, point};
+use gpui::{Corner, MouseDownEvent, MouseMoveEvent, Point, Stateful, anchored, point};
 use gpui_component::Sizable as _;
 use gpui_component::scroll::Scrollbar;
 use rox_core::settings::MenubarButtons;
@@ -274,6 +274,8 @@ impl Workspace {
         if modifiers.control || modifiers.alt || modifiers.platform || modifiers.function {
             return false;
         }
+        // The keys drop a row the pointer had waiting.
+        self.clear_menu_aims();
         match event.keystroke.key.as_str() {
             "escape" => self.menu_escape(cx),
             "up" => self.menu_step(-1, cx),
@@ -803,11 +805,8 @@ impl Workspace {
             .cursor_pointer()
             .when(open || cursor, nav_lit)
             .hover(|d| d.bg(palette::bg_control_hover_opaque()))
-            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                if *hovered && this.open_menu != Some(index) {
-                    this.show_top(Some(index));
-                    cx.notify();
-                }
+            .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, window, cx| {
+                this.point_at_root(index, ev.position, window, cx);
             }))
             .flex()
             .flex_row()
@@ -1378,6 +1377,7 @@ impl Workspace {
             .shadow_md()
             .occlude()
             .child(list)
+            .child(self.menu_aims[level].surface())
             .child(
                 div()
                     .absolute()
@@ -1448,12 +1448,11 @@ impl Workspace {
                             MenuEntry::Item(item) => vec![
                                 self.action_item(*item, cx)
                                     .id(("menu-entry", i))
-                                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                                        if *hovered && this.open_submenu.is_some() {
-                                            this.open_flyout(None);
-                                            cx.notify();
-                                        }
-                                    }))
+                                    .on_mouse_move(cx.listener(
+                                        |this, ev: &MouseMoveEvent, window, cx| {
+                                            this.point_at_entry(None, ev.position, window, cx);
+                                        },
+                                    ))
                                     .when(self.nav_on(i, None), nav_lit)
                                     .into_any_element(),
                             ],
@@ -1469,12 +1468,16 @@ impl Workspace {
                                     .map(|(j, def)| {
                                         self.action_item(panel_menu_item(def), cx)
                                             .id(("panel-entry", j))
-                                            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                                                if *hovered && this.open_submenu.is_some() {
-                                                    this.open_flyout(None);
-                                                    cx.notify();
-                                                }
-                                            }))
+                                            .on_mouse_move(cx.listener(
+                                                |this, ev: &MouseMoveEvent, window, cx| {
+                                                    this.point_at_entry(
+                                                        None,
+                                                        ev.position,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                },
+                                            ))
                                             .when(self.nav_on(i, Some(j)), nav_lit)
                                             .into_any_element()
                                     })
@@ -1625,11 +1628,8 @@ impl Workspace {
             .cursor_pointer()
             .when(open || self.nav_on(index, None), nav_lit)
             .hover(|d| d.bg(palette::bg_control_hover_opaque()))
-            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                if *hovered && this.open_submenu != Some(index) {
-                    this.open_flyout(Some(index));
-                    cx.notify();
-                }
+            .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, window, cx| {
+                this.point_at_entry(Some(index), ev.position, window, cx);
             }))
             .flex()
             .flex_row()
@@ -1688,11 +1688,8 @@ impl Workspace {
             .cursor_pointer()
             .when(open || self.nav_on(index, None), nav_lit)
             .hover(|d| d.bg(palette::bg_control_hover_opaque()))
-            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                if *hovered && this.open_submenu != Some(index) {
-                    this.open_flyout(Some(index));
-                    cx.notify();
-                }
+            .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, window, cx| {
+                this.point_at_entry(Some(index), ev.position, window, cx);
             }))
             .flex()
             .flex_row()
@@ -2070,13 +2067,8 @@ impl Workspace {
             .cursor_pointer()
             .when(open || self.nav_on_group(index), nav_lit)
             .hover(|d| d.bg(palette::bg_control_hover_opaque()))
-            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                if *hovered && this.open_subgroup != Some(index) {
-                    this.open_subgroup = Some(index);
-                    this.reset_menu_scrolls(this.level(2));
-                    this.menu_group_slot = None;
-                    cx.notify();
-                }
+            .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, window, cx| {
+                this.point_at_group(index, ev.position, window, cx);
             }))
             .flex()
             .flex_row()
@@ -2165,6 +2157,7 @@ impl Workspace {
     }
 
     fn close_menus(&mut self, cx: &mut Context<Self>) {
+        self.clear_menu_aims();
         self.menu_root = false;
         self.open_menu = None;
         self.menu_slot = None;
@@ -2182,7 +2175,107 @@ impl Workspace {
         self.drop_menu_keys(cx);
     }
 
+    /// A row of the collapsed button's list, whose menus open to the side.
+    fn point_at_root(
+        &mut self,
+        index: usize,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target = self.level(0);
+        if self.open_menu == Some(index) {
+            self.menu_aims[target].on_head(at);
+            return;
+        }
+        if self.open_menu.is_some() {
+            let bounds = self.menu_aims[target].measured();
+            let switch = move |this: &mut Self, _: &mut Window, _: &mut Context<Self>| {
+                this.show_top(Some(index));
+                this.menu_aims[target].on_head(at);
+            };
+            if !self.menu_aims[target].crossing(at, bounds, window, cx, switch) {
+                return;
+            }
+        }
+        self.show_top(Some(index));
+        self.menu_aims[target].on_head(at);
+        cx.notify();
+    }
+
+    /// A row of an open menu. `entry` is the flyout it opens, if it opens one.
+    fn point_at_entry(
+        &mut self,
+        entry: Option<usize>,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target = self.level(1);
+        if self.open_submenu == entry {
+            if entry.is_some() {
+                self.menu_aims[target].on_head(at);
+            }
+            return;
+        }
+        if self.open_submenu.is_some() {
+            let bounds = self.menu_aims[target].measured();
+            let switch = move |this: &mut Self, _: &mut Window, _: &mut Context<Self>| {
+                this.open_flyout(entry);
+                this.menu_aims[target].on_head(at);
+            };
+            if !self.menu_aims[target].crossing(at, bounds, window, cx, switch) {
+                return;
+            }
+        }
+        self.open_flyout(entry);
+        self.menu_aims[target].on_head(at);
+        cx.notify();
+    }
+
+    /// A group's row inside a flyout.
+    fn point_at_group(
+        &mut self,
+        group: usize,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target = self.level(2);
+        if self.open_subgroup == Some(group) {
+            self.menu_aims[target].on_head(at);
+            return;
+        }
+        if self.open_subgroup.is_some() {
+            let bounds = self.menu_aims[target].measured();
+            let switch = move |this: &mut Self, _: &mut Window, _: &mut Context<Self>| {
+                this.open_group(group);
+                this.menu_aims[target].on_head(at);
+            };
+            if !self.menu_aims[target].crossing(at, bounds, window, cx, switch) {
+                return;
+            }
+        }
+        self.open_group(group);
+        self.menu_aims[target].on_head(at);
+        cx.notify();
+    }
+
+    fn open_group(&mut self, group: usize) {
+        self.clear_menu_aims();
+        self.open_subgroup = Some(group);
+        self.reset_menu_scrolls(self.level(2));
+        self.menu_group_slot = None;
+    }
+
+    fn clear_menu_aims(&mut self) {
+        for aim in &mut self.menu_aims {
+            aim.clear();
+        }
+    }
+
     fn open_flyout(&mut self, index: Option<usize>) {
+        self.clear_menu_aims();
         self.open_submenu = index;
         self.reset_menu_scrolls(self.level(1));
         self.menu_sub_slot = None;
@@ -2215,11 +2308,8 @@ impl Workspace {
             .cursor_pointer()
             .when(open || self.nav_on(index, None), nav_lit)
             .hover(|d| d.bg(palette::bg_control_hover_opaque()))
-            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                if *hovered && this.open_submenu != Some(index) {
-                    this.open_flyout(Some(index));
-                    cx.notify();
-                }
+            .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, window, cx| {
+                this.point_at_entry(Some(index), ev.position, window, cx);
             }))
             .flex()
             .flex_row()
@@ -2371,11 +2461,8 @@ fn submenu_shell(
         .cursor_pointer()
         .when(lit, nav_lit)
         .hover(|d| d.bg(palette::bg_control_hover_opaque()))
-        .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-            if *hovered && this.open_submenu != Some(index) {
-                this.open_flyout(Some(index));
-                cx.notify();
-            }
+        .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, window, cx| {
+            this.point_at_entry(Some(index), ev.position, window, cx);
         }))
         .flex()
         .flex_row()

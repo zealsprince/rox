@@ -572,7 +572,7 @@ pub struct Workspace {
     menubar_pinned: bool,
     menubar_touched: bool,
     bar_stands_in: bool,
-    state: AppState,
+    pub(crate) state: AppState,
     focus: FocusHandle,
     dock: Entity<DockArea>,
     stack: Entity<StackPanel>,
@@ -748,6 +748,7 @@ impl Workspace {
             rox_services::sources::sync_at_launch(&library, cx);
             offer_fresh_library(&library, &player, cx);
             toast_failed_writes(&library, cx);
+            crate::commands::watch(&library, cx);
             toast_play_failures(&player, cx);
             follow_library_roots(&library, &player, cx);
 
@@ -1784,7 +1785,7 @@ mod tests {
                     continue;
                 };
                 assert!(
-                    crate::keymap::command(id).is_some(),
+                    crate::keymap::command(crate::keymap::split(id).0).is_some(),
                     "{id} is not a keymap command"
                 );
             }

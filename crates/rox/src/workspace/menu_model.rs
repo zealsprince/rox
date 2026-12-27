@@ -715,6 +715,10 @@ pub(super) fn keymap_command(action: MenuAction) -> Option<&'static str> {
         MenuAction::Quit => "quit",
         MenuAction::TogglePostShader => "toggle_post_shader",
         MenuAction::Sleep(SleepPick::Off) => "sleep_off",
+        MenuAction::Sleep(pick) => {
+            let minutes = pick.minutes()?;
+            return crate::keymap::preset("sleep_timer", &minutes.to_string());
+        }
         MenuAction::ToggleKeepPitch => "toggle_keep_pitch",
         MenuAction::Speed(percent) => {
             return crate::keymap::speed_preset(f32::from(percent) / 100.);

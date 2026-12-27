@@ -789,6 +789,11 @@ impl CopyText {
         Some(CopyText::from_tags(&key, meta.as_ref()))
     }
 
+    /// As the Copy menu words it. Whichever half is there stands alone.
+    pub fn artist_and_title(&self) -> String {
+        artist_and_title(self)
+    }
+
     fn from_tags(
         key: &rox_library::cue::TrackKey,
         meta: Option<&rox_library::store::TrackMeta>,

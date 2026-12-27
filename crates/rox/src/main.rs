@@ -15,6 +15,7 @@ mod canvas;
 mod check;
 mod cjk_fonts;
 mod command_palette;
+mod commands;
 mod composite;
 mod composition_window;
 mod console_window;
@@ -329,6 +330,7 @@ fn install_openers() {
         command_rows: panels::controls::click_rows,
         command_label: |action| keymap::dispatches(action).then(|| keymap::action_label(action)),
         command_argument: |action, own, cx| {
+            commands::prepare(action, cx);
             panels::controls::argument(action, || {
                 panels::navigation::steer::view_names(own, cx, None)
             })

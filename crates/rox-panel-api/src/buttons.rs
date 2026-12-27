@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use gpui::SharedString;
 use rox_core::continuation;
 use rox_core::settings::{self, GainModeSetting, ShuffleMode};
@@ -31,6 +33,11 @@ pub struct Shell {
     /// The view each Navigation in the window shows. Read only for a button following
     /// [`VIEW_STATE`], since finding them walks the window's panels.
     pub views: Vec<SharedString>,
+    /// The saved equalizer presets the bands match, with the equalizer on. Read only for a
+    /// button [`needs_saved`] names, as is `workspace`.
+    pub eq_presets: Vec<SharedString>,
+    /// The workspace last applied or saved, by name.
+    pub workspace: Option<SharedString>,
 }
 
 /// The state a button follows for its own layout.
@@ -41,6 +48,36 @@ pub const VIEW_STATE: &str = "app.view";
 
 /// The state a button follows for its own speed.
 pub const SPEED_STATE: &str = "player.speed_at";
+
+const EQ_PRESET_STATE: &str = "player.eq_preset_at";
+const WORKSPACE_STATE: &str = "app.workspace_at";
+const RATING_STATE: &str = "player.rating_at";
+
+/// A state that lights a button for its own command: the speed it sets, or the preset it picks.
+macro_rules! own_state {
+    ($id:expr, $label:literal, $action:literal, $icon:expr, $read:expr) => {
+        StateSpec {
+            id: $id,
+            label_key: $label,
+            action: $action,
+            read: $read,
+            cases: &[
+                StateCase {
+                    id: "inactive",
+                    label_key: "button-state-eq-off",
+                    icon: $icon,
+                    color: "text",
+                },
+                StateCase {
+                    id: "active",
+                    label_key: "button-state-eq-on",
+                    icon: $icon,
+                    color: "accent",
+                },
+            ],
+        }
+    };
+}
 
 pub struct StateSpec {
     /// Stable forever: a saved layout holds it.
@@ -375,6 +412,76 @@ pub const STATES: &[StateSpec] = &[
             },
         ],
     },
+    own_state!(
+        "player.nightcore",
+        "keymap-nightcore",
+        "nightcore",
+        icons::MOON,
+        |live| pace_case(live, NIGHTCORE, true)
+    ),
+    own_state!(
+        "player.daycore",
+        "keymap-daycore",
+        "daycore",
+        icons::SUN,
+        |live| pace_case(live, DAYCORE, true)
+    ),
+    own_state!(
+        "player.normal_speed",
+        "keymap-normal-speed",
+        "normal_speed",
+        icons::GAUGE,
+        |live| pace_case(live, 1.0, false)
+    ),
+    own_state!(
+        "player.volume_at",
+        "keymap-set-volume",
+        "set_volume",
+        icons::VOLUME_2,
+        read_volume_at
+    ),
+    own_state!(
+        EQ_PRESET_STATE,
+        "keymap-eq-preset",
+        "eq_preset",
+        icons::SLIDERS,
+        |live| own_case(
+            live.shell
+                .eq_presets
+                .iter()
+                .any(|name| live.arg == Some(name))
+        )
+    ),
+    own_state!(
+        "player.output_device_at",
+        "keymap-output-device",
+        "output_device",
+        icons::HEADPHONES,
+        |live| own_case(live.arg == Some(live.player.output_device().unwrap_or(DEFAULT_DEVICE)))
+    ),
+    own_state!(
+        "player.sleep_at",
+        "keymap-sleep-timer",
+        "sleep_timer",
+        icons::BED,
+        read_sleep_at
+    ),
+    own_state!(
+        "player.shuffle_by",
+        "keymap-shuffle-by",
+        "shuffle_by",
+        icons::SHUFFLE,
+        |live| own_case(
+            live.player.shuffle() && live.arg == Some(shuffle_name(live.player.shuffle_mode()))
+        )
+    ),
+    own_state!(
+        RATING_STATE,
+        "keymap-rate-playing",
+        "rate_playing",
+        icons::STAR,
+        read_rating_at
+    ),
     StateSpec {
         id: "player.crossfade_albums",
         label_key: "button-state-crossfade-albums",
@@ -521,6 +628,23 @@ pub const STATES: &[StateSpec] = &[
             },
         ],
     },
+    own_state!(
+        "app.theme_at",
+        "keymap-set-theme",
+        "set_theme",
+        icons::CONTRAST,
+        |live| own_case(live.arg == Some(theme_name(settings::theme())))
+    ),
+    own_state!(
+        WORKSPACE_STATE,
+        "keymap-open-workspace",
+        "open_workspace",
+        icons::LAYERS,
+        |live| own_case(
+            live.arg.is_some()
+                && live.arg == live.shell.workspace.as_ref().map(SharedString::as_ref)
+        )
+    ),
     StateSpec {
         id: "app.design_mode",
         label_key: "button-state-design-mode",
@@ -980,7 +1104,7 @@ fn spec(id: &str) -> Option<&'static StateSpec> {
     STATES.iter().find(|spec| spec.id == id)
 }
 
-const MARKED: &[&str] = &["player.favourite"];
+const MARKED: &[&str] = &["player.favourite", RATING_STATE];
 
 pub fn needs_marks(id: &str) -> bool {
     MARKED.contains(&id)
@@ -989,6 +1113,23 @@ pub fn needs_marks(id: &str) -> bool {
 /// Whether a state reads the views showing, which [`Shell::views`] only holds when asked.
 pub fn needs_views(id: &str) -> bool {
     id == VIEW_STATE
+}
+
+/// Whether a state compares with what's saved on disk, which [`Shell`] only holds when asked.
+pub fn needs_saved(id: &str) -> bool {
+    [EQ_PRESET_STATE, WORKSPACE_STATE].contains(&id)
+}
+
+/// The state that lights a button for its own command and argument, if the command has one.
+pub fn own_state(command: &str) -> Option<&'static StateSpec> {
+    STATES
+        .iter()
+        .find(|spec| spec.action == command && is_own(spec))
+}
+
+/// Whether a state reads the button's own argument, so two buttons following it can differ.
+pub fn is_own(spec: &StateSpec) -> bool {
+    spec.cases.first().is_some_and(|case| case.id == "inactive")
 }
 
 fn read_playback(live: &Live) -> &'static str {
@@ -1101,6 +1242,88 @@ fn speed_case(arg: Option<&str>, speed: f32) -> &'static str {
     match arg.and_then(speed_arg) {
         Some(own) if pace::is_speed(own, speed) => "active",
         _ => "inactive",
+    }
+}
+
+pub const NIGHTCORE: f32 = 1.25;
+pub const DAYCORE: f32 = 0.85;
+
+/// The argument that stands for the system's default output.
+pub const DEFAULT_DEVICE: &str = "system-default";
+
+fn own_case(own: bool) -> &'static str {
+    if own { "active" } else { "inactive" }
+}
+
+/// `drops_pitch` for a speed that goes with Keep Pitch off.
+fn pace_case(live: &Live, speed: f32, drops_pitch: bool) -> &'static str {
+    let there = !live.player.gliding() && pace::is_speed(live.player.speed(), speed);
+
+    own_case(there && !(drops_pitch && live.player.keep_pitch()))
+}
+
+fn read_volume_at(live: &Live) -> &'static str {
+    let own = live.arg.and_then(percent_arg);
+
+    own_case(
+        !live.player.muted() && own.is_some_and(|own| (own - live.player.volume()).abs() < 0.005),
+    )
+}
+
+/// The volume a command's argument names in percent, as the player takes it.
+pub fn percent_arg(arg: &str) -> Option<f32> {
+    let percent: u8 = arg.parse().ok()?;
+
+    (percent <= 100).then(|| f32::from(percent) / 100.0)
+}
+
+fn read_sleep_at(live: &Live) -> &'static str {
+    let own = live.arg.and_then(minutes_arg);
+
+    own_case(own.is_some() && own == live.player.sleep_set_for())
+}
+
+/// The time a command's argument names in minutes, up to a day.
+pub fn minutes_arg(arg: &str) -> Option<Duration> {
+    let minutes: u64 = arg.parse().ok()?;
+
+    (1..=24 * 60)
+        .contains(&minutes)
+        .then(|| Duration::from_secs(minutes * 60))
+}
+
+fn read_rating_at(live: &Live) -> &'static str {
+    let own = live.arg.and_then(stars_arg);
+    let rating = live
+        .marks
+        .filter(|marks| marks.id.is_some())
+        .map(|marks| marks.rating);
+
+    own_case(own.is_some() && own == rating)
+}
+
+/// The rating a command's argument names in whole stars, 0 for none, as the library holds it.
+pub fn stars_arg(arg: &str) -> Option<u8> {
+    let stars: u8 = arg.parse().ok()?;
+
+    (stars <= 5).then(|| stars * 20)
+}
+
+/// How a command's argument writes a shuffle order.
+pub fn shuffle_name(mode: ShuffleMode) -> &'static str {
+    match mode {
+        ShuffleMode::Random => "random",
+        ShuffleMode::Similar => "similar",
+        ShuffleMode::Albums => "albums",
+    }
+}
+
+/// How a command's argument writes a theme.
+pub fn theme_name(theme: settings::Theme) -> &'static str {
+    match theme {
+        settings::Theme::Light => "light",
+        settings::Theme::Dark => "dark",
+        settings::Theme::System => "system",
     }
 }
 
@@ -1395,6 +1618,49 @@ mod tests {
         assert_eq!(speed_case(None, 1.0), "inactive");
 
         assert_eq!(spec(SPEED_STATE).map(|spec| spec.action), Some("set_speed"));
+    }
+
+    #[test]
+    fn an_argument_out_of_range_names_nothing() {
+        assert_eq!(percent_arg("75"), Some(0.75));
+        assert_eq!(percent_arg("0"), Some(0.0));
+        assert_eq!(minutes_arg("90"), Some(Duration::from_secs(5400)));
+        assert_eq!(stars_arg("4"), Some(80));
+        assert_eq!(stars_arg("0"), Some(0));
+
+        for odd in ["", "101", "-1", "loud", "7.5"] {
+            assert_eq!(percent_arg(odd), None, "{odd}");
+        }
+        for odd in ["", "0", "1441", "-15"] {
+            assert_eq!(minutes_arg(odd), None, "{odd}");
+        }
+        for odd in ["", "6", "255"] {
+            assert_eq!(stars_arg(odd), None, "{odd}");
+        }
+    }
+
+    #[test]
+    fn a_command_that_picks_one_of_several_has_a_state_of_its_own() {
+        for (command, state) in [
+            ("switch_layout", LAYOUT_STATE),
+            ("show_view", VIEW_STATE),
+            ("set_speed", SPEED_STATE),
+            ("nightcore", "player.nightcore"),
+            ("set_volume", "player.volume_at"),
+            ("rate_playing", RATING_STATE),
+        ] {
+            assert_eq!(own_state(command).map(|spec| spec.id), Some(state));
+        }
+
+        for command in [
+            "toggle_mute",
+            "stop_playback",
+            "sleep_off",
+            "toggle_theme",
+            "",
+        ] {
+            assert!(own_state(command).is_none(), "{command}");
+        }
     }
 
     /// Saved buttons hold these ids.

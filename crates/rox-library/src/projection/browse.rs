@@ -351,7 +351,7 @@ impl Projection {
 
     /// Every genre in [`Self::genre_terms`] with its tracks. A track counts once for a genre its
     /// tag names twice.
-    pub(super) fn distinct_genres(&self) -> &[GenreHit] {
+    pub fn distinct_genres(&self) -> &[GenreHit] {
         self.distinct_genres.get_or_init(|| {
             let spelled = |part: &str| match self.fold {
                 true => part.to_lowercase(),

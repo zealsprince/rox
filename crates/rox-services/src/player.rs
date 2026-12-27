@@ -982,6 +982,8 @@ pub struct Player {
     stop_after: bool,
     ab_pending_a: Option<(TrackKey, f64)>,
     sleep: Option<Instant>,
+    /// How long the running sleep timer was set for.
+    sleep_set: Option<Duration>,
     similar_skips: u32,
     last_skip: Option<Instant>,
     /// The session plays its queue as given, whatever shuffle is set to, until shuffle is changed.
@@ -1062,6 +1064,7 @@ impl Player {
             stop_after: false,
             ab_pending_a: None,
             sleep: None,
+            sleep_set: None,
             similar_skips: 0,
             last_skip: None,
             in_order: false,
@@ -4980,6 +4983,7 @@ impl Player {
 
     pub fn set_sleep(&mut self, after: Option<Duration>, cx: &mut Context<Self>) {
         self.sleep = after.map(|after| Instant::now() + after);
+        self.sleep_set = after;
         cx.notify();
     }
 
@@ -4987,6 +4991,11 @@ impl Player {
         let now = Instant::now();
         self.sleep
             .map(|ends_at| ends_at.saturating_duration_since(now))
+    }
+
+    /// How long the running sleep timer was set for, None with none running.
+    pub fn sleep_set_for(&self) -> Option<Duration> {
+        self.sleep.and(self.sleep_set)
     }
 
     fn tick_sleep(&mut self, cx: &mut Context<Self>) {

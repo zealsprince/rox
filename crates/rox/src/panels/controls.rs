@@ -25,11 +25,12 @@ use rox_panel_api::position_bound;
 use rox_panel_api::source::TrackSource;
 use rox_panel_kit::ui as settings_ui;
 use rox_panel_kit::{
-    Align, PickRow, Tip, icon_picker, justify, picker, search_picker, setting_row,
+    Align, PickRow, SearchPicker, Tip, icon_picker, justify, picker, search_picker, setting_row,
 };
 use rox_panels::transport::{SPEEDS, speed_label};
 use rox_services::catalog::LibraryEvent;
 
+use crate::commands;
 use crate::hold::Hold;
 use crate::keymap::{self, Group, Takes};
 use crate::panels::navigation::steer;
@@ -364,7 +365,9 @@ pub(crate) fn argument(
 ) -> Option<CommandArgument> {
     let (id, arg) = keymap::split(action);
 
-    let (label, description, options) = match keymap::command(id)?.takes? {
+    let command = keymap::command(id)?;
+
+    let (label, description, options) = match command.takes? {
         Takes::Layout => (
             rox_i18n::t!("button-editor-layout"),
             rox_i18n::t!("button-editor-layout.description"),
@@ -394,6 +397,12 @@ pub(crate) fn argument(
             rox_i18n::t!("button-editor-speed.description"),
             speed_options(arg),
         ),
+
+        takes => (
+            command.label(),
+            command.description(),
+            commands::options(takes, arg),
+        ),
     };
 
     Some(CommandArgument {
@@ -403,6 +412,44 @@ pub(crate) fn argument(
     })
 }
 
+/// A picker for the argument of `action`, with a search and only the rows in sight drawn, since a
+/// library can have thousands of genres.
+pub(crate) fn argument_picker<P: 'static>(
+    id: &'static str,
+    action: &str,
+    options: Vec<(String, SharedString)>,
+    apply: impl Fn(&mut P, String, &mut Context<P>) + 'static,
+    cx: &mut Context<P>,
+) -> SearchPicker {
+    let held = keymap::split(action).1.unwrap_or_default();
+    let label = options
+        .iter()
+        .find(|(value, _)| value == held)
+        .map(|(_, label)| label.clone())
+        .unwrap_or_default();
+
+    let rows = options
+        .into_iter()
+        .map(|(value, label)| PickRow {
+            terms: vec![label.to_lowercase().into()],
+            label,
+            value: Some(value.into()),
+            icon: None,
+        })
+        .collect();
+
+    search_picker(
+        id,
+        Arc::new(rows),
+        label,
+        Some(held.to_string().into()),
+        rox_i18n::t!("query-search"),
+        rox_i18n::t!("picker-no-matches"),
+        move |this: &mut P, value, cx| apply(this, value.unwrap_or_default(), cx),
+        cx,
+    )
+}
+
 /// The window's layout, for buttons that follow one. The views showing are left for a caller
 /// with a button that follows one to fill in.
 pub(crate) fn shell(window: &Window, cx: &App) -> buttons::Shell {
@@ -410,6 +457,8 @@ pub(crate) fn shell(window: &Window, cx: &App) -> buttons::Shell {
         mini: crate::workspace::mini_showing(window, cx),
         layout: crate::workspace::layout_showing(window, cx),
         views: Vec::new(),
+        eq_presets: Vec::new(),
+        workspace: None,
     }
 }
 
@@ -479,21 +528,6 @@ fn seed_cases(spec: Option<&StateSpec>, held: &[ButtonCase]) -> Vec<ButtonCase> 
                 })
         })
         .collect()
-}
-
-fn takes_layout(action: &str) -> bool {
-    keymap::command(keymap::split(action).0)
-        .is_some_and(|command| command.takes == Some(Takes::Layout))
-}
-
-fn takes_view(action: &str) -> bool {
-    keymap::command(keymap::split(action).0)
-        .is_some_and(|command| command.takes == Some(Takes::View))
-}
-
-fn takes_speed(action: &str) -> bool {
-    keymap::command(keymap::split(action).0)
-        .is_some_and(|command| command.takes == Some(Takes::Speed))
 }
 
 pub(crate) fn prefill_action(action: &mut String, spec: Option<&StateSpec>) {
@@ -751,6 +785,12 @@ impl ControlsPanel {
         let mut shell = shell(window, cx);
         if views {
             shell.views = steer::showing(window.window_handle(), cx, None);
+        }
+        if placed
+            .iter()
+            .any(|slot| matches!(slot, Placed::Button(def) if buttons::needs_saved(&def.state)))
+        {
+            commands::read_saved(&mut shell);
         }
         let live = buttons::Live {
             player: self.state.player.read(cx),
@@ -1119,14 +1159,14 @@ impl ControlsPanel {
         argument: CommandArgument,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (command, arg) = keymap::split(&def.action);
+        let (command, _) = keymap::split(&def.action);
         let command = command.to_string();
+        commands::prepare(&def.action, cx);
 
-        picker(
+        argument_picker(
             "button-argument",
-            arg.unwrap_or_default().to_string(),
+            &def.action,
             argument.options,
-            false,
             move |this: &mut Self, name: String, cx| {
                 if let Some(def) = this.button_mut(id) {
                     def.action = match name.is_empty() {
@@ -1168,23 +1208,13 @@ impl ControlsPanel {
                         def.action = value;
                     }
 
-                    // A layout, view or speed button lights for its own unless it was told to
-                    // follow another state. A jump goes to its view and never lights for it.
-                    let own = if takes_layout(&def.action) {
-                        Some(buttons::LAYOUT_STATE)
-                    } else if takes_view(&def.action)
-                        && keymap::split(&def.action).0 != keymap::JUMP_TO_PLAYING
-                    {
-                        Some(buttons::VIEW_STATE)
-                    } else if takes_speed(&def.action) {
-                        Some(buttons::SPEED_STATE)
-                    } else {
-                        None
-                    };
+                    // A button for one layout, speed or preset lights for its own unless it was
+                    // told to follow another state. A jump goes to its view and never lights.
+                    let own = buttons::own_state(keymap::split(&def.action).0);
                     if let Some(own) = own
                         && def.state.is_empty()
                     {
-                        def.state = own.to_string();
+                        def.state = own.id.to_string();
                         def.cases = seed_cases(state_spec(&def.state), &def.cases);
                     }
 
@@ -1577,6 +1607,10 @@ mod tests {
         assert!(back.align == Align::Center);
     }
 
+    fn own(action: &str) -> Option<&'static str> {
+        buttons::own_state(keymap::split(action).0).map(|spec| spec.id)
+    }
+
     #[test]
     fn a_layout_button_keeps_its_layout() {
         let cinema = button(
@@ -1591,7 +1625,7 @@ mod tests {
 
         let back: CustomButton = serde_json::from_value(json).expect("and reads back");
         assert!(back == cinema);
-        assert!(takes_layout(&back.action));
+        assert_eq!(own(&back.action), Some(buttons::LAYOUT_STATE));
         assert!(keymap::dispatches(&back.action));
     }
 
@@ -1602,7 +1636,7 @@ mod tests {
         let mut empty = String::new();
         prefill_action(&mut empty, Some(layout));
         assert_eq!(empty, "switch_layout");
-        assert!(takes_layout(&empty));
+        assert_eq!(own(&empty), Some(buttons::LAYOUT_STATE));
         assert!(
             !keymap::dispatches(&empty),
             "a switch with no layout runs nothing"
@@ -1620,7 +1654,7 @@ mod tests {
         let json = serde_json::to_value(&lyrics).expect("the button serializes");
         let back: CustomButton = serde_json::from_value(json).expect("and reads back");
         assert!(back == lyrics);
-        assert!(takes_view(&back.action) && !takes_layout(&back.action));
+        assert_eq!(own(&back.action), Some(buttons::VIEW_STATE));
         assert!(keymap::dispatches(&back.action));
 
         rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
@@ -1660,7 +1694,7 @@ mod tests {
         let mut empty = String::new();
         prefill_action(&mut empty, Some(view));
         assert_eq!(empty, "show_view");
-        assert!(takes_view(&empty));
+        assert_eq!(own(&empty), Some(buttons::VIEW_STATE));
         assert!(
             !keymap::dispatches(&empty),
             "a view button with no view runs nothing"
@@ -1678,7 +1712,7 @@ mod tests {
         let json = serde_json::to_value(&fast).expect("the button serializes");
         let back: CustomButton = serde_json::from_value(json).expect("and reads back");
         assert!(back == fast);
-        assert!(takes_speed(&back.action) && !takes_view(&back.action));
+        assert_eq!(own(&back.action), Some(buttons::SPEED_STATE));
         assert!(keymap::dispatches(&back.action));
 
         let listed = speed_options(Some("1.5"));
@@ -1700,7 +1734,7 @@ mod tests {
         let mut empty = String::new();
         prefill_action(&mut empty, Some(speed));
         assert_eq!(empty, "set_speed");
-        assert!(takes_speed(&empty));
+        assert_eq!(own(&empty), Some(buttons::SPEED_STATE));
         assert!(
             !keymap::dispatches(&empty),
             "a speed button with no speed runs nothing"

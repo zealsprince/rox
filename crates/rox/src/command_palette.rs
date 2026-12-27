@@ -27,6 +27,7 @@ use rox_panel_kit::ui::kbd;
 use rox_services::catalog::LibraryEvent;
 use rox_services::player::AbState;
 
+use crate::commands;
 use crate::keymap::{self, Command, Group, Takes};
 use crate::panels::controls;
 use crate::panels::navigation::steer;
@@ -102,6 +103,8 @@ enum Row {
 struct Step {
     command: &'static Command,
     options: Vec<Choice>,
+    /// The list of output devices the options were read from.
+    devices: u64,
     /// The query and cursor to go back to.
     query: String,
     cursor: usize,
@@ -314,6 +317,7 @@ impl CommandPalette {
         }
 
         let command = keymap::command(id)?;
+        commands::prepare(id, cx);
         let options = choices(command, window, cx);
 
         // Its bare form is the only one there is.
@@ -324,9 +328,30 @@ impl CommandPalette {
         Some(Step {
             command,
             options,
+            devices: commands::device_lists(),
             query: self.query.clone(),
             cursor: self.cursor,
         })
+    }
+
+    /// Reads the output devices again once a new list of them is in, with the cursor kept on the
+    /// one it was on.
+    fn take_devices(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let lists = commands::device_lists();
+        let held = self.action(self.cursor).map(str::to_string);
+        let Some(step) = &mut self.step else {
+            return;
+        };
+        if step.command.takes != Some(Takes::OutputDevice) || step.devices == lists {
+            return;
+        }
+
+        step.options = choices(step.command, window, cx);
+        step.devices = lists;
+        self.rows = step.rows(&self.query);
+        self.cursor = (0..self.rows.len())
+            .find(|ix| self.action(*ix) == held.as_deref())
+            .unwrap_or_else(|| self.first_item());
     }
 
     fn step_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -439,7 +464,7 @@ impl CommandPalette {
                 keymap::command(id).is_some_and(|command| !choices(command, window, cx).is_empty())
             }
 
-            _ => true,
+            _ => commands::ready(id, arg, &self.state, cx).unwrap_or(true),
         }
     }
 
@@ -470,6 +495,13 @@ impl CommandPalette {
         spec(id).is_some_and(|spec| (spec.read)(&live) == "active")
     }
 
+    fn reads_saved(&self, ix: usize) -> bool {
+        self.action(ix).is_some_and(|action| {
+            let (id, arg) = keymap::split(action);
+            arg.is_some() && spec(id).is_some_and(|spec| buttons::needs_saved(spec.id))
+        })
+    }
+
     // ── Drawing ──
 
     fn drawn_rows(
@@ -481,6 +513,9 @@ impl CommandPalette {
         let marks = controls::playing_marks(&mut self.marks, &self.state, true, cx);
         let mut shell = controls::shell(window, cx);
         shell.views = steer::showing(window.window_handle(), cx, None);
+        if range.clone().any(|ix| self.reads_saved(ix)) {
+            commands::read_saved(&mut shell);
+        }
 
         let live = buttons::Live {
             player: self.state.player.read(cx),
@@ -732,6 +767,8 @@ impl CommandPalette {
 
 impl Render for CommandPalette {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.take_devices(window, cx);
+
         let weak = cx.entity().downgrade();
         let list = self
             .list(cx)
@@ -850,7 +887,7 @@ fn entries(window: &Window, cx: &App) -> Vec<Entry> {
         .collect();
 
     for action in &recent {
-        let (id, Some(_)) = keymap::split(action) else {
+        let (id, Some(arg)) = keymap::split(action) else {
             continue;
         };
         let Some(command) = keymap::command(id) else {
@@ -858,9 +895,15 @@ fn entries(window: &Window, cx: &App) -> Vec<Entry> {
         };
 
         // A layout or a view can be gone since it was last picked.
-        let there = choices(command, window, cx)
-            .iter()
-            .any(|choice| choice.action == *action);
+        let there = match command.takes {
+            Some(Takes::Layout | Takes::View | Takes::PluginAction | Takes::Speed) => {
+                choices(command, window, cx)
+                    .iter()
+                    .any(|choice| choice.action == *action)
+            }
+            Some(takes) => commands::still_there(takes, arg),
+            None => false,
+        };
         if there {
             entries.push(entry(action, command));
         }
@@ -908,6 +951,7 @@ impl Step {
             Some(Takes::View) => "button-editor-view-none",
             Some(Takes::PluginAction) => "button-editor-plugin-action-none",
             Some(Takes::Speed) => "button-editor-speed-none",
+            Some(_) => "query-search",
             None => "button-editor-action-search",
         }
     }
@@ -916,7 +960,12 @@ impl Step {
 /// The recent commands, then the rest under their groups. With a query, one list of what matches.
 fn rows(entries: &[Entry], query: &str) -> Vec<Row> {
     if !query.trim().is_empty() {
-        let texts = entries.iter().map(|entry| (&entry.text, entry.recent));
+        // One run before with an argument doesn't lead: typing "rate playing" and pressing Enter
+        // must ask for the stars again, never give the last ones a second time.
+        let texts = entries.iter().map(|entry| {
+            let bare = keymap::split(&entry.action).1.is_none();
+            (&entry.text, entry.recent.filter(|_| bare))
+        });
         return ranked(texts, query).into_iter().map(Row::Item).collect();
     }
 
@@ -1204,6 +1253,38 @@ mod tests {
         }
         assert_eq!(recent.len(), RECENT);
         assert_eq!(recent[0], "volume_down");
+    }
+
+    #[test]
+    fn a_typed_command_comes_before_the_one_run_with_an_argument() {
+        let command = keymap::command("rate_playing").unwrap();
+        let entries =
+            [("rate_playing", None), ("rate_playing:4", Some(0))].map(|(action, recent)| {
+                let label = keymap::action_label(action);
+
+                Entry {
+                    action: action.to_string(),
+                    command,
+                    text: Folded::new(&label, ""),
+                    label,
+                    description: SharedString::default(),
+                    recent,
+                }
+            });
+
+        let found = rows(&entries, &command.label().to_lowercase());
+        assert!(matches!(found[..], [Row::Item(0), Row::Item(1)]));
+    }
+
+    #[test]
+    fn typing_narrows_thousands_of_options() {
+        let texts: Vec<Folded> = (0..20_000)
+            .map(|n| Folded::new(&format!("Genre {n}"), ""))
+            .collect();
+
+        let found = ranked(texts.iter().map(|text| (text, None)), "genre 1999");
+        assert_eq!(found.len(), 12);
+        assert_eq!(found[0], 1999);
     }
 
     #[test]

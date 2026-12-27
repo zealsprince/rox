@@ -223,6 +223,16 @@ const PAGES: &[(Page, &str, &str)] = &[
     ),
 ];
 
+/// Every page as its own name and its label's key: `audio`, `settings-page-audio`.
+pub(crate) fn pages() -> impl Iterator<Item = (&'static str, &'static str)> {
+    PAGES
+        .iter()
+        .filter_map(|&(_, label, _)| Some((label.strip_prefix("settings-page-")?, label)))
+}
+
+/// The pages the sidebar only has with AI features on.
+pub(crate) const AI_PAGES: &[&str] = &["mcp", "ml-models"];
+
 enum Pending {
     OverwritePreset(String),
     OverwriteWorkspace(String),

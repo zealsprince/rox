@@ -17,6 +17,12 @@ use rox_panel_api::buttons::speed_arg;
 use rox_panels::lyrics::StampLine;
 use rox_panels::transport::{SPEEDS, speed_label};
 
+use crate::commands::{
+    self as extra, AddPlayingToPlaylist, CopyPlaying, Daycore, EditPlayingTags, EqPreset,
+    Nightcore, NormalSpeed, OpenSettingsPage, OpenWorkspace, OutputDevice, PlayGenre, PlayPlaylist,
+    RatePlaying, RestartTrack, RevealPlaying, SetTheme, SetVolume, ShowPlayingAlbum,
+    ShowPlayingArtist, ShuffleBy, SleepTimer, UndoQueue,
+};
 use crate::panels::canvas::{
     DeleteItem, GroupItem, NudgeDown, NudgeDownFar, NudgeLeft, NudgeLeftFar, NudgeRight,
     NudgeRightFar, NudgeUp, NudgeUpFar, Redo, SelectAllItems, StepOut, Undo, UngroupItem,
@@ -154,6 +160,25 @@ pub enum Takes {
     PluginAction,
     /// A multiple of normal speed, as [`speed_arg`] reads it.
     Speed,
+    /// In percent.
+    Volume,
+    /// A saved equalizer preset, by its name.
+    EqPreset,
+    /// An output device by the id its list gives it, or the system's default.
+    OutputDevice,
+    /// A playlist by its id in the library, which a rename leaves alone.
+    Playlist,
+    /// As `Playlist`, one that tracks can be added to.
+    OwnPlaylist,
+    Genre,
+    Minutes,
+    ShuffleOrder,
+    /// In whole stars, 0 for none.
+    Rating,
+    SettingsPage,
+    /// A workspace, by its name.
+    Workspace,
+    Theme,
 }
 
 /// Builds a command's action around its argument, for a press and for a key.
@@ -210,6 +235,12 @@ pub fn action_label(action: &str) -> SharedString {
             rox_i18n::t!("keymap-set-speed-to", speed = speed)
         }
 
+        (Some(takes), Some(arg)) => rox_i18n::t!(
+            "keymap-with-argument",
+            command = command.label().to_string(),
+            name = extra::named(takes, arg).to_string()
+        ),
+
         _ => command.label(),
     }
 }
@@ -259,11 +290,18 @@ impl Command {
             "volume_up" => icons::VOLUME_2,
             "volume_down" => icons::VOLUME_1,
             "speed_up" | "speed_down" => icons::GAUGE,
+            "play_playlist" => icons::LIST_MUSIC,
+            "play_genre" => icons::DISC,
+            "restart_track" => icons::SEEK_BACK,
+            "undo_queue" => icons::HISTORY,
 
             // ── Library ──
             "rename_track" => icons::PENCIL,
             "trash_selection" => icons::TRASH,
-            "edit_tags" | "tag_genres" => icons::TAG,
+            "edit_tags" | "tag_genres" | "edit_playing_tags" => icons::TAG,
+            "add_playing_to_playlist" => icons::LIST_MUSIC,
+            "copy_playing" => icons::COPY,
+            "reveal_playing" => icons::FOLDER,
             "play_next" | "add_to_queue" => icons::LIST_MUSIC,
             "rescan_library" => icons::REFRESH_CW,
             "abort_scan" => icons::BAN,
@@ -282,6 +320,8 @@ impl Command {
             "reopen_closed_panel" => icons::HISTORY,
             "jump_to_playing" => icons::LOCATE,
             "pick_order" => icons::LIST_ORDERED,
+            "show_playing_album" => icons::DISC,
+            "show_playing_artist" => icons::USER,
 
             // ── Windows ──
             "new_window" => icons::PLUS,
@@ -295,7 +335,7 @@ impl Command {
             "report_issue" => icons::BUG,
             "open_chat" => icons::HASH,
             "open_discord" => icons::DISCORD,
-            "open_settings" | "open_panel_settings" => icons::SETTINGS,
+            "open_settings" | "open_panel_settings" | "open_settings_page" => icons::SETTINGS,
             "open_stats" => icons::CHART_PIE,
             "open_recap" => icons::CALENDAR,
             "open_signals" => icons::AUDIO_WAVEFORM,
@@ -491,6 +531,29 @@ fn modified(chord: &str) -> bool {
             let m = key.modifiers;
             m.control || m.alt || m.platform || m.function
         })
+}
+
+/// A command that runs only with its argument, over an action that holds it as `arg`.
+macro_rules! carrying {
+    ($id:literal, $label:expr, $group:expr, $action:ident, $takes:expr, $desc:expr) => {
+        Command {
+            takes: Some($takes),
+            carry: Some(Carry {
+                action: |arg| Box::new($action { arg }),
+                bind: |keys, ctx, arg| KeyBinding::new(keys, $action { arg }, ctx),
+            }),
+            bare: false,
+            ..command!(
+                $id,
+                $label,
+                $group,
+                WORKSPACE,
+                &[],
+                $action::default(),
+                $desc
+            )
+        }
+    };
 }
 
 macro_rules! command {
@@ -878,6 +941,22 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             ToggleContinuation,
             "keymap-toggle-continuation.description"
         ),
+        carrying!(
+            "shuffle_by",
+            "keymap-shuffle-by",
+            Group::Playback,
+            ShuffleBy,
+            Takes::ShuffleOrder,
+            "keymap-shuffle-by.description"
+        ),
+        carrying!(
+            "sleep_timer",
+            "keymap-sleep-timer",
+            Group::Playback,
+            SleepTimer,
+            Takes::Minutes,
+            "keymap-sleep-timer.description"
+        ),
         command!(
             "sleep_off",
             "keymap-sleep-off",
@@ -886,6 +965,15 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             &[],
             SleepOff,
             "keymap-sleep-off.description"
+        ),
+        command!(
+            "undo_queue",
+            "keymap-undo-queue",
+            Group::Playback,
+            WORKSPACE,
+            &[],
+            UndoQueue,
+            "keymap-undo-queue.description"
         ),
         command!(
             "clear_queue",
@@ -992,6 +1080,33 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             yields: false,
         },
         command!(
+            "nightcore",
+            "keymap-nightcore",
+            Group::Playback,
+            WORKSPACE,
+            &[],
+            Nightcore,
+            "keymap-nightcore.description"
+        ),
+        command!(
+            "daycore",
+            "keymap-daycore",
+            Group::Playback,
+            WORKSPACE,
+            &[],
+            Daycore,
+            "keymap-daycore.description"
+        ),
+        command!(
+            "normal_speed",
+            "keymap-normal-speed",
+            Group::Playback,
+            WORKSPACE,
+            &[],
+            NormalSpeed,
+            "keymap-normal-speed.description"
+        ),
+        command!(
             "toggle_keep_pitch",
             "keymap-toggle-keep-pitch",
             Group::Playback,
@@ -999,6 +1114,55 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             &[],
             ToggleKeepPitch,
             "keymap-toggle-keep-pitch.description"
+        ),
+        carrying!(
+            "set_volume",
+            "keymap-set-volume",
+            Group::Playback,
+            SetVolume,
+            Takes::Volume,
+            "keymap-set-volume.description"
+        ),
+        carrying!(
+            "eq_preset",
+            "keymap-eq-preset",
+            Group::Playback,
+            EqPreset,
+            Takes::EqPreset,
+            "keymap-eq-preset.description"
+        ),
+        carrying!(
+            "output_device",
+            "keymap-output-device",
+            Group::Playback,
+            OutputDevice,
+            Takes::OutputDevice,
+            "keymap-output-device.description"
+        ),
+        carrying!(
+            "play_playlist",
+            "keymap-play-playlist",
+            Group::Playback,
+            PlayPlaylist,
+            Takes::Playlist,
+            "keymap-play-playlist.description"
+        ),
+        carrying!(
+            "play_genre",
+            "keymap-play-genre",
+            Group::Playback,
+            PlayGenre,
+            Takes::Genre,
+            "keymap-play-genre.description"
+        ),
+        command!(
+            "restart_track",
+            "keymap-restart-track",
+            Group::Playback,
+            WORKSPACE,
+            &[],
+            RestartTrack,
+            "keymap-restart-track.description"
         ),
         command!(
             "cycle_replaygain_mode",
@@ -1089,6 +1253,49 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             &[],
             TrashSelection,
             "keymap-trash-selection.description"
+        ),
+        command!(
+            "edit_playing_tags",
+            "keymap-edit-playing-tags",
+            Group::Library,
+            WORKSPACE,
+            &[],
+            EditPlayingTags,
+            "keymap-edit-playing-tags.description"
+        ),
+        carrying!(
+            "rate_playing",
+            "keymap-rate-playing",
+            Group::Library,
+            RatePlaying,
+            Takes::Rating,
+            "keymap-rate-playing.description"
+        ),
+        carrying!(
+            "add_playing_to_playlist",
+            "keymap-add-playing-to-playlist",
+            Group::Library,
+            AddPlayingToPlaylist,
+            Takes::OwnPlaylist,
+            "keymap-add-playing-to-playlist.description"
+        ),
+        command!(
+            "copy_playing",
+            "keymap-copy-playing",
+            Group::Library,
+            WORKSPACE,
+            &[],
+            CopyPlaying,
+            "keymap-copy-playing.description"
+        ),
+        command!(
+            "reveal_playing",
+            "keymap-reveal-playing",
+            Group::Library,
+            WORKSPACE,
+            &[],
+            RevealPlaying,
+            "keymap-reveal-playing.description"
         ),
         command!(
             "edit_tags",
@@ -1301,6 +1508,24 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             },
         ),
         command!(
+            "show_playing_album",
+            "keymap-show-playing-album",
+            Group::Browsing,
+            WORKSPACE,
+            &[],
+            ShowPlayingAlbum,
+            "keymap-show-playing-album.description"
+        ),
+        command!(
+            "show_playing_artist",
+            "keymap-show-playing-artist",
+            Group::Browsing,
+            WORKSPACE,
+            &[],
+            ShowPlayingArtist,
+            "keymap-show-playing-artist.description"
+        ),
+        command!(
             "pick_order",
             "keymap-pick-order",
             Group::Browsing,
@@ -1344,6 +1569,22 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             &[],
             OpenAddons,
             "keymap-open-addons.description"
+        ),
+        carrying!(
+            "open_settings_page",
+            "keymap-open-settings-page",
+            Group::Windows,
+            OpenSettingsPage,
+            Takes::SettingsPage,
+            "keymap-open-settings-page.description"
+        ),
+        carrying!(
+            "open_workspace",
+            "keymap-open-workspace",
+            Group::Windows,
+            OpenWorkspace,
+            Takes::Workspace,
+            "keymap-open-workspace.description"
         ),
         command!(
             "browse_workspaces",
@@ -1635,6 +1876,14 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             &[],
             ToggleBackdropAllWindows,
             "keymap-toggle-backdrop-all-windows.description"
+        ),
+        carrying!(
+            "set_theme",
+            "keymap-set-theme",
+            Group::View,
+            SetTheme,
+            Takes::Theme,
+            "keymap-set-theme.description"
         ),
         command!(
             "toggle_theme",
@@ -2095,36 +2344,49 @@ const SET_SPEED: &str = "set_speed";
 
 pub(crate) const JUMP_TO_PLAYING: &str = "jump_to_playing";
 
-/// The Speed menu's presets, each `set_speed` with its argument as a command of its own, so
-/// each gets a row to bind a key on.
-static SPEED_PRESETS: LazyLock<Vec<Command>> = LazyLock::new(|| {
-    let set = command(SET_SPEED).expect("the keymap has it");
-
-    SPEEDS
+/// Each command whose arguments are known ahead of time, with each argument as a command of its
+/// own, so each gets a row to bind a key on.
+static PRESETS: LazyLock<Vec<Command>> = LazyLock::new(|| {
+    COMMANDS
         .iter()
-        .map(|speed| Command {
-            id: with_arg(SET_SPEED, &speed.to_string()).leak(),
-            ..*set
+        .filter_map(|command| Some((command, command.takes?)))
+        .flat_map(|(command, takes)| {
+            let args: Vec<String> = match takes {
+                Takes::Speed => SPEEDS.iter().map(f32::to_string).collect(),
+                _ => extra::fixed(takes).into_iter().map(String::from).collect(),
+            };
+
+            args.into_iter().map(|arg| Command {
+                id: with_arg(command.id, &arg).leak(),
+                ..*command
+            })
         })
         .collect()
 });
 
+/// The id of the preset that runs a command with an argument.
+pub fn preset(id: &str, arg: &str) -> Option<&'static str> {
+    PRESETS
+        .iter()
+        .find(|preset| split(preset.id) == (id, Some(arg)))
+        .map(|preset| preset.id)
+}
+
 /// The id of the preset that plays at a speed.
 pub fn speed_preset(speed: f32) -> Option<&'static str> {
-    SPEED_PRESETS
-        .iter()
-        .zip(SPEEDS)
-        .find(|(_, preset)| *preset == speed)
-        .map(|(command, _)| command.id)
+    preset(SET_SPEED, &speed.to_string())
 }
 
 /// The commands the Keymap page can bind. One that needs an argument is left out, except for
 /// the arguments known ahead of time.
 pub fn bindable() -> impl Iterator<Item = &'static Command> {
-    COMMANDS.iter().flat_map(|command| match command.takes {
-        _ if command.bare => std::slice::from_ref(command),
-        Some(Takes::Speed) => SPEED_PRESETS.as_slice(),
-        _ => &[],
+    COMMANDS.iter().flat_map(|command| {
+        let itself = command.bare.then_some(command);
+        let presets = PRESETS
+            .iter()
+            .filter(|preset| command.takes.is_some() && split(preset.id).0 == command.id);
+
+        itself.into_iter().chain(presets)
     })
 }
 
@@ -2193,7 +2455,7 @@ pub fn clash(
     let scope = command.scope(chord);
     COMMANDS
         .iter()
-        .chain(SPEED_PRESETS.iter())
+        .chain(PRESETS.iter())
         .filter(|other| other.id != command.id)
         .find(|other| {
             chords(other, overrides)
@@ -2326,7 +2588,7 @@ fn shown(overrides: &BTreeMap<String, Vec<String>>) -> BTreeMap<String, String> 
     COMMANDS
         .iter()
         .filter(|command| command.bare)
-        .chain(SPEED_PRESETS.iter())
+        .chain(PRESETS.iter())
         .filter_map(|command| {
             let chords = chords(command, overrides);
             Some((command.id.to_string(), display(chords.first()?)))
@@ -3128,6 +3390,54 @@ mod tests {
         assert!(!repeats("speed_up:x"), "an action that can't run");
         assert!(!repeats("set_speed:1.5"));
         assert!(!repeats(""));
+    }
+
+    #[test]
+    fn a_command_with_known_arguments_has_a_row_for_each() {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+
+        let rows: Vec<&str> = bindable().map(|command| command.id).collect();
+        for id in [
+            "set_volume:50",
+            "sleep_timer:30",
+            "shuffle_by:albums",
+            "rate_playing:0",
+            "open_settings_page:audio",
+            "set_theme:system",
+            "nightcore",
+            "undo_queue",
+        ] {
+            assert!(rows.contains(&id), "{id} has no row");
+            assert!(dispatches(id), "{id} runs nothing");
+        }
+
+        // These depend on what's saved, connected or in the library.
+        for id in ["set_volume", "play_playlist", "play_genre", "output_device"] {
+            assert!(!rows.contains(&id), "{id} has a row");
+            assert!(!dispatches(id), "{id} runs with nothing picked");
+        }
+
+        assert_eq!(action_label("set_volume:50").as_ref(), "Set Volume: 50%");
+        assert_eq!(
+            action_label("play_genre:Drum: Bass").as_ref(),
+            "Play Genre: Drum: Bass"
+        );
+        assert_eq!(preset("sleep_timer", "30"), Some("sleep_timer:30"));
+        assert_eq!(preset("sleep_timer", "31"), None);
+    }
+
+    #[test]
+    fn a_key_binds_a_playlist_by_id() {
+        let mut overrides = BTreeMap::new();
+        overrides.insert("play_playlist:7".to_string(), vec!["ctrl-alt-c".into()]);
+
+        let bound = carried_bindings(&overrides);
+        assert_eq!(bound.len(), 1);
+        assert!(
+            bound[0]
+                .action()
+                .partial_eq(&PlayPlaylist { arg: "7".into() })
+        );
     }
 
     #[test]

@@ -197,6 +197,7 @@ impl SettingsWindow {
         if recording {
             let ask = match self.recording_global {
                 true => rox_i18n::t!("settings-keymap-global-recording"),
+                false if command.holds() => rox_i18n::t!("settings-keymap-recording-held"),
                 false => rox_i18n::t!("settings-keymap-recording"),
             };
             return control
@@ -216,9 +217,15 @@ impl SettingsWindow {
             .child(icon_button(
                 icons::PLUS,
                 false,
-                cx.listener(move |this, _, _, cx| {
+                cx.listener(move |this, _, window, cx| {
                     this.recording = Some(command.id);
                     this.recording_global = false;
+                    this.recorded_modifiers = Default::default();
+
+                    // The button takes the focus with it when the prompt replaces it, and
+                    // modifiers only reach what's above the focus.
+                    let focus = this.focus.clone();
+                    window.defer(cx, move |window, _| window.focus(&focus));
                     cx.notify();
                 }),
             ))
@@ -308,6 +315,31 @@ impl SettingsWindow {
         self.keymap = settings.keymap.clone();
         self.global_keys = settings.global_keys.clone();
         cx.notify();
+    }
+
+    /// Records modifiers alone, for a command that's held: the most of them that were down
+    /// together, taken as they're let go.
+    pub(super) fn record_modifiers(&mut self, now: gpui::Modifiers, cx: &mut Context<Self>) {
+        let Some(id) = self.recording.filter(|_| !self.recording_global) else {
+            return;
+        };
+        if !keymap::command(id).is_some_and(Command::holds) {
+            return;
+        }
+
+        if now.number_of_modifiers() >= self.recorded_modifiers.number_of_modifiers() {
+            self.recorded_modifiers = now;
+            return;
+        }
+
+        // Too few to be a shortcut leaves the row asking.
+        let held = std::mem::take(&mut self.recorded_modifiers);
+        if let Some(chord) = keymap::held_chord(held) {
+            self.recording = None;
+            self.keymap_undo = None;
+            keymap::add(id, chord, cx);
+            self.keymap_changed(cx);
+        }
     }
 
     pub(super) fn record_keys(window: &mut Window, cx: &mut Context<Self>) -> gpui::Subscription {

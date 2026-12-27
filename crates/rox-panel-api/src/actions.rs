@@ -11,7 +11,8 @@ actions!(
         JumpToPlaying,
         CloseWindow,
         FocusSearch,
-        PickOrder
+        PickOrder,
+        PickColor
     ]
 );
 

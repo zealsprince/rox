@@ -10,7 +10,7 @@ use rox_core::settings::Settings;
 use rox_dock::{NextTab, OpenPanelSettings, PrevTab, ToggleZoom};
 use rox_panel_api::actions::{
     CloseWindow, CutPlaylistItem, FocusSearch, JumpToPlaying, PLAYLISTS_UNDO_CONTEXT,
-    PastePlaylistItem, PickOrder, SeekBackward, SeekForward, StampWord, TogglePlayback,
+    PastePlaylistItem, PickColor, PickOrder, SeekBackward, SeekForward, StampWord, TogglePlayback,
     TypeAheadNext, TypeAheadPrev,
 };
 use rox_panel_api::buttons::speed_arg;
@@ -242,6 +242,10 @@ impl Command {
     }
 
     fn binding(&self, chord: &str) -> Option<KeyBinding> {
+        if self.holds() && held_modifiers(chord).is_some() {
+            return None;
+        }
+
         let context = bound_context(chord, self.scope(chord));
         parses(chord).then(|| (self.build)(chord, context.as_deref()))
     }
@@ -331,6 +335,51 @@ fn bound_context(chord: &str, scope: Option<&str>) -> Option<String> {
         Some(scope) if types(chord) => Some(format!("({scope}) && !Input")),
         scope => scope.map(str::to_string),
     }
+}
+
+const PICK_COLOR: &str = "pick_color";
+
+/// The modifiers a chord is made of when it has no key. gpui parses one of those with its last
+/// modifier as the key, which no press ever sends.
+pub fn held_modifiers(chord: &str) -> Option<Modifiers> {
+    let mut held = Modifiers::default();
+
+    for part in chord.split('-') {
+        match part {
+            "ctrl" => held.control = true,
+
+            "alt" => held.alt = true,
+
+            "shift" => held.shift = true,
+
+            "cmd" => held.platform = true,
+
+            "fn" => held.function = true,
+
+            _ => return None,
+        }
+    }
+
+    // One alone goes down on the way to any other shortcut.
+    (held.number_of_modifiers() > 1).then_some(held)
+}
+
+/// Those modifiers as the keymap file writes them.
+pub fn held_chord(held: Modifiers) -> Option<String> {
+    let parts = [
+        (held.control, "ctrl"),
+        (held.alt, "alt"),
+        (held.shift, "shift"),
+        (held.platform, "cmd"),
+        (held.function, "fn"),
+    ];
+    let chord = parts
+        .iter()
+        .filter_map(|(down, name)| down.then_some(*name))
+        .collect::<Vec<_>>()
+        .join("-");
+
+    held_modifiers(&chord).map(|_| chord)
 }
 
 fn modified(chord: &str) -> bool {
@@ -1483,6 +1532,16 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             "keymap-toggle-design-mode.description"
         ),
         command!(
+            "pick_color",
+            "keymap-pick-color",
+            Group::View,
+            WORKSPACE,
+            defaults::PICK_COLOR,
+            PickColor,
+            "keymap-pick-color.description",
+            Reach::Panel
+        ),
+        command!(
             "convert_layout_to_canvas",
             "keymap-convert-layout-to-canvas",
             Group::View,
@@ -2085,6 +2144,11 @@ fn rebuild(overrides: &BTreeMap<String, Vec<String>>, cx: &mut App) {
         bindings.extend(chords.iter().filter_map(|chord| command.binding(chord)));
     }
     bindings.extend(carried_bindings(overrides));
+
+    let picker = command(PICK_COLOR).map(|command| chords(command, overrides));
+    let held = picker.iter().flatten();
+    rox_panel_api::picker::set_held(held.filter_map(|chord| held_modifiers(chord)).collect());
+
     *SHORTCUTS.write().unwrap_or_else(PoisonError::into_inner) = shown(overrides);
 
     bindings.extend(layers.strays.iter().cloned());
@@ -2199,6 +2263,10 @@ fn edit(id: &str, cx: &mut App, change: impl FnOnce(&mut Vec<String>) + Send + '
 }
 
 pub fn display(chord: &str) -> String {
+    if let Some(held) = held_modifiers(chord) {
+        return modifier_labels(held).join("+");
+    }
+
     chord
         .split_whitespace()
         .map(|key| match Keystroke::parse(key) {
@@ -2521,6 +2589,7 @@ mod tests {
         "prev_tab",
         "close_panel",
         "open_panel_settings",
+        "pick_color",
         "toggle_zoom",
         "stamp_line",
         "stamp_word",
@@ -3035,6 +3104,39 @@ mod tests {
                     command.id
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_chord_of_modifiers_alone_is_held() {
+        let held = held_modifiers("ctrl-alt-shift").unwrap();
+        assert!(held.control && held.alt && held.shift && !held.platform);
+        assert_eq!(held_chord(held).as_deref(), Some("ctrl-alt-shift"));
+
+        for chord in [
+            "ctrl-shift-a",
+            "shift",
+            "ctrl",
+            "",
+            "ctrl--",
+            "ctrl-shift-,",
+        ] {
+            assert_eq!(held_modifiers(chord), None, "{chord:?}");
+        }
+        assert_eq!(held_chord(Modifiers::shift()), None);
+
+        // Reset is offered by comparing with these, so they're written as a recording is.
+        for chord in defaults::PICK_COLOR {
+            let held = held_modifiers(chord).unwrap();
+            assert_eq!(held_chord(held).as_deref(), Some(*chord));
+        }
+    }
+
+    /// Ctrl and Alt together is what Windows says for AltGr on layouts that have it.
+    #[test]
+    fn the_color_picker_takes_more_than_alt_gr() {
+        for chord in defaults::PICK_COLOR {
+            assert_eq!(held_modifiers(chord).unwrap().number_of_modifiers(), 3);
         }
     }
 

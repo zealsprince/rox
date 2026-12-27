@@ -47,7 +47,9 @@ fn gated_items(menu: &'static Menu, playing: bool) -> Vec<gpui::MenuItem> {
     menu.entries
         .iter()
         .filter_map(|entry| match entry {
-            MenuEntry::Item(item) => Some(item_group(*item, playing)),
+            MenuEntry::Item(item) if !matches!(item.action, MenuAction::PickColor) => {
+                Some(item_group(*item, playing))
+            }
             _ => None,
         })
         .flatten()

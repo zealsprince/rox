@@ -154,6 +154,7 @@ impl Workspace {
                 declared::HIDE_MENUBAR.set(!settings::hide_menubar(), cx);
             }
 
+            MenuAction::PickColor => rox_panel_api::picker::pick(window, cx),
             MenuAction::ToggleDesignMode => {
                 self.close_menus(cx);
                 toggle_design_mode(cx);
@@ -196,6 +197,11 @@ impl Workspace {
     }
 
     pub(crate) fn note_modifiers(&mut self, modifiers: Modifiers, cx: &mut Context<Self>) {
+        if rox_panel_api::picker::takes_modifiers(modifiers, cx) {
+            self.cancel_alt_tap();
+            return;
+        }
+
         let tap = self
             .alt_tap
             .note(modifiers, Instant::now(), self.pointer_down);

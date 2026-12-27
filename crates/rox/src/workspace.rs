@@ -1396,7 +1396,9 @@ impl Render for Workspace {
             || self.menubar_keys
             || self.open_menu.is_some()
             || self.menu_root
-            || (window.modifiers().alt && !self.pointer_down);
+            || (window.modifiers().alt
+                && !self.pointer_down
+                && !rox_panel_api::picker::holds_modifiers(cx));
         let stands_in = menubar_hidden
             && menubar_revealed
             && !cfg!(target_os = "macos")
@@ -1660,6 +1662,7 @@ impl Render for Workspace {
                 .children(rox_panel_api::toast::layer(window, cx))
                 .into_any_element();
 
+            let body = rox_panel_api::picker::over(body, window, cx);
             rox_panel_api::fallback_chrome::framed(
                 settings::window_decorations(),
                 body,

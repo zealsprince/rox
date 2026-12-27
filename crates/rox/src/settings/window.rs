@@ -36,7 +36,7 @@ use rox_core::settings::{
     ShuffleMode, Theme, ToastPlace, ToastSide, WorkspaceMeta, data_dir, settings_path,
 };
 use rox_design::assets::icons;
-use rox_design::palette::{self, Palette, ROLES, Role, Side, Sides};
+use rox_design::palette::{self, Palette, ROLES, Side, Sides};
 use rox_design::tokens;
 use rox_dock::{DockAreaState, DockEvent};
 use rox_library::stations::{self, Refusal, Station};
@@ -382,6 +382,8 @@ struct SettingsWindow {
     scroll: ScrollHandle,
     /// The section the page was asked to open at, until that section is built.
     landing: std::cell::Cell<Option<&'static str>>,
+    /// The roles marked among the colors, one bit each.
+    marked_roles: u32,
     order_form: saved_orders::OrderForm,
     nav_scroll: ScrollHandle,
     library: Entity<Library>,
@@ -480,6 +482,8 @@ struct SettingsWindow {
     recording: Option<&'static str>,
     /// Whether the key being recorded is the command's global one.
     recording_global: bool,
+    /// The most modifiers held at once since the recording began.
+    recorded_modifiers: gpui::Modifiers,
     global_keys: BTreeMap<String, String>,
     check_updates: bool,
     prerelease_updates: bool,
@@ -1052,6 +1056,7 @@ impl SettingsWindow {
             value_edit: panel::ValueEdit::default(),
             scroll: ScrollHandle::new(),
             landing: std::cell::Cell::new(None),
+            marked_roles: 0,
             order_form,
             nav_scroll: ScrollHandle::new(),
             library,
@@ -1226,6 +1231,7 @@ impl SettingsWindow {
             keymap_undo: None,
             recording: None,
             recording_global: false,
+            recorded_modifiers: gpui::Modifiers::default(),
             global_keys: settings.global_keys.clone(),
             _picker_changes,
             _lastfm_changes,
@@ -1355,6 +1361,7 @@ impl SettingsWindow {
 
         self.page = page;
         self.landing.set(None);
+        self.marked_roles = 0;
         self.order_form.forget_reach();
         if !self.search_scoped {
             self.search
@@ -1385,6 +1392,7 @@ impl SettingsWindow {
 
         self.open_page(page, window, cx);
         self.landing.set(asked.section);
+        self.marked_roles = rox_panel_api::picker::take_app_roles(cx);
 
         let card = crate::needs::requested_card(cx)
             .and_then(|(kind, id)| plugins_page::EnableCard::for_package(kind, &id));
@@ -1408,7 +1416,7 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
     ) -> PageBody {
         match page {
-            Page::Appearance => self.appearance_page(q, grid_columns(page_w), cx),
+            Page::Appearance => self.appearance_page(q, grid_columns(page_w), window, cx),
             Page::Audio => self.audio_page(q, cx),
             Page::Application => self.application_page(q, cx),
             Page::Integrations => self.integrations_page(q, cx),
@@ -1861,6 +1869,11 @@ impl Render for SettingsWindow {
             div()
                 .size_full()
                 .track_focus(&self.focus)
+                .on_modifiers_changed(cx.listener(
+                    |this, event: &gpui::ModifiersChangedEvent, _, cx| {
+                        this.record_modifiers(event.modifiers, cx)
+                    },
+                ))
                 .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                     if !event.keystroke.modifiers.secondary() {
                         return;

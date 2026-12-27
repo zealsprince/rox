@@ -128,6 +128,8 @@ pub fn menu_routed_slot(
     window: &Window,
     cx: &mut App,
 ) -> Div {
+    rox_dock::note_shown(child, cx);
+
     let view = child.view();
     let view = if inherits_as_before(child, tab_panel, window, cx) {
         view.cached(StyleRefinement::default().size_full())

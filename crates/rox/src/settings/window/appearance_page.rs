@@ -1,6 +1,7 @@
 use super::*;
 use crate::canvas::{target, target_settings};
 use crate::enable_card::EnableCard;
+use gpui::ScrollAnchor;
 use rox_core::settings::visuals;
 use rox_design::palette::{ArtTint, HighContrast, WindowBackground};
 use rox_panel_api::pace::{self, VisualRows as _};
@@ -846,8 +847,13 @@ impl SettingsWindow {
         &self,
         q: &Query,
         columns: usize,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PageBody {
+        let anchor = self.role_anchor(window, cx);
+        let colors = self.colors_section(q, columns, anchor, cx);
+        let colors = self.landed(colors, window, cx);
+
         PageBody::new()
             .section(Section::new(
                 q,
@@ -1248,7 +1254,7 @@ impl SettingsWindow {
                     )
                 },
             ))
-            .section(self.colors_section(q, columns, cx))
+            .section(colors)
     }
 
     fn milkdrop_folders<'a>(
@@ -1961,7 +1967,9 @@ impl SettingsWindow {
         )
     }
 
-    fn color_cell(&self, role: &Role, picker: &Entity<ColorPickerState>, locked: bool) -> Div {
+    fn color_cell(&self, ix: usize, locked: bool, anchor: Option<ScrollAnchor>) -> AnyElement {
+        let (role, picker) = (&ROLES[ix], &self.pickers[ix]);
+        let marked = self.marked_roles & (1 << ix) != 0;
         let control: AnyElement = if locked {
             div()
                 .size_5()
@@ -1977,10 +1985,38 @@ impl SettingsWindow {
                 .m(px(-4.))
                 .into_any_element()
         };
-        settings_ui::color_cell(control, settings_ui::role_label(role.name), false, None)
+        let label = settings_ui::role_label(role.name);
+        let cell = settings_ui::color_cell(control, label, marked, None);
+        if !marked {
+            return cell.into_any_element();
+        }
+
+        let first = self.marked_roles.trailing_zeros() as usize == ix;
+        let anchor = anchor.filter(|_| first);
+        settings_ui::marked_cell(cell, ("marked-role", ix), anchor)
     }
 
-    fn colors_section(&self, q: &Query, columns: usize, cx: &mut Context<Self>) -> Section {
+    /// Scrolls to the first marked role, in place of the section it's in.
+    fn role_anchor(&self, window: &mut Window, cx: &mut App) -> Option<ScrollAnchor> {
+        let colors = Some(rox_panel_api::picker::APP_COLORS);
+        if self.marked_roles == 0 || self.landing.get() != colors {
+            return None;
+        }
+        self.landing.set(None);
+
+        let anchor = ScrollAnchor::for_handle(self.scroll.clone());
+        anchor.scroll_to(window, cx);
+        window.on_next_frame(|window, _| window.refresh());
+        Some(anchor)
+    }
+
+    fn colors_section(
+        &self,
+        q: &Query,
+        columns: usize,
+        anchor: Option<ScrollAnchor>,
+        cx: &mut Context<Self>,
+    ) -> Section {
         let locked = palette::art_theming();
 
         let inverse_label = match self.editor_mode {
@@ -2043,14 +2079,14 @@ impl SettingsWindow {
                             );
                         }
                         body.child(settings_ui::role_grid(columns, |j| {
-                            self.color_cell(&ROLES[j], &self.pickers[j], locked)
-                                .into_any_element()
+                            self.color_cell(j, locked, anchor.clone())
                         }))
                         .into_any_element()
                     },
                 )
             },
         )
+        .named(rox_panel_api::picker::APP_COLORS)
     }
 }
 

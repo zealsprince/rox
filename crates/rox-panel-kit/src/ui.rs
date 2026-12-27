@@ -2127,6 +2127,29 @@ pub fn color_cell(
         .when_some(trailing, |d, trailing| d.child(trailing))
 }
 
+/// A color cell made to stand out, for a window opened to show that one color.
+pub fn marked_cell(
+    cell: Div,
+    id: impl Into<ElementId>,
+    anchor: Option<ScrollAnchor>,
+) -> AnyElement {
+    // Around the cell and off its layout, so the marked color sits where it always does.
+    let ring = div()
+        .absolute()
+        .inset(px(-3.))
+        .rounded(tokens::RADIUS)
+        .border_2()
+        .border_color(palette::accent());
+
+    cell.id(id)
+        .relative()
+        .rounded(tokens::RADIUS)
+        .bg(palette::alpha(palette::accent(), 0x26))
+        .child(ring)
+        .anchor_scroll(anchor)
+        .into_any_element()
+}
+
 pub fn role_label(name: &str) -> SharedString {
     rox_i18n::try_translate(&palette::role_key(name))
         .unwrap_or_else(|| SharedString::from(name.replace('_', " ")))

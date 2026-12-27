@@ -1,0 +1,601 @@
+The color picker offers any color, chosen by eye.
+
+It had presets and a hex field at the very bottom that took a value on
+Enter, so choosing by eye stopped at the presets. A square of saturation
+by brightness and a strip of hues now lead the palette, with the hex
+field under them and the presets after. Every color setting in rox opens
+this palette, so they all get it.
+
+- A drag emits a Change for each new color, so what's being colored
+  follows the pointer, and holds the pointer until it's let go.
+- The handles keep their own hue and saturation. Grey, black and white
+  have none to read back, and a drag through one would lose the hue.
+- A whole hex value applies as it's typed. Enter still closes.
+- The hex shown rounds each channel. `to_hex` cuts it off, which showed
+  a value one less than was typed for some colors.
+
+Diffed against the tree with every earlier patch applied.
+
+--- a/src/color_picker.rs
++++ b/src/color_picker.rs
+@@ -1,9 +1,11 @@
+ use gpui::{
+-    App, AppContext, Bounds, ClickEvent, Context, Corner, Div, ElementId, Entity, EventEmitter,
+-    FocusHandle, Focusable, Hsla, InteractiveElement as _, IntoElement, KeyBinding, MouseDownEvent,
+-    ParentElement, Pixels, Point, Render, RenderOnce, ScrollHandle, SharedString, Stateful,
++    App, AppContext, Bounds, ClickEvent, Context, Corner, Corners, Div, ElementId, Entity,
++    EventEmitter, FocusHandle, Focusable, Hsla, InteractiveElement as _, IntoElement, KeyBinding,
++    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point,
++    Render, RenderOnce, Rgba, ScrollHandle, SharedString, Stateful,
+     StatefulInteractiveElement as _, StyleRefinement, Styled, Subscription, Window, anchored,
+-    canvas, deferred, div, prelude::FluentBuilder as _, px, relative,
++    canvas, deferred, div, fill, linear_color_stop, linear_gradient, prelude::FluentBuilder as _,
++    px, relative, rems,
+ };
+ 
+ use crate::{
+@@ -23,6 +25,103 @@
+ /// margin its `anchored` snaps against.
+ const WINDOW_MARGIN: Pixels = px(8.);
+ 
++/// rox patch: the parts of the free choice a drag can hold.
++#[derive(Clone, Copy, PartialEq)]
++enum Handle {
++    Square,
++    Hue,
++}
++
++/// rox patch: hue, saturation and value, each 0 to 1. Kept beside the color,
++/// because a grey has no hue of its own and black no saturation either, and
++/// the handles must not jump when a drag passes through one.
++#[derive(Clone, Copy, Debug, Default, PartialEq)]
++struct Hsv {
++    h: f32,
++    s: f32,
++    v: f32,
++}
++
++impl Hsv {
++    fn color(self) -> Hsla {
++        let sector = self.h.clamp(0., 1.) * 6.;
++        let channel = |offset: f32| {
++            let k = (offset + sector) % 6.;
++            self.v - self.v * self.s * k.min(4. - k).clamp(0., 1.)
++        };
++
++        Rgba {
++            r: channel(5.),
++            g: channel(3.),
++            b: channel(1.),
++            a: 1.,
++        }
++        .into()
++    }
++
++    /// The place of `color`, with what it doesn't say left as it is here.
++    fn moved_to(self, color: Hsla) -> Self {
++        if hex(self.color()) == hex(color.opacity_full()) {
++            return self;
++        }
++
++        let Rgba { r, g, b, .. } = color.to_rgb();
++        let v = r.max(g).max(b);
++        let chroma = v - r.min(g).min(b);
++        if v <= 0. {
++            return Hsv { v: 0., ..self };
++        }
++        if chroma < 0.5 / 255. {
++            return Hsv { s: 0., v, ..self };
++        }
++
++        let sector = if v == r {
++            ((g - b) / chroma).rem_euclid(6.)
++        } else if v == g {
++            (b - r) / chroma + 2.
++        } else {
++            (r - g) / chroma + 4.
++        };
++        // The strip shows red at both ends. A drag to the far one stays there.
++        let h = match sector == 0. && self.h == 1. {
++            true => 1.,
++            false => sector / 6.,
++        };
++        Hsv {
++            h,
++            s: chroma / v,
++            v,
++        }
++    }
++}
++
++trait OpacityFull {
++    fn opacity_full(self) -> Self;
++}
++
++impl OpacityFull for Hsla {
++    fn opacity_full(self) -> Self {
++        Hsla { a: 1., ..self }
++    }
++}
++
++/// rox patch: rounded, where `to_hex` cuts off. A color back from hue and
++/// lightness is a hair under its byte, and showed one less than was typed.
++fn hex(color: Hsla) -> String {
++    let color = color.to_rgb();
++    let byte = |channel: f32| (channel.clamp(0., 1.) * 255.).round() as u8;
++    let mut text = format!(
++        "#{:02X}{:02X}{:02X}",
++        byte(color.r),
++        byte(color.g),
++        byte(color.b)
++    );
++    if color.a < 1. {
++        text += &format!("{:02X}", byte(color.a));
++    }
++    text
++}
++
+ const CONTEXT: &'static str = "ColorPicker";
+ pub fn init(cx: &mut App) {
+     cx.bind_keys([KeyBinding::new("escape", Cancel, Some(CONTEXT))])
+@@ -72,6 +171,9 @@
+     bounds: Bounds<Pixels>,
+     /// rox patch: the palette's scroll position, for windows shorter than it.
+     scroll_handle: ScrollHandle,
++    /// rox patch: where the handles of the free choice are.
++    hsv: Hsv,
++    dragging: Option<Handle>,
+     _subscriptions: Vec<Subscription>,
+ }
+ 
+@@ -86,8 +188,15 @@
+             |this, state, ev: &InputEvent, window, cx| match ev {
+                 InputEvent::Change => {
+                     let value = state.read(cx).value();
+-                    if let Ok(color) = Hsla::parse_hex(value.as_str()) {
+-                        this.hovered_color = Some(color);
++                    // rox patch: a whole hex value applies as it's typed, so
++                    // the field, the square and what's being colored agree.
++                    // The picker writes the field too, always the color it
++                    // already shows.
++                    if value.is_ascii()
++                        && let Ok(color) = Hsla::parse_hex(value.as_str())
++                        && this.hovered_color.map(hex) != Some(hex(color))
++                    {
++                        this.apply(color, cx);
+                     }
+                 }
+                 InputEvent::PressEnter { .. } => {
+@@ -109,13 +218,18 @@
+             open: false,
+             bounds: Bounds::default(),
+             scroll_handle: ScrollHandle::default(),
++            hsv: Hsv::default(),
++            dragging: None,
+             _subscriptions,
+         }
+     }
+ 
+     /// Set default color value.
+     pub fn default_value(mut self, value: impl Into<Hsla>) -> Self {
+-        self.value = Some(value.into());
++        let value = value.into();
++        self.value = Some(value);
++        self.hovered_color = Some(value);
++        self.hsv = self.hsv.moved_to(value);
+         self
+     }
+ 
+@@ -140,12 +254,15 @@
+         }
+ 
+         self.open = false;
+-        if self.hovered_color != self.value {
++        self.dragging = None;
++        // rox patch: against the field as well, which can hold half a value.
++        let written = self.state.read(cx).value();
++        if self.hovered_color != self.value || self.value.map(hex).as_deref() != Some(&written) {
+             let color = self.value;
+             self.hovered_color = color;
+             if let Some(color) = color {
+                 self.state.update(cx, |input, cx| {
+-                    input.set_value(color.to_hex(), window, cx);
++                    input.set_value(hex(color), window, cx);
+                 });
+             }
+         }
+@@ -175,11 +292,21 @@
+         window: &mut Window,
+         cx: &mut Context<Self>,
+     ) {
++        // rox patch: a color coming back from what it was applied to leaves the
++        // field alone, so it doesn't move the caret under someone typing.
++        let same = value.is_some() && value.map(hex) == self.value.map(hex);
+         self.value = value;
+         self.hovered_color = value;
++        if let Some(value) = value {
++            self.hsv = self.hsv.moved_to(value);
++        }
++        if same && !emit {
++            cx.notify();
++            return;
++        }
+         self.state.update(cx, |view, cx| {
+             if let Some(value) = value {
+-                view.set_value(value.to_hex(), window, cx);
++                view.set_value(hex(value), window, cx);
+             } else {
+                 view.set_value("", window, cx);
+             }
+@@ -189,6 +316,53 @@
+         }
+         cx.notify();
+     }
++
++    /// rox patch: takes a color from the field or a handle, with the palette
++    /// left open and the field as it is.
++    fn apply(&mut self, color: Hsla, cx: &mut Context<Self>) {
++        let changed = self.value.map(hex) != Some(hex(color));
++        self.value = Some(color);
++        self.hovered_color = Some(color);
++        self.hsv = self.hsv.moved_to(color);
++
++        if changed {
++            cx.emit(ColorPickerEvent::Change(Some(color)));
++        }
++        cx.notify();
++    }
++
++    /// rox patch: puts the held handle under the pointer, or as near as its
++    /// track goes.
++    fn drag_to(
++        &mut self,
++        at: Point<Pixels>,
++        track: Bounds<Pixels>,
++        window: &mut Window,
++        cx: &mut Context<Self>,
++    ) {
++        let along = |at: Pixels, start: Pixels, length: Pixels| {
++            ((at - start) / length.max(px(1.))).clamp(0., 1.)
++        };
++        let x = along(at.x, track.left(), track.size.width);
++        let y = along(at.y, track.top(), track.size.height);
++
++        match self.dragging {
++            Some(Handle::Square) => {
++                self.hsv.s = x;
++                self.hsv.v = 1. - y;
++            }
++
++            Some(Handle::Hue) => self.hsv.h = x,
++
++            None => return,
++        }
++
++        let color = self.hsv.color();
++        self.apply(color, cx);
++        self.state.update(cx, |input, cx| {
++            input.set_value(hex(color), window, cx);
++        });
++    }
+ }
+ 
+ impl EventEmitter<ColorPickerEvent> for ColorPickerState {}
+@@ -205,6 +379,29 @@
+     }
+ }
+ 
++/// rox patch: a handle at a fraction of its track, ringed dark and light so it
++/// shows on every color.
++fn knob(x: f32, y: f32, color: Hsla) -> Div {
++    div()
++        .absolute()
++        .left(relative(x))
++        .top(relative(y))
++        .size_4()
++        .ml(-rems(0.5))
++        .mt(-rems(0.5))
++        .rounded_full()
++        .border_1()
++        .border_color(gpui::black().opacity(0.6))
++        .child(
++            div()
++                .size_full()
++                .rounded_full()
++                .border_2()
++                .border_color(gpui::white())
++                .bg(color),
++        )
++}
++
+ /// A color picker element.
+ #[derive(IntoElement)]
+ pub struct ColorPicker {
+@@ -276,7 +473,7 @@
+     ) -> Stateful<Div> {
+         let state = self.state.clone();
+         div()
+-            .id(SharedString::from(format!("color-{}", color.to_hex())))
++            .id(SharedString::from(format!("color-{}", hex(color))))
+             .h_5()
+             .w_5()
+             .bg(color)
+@@ -292,7 +489,7 @@
+                 .on_mouse_move(window.listener_for(&state, move |state, _, window, cx| {
+                     state.hovered_color = Some(color);
+                     state.state.update(cx, |input, cx| {
+-                        input.set_value(color.to_hex(), window, cx);
++                        input.set_value(hex(color), window, cx);
+                     });
+                     cx.notify();
+                 }))
+@@ -331,13 +528,32 @@
+         {
+             state.update(cx, |state, cx| {
+                 state.state.update(cx, |input, cx| {
+-                    input.set_value(value.to_hex(), window, cx);
++                    input.set_value(hex(value), window, cx);
+                 });
+             });
+         }
+ 
+         v_flex()
+             .gap_3()
++            .child(self.render_free_choice(cx))
++            .when_some(state.read(cx).hovered_color, |this, hovered_color| {
++                this.child(
++                    h_flex()
++                        .gap_2()
++                        .items_center()
++                        .child(
++                            div()
++                                .bg(hovered_color)
++                                .flex_shrink_0()
++                                .border_1()
++                                .border_color(hovered_color.darken(0.2))
++                                .size_5()
++                                .rounded(cx.theme().radius),
++                        )
++                        .child(Input::new(&state.read(cx).state).small()),
++                )
++            })
++            .child(Divider::horizontal())
+             .child(
+                 h_flex().gap_1().children(
+                     featured_colors
+@@ -358,23 +574,156 @@
+                         )
+                     })),
+             )
+-            .when_some(state.read(cx).hovered_color, |this, hovered_color| {
+-                this.child(Divider::horizontal()).child(
+-                    h_flex()
+-                        .gap_2()
+-                        .items_center()
+-                        .child(
+-                            div()
+-                                .bg(hovered_color)
+-                                .flex_shrink_0()
+-                                .border_1()
+-                                .border_color(hovered_color.darken(0.2))
+-                                .size_5()
+-                                .rounded(cx.theme().radius),
+-                        )
+-                        .child(Input::new(&state.read(cx).state).small()),
+-                )
+-            })
++    }
++
++    /// rox patch: a square of saturation by brightness over a strip of hues.
++    /// The presets alone left no way to choose a color by eye.
++    fn render_free_choice(&self, cx: &App) -> impl IntoElement {
++        let Hsv { h, s, v } = self.state.read(cx).hsv;
++        let hue = Hsv { h, s: 1., v: 1. }.color();
++        let radius = cx.theme().radius;
++        let stop = linear_color_stop;
++
++        let hues = canvas(
++            |_, _, _| {},
++            move |strip, _, window, _| {
++                let length = strip.size.width / 6.;
++
++                for sector in 0..6 {
++                    let at = |sector: i32| {
++                        let h = sector as f32 / 6.;
++                        Hsv { h, s: 1., v: 1. }.color()
++                    };
++
++                    // Each runs a pixel under the next, or a seam shows where they meet.
++                    let mut bounds = strip;
++                    bounds.origin.x += length * sector as f32;
++                    bounds.size.width = length + px(if sector < 5 { 1. } else { 0. });
++
++                    let mut corners = Corners::default();
++                    if sector == 0 {
++                        corners.top_left = radius;
++                        corners.bottom_left = radius;
++                    }
++                    if sector == 5 {
++                        corners.top_right = radius;
++                        corners.bottom_right = radius;
++                    }
++
++                    let color =
++                        linear_gradient(90., stop(at(sector), 0.), stop(at(sector + 1), 1.));
++                    window.paint_quad(fill(bounds, color).corner_radii(corners));
++                }
++            },
++        );
++
++        v_flex()
++            .gap_3()
++            .child(
++                div()
++                    .id("color-picker-shades")
++                    .cursor_crosshair()
++                    .relative()
++                    .w_full()
++                    .h_32()
++                    .rounded(radius)
++                    .bg(hue)
++                    .child(
++                        div()
++                            .absolute()
++                            .inset_0()
++                            .rounded(radius)
++                            .bg(linear_gradient(
++                                90.,
++                                stop(gpui::white(), 0.),
++                                stop(gpui::white().opacity(0.), 1.),
++                            )),
++                    )
++                    .child(
++                        div()
++                            .absolute()
++                            .inset_0()
++                            .rounded(radius)
++                            .bg(linear_gradient(
++                                180.,
++                                stop(gpui::black().opacity(0.), 0.),
++                                stop(gpui::black(), 1.),
++                            )),
++                    )
++                    .child(self.track(Handle::Square))
++                    .child(knob(s, 1. - v, Hsv { h, s, v }.color())),
++            )
++            .child(
++                div()
++                    .id("color-picker-hue")
++                    .cursor_pointer()
++                    .relative()
++                    .w_full()
++                    .h_3()
++                    .child(hues.size_full())
++                    .child(self.track(Handle::Hue))
++                    .child(knob(h, 0.5, hue)),
++            )
++    }
++
++    /// Takes the presses on a handle's track, and the pointer from there until
++    /// it's let go, wherever it goes.
++    fn track(&self, handle: Handle) -> impl IntoElement {
++        let state = self.state.clone();
++
++        canvas(
++            |_, _, _| {},
++            move |track, _, window, cx| {
++                let held = state.read(cx).dragging == Some(handle);
++                let mask = window.content_mask().bounds;
++
++                window.on_mouse_event({
++                    let state = state.clone();
++                    move |event: &MouseDownEvent, phase, window, cx| {
++                        let on = track.intersect(&mask).contains(&event.position);
++                        if !phase.bubble() || event.button != MouseButton::Left || !on {
++                            return;
++                        }
++                        cx.stop_propagation();
++                        window.prevent_default();
++                        state.update(cx, |state, cx| {
++                            state.dragging = Some(handle);
++                            state.drag_to(event.position, track, window, cx);
++                        });
++                    }
++                });
++                if !held {
++                    return;
++                }
++
++                window.on_mouse_event({
++                    let state = state.clone();
++                    move |event: &MouseMoveEvent, phase, window, cx| {
++                        if !phase.capture() {
++                            return;
++                        }
++                        state.update(cx, |state, cx| match event.pressed_button {
++                            Some(MouseButton::Left) => {
++                                state.drag_to(event.position, track, window, cx)
++                            }
++                            _ => state.dragging = None,
++                        });
++                        cx.stop_propagation();
++                    }
++                });
++                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
++                    if phase.capture() && event.button == MouseButton::Left {
++                        state.update(cx, |state, cx| {
++                            state.dragging = None;
++                            cx.notify();
++                        });
++                        cx.stop_propagation();
++                    }
++                });
++            },
++        )
++        .absolute()
++        .inset_0()
+     }
+ 
+     fn resolved_corner(&self, bounds: Bounds<Pixels>) -> Point<Pixels> {
+@@ -412,7 +761,7 @@
+         let bounds = state.bounds;
+         let scroll_handle = state.scroll_handle.clone();
+         let display_title: SharedString = if let Some(value) = state.value {
+-            value.to_hex()
++            hex(value)
+         } else {
+             "".to_string()
+         }
+@@ -463,7 +812,8 @@
+                                         .border_color(value.darken(0.3))
+                                         .when(state.open, |this| this.border_2())
+                                 })
+-                                .when(!display_title.is_empty(), |this| {
++                                // rox patch: open, it would lie over the palette.
++                                .when(!display_title.is_empty() && !state.open, |this| {
+                                     this.tooltip(move |_, cx| {
+                                         cx.new(|_| Tooltip::new(display_title.clone())).into()
+                                     })
+@@ -553,3 +903,42 @@
+             })
+     }
+ }
++
++#[cfg(test)]
++mod rox_tests {
++    use super::*;
++
++    fn at(h: f32, s: f32, v: f32) -> Hsv {
++        Hsv { h, s, v }
++    }
++
++    #[test]
++    fn a_color_with_no_hue_leaves_the_handles_where_they_were() {
++        let blue = at(0.6, 0.8, 0.9);
++        assert_eq!(blue.moved_to(gpui::black()), at(0.6, 0.8, 0.));
++        assert_eq!(blue.moved_to(gpui::white()), at(0.6, 0., 1.));
++
++        let grey = Hsla::parse_hex("#808080").unwrap();
++        let moved = blue.moved_to(grey);
++        assert_eq!((moved.h, moved.s), (0.6, 0.));
++    }
++
++    #[test]
++    fn every_hex_value_comes_back_as_typed() {
++        for step in 0..4096u32 {
++            let value = (step * 4099) % 0x1000000;
++            let typed = format!("#{value:06X}");
++            let color = Hsla::parse_hex(&typed).unwrap();
++            assert_eq!(hex(color), typed);
++            assert_eq!(hex(Hsv::default().moved_to(color).color()), typed);
++        }
++    }
++
++    #[test]
++    fn a_dragged_handle_stays_under_the_pointer() {
++        for (h, s, v) in [(1., 1., 1.), (0.33, 0.004, 0.5), (0.5, 0.7, 0.01)] {
++            let held = at(h, s, v);
++            assert_eq!(held.moved_to(held.color()), held);
++        }
++    }
++}

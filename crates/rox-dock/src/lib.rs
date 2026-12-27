@@ -27,6 +27,7 @@ mod closed;
 mod dock;
 mod invalid_panel;
 mod panel;
+mod picking;
 mod stack_panel;
 mod state;
 mod tab_panel;
@@ -55,6 +56,7 @@ pub use arranged::{HeldIn, Reveal, on_arranged};
 pub use closed::*;
 pub use dock::*;
 pub use panel::*;
+pub use picking::*;
 pub use stack_panel::*;
 pub use state::*;
 pub use tab_panel::*;
@@ -1872,12 +1874,15 @@ impl DockArea {
         true
     }
 
-    fn render_items(&self, _window: &mut Window, _cx: &mut Context<Self>) -> AnyElement {
+    fn render_items(&self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match &self.items {
             DockItem::Split { view, .. } => view.clone().into_any_element(),
             DockItem::Tabs { view, .. } => view.clone().into_any_element(),
             DockItem::Tiles { view, .. } => view.clone().into_any_element(),
-            DockItem::Panel { view, .. } => view.clone().view().into_any_element(),
+            DockItem::Panel { view, .. } => {
+                note_shown(view, cx);
+                view.view().into_any_element()
+            }
         }
     }
 

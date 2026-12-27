@@ -12,8 +12,10 @@ use super::cover::Parts;
 use super::tokens::EASE_SECS;
 
 mod held;
+mod trace;
 
 pub use held::{Held, InPalette, deferred};
+pub use trace::{Sources, sources, trace};
 
 pub fn alpha(color: Rgba, a: u8) -> Rgba {
     Rgba {
@@ -110,12 +112,13 @@ pub fn reads_light(color: Rgba) -> bool {
 }
 
 pub fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
-    Rgba {
+    let mixed = Rgba {
         r: a.r + (b.r - a.r) * t,
         g: a.g + (b.g - a.g) * t,
         b: a.b + (b.b - a.b) * t,
         a: a.a + (b.a - a.a) * t,
-    }
+    };
+    trace::mixed(a, b, t, mixed)
 }
 
 fn scaled(color: Rgba, opacity: f32) -> Rgba {
@@ -294,7 +297,7 @@ macro_rules! tokens {
             pub fn $role() -> Rgba {
                 let color = scope_color(stringify!($role))
                     .unwrap_or_else(|| active_role(|p| p.$role));
-                contrasted(stringify!($role), color)
+                trace::role(stringify!($role), contrasted(stringify!($role), color))
             }
         )*
 
@@ -305,7 +308,7 @@ macro_rules! tokens {
                 let color = scope_color(stringify!($srole))
                     .unwrap_or_else(|| active_role(|p| p.$srole));
                 let opacity = effective_opacity();
-                scaled(color, opacity)
+                trace::role(stringify!($srole), scaled(color, opacity))
             }
         )*
 
@@ -316,7 +319,7 @@ macro_rules! tokens {
                 let color = scope_color(stringify!($trole))
                     .unwrap_or_else(|| active_role(|p| p.$trole));
                 let opacity = effective_opacity();
-                scaled(color, opacity * opacity)
+                trace::role(stringify!($trole), scaled(color, opacity * opacity))
             }
         )*
 
@@ -329,7 +332,8 @@ macro_rules! tokens {
                 let bright = scope_color("text_bright")
                     .unwrap_or_else(|| active_role(|p| p.text_bright));
                 let opacity = ink_opacity();
-                contrasted(stringify!($irole), mix(color, bright, 1.0 - opacity))
+                let color = contrasted(stringify!($irole), mix(color, bright, 1.0 - opacity));
+                trace::role(stringify!($irole), color)
             }
         )*
 
@@ -1373,7 +1377,7 @@ pub fn eased() -> Palette {
         Some(tint) => tint.snapshot(),
         None => base_tint().snapshot(),
     });
-    contrasted_palette(palette)
+    trace::app_palette(contrasted_palette(palette))
 }
 
 fn base_surface_opacity() -> f32 {
@@ -1434,14 +1438,14 @@ pub fn shows_desktop() -> bool {
 pub fn backdrop_floor() -> Rgba {
     Rgba {
         a: if shows_desktop() { 0.0 } else { 1.0 },
-        ..active_role(|p| p.bg_elevated)
+        ..trace::app_role("bg_elevated", active_role(|p| p.bg_elevated))
     }
 }
 
 pub fn backdrop_wash() -> Rgba {
     Rgba {
         a: 1.0 - BASE.read().unwrap().backdrop_strength,
-        ..active_role(|p| p.bg_elevated)
+        ..trace::app_role("bg_elevated", active_role(|p| p.bg_elevated))
     }
 }
 
@@ -1781,21 +1785,21 @@ pub fn forget(player: EntityId, cx: &mut App) {
 }
 
 pub fn bg_menu_opaque() -> Rgba {
-    active_role(|p| p.bg_menu)
+    trace::app_role("bg_menu", active_role(|p| p.bg_menu))
 }
 
 /// The ground Settings draws on, kept opaque for a panel that floats over a canvas. Controls
 /// read against it, where on `bg_menu` they sit only a shade apart.
 pub fn bg_elevated_opaque() -> Rgba {
-    active_role(|p| p.bg_elevated)
+    trace::app_role("bg_elevated", active_role(|p| p.bg_elevated))
 }
 
 pub fn bg_root_opaque() -> Rgba {
-    active_role(|p| p.bg_root)
+    trace::app_role("bg_root", active_role(|p| p.bg_root))
 }
 
 pub fn bg_control_hover_opaque() -> Rgba {
-    active_role(|p| p.bg_control_hover)
+    trace::app_role("bg_control_hover", active_role(|p| p.bg_control_hover))
 }
 
 /// What high contrast changes. The user's own setting: no look or workspace has a say in it.
@@ -1957,7 +1961,8 @@ fn lift(color: Rgba, ground: Rgba, floor: f32) -> Rgba {
 
 // Ink lifts to text_bright as the surface clears, so a contrast against bright text needs this.
 pub fn text_muted_opaque() -> Rgba {
-    scope_color("text_muted").unwrap_or_else(|| active_role(|p| p.text_muted))
+    let color = scope_color("text_muted").unwrap_or_else(|| active_role(|p| p.text_muted));
+    trace::role("text_muted", color)
 }
 
 pub const SHADOW_STRENGTH_MIN: f32 = 0.1;
@@ -1976,7 +1981,8 @@ pub enum ShadowPick {
 
 // The panel's background with no surface fade: a text shadow needs it solid even on a clear panel.
 pub fn bg_root_solid() -> Rgba {
-    scope_color("bg_root").unwrap_or_else(|| active_role(|p| p.bg_root))
+    let color = scope_color("bg_root").unwrap_or_else(|| active_role(|p| p.bg_root));
+    trace::role("bg_root", color)
 }
 
 const TINT_STRENGTH: f32 = 0.35;
@@ -2300,7 +2306,8 @@ fn apply(cx: &mut App) {
             .and_then(|id| tints.get(&id).copied())
     };
     let tint = focused_tint.unwrap_or_else(base_tint);
-    let (palette, opacity) = (contrasted_palette(tint.snapshot()), base.surface_opacity);
+    let palette = trace::app_palette(contrasted_palette(tint.snapshot()));
+    let opacity = base.surface_opacity;
 
     let light = tint.stock_light();
     let mode = if light {

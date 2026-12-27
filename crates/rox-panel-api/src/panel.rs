@@ -2090,7 +2090,7 @@ fn themed_root(
         .filter(|s| (s - 1.0).abs() > 0.001);
 
     let surface = shader::PanelSurface::build(chrome, margin);
-    if scope.is_none() && rem_scale.is_none() && surface.is_none() {
+    if scope.is_none() && rem_scale.is_none() && surface.is_none() && !rox_dock::picking() {
         return frame();
     }
 
@@ -2168,6 +2168,8 @@ impl Element for Themed {
         window: &mut Window,
         cx: &mut App,
     ) {
+        crate::picker::probe(bounds, window, cx);
+
         let scope = self.scope.as_ref();
         let rem_scale = self.rem_scale;
         let child = &mut self.child;
@@ -2306,6 +2308,8 @@ impl Render for PopoutHost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let player = self.state.player.entity_id();
         palette::note_focus(player, window.is_window_active(), cx);
+        rox_dock::note_shown(&self.panel_view, cx);
+
         window_body(player, || {
             let body = div()
                 .flex()
@@ -2367,7 +2371,9 @@ impl Render for PopoutHost {
                         .with_priority(1),
                     )
                 })
-                .into_any_element()
+                .into_any_element();
+
+            crate::picker::over(body, window, cx)
         })
     }
 }

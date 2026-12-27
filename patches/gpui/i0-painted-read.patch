@@ -1,0 +1,178 @@
+A window can read back what its frame has painted.
+
+rox's color picker outlines the part of a panel under the pointer and
+names the theme colors that draw it. The scene already holds every
+rectangle, glyph and path with its color, for every panel, so nothing
+has to be marked by hand and nothing is recorded while no one asks.
+
+`Window::painted` walks the primitives of the frame being drawn, in paint
+order, with their colors and their clipped bounds. Called at the end of
+the paint phase it sees the whole window, cached views included.
+`Window::hit_depth` says how deep a hitbox lies under the pointer, which
+orders the panels nested there: hitbox ids grow with every view that
+draws again, so they don't.
+
+Diffed against the tree with every earlier patch applied.
+
+--- a/src/color.rs
++++ b/src/color.rs
+@@ -827,6 +827,14 @@
+         background
+     }
+ 
++    /// rox patch: the colors this draws in, one twice when it's a single color.
++    pub(crate) fn painted_colors(&self) -> [Hsla; 2] {
++        match self.tag {
++            BackgroundTag::Solid | BackgroundTag::PatternSlash => [self.solid; 2],
++            BackgroundTag::LinearGradient => self.colors.map(|stop| stop.color),
++        }
++    }
++
+     /// Returns whether the background color is transparent.
+     pub fn is_transparent(&self) -> bool {
+         match self.tag {
+--- a/src/scene.rs
++++ b/src/scene.rs
+@@ -6,7 +6,7 @@
+ 
+ use crate::{
+     AtlasTextureId, AtlasTile, Background, Bounds, BoxShadow, ContentMask, Corners, Edges, Hsla,
+-    Pixels, Point, Radians, ScaledPixels, Size, bounds_tree::BoundsTree, point,
++    Painted, PaintedKind, Pixels, Point, Radians, ScaledPixels, Size, bounds_tree::BoundsTree, point,
+ };
+ use std::{
+     fmt::Debug,
+@@ -234,6 +234,61 @@
+         }
+     }
+ 
++    /// rox patch: the primitives recorded so far, for `Window::painted`.
++    pub(crate) fn painted(&self, unscale: f32) -> impl Iterator<Item = Painted> + '_ {
++        let place = move |bounds: &Bounds<ScaledPixels>| {
++            bounds.map(|length| crate::px(length.0 * unscale))
++        };
++
++        self.paint_operations
++            .iter()
++            .filter_map(move |operation| match operation {
++                PaintOperation::Primitive(primitive) => Some(primitive),
++                _ => None,
++            })
++            .filter_map(move |primitive| {
++                let kind = match primitive {
++                    Primitive::Quad(quad) => PaintedKind::Fill {
++                        background: quad.background.painted_colors(),
++                        border: quad.border_color,
++                        border_widths: quad
++                            .border_widths
++                            .map(|width| crate::px(width.0 * unscale)),
++                    },
++                    Primitive::MonochromeSprite(sprite) => PaintedKind::Glyph(sprite.color),
++                    Primitive::Underline(underline) => PaintedKind::Line(underline.color),
++                    Primitive::Path(path) => PaintedKind::Path(
++                        path.color.painted_colors(),
++                        path.vertices
++                            .chunks_exact(3)
++                            .map(|corners| {
++                                [0, 1, 2].map(|ix: usize| {
++                                    corners[ix]
++                                        .xy_position
++                                        .map(|length| crate::px(length.0 * unscale))
++                                })
++                            })
++                            .collect(),
++                    ),
++                    Primitive::PolychromeSprite(_)
++                    | Primitive::TextureSprite(_)
++                    | Primitive::Surface(_) => PaintedKind::Picture,
++                    Primitive::UserShader(_) => PaintedKind::Shader,
++                    Primitive::Shadow(_) | Primitive::UserShaderRegion(_) => return None,
++                };
++
++                Some(Painted {
++                    kind,
++                    bounds: place(primitive.bounds()),
++                    visible: place(
++                        &primitive
++                            .bounds()
++                            .intersect(&primitive.content_mask().bounds),
++                    ),
++                })
++            })
++    }
++
+     pub fn finish(&mut self) {
+         // rox patch: pair the mask markers into per-instance operation
+         // ranges. A stack handles nesting (a masked panel inside a masked
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -815,6 +815,42 @@
+     }
+ }
+ 
++/// rox patch: one thing the frame being drawn has painted so far, read back
++/// with `Window::painted`. Bounds are in window coordinates.
++#[derive(Clone, Debug)]
++pub struct Painted {
++    /// What was drawn, with its colors.
++    pub kind: PaintedKind,
++    /// Where it was drawn, before clipping.
++    pub bounds: Bounds<Pixels>,
++    /// The part of `bounds` that isn't clipped away.
++    pub visible: Bounds<Pixels>,
++}
++
++/// rox patch: what a [`Painted`] is.
++#[derive(Clone, Debug)]
++pub enum PaintedKind {
++    /// A rectangle. A gradient gives both its stops.
++    Fill {
++        /// The background's colors.
++        background: [Hsla; 2],
++        /// The border's color.
++        border: Hsla,
++        /// The border's width on each side.
++        border_widths: Edges<Pixels>,
++    },
++    /// One glyph, or one single-color icon.
++    Glyph(Hsla),
++    /// An underline or a strikethrough.
++    Line(Hsla),
++    /// A path, as its colors and the triangles that fill it.
++    Path([Hsla; 2], Vec<[Point<Pixels>; 3]>),
++    /// Pixels the colors aren't known of: an image or a surface.
++    Picture,
++    /// A user shader's quad.
++    Shader,
++}
++
+ /// Holds the state for a specific window.
+ pub struct Window {
+     pub(crate) handle: AnyWindowHandle,
+@@ -4547,6 +4583,26 @@
+         self.rendered_entity_stack.last().copied().unwrap()
+     }
+ 
++    /// rox patch: everything the frame being drawn has painted so far, first
++    /// painted first. Views replayed from their cache are in it like any
++    /// other. Shadows and screen shader regions are left out.
++    ///
++    /// This method should only be called as part of the paint phase of
++    /// element drawing.
++    pub fn painted(&self) -> impl Iterator<Item = Painted> + '_ {
++        self.invalidator.debug_assert_paint();
++
++        let unscale = 1. / self.scale_factor();
++        self.next_frame.scene.painted(unscale)
++    }
++
++    /// rox patch: how many hitboxes under the pointer are in front of this
++    /// one. None when the pointer isn't on it, or something that blocks the
++    /// mouse is in front.
++    pub fn hit_depth(&self, id: HitboxId) -> Option<usize> {
++        self.mouse_hit_test.ids.iter().position(|hit| *hit == id)
++    }
++
+     /// rox patch: the bounds view `id` is being rendered into, while its
+     /// `render` runs from a cached view's prepaint, where layout has already
+     /// placed it. None for a render made during layout, before any bounds

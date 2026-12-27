@@ -344,12 +344,21 @@ fn settings_row(menu: PopupMenu, panel: Target, keep: AnyEntity) -> PopupMenu {
     )
 }
 
-/// Where the Behavior page is among the shared pages that lead the nav.
+/// Where these pages are among the shared pages that lead the nav.
+const APPEARANCE_PAGE: usize = 0;
 const BEHAVIOR_PAGE: usize = 1;
 
 /// The page a panel's settings were asked to open on, and the named section to scroll to.
 #[derive(Default)]
-struct RequestedPage(HashMap<EntityId, (usize, Option<&'static str>)>);
+struct RequestedPage(HashMap<EntityId, (usize, Landing)>);
+
+#[derive(Clone, Copy)]
+enum Landing {
+    Top,
+    Section(&'static str),
+    /// The colors, with these roles marked: one bit each, in the order of [`ROLES`].
+    Roles(u32),
+}
 
 impl Global for RequestedPage {}
 
@@ -363,7 +372,7 @@ pub fn open_page<P: PanelSettings>(panel: Entity<P>, page: &str, cx: &mut App) {
         // The shared pages lead the nav, so a panel's own pages start at 3.
         cx.default_global::<RequestedPage>()
             .0
-            .insert(panel.entity_id(), (index + 3, None));
+            .insert(panel.entity_id(), (index + 3, Landing::Top));
     }
     open(panel, cx);
 }
@@ -371,10 +380,25 @@ pub fn open_page<P: PanelSettings>(panel: Entity<P>, page: &str, cx: &mut App) {
 /// Opens the panel's settings on the Behavior page, scrolled to the one of the panel's own
 /// sections there that goes by `section`.
 pub fn open_section<P: PanelSettings>(panel: Entity<P>, section: &'static str, cx: &mut App) {
+    cx.default_global::<RequestedPage>().0.insert(
+        panel.entity_id(),
+        (BEHAVIOR_PAGE, Landing::Section(section)),
+    );
+    open(panel, cx);
+}
+
+/// Has the settings of the panel with this id open on its colors, with the roles in `roles`
+/// marked, the next time they're asked for.
+pub fn request_roles(panel: EntityId, roles: u32, cx: &mut App) {
     cx.default_global::<RequestedPage>()
         .0
-        .insert(panel.entity_id(), (BEHAVIOR_PAGE, Some(section)));
-    open(panel, cx);
+        .insert(panel, (APPEARANCE_PAGE, Landing::Roles(roles)));
+}
+
+/// Whether a page of this panel's settings was asked for and hasn't been shown yet.
+pub fn asked_for(panel: EntityId, cx: &App) -> bool {
+    cx.try_global::<RequestedPage>()
+        .is_some_and(|asked| asked.0.contains_key(&panel))
 }
 
 pub fn open<P: PanelSettings>(panel: Entity<P>, cx: &mut App) {
@@ -1449,6 +1473,9 @@ struct PanelSettingsWindow {
     page: usize,
     /// The section the page scrolls to when it's next built.
     landing: Option<&'static str>,
+    /// The roles marked on the color page, one bit each.
+    marked: u32,
+    land_on_mark: bool,
     pickers: Vec<Entity<ColorPickerState>>,
     shadow_picker: Entity<ColorPickerState>,
     opacity_scrub: ScrubState,
@@ -1671,6 +1698,8 @@ impl PanelSettingsWindow {
             follow: Follow::default(),
             page: 0,
             landing: None,
+            marked: 0,
+            land_on_mark: false,
             pickers,
             shadow_picker,
             opacity_scrub: ScrubState::default(),
@@ -2811,6 +2840,7 @@ impl PanelSettingsWindow {
         own_font: bool,
         has_slider: bool,
         columns: usize,
+        mark: Option<ScrollAnchor>,
         cx: &mut Context<Self>,
     ) -> PageBody {
         let opacity = Section::new(
@@ -3100,6 +3130,7 @@ impl PanelSettingsWindow {
         q: &Query,
         theme: &PanelTheme,
         columns: usize,
+        mark: Option<ScrollAnchor>,
         cx: &mut Context<Self>,
     ) -> Section {
         let song_on = palette::art_theming();
@@ -3141,6 +3172,7 @@ impl PanelSettingsWindow {
                     ],
                     || {
                         let overridden = |name: &str| theme.colors.contains_key(name);
+                        let marked = |ix: usize| self.marked & (1 << ix) != 0;
                         let weak = cx.entity().downgrade();
                         let grid = settings_ui::role_grid(columns, |j| {
                             let role = &ROLES[j];
@@ -3219,10 +3251,16 @@ impl PanelSettingsWindow {
                             settings_ui::color_cell(
                                 control,
                                 settings_ui::role_label(role.name),
-                                overridden(role.name),
+                                overridden(role.name) || marked(j),
                                 Some(trailing),
-                            )
-                            .into_any_element()
+                            );
+                            if !marked(j) {
+                                return cell.into_any_element();
+                            }
+
+                            let first = self.marked.trailing_zeros() as usize == j;
+                            let anchor = mark.clone().filter(|_| first);
+                            settings_ui::marked_cell(cell, ("marked-role", j), anchor)
                         });
                         div()
                             .flex()
@@ -3328,9 +3366,22 @@ impl PanelSettingsWindow {
             .collect()
     }
 
+    /// Scrolls the page to the first marked role, once per time one was asked for.
+    fn mark_anchor(&mut self, window: &mut Window, cx: &mut App) -> Option<ScrollAnchor> {
+        if !std::mem::take(&mut self.land_on_mark) || self.marked == 0 {
+            return None;
+        }
+
+        let anchor = ScrollAnchor::for_handle(self.scroll.clone());
+        anchor.scroll_to(window, cx);
+        window.on_next_frame(|window, _| window.refresh());
+        Some(anchor)
+    }
+
     fn open_page(&mut self, page: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.page = page;
         self.landing = None;
+        self.marked = 0;
         if !self.search.read(cx).query().is_empty() {
             self.search
                 .update(cx, |search, cx| search.set_value("", window, cx));
@@ -3351,8 +3402,19 @@ impl PanelSettingsWindow {
             0 => {
                 let theme = facts.theme.clone();
                 self.sync_swatches(&theme, window, cx);
+                self.sync_name(facts.custom_title.as_deref(), window, cx);
+                let mark = self.mark_anchor(window, cx);
                 let extra = self.panel.sections(Sections::Appearance, q, window, cx);
-                self.appearance_page(q, &theme, extra, facts.own_font, facts.slider, columns, cx)
+                self.appearance_page(
+                    q,
+                    &theme,
+                    extra,
+                    facts.own_font,
+                    facts.slider,
+                    columns,
+                    mark,
+                    cx,
+                )
             }
 
             1 => {
@@ -3650,8 +3712,18 @@ impl Render for PanelSettingsWindow {
                 .0
                 .remove(&self.panel.entity_id())
         {
-            self.page = page;
-            self.landing = section;
+            self.open_page(page, window, cx);
+
+            match landing {
+                Landing::Top => {}
+
+                Landing::Section(name) => self.landing = Some(name),
+
+                Landing::Roles(roles) => {
+                    self.marked = roles;
+                    self.land_on_mark = true;
+                }
+            }
         }
 
         // Everything builds inside the tint: color reads resolve eagerly as the div chains build.

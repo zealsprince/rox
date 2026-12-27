@@ -1,5 +1,5 @@
 use super::*;
-use crate::lyrics::{Format, Warning, parse_sheet};
+use crate::lyrics::{Format, Warning, parse_sheet, shift_stamps};
 
 /// The text with `|` where the cursor sits, so a case reads as the editor shows it.
 fn shown(edited: &Edited) -> String {
@@ -419,4 +419,80 @@ fn a_numbered_voice_is_replaced_or_taken_off_like_any_other() {
         set_voice(text, 0..1, None).text,
         "[00:01.00]<00:01.00>one\nv2: two"
     );
+}
+
+const BACKED: &str = "[00:10.00]v1:Lanterns over\n[bg: ooh ahh ]\n[>en]translated\n[00:20.00]next";
+
+#[test]
+fn a_background_row_is_lyrics_to_the_word_tap() {
+    assert_eq!(row_kind("[bg:<00:12.30>ooh <00:12.90>]\r"), Row::Background);
+
+    let mut text = BACKED.to_string();
+    let mut row = 0;
+    for at in [10.0, 11.0, 12.0, 13.0, 20.0] {
+        let edited = stamp_word(&text, row, at).unwrap();
+        row = line_col(&edited.text, edited.cursor).0 as usize;
+        text = edited.text;
+    }
+    assert_eq!(
+        text,
+        "[00:10.00]v1:<00:10.00>Lanterns <00:11.00>over\n\
+         [bg: <00:12.00>ooh <00:13.00>ahh ]\n[>en]translated\n[00:20.00]<00:20.00>next"
+    );
+
+    // One with no line above it may be some tool's header.
+    let edited = stamp_word("[bg:dark]\n[00:01.00]a", 0, 1.0).unwrap();
+    assert_eq!(edited.text, "[bg:dark]\n[00:01.00]<00:01.00>a");
+}
+
+#[test]
+fn a_background_row_takes_no_line_stamp_and_speaks_for_its_line() {
+    let edited = stamp_line(BACKED, 0, Some(11.0));
+    assert_eq!(line_col(&edited.text, edited.cursor), (3, 0));
+    let edited = stamp_line(BACKED, 1, Some(21.0));
+    assert!(edited.text.contains("\n[bg: ooh ahh ]\n") && edited.text.contains("[00:21.00]next"));
+
+    assert_eq!(lyric_row(BACKED, 1), Some(0));
+    assert_eq!(voices(BACKED), ["v1"]);
+    let edited = set_voice(BACKED, 0..3, None);
+    assert!(edited.text.contains("[bg: ooh ahh ]"));
+}
+
+#[test]
+fn a_translation_is_found_and_written_past_a_background_row() {
+    assert_eq!(
+        translation_of(BACKED, 0, "en").as_deref(),
+        Some("translated")
+    );
+
+    let edited = set_translation("[00:01.00]a\n[bg:ooh]\n[00:02.00]b", 0, "en", "A");
+    assert_eq!(edited.text, "[00:01.00]a\n[>en]A\n[bg:ooh]\n[00:02.00]b");
+    assert_eq!(line_col(&edited.text, edited.cursor), (3, 0));
+}
+
+#[test]
+fn background_times_shift_and_strip_with_the_rest() {
+    let sheet = "[bg:#fff]\n[00:10.00]a\r\n[bg: <00:12.30>歌[うた] <00:12.90>]\r\n[00:20.00]b";
+    let shifted = shift_stamps(sheet, 0.5);
+    assert_eq!(
+        shifted,
+        "[bg:#fff]\n[00:10.50]a\r\n[bg: <00:12.80>歌[うた] <00:13.40>]\r\n[00:20.50]b"
+    );
+    assert_eq!(shift_stamps(&shifted, -0.5), sheet);
+
+    assert_eq!(
+        strip_times(sheet, true),
+        "[bg:#fff]\n[00:10.00]a\r\n[bg: 歌[うた]]\r\n[00:20.00]b"
+    );
+}
+
+#[test]
+fn a_reading_goes_over_kanji_in_a_background_row() {
+    let sheet = "[00:01.00]a\n[bg:歌]";
+    let at = next_bare_kanji(sheet, 0).unwrap();
+    let spot = reading_spot(sheet, at..at).unwrap();
+
+    let edited = set_reading(sheet, spot.base, "うた").unwrap();
+    assert_eq!(edited.text, "[00:01.00]a\n[bg:歌[うた]]");
+    assert!(parse_sheet(&edited.text).warnings.is_empty());
 }

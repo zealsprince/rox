@@ -4608,6 +4608,7 @@ lyrics-edit-warning-count = { $at } di { $count }
 lyrics-edit-warning-empty-voice = Questa voce non ha nome, quindi la riga non ne ha
 lyrics-edit-warning-line = Riga { $line }
 lyrics-edit-warning-offset = Lo scostamento non è un numero, quindi viene ignorato
+lyrics-edit-warning-orphan-background = Questo coro non ha una riga di testo sopra, quindi non appare
 lyrics-edit-warning-orphan-translation = Questa traduzione non ha una riga di testo sopra, quindi non appare
 lyrics-edit-warning-reading = Una lettura va in kana sopra i soli kanji, quindi questa appare come testo
 lyrics-edit-warning-time = Questo tempo non si legge, quindi la riga non appare

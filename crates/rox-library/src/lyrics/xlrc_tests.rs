@@ -2,7 +2,12 @@
 //! with its fixtures inlined. The reference counts in milliseconds and UTF-16 units; these
 //! read seconds and byte ranges back into the same terms.
 
-use crate::lyrics::{Format, Line, Sheet, Warning, parse_sheet};
+use std::sync::Arc;
+
+use crate::lyrics::{
+    Backing, Format, Line, Lyrics, Sheet, Source, Warning, active_line, parse_sheet, read_head,
+    singing, sung_until, weave_rests,
+};
 
 const BASIC: &str = "[ti:Basic Song]
 [ar:Example Artist]
@@ -460,4 +465,210 @@ fn an_lrc_with_numbered_voices_is_read_as_a_duet_and_stays_an_lrc() {
         parse_sheet("v1: no times here").lines[0].text,
         "v1: no times here"
     );
+}
+
+/// Two singers and a background vocal, as word-synced LRC from other tools has them.
+const DUET: &str = "[00:10.00]v1:<00:10.00>Lanterns <00:11.00><00:11.00>over <00:12.00><00:12.00>water <00:16.00>\n\
+                    [bg:<00:12.50>over <00:14.00><00:15.00>water <00:17.00>]\n\
+                    [00:14.00]v2:<00:14.00>I <00:14.40>row <00:15.00>home <00:15.50>\n\
+                    [00:18.00]v1:<00:18.00>Morning <00:19.00>\n";
+
+fn lit(lyrics: &Lyrics, position: f64) -> Vec<usize> {
+    singing(lyrics, position)
+        .iter()
+        .filter(|now| now.lit)
+        .map(|now| now.line)
+        .collect()
+}
+
+fn sheet_of(text: &str) -> Lyrics {
+    Lyrics::from_text(text.into(), Source::Tag)
+}
+
+#[test]
+fn a_background_row_sits_under_its_line_with_its_own_times() {
+    let sheet = parse_sheet(DUET);
+    let line = &sheet.lines[0];
+    let row = &line.background[0];
+
+    assert_eq!(sheet.lines.len(), 3);
+    assert_eq!(line.text, "Lanterns over water");
+    assert_eq!(row.text, "over water");
+    assert_eq!((row.at, row.end), (Some(12.5), Some(17.0)));
+    assert_eq!(row.words[1].at, 15.0);
+    assert!(sheet.meta.other.is_empty() && sheet.warnings.is_empty());
+    assert_eq!(sheet.format(), Format::Lrc, "still an .lrc");
+}
+
+#[test]
+fn a_background_row_moves_with_the_offset_and_a_repeated_line() {
+    let sheet = parse_sheet(
+        "[offset:500]\n[00:10.00][00:30.00]again\n[>en]more\n[bg: <00:11.00>ooh<00:12.00>]\n[>de]mehr\n",
+    );
+
+    let times: Vec<(Option<f64>, Option<f64>)> = sheet
+        .lines
+        .iter()
+        .map(|line| (line.background[0].at, line.background[0].end))
+        .collect();
+    assert_eq!(times, [(Some(10.5), Some(11.5)), (Some(30.5), Some(31.5))]);
+    assert_eq!(sheet.lines[0].translations.len(), 2);
+}
+
+#[test]
+fn a_background_row_with_no_word_times_goes_with_its_line() {
+    let sheet = sheet_of("[00:10.00]one\n[bg:ooh]\n[bg:]\n[00:20.00]two\n");
+    assert_eq!(sheet.lines[0].background.len(), 1, "an empty row is no row");
+    assert_eq!(sheet.lines[0].background[0].at, Some(10.0));
+
+    let backing = |at| singing(&sheet, at)[0].background.clone();
+    assert_eq!(backing(12.0), [Backing::Sung]);
+    assert_eq!(singing(&sheet, 21.0).len(), 1);
+}
+
+#[test]
+fn a_background_row_before_any_line_is_a_header_and_warns_when_it_holds_word_times() {
+    let sheet = parse_sheet("[bg:#202020]\n[00:01.00]a\n");
+    assert_eq!(
+        sheet.meta.other,
+        [("bg".to_string(), "#202020".to_string())]
+    );
+    assert!(sheet.warnings.is_empty() && sheet.lines[0].background.is_empty());
+
+    let sheet = parse_sheet("[bg:<00:00.50>ooh]\n[00:01.00]a\n");
+    assert_eq!(codes(&sheet), ["orphan-background"]);
+    assert_eq!(sheet.meta.other.len(), 1);
+}
+
+#[test]
+fn a_reading_in_a_background_row_is_kept_and_needs_xlrc() {
+    let sheet = parse_sheet("[00:01.00]a\n[bg:<00:01.00>歌[うた]]\n");
+    let row = &sheet.lines[0].background[0];
+
+    assert_eq!(row.text, "歌");
+    assert_eq!(row.ruby[0].reading, "うた");
+    assert_eq!(sheet.format(), Format::Xlrc);
+}
+
+#[test]
+fn a_line_stays_lit_to_its_own_end_while_the_next_one_starts() {
+    let duet = sheet_of(DUET);
+
+    assert_eq!(lit(&duet, 9.0), [0usize; 0]);
+    assert_eq!(lit(&duet, 13.0), [0]);
+    assert_eq!(lit(&duet, 15.0), [0, 1]);
+    assert_eq!(lit(&duet, 16.2), [1]);
+    assert_eq!(lit(&duet, 18.5), [2]);
+
+    // The newest line holds the scroll, whichever voice stops first.
+    assert_eq!(active_line(&duet, 15.7), Some(1));
+    assert_eq!(lit(&duet, 15.7), [0, 1]);
+
+    let head = |ix: usize, at| read_head(&duet.lines[ix], at, sung_until(&duet.lines, ix));
+    assert!(head(0, 15.0) > "Lanterns over ".len() && head(0, 15.0) < duet.lines[0].text.len());
+    assert_eq!(head(1, 15.1).min(6), 6, "and each keeps its own words");
+}
+
+#[test]
+fn a_background_row_outlasts_its_line() {
+    let duet = sheet_of(DUET);
+    let of_first = |at| singing(&duet, at).into_iter().find(|now| now.line == 0);
+
+    assert_eq!(of_first(11.0).unwrap().background, [Backing::Waiting]);
+    assert_eq!(of_first(13.0).unwrap().background, [Backing::Sung]);
+
+    let after = of_first(16.5).unwrap();
+    assert!(!after.lit);
+    assert_eq!(after.background, [Backing::Sung]);
+    assert_eq!(of_first(17.2), None);
+}
+
+#[test]
+fn a_background_row_can_come_in_ahead_of_its_line() {
+    let sheet = sheet_of("[00:10.00]one\n[bg:<00:09.00>ooh<00:11.00>]\n");
+    let early = singing(&sheet, 9.5);
+
+    assert_eq!(early.len(), 1);
+    assert!(!early[0].lit);
+    assert_eq!(early[0].background, [Backing::Sung]);
+    assert!(singing(&sheet, 8.0).is_empty());
+}
+
+#[test]
+fn lines_with_one_stamp_light_together_and_fill_to_the_next_stamp() {
+    let sheet = sheet_of("[00:05.00]a\n[00:05.00]b\n[00:05.00]\n[00:10.00]c\n");
+
+    assert_eq!(lit(&sheet, 6.0), [0, 1, 2]);
+    assert_eq!(active_line(&sheet, 6.0), Some(2));
+    assert_eq!(lit(&sheet, 10.0), [3]);
+    assert_eq!(sung_until(&sheet.lines, 0), Some(10.0));
+    assert_eq!(sung_until(&sheet.lines, 3), None);
+
+    let sheet = sheet_of("[00:05.00]\n[00:05.00]b\n");
+    assert_eq!(lit(&sheet, 6.0), [1], "a blank row adds no rest mark");
+}
+
+#[test]
+fn an_end_past_the_start_of_five_later_lines_is_taken_for_a_wrong_stamp() {
+    let sheet = |end: &str| {
+        let mut text = format!("[00:10.00]<00:10.00>held <{end}>\n");
+        for second in 11..=16 {
+            text.push_str(&format!("[00:{second}.00]line\n"));
+        }
+        sheet_of(&text)
+    };
+
+    let held = sheet("00:15.00");
+    assert_eq!(lit(&held, 14.5), [0, 4]);
+    assert_eq!(lit(&held, 15.0), [5]);
+
+    let stray = sheet("00:15.50");
+    assert_eq!(lit(&stray, 11.5), [1], "dims as a line with no end does");
+}
+
+/// Every line of an ordinary sheet lights alone, at the moment it did before lines could
+/// overlap.
+#[test]
+fn a_sheet_with_no_overlap_only_ever_lights_its_active_line() {
+    let plain = "[00:01.00]a\n[00:04.00]b\n[00:04.50]\n[00:09.25]c\n";
+    let words = "[00:01.00]<00:01.00>a <00:02.00>b<00:04.10>\n\
+                 [00:04.10]<00:04.10>c <00:05.30>d<00:06.00>\n\
+                 [00:09.00]<00:09.20>e\n";
+
+    for text in [plain, words] {
+        let sheet = sheet_of(text);
+        for tick in 0..1200 {
+            let position = f64::from(tick) / 100.0;
+            let active: Vec<usize> = active_line(&sheet, position).into_iter().collect();
+            assert_eq!(lit(&sheet, position), active, "{position}");
+        }
+    }
+}
+
+#[test]
+fn a_rest_waits_for_the_line_before_it_to_end() {
+    let rests = |text: &str| -> Vec<f64> {
+        let woven = weave_rests(&Arc::new(sheet_of(text)), false, true, 5.0);
+        woven
+            .lines
+            .iter()
+            .filter(|line| line.text.is_empty())
+            .filter_map(|line| line.at)
+            .collect()
+    };
+
+    assert_eq!(rests("[00:10.00]a\n[00:30.00]b\n"), [14.0]);
+    assert_eq!(
+        rests("[00:10.00]<00:10.00>a<00:12.00>\n[00:30.00]b\n"),
+        [14.0]
+    );
+    assert_eq!(
+        rests("[00:10.00]<00:10.00>a<00:20.00>\n[00:30.00]b\n"),
+        [20.0]
+    );
+    assert_eq!(
+        rests("[00:10.00]a\n[bg:<00:11.00>ooh<00:18.00>]\n[00:30.00]b\n"),
+        [18.0]
+    );
+    assert!(rests("[00:10.00]<00:10.00>a<00:29.50>\n[00:30.00]b\n").is_empty());
 }

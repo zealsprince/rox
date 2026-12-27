@@ -95,6 +95,8 @@ pub struct Line {
     pub voice: Option<String>,
     pub ruby: Vec<Ruby>,
     pub translations: Vec<Translation>,
+    /// The `[bg:]` rows under the line. Each has its own word times, and always an `at`.
+    pub background: Vec<Line>,
 }
 
 impl Line {
@@ -123,6 +125,7 @@ pub struct Meta {
 pub enum Warning {
     MalformedOffset,
     OrphanTranslation,
+    OrphanBackground,
     MalformedTranslation,
     TranslationVoice,
     MalformedTimestamp,
@@ -133,11 +136,12 @@ pub enum Warning {
 }
 
 impl Warning {
-    /// The reference parser's code for the same warning.
+    /// The reference parser's code for the same warning, where it has one.
     pub fn code(self) -> &'static str {
         match self {
             Warning::MalformedOffset => "malformed-offset",
             Warning::OrphanTranslation => "orphan-translation",
+            Warning::OrphanBackground => "orphan-background",
             Warning::MalformedTranslation => "malformed-translation",
             Warning::TranslationVoice => "translation-voice",
             Warning::MalformedTimestamp => "malformed-timestamp",
@@ -164,10 +168,10 @@ impl Sheet {
     /// Whether the sheet uses anything LRC can't carry.
     pub fn is_xlrc(&self) -> bool {
         let meta = &self.meta;
-        let lines = self
-            .lines
-            .iter()
-            .any(|line| !line.ruby.is_empty() || !line.translations.is_empty());
+        let lines = self.lines.iter().any(|line| {
+            let background = line.background.iter().any(|row| !row.ruby.is_empty());
+            background || !line.ruby.is_empty() || !line.translations.is_empty()
+        });
 
         self.tagged_voices
             || lines
@@ -480,6 +484,14 @@ pub fn shift_stamps(text: &str, delta: f64) -> String {
             break;
         };
         let inner = &rest[1..end];
+
+        // A background row's bracket closes past its word stamps, which move too.
+        if close == ']' && inner.starts_with("bg:") {
+            out.push_str("[bg:");
+            rest = &rest["[bg:".len()..];
+            continue;
+        }
+
         match parse_time(inner) {
             Some(secs) => {
                 let decimals = inner
@@ -565,7 +577,7 @@ pub fn parse(text: &str) -> (Vec<Line>, bool) {
 /// falls back to plain text, one line per row.
 pub fn parse_sheet(text: &str) -> Sheet {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let (meta, mut warnings) = parse_meta(text);
+    let (mut meta, mut warnings) = parse_meta(text);
     let offset = meta.offset_ms.unwrap_or(0.0) / 1000.0;
 
     let mut timed: Vec<Line> = Vec::new();
@@ -595,6 +607,36 @@ pub fn parse_sheet(text: &str) -> Sheet {
                     warnings.push((row, warning));
                     parent = 0..0;
                 }
+            }
+            continue;
+        }
+
+        if let Some(inner) = xlrc::background(line) {
+            let body = scan_body(inner.trim_start(), row, &mut warnings);
+            if parent.is_empty() {
+                // With no word times it may be any tool's own header, so it's kept as one.
+                if !body.words.is_empty() {
+                    warnings.push((row, Warning::OrphanBackground));
+                }
+                meta.other.push(("bg".to_string(), inner.to_string()));
+                continue;
+            }
+            if body.text.is_empty() {
+                continue;
+            }
+
+            let sung = timed[parent.start].at;
+            for lyric in &mut timed[parent.clone()] {
+                let shift = lyric.at.unwrap_or(0.0) - sung.unwrap_or(0.0) - offset;
+                let starts = body.words.first().map(|word| (word.at + shift).max(0.0));
+                lyric.background.push(Line {
+                    at: starts.or(lyric.at),
+                    text: body.text.clone(),
+                    words: body.words_moved(shift),
+                    end: body.end.map(|end| (end + shift).max(0.0)),
+                    ruby: body.ruby.clone(),
+                    ..Line::default()
+                });
             }
             continue;
         }
@@ -640,18 +682,12 @@ pub fn parse_sheet(text: &str) -> Sheet {
             timed.push(Line {
                 at: Some((at - offset).max(0.0)),
                 text: body.text.clone(),
-                words: body
-                    .words
-                    .iter()
-                    .map(|word| Word {
-                        at: (word.at + shift - offset).max(0.0),
-                        range: word.range.clone(),
-                    })
-                    .collect(),
+                words: body.words_moved(shift - offset),
                 end: body.end.map(|end| (end + shift - offset).max(0.0)),
                 voice: voice.clone(),
                 ruby: body.ruby.clone(),
                 translations: Vec::new(),
+                background: Vec::new(),
             });
         }
         parent = from..timed.len();
@@ -692,6 +728,11 @@ fn parse_meta(text: &str) -> (Meta, Vec<(usize, Warning)>) {
     let mut meta = Meta::default();
     let mut warnings = Vec::new();
     for (ix, line) in text.lines().enumerate() {
+        // Whether it's a header depends on the row above, which `parse_sheet` knows.
+        if xlrc::background(line).is_some() {
+            continue;
+        }
+
         let Some((key, value)) = xlrc::header(line) else {
             continue;
         };
@@ -793,6 +834,18 @@ struct Body {
     words: Vec<Word>,
     ruby: Vec<Ruby>,
     end: Option<f64>,
+}
+
+impl Body {
+    fn words_moved(&self, by: f64) -> Vec<Word> {
+        self.words
+            .iter()
+            .map(|word| Word {
+                at: (word.at + by).max(0.0),
+                range: word.range.clone(),
+            })
+            .collect()
+    }
 }
 
 /// The words of a timed line: word stamps come out as ranges into the text, furigana as
@@ -908,23 +961,37 @@ fn parse_time(inner: &str) -> Option<f64> {
 
 const REST_HOLD_SECS: f64 = 4.0;
 
+/// The least a rest pushed back by a long line has to last to be worth showing.
+const REST_MIN_SECS: f64 = 1.0;
+
 pub fn weave_rests(raw: &Arc<Lyrics>, intro: bool, gap: bool, gap_secs: f64) -> Arc<Lyrics> {
     if !raw.synced || (!intro && !gap) {
         return raw.clone();
     }
     let mut lines = Vec::with_capacity(raw.lines.len() + 4);
     let mut prev_timed: Option<f64> = None;
-    for line in &raw.lines {
+    // No rest comes in while a line above is still being sung.
+    let mut sung_to = 0.0_f64;
+    for (ix, line) in raw.lines.iter().enumerate() {
         if let Some(at) = line.at {
             match prev_timed {
                 None if intro && at > gap_secs => lines.push(rest_line(0.0)),
                 Some(prev) if gap && at - prev > gap_secs => {
                     let hold = ((at - prev) * 0.5).min(REST_HOLD_SECS);
-                    lines.push(rest_line(prev + hold));
+                    let from = (prev + hold).max(sung_to);
+                    if from == prev + hold || at - from >= REST_MIN_SECS {
+                        lines.push(rest_line(from));
+                    }
                 }
                 _ => {}
             }
             prev_timed = Some(at);
+
+            for end in line.background.iter().map(|row| row.end).chain([line.end]) {
+                if let Some(end) = end.filter(|end| !strays(&raw.lines, ix, *end)) {
+                    sung_to = sung_to.max(end);
+                }
+            }
         }
         lines.push(line.clone());
     }
@@ -945,16 +1012,121 @@ pub fn rest_line(at: f64) -> Line {
     }
 }
 
+/// How far ahead of its stamp a line lights.
+const LEAD_SECS: f64 = 0.05;
+
+/// The newest line to have started. It only ever moves forward as a song plays, so it holds
+/// the scroll position while older lines may still be lit.
 pub fn active_line(lyrics: &Lyrics, position: f64) -> Option<usize> {
     let mut active = None;
     for (ix, line) in lyrics.lines.iter().enumerate() {
         match line.at {
-            Some(at) if at <= position + 0.05 => active = Some(ix),
+            Some(at) if at <= position + LEAD_SECS => active = Some(ix),
             Some(_) => break,
             None => {}
         }
     }
     active
+}
+
+/// How many later lines a line may be sung across. An end past the start of one more is taken
+/// for a wrong stamp, and the line dims when the next one starts, as one with no end does.
+const MAX_CROSSED: usize = 4;
+
+fn strays(lines: &[Line], ix: usize, end: f64) -> bool {
+    let later = lines.partition_point(|line| line.at <= lines[ix].at);
+
+    lines
+        .get(later + MAX_CROSSED)
+        .and_then(|line| line.at)
+        .is_some_and(|at| at < end)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Backing {
+    /// Neither it nor its line is being sung.
+    Off,
+    /// Its first word is still to come.
+    Waiting,
+    Sung,
+}
+
+/// A line being sung, or one with a background row being sung.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Singing {
+    pub line: usize,
+    pub lit: bool,
+    /// One per background row of the line.
+    pub background: Vec<Backing>,
+}
+
+/// Everything being sung at `position`, in sheet order. The active line is lit, with every
+/// line that shares its stamp and every line before it that hasn't reached its own end.
+pub fn singing(lyrics: &Lyrics, position: f64) -> Vec<Singing> {
+    let lines = &lyrics.lines;
+    let clock = position + LEAD_SECS;
+    let active = active_line(lyrics, position);
+    let started = active.map_or(0, |ix| ix + 1);
+
+    let mut found = Vec::new();
+
+    // A background row can come in just ahead of its line.
+    if let Some(next) = lines.get(started)
+        && next.background.iter().any(|row| row.at <= Some(clock))
+    {
+        found.extend(sung(lines, started, false, true, clock));
+    }
+
+    for ix in (0..started).rev() {
+        let at = lines[ix].at;
+        let later = lines.partition_point(|line| line.at <= at);
+        if started.saturating_sub(later) > MAX_CROSSED {
+            break;
+        }
+
+        // A blank row sharing the stamp would only add a rest mark beside the words.
+        let blank = lines[ix].text.is_empty() && lines[ix].background.is_empty();
+        let together =
+            active == Some(ix) || (!blank && active.is_some_and(|active| lines[active].at == at));
+        found.extend(sung(lines, ix, together, false, clock));
+    }
+    found.reverse();
+
+    found
+}
+
+fn sung(lines: &[Line], ix: usize, together: bool, early: bool, clock: f64) -> Option<Singing> {
+    let line = &lines[ix];
+    let holds = |end: Option<f64>| end.is_some_and(|end| end > clock && !strays(lines, ix, end));
+    let lit = !early && (together || holds(line.end));
+
+    let background: Vec<Backing> = line
+        .background
+        .iter()
+        .map(|row| match row.at <= Some(clock) {
+            _ if !lit && !holds(row.end) => Backing::Off,
+            true => Backing::Sung,
+            false if early => Backing::Off,
+            false => Backing::Waiting,
+        })
+        .collect();
+
+    let any = lit || background.iter().any(|row| *row != Backing::Off);
+    any.then_some(Singing {
+        line: ix,
+        lit,
+        background,
+    })
+}
+
+/// When the line at `ix` gives way with no end of its own: the next stamp after its own.
+pub fn sung_until(lines: &[Line], ix: usize) -> Option<f64> {
+    let at = lines[ix].at;
+    lines[ix + 1..]
+        .iter()
+        .map(|line| line.at)
+        .find(|next| next.is_some() && *next > at)
+        .flatten()
 }
 
 pub fn read_head(line: &Line, position: f64, until: Option<f64>) -> usize {

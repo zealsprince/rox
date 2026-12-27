@@ -4612,6 +4612,7 @@ lyrics-edit-warning-count = { $at } of { $count }
 lyrics-edit-warning-empty-voice = This voice has no name, so the line has none
 lyrics-edit-warning-line = Line { $line }
 lyrics-edit-warning-offset = The offset isn't a number, so it's ignored
+lyrics-edit-warning-orphan-background = This background vocal has no lyric line above it, so it doesn't show
 lyrics-edit-warning-orphan-translation = This translation has no lyric line above it, so it doesn't show
 lyrics-edit-warning-reading = A reading needs kana over kanji alone, so this one shows as text
 lyrics-edit-warning-time = This time can't be read, so the line doesn't show

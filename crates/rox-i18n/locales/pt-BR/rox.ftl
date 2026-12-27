@@ -4570,6 +4570,7 @@ lyrics-edit-warning-count = { $at } de { $count }
 lyrics-edit-warning-empty-voice = Esta voz não tem nome, então a linha fica sem nenhuma
 lyrics-edit-warning-line = Linha { $line }
 lyrics-edit-warning-offset = O deslocamento não é um número, então é ignorado
+lyrics-edit-warning-orphan-background = Este vocal de apoio não tem uma linha da letra acima, então não aparece
 lyrics-edit-warning-orphan-translation = Esta tradução não tem uma linha da letra acima, então não aparece
 lyrics-edit-warning-reading = Uma leitura vai em kana sobre kanji sozinhos, então esta aparece como texto
 lyrics-edit-warning-time = Este tempo não pode ser lido, então a linha não aparece

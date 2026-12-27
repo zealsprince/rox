@@ -4632,6 +4632,7 @@ lyrics-edit-warning-count = { $at } sur { $count }
 lyrics-edit-warning-empty-voice = Cette voix n'a pas de nom, la ligne n'en a donc aucune
 lyrics-edit-warning-line = Ligne { $line }
 lyrics-edit-warning-offset = Le décalage n'est pas un nombre, il est donc ignoré
+lyrics-edit-warning-orphan-background = Ces chœurs n'ont pas de ligne de paroles au-dessus, ils ne s'affichent donc pas
 lyrics-edit-warning-orphan-translation = Cette traduction n'a pas de ligne de paroles au-dessus, elle ne s'affiche donc pas
 lyrics-edit-warning-reading = Une lecture s'écrit en kana au-dessus de kanji seuls, celle-ci s'affiche donc comme du texte
 lyrics-edit-warning-time = Ce temps est illisible, la ligne ne s'affiche donc pas

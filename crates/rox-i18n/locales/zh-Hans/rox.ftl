@@ -4408,6 +4408,7 @@ lyrics-edit-warning-count = 第 { $at } 个，共 { $count } 个
 lyrics-edit-warning-empty-voice = 这个声部没有名字，因此该行没有声部
 lyrics-edit-warning-line = 第 { $line } 行
 lyrics-edit-warning-offset = 偏移不是数字，因此被忽略
+lyrics-edit-warning-orphan-background = 这行和声上方没有歌词行，因此不会显示
 lyrics-edit-warning-orphan-translation = 这行译文上方没有歌词行，因此不会显示
 lyrics-edit-warning-reading = 读音须用假名，且只标在汉字上，因此这个读音显示为文字
 lyrics-edit-warning-time = 无法识别这个时间，因此该行不会显示

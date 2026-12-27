@@ -4409,6 +4409,7 @@ lyrics-edit-warning-count = { $count } 件中 { $at } 件目
 lyrics-edit-warning-empty-voice = このパートに名前がないため、行にパートは付きません
 lyrics-edit-warning-line = { $line } 行目
 lyrics-edit-warning-offset = オフセットが数値ではないため、無視されます
+lyrics-edit-warning-orphan-background = このバックコーラスの上に歌詞の行がないため、表示されません
 lyrics-edit-warning-orphan-translation = この訳の上に歌詞の行がないため、表示されません
 lyrics-edit-warning-reading = 読みは漢字だけに、かなで付けます。この読みは文字として表示されます
 lyrics-edit-warning-time = この時刻が読めないため、この行は表示されません

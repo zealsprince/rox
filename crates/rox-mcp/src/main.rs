@@ -262,7 +262,8 @@ fn base_tools() -> Value {
                  no value is null. include adds sections, each null with a \
                  line under reasons when it can't be answered: tags is every \
                  tag in the file, read now; lyrics is the sheet rox holds, with \
-                 line or word timing; acoustic says whether the track has an \
+                 line or word timing, and each line's background vocals \
+                 under it; acoustic says whether the track has an \
                  acoustic description and lists its nearest neighbours as keys \
                  with a distance (0 is identical, limit sets how many); \
                  enrichment is the stored artist biography, release facts, sort \

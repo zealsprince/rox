@@ -364,17 +364,10 @@ fn lyrics_section(subject: Option<&Subject>, dir: &Path) -> Result<Value, String
             .lines
             .iter()
             .map(|line| {
-                let words: Vec<Value> = line
-                    .words
-                    .iter()
-                    .map(|word| {
-                        json!({
-                            "at": word.at,
-                            "text": line.text.get(word.range.clone()).unwrap_or_default(),
-                        })
-                    })
-                    .collect();
-                json!({ "at": line.at, "end": line.end, "text": line.text, "words": words })
+                let background: Vec<Value> = line.background.iter().map(lyrics_line).collect();
+                let mut row = lyrics_line(line);
+                row["background"] = json!(background);
+                row
             })
             .collect()
     });
@@ -386,6 +379,21 @@ fn lyrics_section(subject: Option<&Subject>, dir: &Path) -> Result<Value, String
         "text": sheet.text,
         "lines": lines,
     }))
+}
+
+fn lyrics_line(line: &lyrics::Line) -> Value {
+    let words: Vec<Value> = line
+        .words
+        .iter()
+        .map(|word| {
+            json!({
+                "at": word.at,
+                "text": line.text.get(word.range.clone()).unwrap_or_default(),
+            })
+        })
+        .collect();
+
+    json!({ "at": line.at, "end": line.end, "text": line.text, "words": words })
 }
 
 fn acoustic_section(

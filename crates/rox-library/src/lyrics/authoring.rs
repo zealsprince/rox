@@ -23,6 +23,7 @@ pub enum Row {
     Blank,
     Header,
     Translation,
+    Background,
     Lyric,
 }
 
@@ -33,6 +34,9 @@ pub fn row_kind(row: &str) -> Row {
     }
     if xlrc::translation(line).is_some() {
         return Row::Translation;
+    }
+    if xlrc::background(line).is_some() {
+        return Row::Background;
     }
 
     let timed = matches!(super::scan_head(line), super::Head::Timed { .. });
@@ -49,10 +53,26 @@ struct Head<'a> {
     voice: Option<(Range<usize>, &'a str)>,
     stamps_end: usize,
     body: usize,
+    /// Where the words stop: ahead of the bracket that closes a background row.
+    end: usize,
 }
 
 fn head(row: &str) -> Head<'_> {
     let mut at = row.len() - row.trim_start().len();
+    if row_kind(row) == Row::Background {
+        let words = &row[at + "[bg:".len()..];
+        let body = row.len() - words.trim_start().len();
+
+        // Its line has the stamp, so the row never takes one.
+        return Head {
+            stamped: true,
+            voice: None,
+            stamps_end: body,
+            body,
+            end: row.trim_end().len() - 1,
+        };
+    }
+
     let mut stamped = false;
     while let Some(inner) = bracket(&row[at..]) {
         if parse_time(inner).is_none() {
@@ -78,6 +98,7 @@ fn head(row: &str) -> Head<'_> {
         voice,
         stamps_end,
         body: at,
+        end: row.len(),
     }
 }
 
@@ -172,26 +193,55 @@ fn next_lyric(rows: &[&str], from: usize) -> Option<usize> {
     (from..rows.len()).find(|&ix| has_words(rows[ix]))
 }
 
+/// The first row from `from` on whose words take times: a lyric row, or a background row with
+/// a lyric row above it. One with none above may be a header.
+fn next_sung(rows: &[&str], from: usize) -> Option<usize> {
+    (from..rows.len()).find(|&ix| match row_kind(rows[ix]) {
+        Row::Background => {
+            let head = head(rows[ix]);
+            lyric_above(rows, ix).is_some() && !words(&rows[ix][head.body..head.end]).is_empty()
+        }
+        _ => has_words(rows[ix]),
+    })
+}
+
+/// The lyric row a background row backs.
+fn lyric_above(rows: &[&str], row: usize) -> Option<usize> {
+    let above = (0..row).rev().find(|&ix| {
+        !matches!(
+            row_kind(rows[ix]),
+            Row::Translation | Row::Background | Row::Blank
+        )
+    })?;
+
+    (row_kind(rows[above]) == Row::Lyric).then_some(above)
+}
+
 /// The row a cursor on `row` speaks for: the row itself when it holds words, the lyric row
-/// above when it sits on that row's translations.
+/// above when it sits on that row's translations or background vocals.
 pub fn lyric_row(text: &str, row: usize) -> Option<usize> {
     let rows = rows(text);
     let mut ix = row.min(rows.len().saturating_sub(1));
     loop {
         match row_kind(rows[ix]) {
             Row::Lyric if has_words(rows[ix]) => return Some(ix),
-            Row::Translation if ix > 0 => ix -= 1,
+            Row::Translation | Row::Background if ix > 0 => ix -= 1,
             _ => return None,
         }
     }
 }
 
-/// Writes `at` at the start of `row` and moves to the next row. Translation and header rows
-/// never take a stamp: the stamp goes to the next row that can, and the cursor skips them
+/// Writes `at` at the start of `row` and moves to the next row. Translation, background and
+/// header rows never take a stamp: the stamp goes to the next row that can, and the cursor skips them
 /// after it. A blank row takes one, which marks a gap. `at` of `None` only moves on.
 pub fn stamp_line(text: &str, row: usize, at: Option<f64>) -> Edited {
     let mut lines: Vec<String> = text.split('\n').map(str::to_owned).collect();
-    let stampable = |line: &str| !matches!(row_kind(line), Row::Translation | Row::Header);
+    let stampable = |line: &str| {
+        !matches!(
+            row_kind(line),
+            Row::Translation | Row::Background | Row::Header
+        )
+    };
     let from = row.min(lines.len() - 1);
 
     let ix = match (from..lines.len()).find(|&ix| stampable(&lines[ix])) {
@@ -229,10 +279,10 @@ pub fn stamp_word(text: &str, row: usize, at: f64) -> Option<Edited> {
     let rows = rows(text);
     let mut ix = row.min(rows.len() - 1);
     let (ix, word) = loop {
-        ix = next_lyric(&rows, ix)?;
+        ix = next_sung(&rows, ix)?;
         let line = rows[ix];
         let head = head(line);
-        let words = words(&line[head.body..]);
+        let words = words(&line[head.body..head.end]);
         if let Some(next) = next_word(&words) {
             break (ix, head.body + words[next].0);
         }
@@ -258,10 +308,10 @@ pub fn stamp_word(text: &str, row: usize, at: f64) -> Option<Edited> {
 
     let rows = self::rows(&out);
     let head = head(rows[ix]);
-    let words = words(&rows[ix][head.body..]);
+    let words = words(&rows[ix][head.body..head.end]);
     let cursor = match next_word(&words) {
         Some(next) => row_start(&rows, ix) + head.body + words[next].0,
-        None => match next_lyric(&rows, ix + 1) {
+        None => match next_sung(&rows, ix + 1) {
             Some(next) => row_start(&rows, next),
             None => row_start(&rows, ix) + rows[ix].len(),
         },
@@ -274,10 +324,10 @@ fn eol(text: &str) -> &'static str {
     if text.contains("\r\n") { "\r" } else { "" }
 }
 
-/// The rows under `lyric` that carry its translations.
+/// The rows under `lyric` that carry its translations, with any background rows among them.
 fn translation_rows(rows: &[&str], lyric: usize) -> Range<usize> {
     let end = (lyric + 1..rows.len())
-        .find(|&ix| row_kind(rows[ix]) != Row::Translation)
+        .find(|&ix| !matches!(row_kind(rows[ix]), Row::Translation | Row::Background))
         .unwrap_or(rows.len());
     lyric + 1..end
 }
@@ -319,7 +369,11 @@ pub fn set_translation(text: &str, lyric: usize, lang: &str, value: &str) -> Edi
         (Some(ix), false) => lines[ix] = written,
         (None, true) => {}
         (None, false) => {
-            lines.insert(block.end, written);
+            let above = block
+                .clone()
+                .rfind(|&ix| row_kind(rows[ix]) == Row::Translation)
+                .unwrap_or(lyric);
+            lines.insert(above + 1, written);
             next += 1;
         }
     }
@@ -386,7 +440,8 @@ pub fn reading_spot(text: &str, selection: Range<usize>) -> Result<ReadingSpot, 
     let start = row_start(&rows, row);
     let line = rows[row];
     let (from, to) = (selection.start - start, selection.end - start);
-    if to > line.len() || row_kind(line) != Row::Lyric || from < head(line).body {
+    let sung = matches!(row_kind(line), Row::Lyric | Row::Background);
+    if to > line.len() || !sung || from < head(line).body {
         return Err(ReadingIssue::NoKanji);
     }
 
@@ -477,12 +532,13 @@ pub fn set_reading(text: &str, base: Range<usize>, reading: &str) -> Result<Edit
     Ok(Edited { text: out, cursor })
 }
 
-/// The end of the first kanji run from `from` on with no reading after it, in lyric rows.
+/// The end of the first kanji run from `from` on with no reading after it, in lyric and
+/// background rows.
 pub fn next_bare_kanji(text: &str, from: usize) -> Option<usize> {
     let rows = rows(text);
     let first = text[..from].matches('\n').count();
     for (ix, line) in rows.iter().enumerate().skip(first) {
-        if row_kind(line) != Row::Lyric {
+        if !matches!(row_kind(line), Row::Lyric | Row::Background) {
             continue;
         }
         let start = row_start(&rows, ix);
@@ -690,15 +746,23 @@ pub fn set_details(text: &str, details: &Details) -> String {
     lines.join("\n")
 }
 
-/// Takes the word stamps out of every lyric row, and the line stamps too unless
+/// Takes the word stamps out of every lyric and background row, and the line stamps too unless
 /// `words_only`. A row that held only a stamp is left blank.
 pub fn strip_times(text: &str, words_only: bool) -> String {
     let lines: Vec<String> = rows(text)
         .into_iter()
         .map(|line| {
-            if row_kind(line) != Row::Lyric {
-                return line.to_owned();
+            match row_kind(line) {
+                Row::Lyric => {}
+
+                Row::Background => {
+                    let end = head(line).end;
+                    return format!("{}{}", strip_word_stamps(&line[..end]), &line[end..]);
+                }
+
+                _ => return line.to_owned(),
             }
+
             let line = match words_only {
                 true => line,
                 false => strip_leading_stamps(line),

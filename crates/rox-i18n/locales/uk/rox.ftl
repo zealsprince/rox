@@ -4645,6 +4645,7 @@ lyrics-edit-warning-count = { $at } з { $count }
 lyrics-edit-warning-empty-voice = Цей голос не має імені, тож у рядка голосу немає
 lyrics-edit-warning-line = Рядок { $line }
 lyrics-edit-warning-offset = Зсув не є числом, тож його не враховано
+lyrics-edit-warning-orphan-background = Над цим бек-вокалом немає рядка тексту, тож він не показується
 lyrics-edit-warning-orphan-translation = Над цим перекладом немає рядка тексту, тож він не показується
 lyrics-edit-warning-reading = Читання пишеться каною лише над кандзі, тож це показане як текст
 lyrics-edit-warning-time = Цей час не читається, тож рядок не показується

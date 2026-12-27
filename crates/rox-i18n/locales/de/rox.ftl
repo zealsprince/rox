@@ -4552,6 +4552,7 @@ lyrics-edit-warning-count = { $at } von { $count }
 lyrics-edit-warning-empty-voice = Diese Stimme hat keinen Namen, die Zeile hat also keine
 lyrics-edit-warning-line = Zeile { $line }
 lyrics-edit-warning-offset = Der Versatz ist keine Zahl und wird ignoriert
+lyrics-edit-warning-orphan-background = Dieser Hintergrundgesang hat keine Songtextzeile darüber und wird nicht gezeigt
 lyrics-edit-warning-orphan-translation = Diese Übersetzung hat keine Songtextzeile darüber und wird nicht gezeigt
 lyrics-edit-warning-reading = Eine Lesung braucht Kana über reinen Kanji, diese erscheint daher als Text
 lyrics-edit-warning-time = Diese Zeit ist nicht lesbar, die Zeile wird nicht gezeigt

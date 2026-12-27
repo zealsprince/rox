@@ -1333,7 +1333,7 @@ impl TrackTable {
                             GroupName::Album(..) => String::new(),
                         }
                     }
-                    Kind::Track => String::new(),
+                    Kind::Track | Kind::Extra(_) => String::new(),
                 };
 
                 let name_reading = match self.group_by {
@@ -1349,6 +1349,7 @@ impl TrackTable {
                     | Kind::OriginalYear
                     | Kind::Composer
                     | rox_library::text_kinds!()
+                    | Kind::Extra(_)
                     | Kind::Track => "",
                 };
                 group_head::GroupHead {
@@ -1903,7 +1904,7 @@ impl TableDelegate for TrackTable {
                         move |submenu, window, cx| {
                             track_columns::group_submenus(
                                 submenu,
-                                column_choices(),
+                                panel.read(cx).column_choices(cx),
                                 &panel,
                                 window,
                                 cx,
@@ -3737,9 +3738,20 @@ impl LibraryPanel {
             .collect()
     }
 
+    fn column_defs(&self, cx: &App) -> Vec<&'static ColumnDef> {
+        let library = self.state.library.read(cx);
+        let shown = self.columns_shown.iter().map(|key| key.as_ref());
+
+        columns::listed(library.projection().map(|p| &**p), shown)
+    }
+
+    fn column_choices(&self, cx: &App) -> Vec<Choice<Self>> {
+        choices_of(self.column_defs(cx))
+    }
+
     fn column_checklist(&self, cx: &mut Context<Self>) -> Div {
         let shown = self.shown_columns(cx);
-        let entries = columns::offered().map(|def| {
+        let entries = self.column_defs(cx).into_iter().map(|def| {
             let key = def.key;
             let on = shown.contains(key);
             let toggle = cx
@@ -4539,8 +4551,9 @@ impl Panel for LibraryPanel {
         let menu = menu.separator().label(rox_i18n::t!("library-menu-display"));
 
         let panel = cx.entity();
+        let choices = self.column_choices(cx);
         let submenu = PopupMenu::build(window, cx, move |submenu, window, cx| {
-            track_columns::group_submenus(submenu, column_choices(), &panel, window, cx)
+            track_columns::group_submenus(submenu, choices, &panel, window, cx)
         });
         let menu = menu.item(PopupMenuItem::submenu(
             rox_i18n::t!("library-columns"),
@@ -5098,9 +5111,9 @@ impl Render for ColumnRenameWindow {
     }
 }
 
-/// The library's columns as grouped menu checks, read off the panel's own copy of what's shown.
-fn column_choices() -> Vec<Choice<LibraryPanel>> {
-    columns::offered()
+/// `defs` as grouped menu checks, read off the panel's own copy of what's shown.
+fn choices_of(defs: Vec<&'static ColumnDef>) -> Vec<Choice<LibraryPanel>> {
+    defs.into_iter()
         .map(|def| {
             let key = def.key;
             Choice {

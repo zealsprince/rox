@@ -122,10 +122,15 @@ impl Projection {
         }
 
         enum Check<'a> {
-            Sym { column: &'a [u32], ok: Vec<bool> },
+            Sym {
+                column: &'a [u32],
+                ok: Vec<bool>,
+            },
             Comment(Vec<bool>),
             Composer(Vec<bool>),
             Text(TextTag, Vec<bool>),
+            /// By row, since few rows have any one of these tags.
+            Extra(Vec<bool>),
             Year(Vec<bool>),
             OriginalYear(Vec<bool>),
         }
@@ -222,6 +227,16 @@ impl Projection {
                             .collect(),
                     )
                 }
+
+                FilterField::Extra(tag) => {
+                    let hit = |s: &str| values.iter().any(|v| composer_has(s, v, fold));
+                    let none = hit("");
+
+                    Check::Extra(match self.extras.get(*tag) {
+                        Some(column) => column.matching(self.len(), none, hit),
+                        None => vec![none; self.len()],
+                    })
+                }
             })
             .collect();
 
@@ -244,6 +259,7 @@ impl Projection {
                         Check::Comment(ok) => ok[self.comment_sym(i) as usize],
                         Check::Composer(ok) => ok[self.composer_sym(i) as usize],
                         Check::Text(tag, ok) => ok[self.text_sym(*tag, i) as usize],
+                        Check::Extra(ok) => ok[i],
                         Check::Year(ok) => ok[self.year[i] as usize],
                         Check::OriginalYear(ok) => ok[self.original_or_own(i).year as usize],
                     })

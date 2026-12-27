@@ -4592,6 +4592,51 @@ fn a_custom_tag_is_searched_and_sorted_by() {
 }
 
 #[test]
+fn a_custom_tag_narrows_to_its_picks() {
+    use crate::extra_tags::ExtraTag;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let (_db, conn) = sorted_library(
+        &tmp,
+        "custom-picks",
+        &[
+            moody("/m/1.flac", "Bare", &[]),
+            moody("/m/2.flac", "Warm", &[("MOOD", "Warm")]),
+            moody("/m/3.flac", "Both", &[("Mood", "calm; warm")]),
+            moody("/m/4.flac", "Comma", &[("Mood", "calm, slow")]),
+        ],
+    );
+    let p = Projection::load_serial(&conn, true).unwrap();
+    let mood = FilterField::Extra(ExtraTag::of_key("tag:mood").unwrap());
+    let era = FilterField::Extra(ExtraTag::of_key("tag:era").unwrap());
+
+    let picked = |field: FilterField, picks: &[&str]| -> Vec<String> {
+        let mut filter = FilterSet::default();
+        for pick in picks {
+            filter.toggle(field, pick);
+        }
+
+        let saved = serde_json::to_string(&filter).unwrap();
+        let filter: FilterSet = serde_json::from_str(&saved).unwrap();
+        let mask = p.filter_mask(&filter).unwrap();
+        let mut titles: Vec<String> = (0..p.len())
+            .filter(|&row| mask[row])
+            .map(|row| p.title.get(row).to_string())
+            .collect();
+        titles.sort();
+        titles
+    };
+
+    assert_eq!(picked(mood, &["warm"]), ["Both", "Warm"]);
+    assert_eq!(picked(mood, &["calm"]), ["Both"], "a comma is in the value");
+    assert_eq!(picked(mood, &["Warm", "calm, slow"]).len(), 3);
+    assert_eq!(picked(mood, &[""]), ["Bare"]);
+    assert_eq!(picked(mood, &["", "calm"]), ["Bare", "Both"]);
+    assert!(picked(era, &["1990s"]).is_empty());
+    assert_eq!(picked(era, &[""]).len(), 4, "no track has the tag");
+}
+
+#[test]
 fn a_patched_library_reads_the_new_custom_tags() {
     let tmp = tempfile::tempdir().unwrap();
     let rows = [

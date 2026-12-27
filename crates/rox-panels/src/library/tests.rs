@@ -1,4 +1,5 @@
 use super::*;
+use rox_library::extra_tags::{CustomTag, ExtraTag};
 use rox_library::projection::FilterSet;
 use rox_library::{TrackRow, store};
 
@@ -611,22 +612,39 @@ fn a_folded_composer_is_saved_and_found_by_name() {
 }
 
 #[test]
+fn a_shown_tag_column_stays_listed_when_no_track_has_the_tag() {
+    let key = ExtraTag::Custom(CustomTag::spelled("Franchise").unwrap()).key();
+    let keys = |shown: &[&'static str]| -> Vec<&str> {
+        columns::listed(None, shown.iter().copied())
+            .iter()
+            .map(|def| def.key)
+            .collect()
+    };
+
+    assert!(!keys(&[]).contains(&key));
+    let listed = keys(&["title", key]);
+    assert_eq!(listed.iter().filter(|&&k| k == key).count(), 1);
+    assert_eq!(listed.iter().filter(|&&k| k == "title").count(), 1);
+}
+
+#[test]
 fn the_column_menus_offer_every_column_once_under_its_group() {
-    let offered: Vec<&str> = columns::offered().map(|def| def.key).collect();
-    let choices = column_choices();
-    assert_eq!(choices.len(), offered.len());
+    let listed = columns::listed(None, std::iter::empty());
+    let choices = choices_of(listed.clone());
+    assert_eq!(choices.len(), listed.len());
 
     let lines = track_columns::grouped(choices, |choice| choice.group);
-    let mut listed: Vec<String> = lines
+    let mut in_menus: Vec<String> = lines
         .iter()
         .flat_map(|(_, choices)| choices.iter().map(|choice| choice.label.to_string()))
         .collect();
-    let mut labels: Vec<String> = columns::offered()
-        .map(|def| def.label.to_string())
-        .collect();
-    listed.sort();
+    let mut labels: Vec<String> = listed.iter().map(|def| def.label.to_string()).collect();
+    in_menus.sort();
     labels.sort();
-    assert_eq!(listed, labels, "each column in exactly one group's submenu");
+    assert_eq!(
+        in_menus, labels,
+        "each column in exactly one group's submenu"
+    );
 
     let group_of = |key: &str| columns::column_def(key).map(|def| def.group);
     assert_eq!(group_of("title"), Some(track_columns::ColumnGroup::Basics));

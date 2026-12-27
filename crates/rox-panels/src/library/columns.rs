@@ -390,6 +390,24 @@ pub fn extra_columns(library: &Projection) -> impl Iterator<Item = &'static Colu
     stored.chain(custom).map(extra_column)
 }
 
+/// Every column the Songs table can show: the offered ones, those of `extra_columns`, and any of
+/// the `shown` keys whose tag no track has.
+pub fn listed<'a>(
+    library: Option<&Projection>,
+    shown: impl Iterator<Item = &'a str>,
+) -> Vec<&'static ColumnDef> {
+    let extra = library.into_iter().flat_map(extra_columns);
+    let mut all: Vec<&'static ColumnDef> = offered().chain(extra).collect();
+
+    for tag in shown.filter_map(ExtraTag::of_key) {
+        if !all.iter().any(|def| def.key == tag.key()) {
+            all.push(extra_column(tag));
+        }
+    }
+
+    all
+}
+
 /// The column of a tag, kept once per name it has been shown under: a stored one's follows the
 /// language, and a custom one's the files.
 fn extra_column(tag: ExtraTag) -> &'static ColumnDef {
@@ -613,7 +631,7 @@ fn whole_group_key(kind: Kind, key: SortKey) -> Option<SortKey> {
 
         rox_library::text_kinds!() => kind.text().and_then(SortKey::of_text) == Some(own),
 
-        Kind::Track => false,
+        Kind::Track | Kind::Extra(_) => false,
     };
 
     whole.then_some(own)

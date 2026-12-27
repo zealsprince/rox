@@ -143,7 +143,7 @@ impl Projection {
         // By row, since few rows have any one of these tags.
         let tagged = |tag: ExtraTag, hit: &dyn Fn(&str) -> bool| -> Vec<bool> {
             match self.extras.get(tag) {
-                Some(column) => column.matching(self.len(), hit),
+                Some(column) => column.matching(self.len(), false, hit),
                 None => vec![false; self.len()],
             }
         };

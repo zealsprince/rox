@@ -86,6 +86,11 @@ impl Units {
                 }))
             }
 
+            SortKey::Extra(tag) => letters(units.map(|unit| {
+                self.tagged(p, tag, unit)
+                    .map_or("", |row| p.extra(tag, row))
+            })),
+
             _ => Vec::new(),
         }
     }

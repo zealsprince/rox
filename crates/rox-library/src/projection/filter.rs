@@ -23,6 +23,8 @@ pub enum FilterField {
     Lyricist,
     Arranger,
     Remixer,
+    /// A tag with no projection column of its own.
+    Extra(ExtraTag),
 }
 
 impl FilterField {
@@ -167,7 +169,8 @@ pub fn comment_has(s: &str, pick: &str, fold: bool) -> bool {
     comment_items(s).any(|item| crate::value_eq(item, pick, fold))
 }
 
-/// The scanner joins several composers with "; ", and a name can hold commas of its own.
+/// The scanner joins several composers with "; ", and a name can hold commas of its own. Text
+/// tags and custom tags are joined and split the same way.
 pub fn composer_items(s: &str) -> impl Iterator<Item = &str> {
     s.split(';').map(str::trim).filter(|item| !item.is_empty())
 }

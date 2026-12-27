@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use gpui::{Axis, DragMoveEvent, ScrollHandle, relative};
 use rox_core::settings::orders::{self, SavedOrder};
 use rox_library::fold::fold;
-use rox_library::order::{Cut, Kind, Order, Sort, choices, keys};
+use rox_library::order::{Cut, Kind, Order, Sort, choices, keys, offers_extras};
 use rox_panel_api::order::{self as order_ui, PreviewRow, SAVED_SECTION};
 use rox_panel_api::panel::{Captions, arrange_editor_captioned};
 use rox_panel_kit::{EdgeScroll, Tip};
@@ -57,6 +57,8 @@ pub(super) fn kind_label(kind: Kind) -> SharedString {
 
             None => SharedString::default(),
         },
+
+        Kind::Extra(tag) => order_ui::extra_label(tag),
     }
 }
 
@@ -721,6 +723,12 @@ impl SettingsWindow {
             })
         });
 
+        let tags = (!by_hand && offers_extras(kind))
+            .then(|| {
+                order_ui::tag_button(&self.state.library, &form.sorts, Self::set_order_sorts, cx)
+            })
+            .flatten();
+
         let head = settings_ui::block_header(
             div().min_w_0().truncate().child(title),
             div()
@@ -731,6 +739,7 @@ impl SettingsWindow {
                 .gap(tokens::SPACE_XS)
                 .child(kinds)
                 .children(ways)
+                .children(tags)
                 .children(start),
         );
 
@@ -821,7 +830,10 @@ impl SettingsWindow {
 
         let editor = arrange_editor_captioned(
             "order-sorts",
-            order_ui::sort_entries(form.kind, keys(form.kind)),
+            order_ui::sort_entries(
+                form.kind,
+                order_ui::editor_keys(keys(form.kind), &form.sorts),
+            ),
             &form.sorts,
             Captions {
                 placed: rox_i18n::t!("order-sort-by"),

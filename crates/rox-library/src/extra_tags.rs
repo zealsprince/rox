@@ -37,7 +37,7 @@ static SPELLINGS: LazyLock<RwLock<HashMap<&'static str, Option<&'static str>>>> 
 
 /// A tag by the name files give it, whatever its case. Holds what a search types for it:
 /// `tag:mood`, or `tag:"album mood"`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CustomTag(&'static str);
 
 impl CustomTag {
@@ -119,7 +119,7 @@ fn nameable(name: &str) -> bool {
         && !name.contains(|c: char| c == '"' || c.is_control())
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ExtraTag {
     /// One of `TextTag::STORED`.
     Stored(TextTag),
@@ -178,20 +178,25 @@ pub struct TagColumn {
 
 impl TagColumn {
     pub fn value(&self, row: u32) -> &str {
-        match self.rows.binary_search_by_key(&row, |&(row, _)| row) {
-            Ok(at) => &self.values[self.rows[at].1 as usize],
-            Err(_) => "",
-        }
+        self.place(row).map_or("", |at| &self.values[at])
+    }
+
+    /// The place among `values` of the row's value.
+    pub fn place(&self, row: u32) -> Option<usize> {
+        let at = self.rows.binary_search_by_key(&row, |&(row, _)| row).ok()?;
+
+        Some(self.rows[at].1 as usize)
     }
 
     pub fn values(&self) -> impl Iterator<Item = &str> {
         self.values.iter().map(|value| &**value)
     }
 
-    /// A flag for each of `len` rows: whether it has a value `hit` takes.
-    pub(crate) fn matching(&self, len: usize, hit: impl Fn(&str) -> bool) -> Vec<bool> {
+    /// A flag for each of `len` rows: whether it has a value `hit` takes, `none` for one with
+    /// no value.
+    pub(crate) fn matching(&self, len: usize, none: bool, hit: impl Fn(&str) -> bool) -> Vec<bool> {
         let hits: Vec<bool> = self.values().map(hit).collect();
-        let mut out = vec![false; len];
+        let mut out = vec![none; len];
 
         for &(row, value) in &self.rows {
             out[row as usize] = hits[value as usize];

@@ -1285,6 +1285,11 @@ pub struct ComposerNames {
 
 impl ComposerNames {
     fn new(composers: &SymTable, fold: bool) -> Self {
+        Self::of(composers.strings.iter().map(String::as_str), fold)
+    }
+
+    /// The single names inside each of `values`, a value's place being its symbol.
+    pub(crate) fn of<'a>(values: impl Iterator<Item = &'a str>, fold: bool) -> Self {
         let norm = |s: &str| {
             if fold {
                 crate::fold::fold(s)
@@ -1296,8 +1301,8 @@ impl ComposerNames {
         // First casing seen wins the display, the way a folded library merges symbols.
         let mut seen: HashMap<String, usize> = HashMap::new();
         let mut names: Vec<String> = Vec::new();
-        let mut held: Vec<Vec<usize>> = Vec::with_capacity(composers.strings.len());
-        for s in &composers.strings {
+        let mut held: Vec<Vec<usize>> = Vec::with_capacity(values.size_hint().0);
+        for s in values {
             let mut items: Vec<&str> = composer_items(s).collect();
             if items.is_empty() {
                 items.push("");

@@ -628,7 +628,7 @@
                               },
                               {
                                 "id": "c-d",
-                                "name": "Dark / Light",
+                                "name": "Double Size",
                                 "place": {
                                   "anchor": "top_left",
                                   "position": [
@@ -659,11 +659,40 @@
                                   "asset": "c-d-down"
                                 },
                                 "ease": 0,
-                                "action": "toggle_theme",
-                                "state": "app.theme",
+                                "action": "toggle_double_size",
+                                "state": "app.double_size",
+                                "also": [
+                                  "app.theme"
+                                ],
                                 "cases": [
                                   {
-                                    "when": "light",
+                                    "when": "on",
+                                    "visible": true,
+                                    "opacity": 1.0,
+                                    "asset": "c-d-down",
+                                    "pressed": {
+                                      "opacity": 1.0,
+                                      "asset": "c-d-down"
+                                    }
+                                  },
+                                  {
+                                    "when": "on",
+                                    "also": {
+                                      "app.theme": "light"
+                                    },
+                                    "visible": true,
+                                    "opacity": 1.0,
+                                    "asset": "c-d-down-light",
+                                    "pressed": {
+                                      "opacity": 1.0,
+                                      "asset": "c-d-down-light"
+                                    }
+                                  },
+                                  {
+                                    "when": "",
+                                    "also": {
+                                      "app.theme": "light"
+                                    },
                                     "visible": true,
                                     "opacity": 1.0,
                                     "asset": "c-d-light",
@@ -4431,12 +4460,12 @@
                                                           ],
                                                           [
                                                             1,
-                                                            0.0
+                                                            0.261
                                                           ]
                                                         ],
                                                         "run_when_idle": false
                                                       },
-                                                      "scale": 0.5,
+                                                      "scale": 1.0,
                                                       "show_preset_name": true,
                                                       "show_controls": true,
                                                       "colors": "preset",
@@ -6507,7 +6536,7 @@
                               },
                               {
                                 "id": "c-d",
-                                "name": "Dark / Light",
+                                "name": "Double Size",
                                 "place": {
                                   "anchor": "top_left",
                                   "position": [
@@ -6538,11 +6567,40 @@
                                   "asset": "c-d-down"
                                 },
                                 "ease": 0,
-                                "action": "toggle_theme",
-                                "state": "app.theme",
+                                "action": "toggle_double_size",
+                                "state": "app.double_size",
+                                "also": [
+                                  "app.theme"
+                                ],
                                 "cases": [
                                   {
-                                    "when": "light",
+                                    "when": "on",
+                                    "visible": true,
+                                    "opacity": 1.0,
+                                    "asset": "c-d-down",
+                                    "pressed": {
+                                      "opacity": 1.0,
+                                      "asset": "c-d-down"
+                                    }
+                                  },
+                                  {
+                                    "when": "on",
+                                    "also": {
+                                      "app.theme": "light"
+                                    },
+                                    "visible": true,
+                                    "opacity": 1.0,
+                                    "asset": "c-d-down-light",
+                                    "pressed": {
+                                      "opacity": 1.0,
+                                      "asset": "c-d-down-light"
+                                    }
+                                  },
+                                  {
+                                    "when": "",
+                                    "also": {
+                                      "app.theme": "light"
+                                    },
                                     "visible": true,
                                     "opacity": 1.0,
                                     "asset": "c-d-light",
@@ -9246,7 +9304,7 @@
   },
   "meta": {
     "author": "zealsprince",
-    "description": "Winamp the way it was: a beveled player deck with an equalizer strip and a playlist docked under it, in a hand-drawn pixel skin. PL puts the playlist away, a wide window docks it alongside, and the mini layout is a one-row shade.",
+    "description": "Winamp the way it was: a beveled player deck with an equalizer strip and a playlist docked under it, in a hand-drawn pixel skin. It opens at half scale, as small as it used to be, and D doubles it. PL puts the playlist away, a wide window docks it alongside, and the mini layout is a one-row shade.",
     "created": "2026-07-23",
     "updated": "2026-12-27"
   },
@@ -9276,7 +9334,8 @@
       "rounding": 0.0,
       "knob": true
     },
-    "seams": false
+    "seams": false,
+    "default_ui_scale": "50%"
   },
   "icons": {
     "window-close": "icon-window-close",

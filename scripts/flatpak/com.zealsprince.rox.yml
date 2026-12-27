@@ -90,7 +90,27 @@ modules:
         url: https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz
         sha256: ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e
 
-  # Encoders are cut down to what Convert offers. Decoders, demuxers and
+  # Plays AV1 video covers. ffmpeg's own av1 decoder only drives a graphics card's, and hardware
+  # decoding is off below. Linked into ffmpeg, so nothing of it is left to install.
+  - name: dav1d
+    buildsystem: meson
+    config-opts:
+      - -Ddefault_library=static
+      - -Denable_tools=false
+      - -Denable_tests=false
+    cleanup:
+      - /include
+      - /lib/pkgconfig
+      - /lib/*.a
+    post-install:
+      - install -Dm644 -t /app/share/licenses/com.zealsprince.rox/dav1d COPYING
+    sources:
+      - type: archive
+        url: https://downloads.videolan.org/pub/videolan/dav1d/1.6.0/dav1d-1.6.0.tar.xz
+        sha256: bf6e056c1260cd0de03bacc41a49c738809750c7c3544ec2629070dc512562b7
+
+  # Encoders are cut down to what Convert offers, plus rawvideo and
+  # wrapped_avframe, which hand a video cover's frames to rox. Decoders, demuxers and
   # muxers stay at their defaults: the library holds every format
   # rox_library::scanner::EXTENSIONS lists and ffmpeg has to read them all.
   # ffprobe is only used by tests. If configure ever fails to find opus or
@@ -110,10 +130,11 @@ modules:
       - --disable-devices
       - --disable-hwaccels
       - --disable-encoders
-      - --enable-encoder=flac,libmp3lame,libopus,libvorbis,pcm_s16le,pcm_s24le,pcm_f32le
+      - --enable-encoder=flac,libmp3lame,libopus,libvorbis,pcm_s16le,pcm_s24le,pcm_f32le,rawvideo,wrapped_avframe
       - --enable-libmp3lame
       - --enable-libopus
       - --enable-libvorbis
+      - --enable-libdav1d
     cleanup:
       - /include
       - /lib/pkgconfig

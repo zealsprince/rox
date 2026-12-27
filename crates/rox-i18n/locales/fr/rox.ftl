@@ -3,6 +3,14 @@
 ### surface ; la description d'une ligne est un attribut sur le
 ### message de son libellé.
 
+## Language
+
+# Which language this file is in. An imported file is read by these two:
+# language-code is the language's BCP 47 tag, like sv, pt-BR or zh-Hans, and
+# language-name is the language's own name for itself.
+language-code = fr
+language-name = Français
+
 ## Shared widgets
 tracking-title = Suivi
 tracking-follow = Suivre la lecture
@@ -330,9 +338,41 @@ unsaved-discard = Abandonner
 ## Settings: language
 settings-language = Langue
     .description = La langue de l'interface ; Système se cale sur la liste du système d'exploitation et retombe sur l'anglais si rien ne correspond
-    .keywords = langue traduction localisation
+    .keywords = langue traduction localisation importer import ftl
 settings-language-system = (Langue du système)
 settings-language-search = Rechercher une langue
+settings-language-imported = { $name } (importé)
+settings-language-missing = { $language } (indisponible)
+settings-language-import = Importer une langue...
+settings-language-get = Obtenir des langues
+settings-language-imported-title = Langues importées
+settings-language-count = { $done } textes traduits sur { $total }
+settings-language-added = { $name } ajouté
+settings-language-added-part = { $done } textes sur { $total } sont traduits. Les autres sont en anglais.
+settings-language-left-out = { $count ->
+    [one] { $count } texte du fichier est inutilisable.
+   *[other] { $count } textes du fichier sont inutilisables.
+}
+settings-language-left-out-first = Ligne { $line }, { $key } : { $reason }
+settings-language-skipped = Impossible de charger { $file }
+settings-language-remove-body = La copie gardée par rox est supprimée. Le fichier importé reste où il est.
+settings-language-remove-failed = Impossible de retirer { $file } : { $reason }
+settings-language-too-large = Le fichier dépasse { $mib } Mo
+settings-language-not-text = Le fichier n'est pas du texte UTF-8
+settings-language-character = La ligne { $line } contient un caractère impossible à afficher
+settings-language-syntax = Impossible de lire la ligne { $line } : { $reason }
+settings-language-deep = La ligne { $line } a trop de parties imbriquées
+settings-language-no-code = Le fichier ne dit pas dans quelle langue il est. Ajoute-lui un message language-code, ou donne-lui comme nom le code de la langue, par exemple sv.ftl.
+settings-language-bad-code = « { $code } » n'est pas un code de langue. Il devrait ressembler à sv ou pt-BR.
+settings-language-nothing = Le fichier ne contient aucun des textes que rox utilise
+settings-language-why-variable = rox n'a pas de valeur pour { $name } dans ce texte
+settings-language-why-reference = il renvoie à { $name }, absent du fichier
+settings-language-why-loop = il renvoie à lui-même
+settings-language-why-long = il est trop long
+settings-language-why-function = il utilise la fonction { $name }, et rox n'en a aucune
+settings-language-why-character = il contient un caractère impossible à afficher
+settings-language-why-number = il contient un nombre trop long
+settings-language-why-twice = il figure deux fois dans le fichier
 picker-no-matches = Aucun résultat
 command-palette-recent = Récentes
 command-palette-unavailable = Indisponible pour le moment
@@ -778,6 +818,9 @@ button-state-speed-at-active = Activée
 button-state-keep-pitch = Conserver la hauteur
 button-state-keep-pitch-off = Désactivé
 button-state-keep-pitch-on = Activé
+button-state-pitch = Hauteur
+button-state-pitch-normal = Normale
+button-state-pitch-changed = Décalée
 button-state-sleep = Minuterie de sommeil
 button-state-sleep-armed = Armé
 button-state-sleep-off = Désactivé
@@ -900,8 +943,15 @@ button-editor-layout-none = Choisir une disposition
 button-layout-leave = Quitter { $name }
 button-layout-missing = Cet espace de travail n'a pas de disposition nommée { $name }
 button-layout-unset = Aucune disposition choisie
+controls-show-as = Afficher en
+    .description = Une rangée d'icônes, ou une liste avec un nom et un état sur chaque ligne
+controls-show-as-list = Liste
+controls-show-as-row = Rangée
+controls-slider-speed = Curseur de vitesse
+controls-slider-pitch = Curseur de hauteur
+controls-slider-volume = Curseur de volume
 button-editor-view = Vue/onglet
-    .description = Ce qu'affiche un clic. Une vue de la Navigation portant ce nom passe d'abord, puis un panneau dans un onglet, un tiroir ou une diapositive.
+    .description = Ce qu'affiche un clic. Une vue de la Navigation portant ce nom passe d'abord, puis un panneau dans un onglet, un tiroir, une bulle ou une diapositive.
 button-editor-view-none = Choisir une vue ou un onglet
 button-editor-jump-view-description = La vue ou l'onglet à afficher avant le saut, pour que la piste en cours y apparaisse. Sans choix, toutes les listes de la fenêtre sautent et rien d'autre ne change.
 button-editor-jump-view-none = Garder la vue actuelle
@@ -1245,7 +1295,6 @@ settings-page-keymap = Raccourcis
 settings-page-layout = Disposition
 settings-page-library = Bibliothèque
 settings-page-mcp = MCP
-settings-page-ml-models = Modèles ML
 settings-page-playback = Lecture
 settings-page-plugins = Plugins
 settings-page-providers = Fournisseurs
@@ -1355,6 +1404,16 @@ settings-appearance-resize-border = Bordure de redimensionnement
     .description = Redimensionner les fenêtres principales en glissant leurs bords ; ne s'applique qu'avec les décorations système désactivées, et le désactiver laisse l'accrochage et Win+flèche comme moyen de redimensionner
 settings-appearance-rounding = Arrondi
     .description = Arrondir les coins de chaque panneau vers le fond
+settings-group-album-art = Pochette
+settings-group-edges = Bordures et espacement
+settings-group-sliders = Curseurs
+settings-group-presets = Préréglages
+settings-group-beat = Réaction au rythme
+settings-group-performance = Performances
+settings-group-look = Apparence
+settings-group-device = Périphérique
+settings-group-format = Format
+settings-group-updates = Mises à jour
 settings-appearance-section-colors = Couleurs
 settings-appearance-section-frame = Cadre
 settings-appearance-section-interface = Interface
@@ -1579,11 +1638,12 @@ settings-integrations-discord-status-line-app = Nom de l'application
 settings-integrations-discord-status-line-first = Première ligne
 settings-integrations-discord-status-line-second = Deuxième ligne
 settings-integrations-ffmpeg-binary = Binaire FFmpeg
-    .description = Quel ffmpeg effectue les conversions ; laisse vide pour une version placée dans le dossier de données de rox, puis Dossiers de programmes, puis le PATH
-settings-integrations-ffmpeg-fail-note = Convertir reste caché tant que ffmpeg ne pointe pas vers un binaire qui marche
+    .description = Quel ffmpeg effectue les conversions ; laisse vide pour une version placée dans le dossier de données de rox, puis Dossiers de programmes, le PATH et celui téléchargé par rox
+settings-integrations-ffmpeg-downloaded = Téléchargé par rox, { $size } sur le disque
+settings-integrations-ffmpeg-fail-note = Convertir des fichiers et lire des pochettes vidéo nécessite un ffmpeg qui fonctionne
 settings-integrations-ffmpeg-fail-title = Ce ffmpeg n'a pas démarré
-settings-integrations-ffmpeg-missing-note = Convertir reste caché ; installe ffmpeg ou pointe le chemin vers un binaire
-settings-integrations-ffmpeg-missing-note-flatpak = Convertir reste caché. Dépose une version statique de ffmpeg dans le dossier de données de rox ; celle installée sur ton système ne peut pas tourner dans le bac à sable.
+settings-integrations-ffmpeg-missing-note = Il est nécessaire pour convertir des fichiers et lire des pochettes vidéo. Installe ffmpeg, pointe le chemin vers un binaire ou configure-le ici.
+settings-integrations-ffmpeg-missing-note-flatpak = Il est nécessaire pour convertir des fichiers et lire des pochettes vidéo. Configure-le ici ou dépose une version statique de ffmpeg dans le dossier de données de rox ; celle installée sur ton système ne peut pas tourner dans le bac à sable.
 settings-integrations-ffmpeg-missing-title = Aucun ffmpeg fonctionnel trouvé
 settings-integrations-ffmpeg-ok-note = ffmpeg marche. Convertir est disponible.
 settings-integrations-ffmpeg-reveal = Afficher le dossier de données
@@ -1845,6 +1905,8 @@ settings-playback-continuation-weighted = Pondéré
     .description = Piocher dans toute la bibliothèque, ce que tu n'as jamais joué en premier et ce que tu as écouté récemment en dernier
 settings-playback-keep-groupings = Garder les regroupements ensemble
     .description = Les pistes d'un album qui ont le même regroupement s'enchaînent dans l'ordre de l'album, quand l'ordre de lecture est sur Au hasard ou Proches. Pour créer un groupe, sélectionnez les pistes, modifiez leurs tags et donnez-leur le même regroupement
+settings-playback-grouping-adds = Ajout d'une partie d'un regroupement
+    .description = Un regroupement, ce sont les pistes d'un album qui ont le même tag Regroupement. Voici ce qui est ajouté quand vous en mettez certaines dans la file ou une playlist sans prendre les autres. Lire une piste n'en ajoute jamais d'autres
 settings-playback-keep-playing = Continuer la lecture
     .description = Ce qui joue quand la file se vide. Ce qu'il choisit rejoint la chronologie comme le reste, où tu peux le voir et le retirer. Avec l'Ordre de lecture sur Proches, il continue de trouver des pistes qui sonnent comme celle en cours, quel que soit ce choix
     .keywords = continuer remplir automatique file
@@ -1906,6 +1968,8 @@ settings-playback-speed = Vitesse
     .description = À quelle vitesse la file est lue. Une station est toujours lue à vitesse normale
 settings-playback-keep-pitch = Conserver la hauteur
     .description = Lit plus vite ou plus lentement à la hauteur de l'enregistrement. Désactivé, la hauteur suit la vitesse : plus vite sonne plus aigu, plus lentement plus grave
+settings-playback-pitch = Hauteur
+    .description = Monte ou baisse la hauteur par demi-tons, jusqu'à une octave dans chaque sens, sans changer la vitesse de lecture. Quand Conserver la hauteur est désactivé, cela s'ajoute au changement dû à la vitesse
 settings-playback-shuffle-random = Au hasard
     .description = L'aléatoire au sens où tout le monde l'entend. Ce qui vient joue dans un ordre quelconque
 settings-playback-shuffle-similar = Proches
@@ -2358,6 +2422,8 @@ settings-storage-model-fallback-this = Ce modèle
 settings-storage-music-summary = { $tracks }, { $albums }, { $size }
 settings-storage-model-weights = Poids des modèles
     .description = Les modèles téléchargés pour l'analyse acoustique (models/). La page Modèles ML est là où on les récupère et les supprime, une ligne par modèle
+settings-storage-ffmpeg = FFmpeg
+    .description = Le FFmpeg que rox a téléchargé pour convertir des fichiers et lire des pochettes vidéo (programs/)
 settings-storage-models-empty = Modèles
     .description = Rien n'a encore décrit la bibliothèque. Activer l'analyse acoustique sur la page Bibliothèque remplit cette section, et chaque modèle qui a tourné y a sa ligne
 settings-storage-music-files = Fichiers de musique
@@ -2528,6 +2594,7 @@ settings-confirm-delete-layout-body = Ceci supprime la disposition enregistrée 
 settings-confirm-delete-panel-preset-body = Ceci supprime le préréglage enregistré et laisse chaque panneau tel quel.
 settings-confirm-delete-asset-body = Le fichier quitte l'espace de travail, et tout ce qui l'utilise le perd.
 settings-dictionary-delete-body = Ceci supprime le téléchargement de { $size } et garde ce qu'il a déjà romanisé.
+settings-ffmpeg-delete-body = Ceci supprime le téléchargement de { $size }. Il faudra ensuite un autre FFmpeg pour convertir des fichiers et lire des pochettes vidéo.
 settings-mlmodels-delete-body = Ceci supprime le téléchargement de { $size } et garde les vecteurs déjà calculés.
 settings-sidebar-data-folder = Dossier de données
 settings-sidebar-settings-file = Fichier de réglages
@@ -2552,6 +2619,7 @@ menu-fill-sort-names = Remplir les noms de tri...
 menu-help = Aide
 menu-pick-color = Choisir une couleur
 menu-romanize-library = Romaniser la bibliothèque...
+menu-download-lyrics = Télécharger les paroles manquantes...
 menu-find-duplicates = Rechercher les doublons...
 menu-go-to-time = Aller à un temps...
 menu-tag-genres = Étiqueter les genres...
@@ -3261,6 +3329,30 @@ about-version-available = La version { $version } est disponible
 about-version-ready = La version { $version } est prête
 about-window-title = rox - À propos
 
+## FFmpeg setup window
+
+ffmpeg-setup-open = Configurer FFmpeg...
+ffmpeg-setup-title = Configurer FFmpeg
+ffmpeg-setup-about = rox utilise FFmpeg pour convertir des fichiers et lire des pochettes vidéo.
+ffmpeg-setup-missing = Il n'est pas installé sur cet ordinateur.
+ffmpeg-setup-set-path = Le FFmpeg indiqué dans les Réglages ne démarre pas : { $path }. En télécharger un efface ce réglage.
+ffmpeg-setup-label-download = Téléchargement
+ffmpeg-setup-label-from = Source
+ffmpeg-setup-label-license = Licence
+ffmpeg-setup-label-folder = Enregistré dans
+ffmpeg-setup-download = FFmpeg { $version }, { $size } ({ $disk } sur le disque)
+ffmpeg-setup-from-imageio = { $host }, empaqueté par le projet imageio
+ffmpeg-setup-from-riedl = { $host }, compilé par Martin Riedl
+ffmpeg-setup-license = GPL version 3 ou ultérieure
+ffmpeg-setup-choose = Choisir un fichier...
+ffmpeg-setup-testing = Vérification que le fichier démarre
+ffmpeg-setup-downloading = Téléchargement de FFmpeg : { $done } sur { $total }
+ffmpeg-setup-wrong-file = Le fichier téléchargé n'est pas celui que rox attend, il a donc été supprimé. Rien n'a été installé.
+ffmpeg-setup-wont-run = FFmpeg a été téléchargé mais ne démarre pas sur ce système, il a donc été supprimé.
+ffmpeg-setup-failed = FFmpeg n'a pas pu être téléchargé : { $reason }
+ffmpeg-setup-no-build = Il n'existe pas de téléchargement de FFmpeg pour ce système. Installe FFmpeg toi-même ou choisis son fichier.
+ffmpeg-setup-ready = FFmpeg est prêt.
+
 ## Licenses window
 
 licenses-none-match = Rien ne correspond à la recherche.
@@ -3675,11 +3767,19 @@ keymap-toggle-keep-pitch = Basculer la conservation de la hauteur
     .description = Bascule entre une hauteur qui suit la vitesse et une hauteur qui reste en place
 keymap-with-argument = { $command } : { $name }
 keymap-nightcore = Nightcore
-    .description = Lire à 1,25x sans conserver la hauteur, plus vite et plus aigu
+    .description = Lire à 1,25x sans conserver ni décaler la hauteur, plus vite et plus aigu
 keymap-daycore = Daycore
-    .description = Lire à 0,85x sans conserver la hauteur, plus lentement et plus grave
+    .description = Lire à 0,85x sans conserver ni décaler la hauteur, plus lentement et plus grave
 keymap-normal-speed = Vitesse normale
-    .description = Lire à 1x, sans toucher au réglage de la hauteur
+    .description = Lire à 1x sans décalage de hauteur, en laissant Conserver la hauteur tel quel
+keymap-pitch-up = Monter la hauteur
+    .description = Monte la hauteur d'un demi-ton, jusqu'à une octave
+keymap-pitch-down = Baisser la hauteur
+    .description = Baisse la hauteur d'un demi-ton, jusqu'à une octave
+keymap-reset-pitch = Réinitialiser la hauteur
+    .description = Lit à la hauteur que donne la vitesse, sans décalage
+keymap-set-pitch = Régler la hauteur
+    .description = Décale la hauteur d'un nombre fixe de demi-tons
 keymap-set-volume = Régler le volume
     .description = Mettre le volume au quart, à la moitié, aux trois quarts, au maximum ou à zéro
 keymap-eq-preset = Préréglage de l'égaliseur
@@ -3847,6 +3947,8 @@ keymap-fill-sort-names = Remplir les noms de tri
     .description = Ouvrir la boîte de dialogue qui demande à MusicBrainz les noms de tri absents des fichiers
 keymap-romanize-library = Romaniser la bibliothèque
     .description = Ouvrir la boîte de dialogue qui lit en lettres latines les titres, albums et artistes qui ne le sont pas
+keymap-download-lyrics = Télécharger les paroles manquantes
+    .description = Ouvrir la boîte de dialogue qui cherche les paroles de chaque piste qui n'en a pas
 keymap-find-duplicates = Rechercher les doublons
     .description = Ouvrir le chercheur de doublons sur la bibliothèque
 keymap-tag-genres = Étiqueter les genres
@@ -3887,6 +3989,7 @@ panel-catalog-queue-widget = Widget de file
 panel-catalog-renderer = Moteur de rendu
 panel-catalog-canvas = Canevas
 panel-catalog-seek = Progression
+panel-catalog-popover = Bulle
 panel-catalog-slide = Diaporama
 panel-catalog-spectrogram = Spectrogramme
 panel-catalog-spectrum = Spectre
@@ -4412,6 +4515,37 @@ smart-playlist-unit-days-ago = { $count ->
 smart-playlist-window-title = rox - { $verb }
 
 ## Playlist creation
+grouping-add-ask = Demander
+grouping-add-whole = Tout le regroupement
+grouping-add-onward = À partir de la piste
+grouping-add-picked = Seulement mon choix
+grouping-ask-intro = Les pistes d'un album qui ont le même tag Regroupement peuvent aller ensemble, comme des morceaux qui s'enchaînent. Vous en avez choisi certaines sans prendre les autres.
+grouping-ask-name = Regroupement : { $name } ({ $album })
+grouping-ask-reach = Ce tag dans votre bibliothèque : { $reach }
+grouping-ask-more-tracks = { $count ->
+    [one] { $count } autre piste
+   *[other] { $count } autres pistes
+}
+grouping-ask-more-groupings = { $count ->
+    [one] { $count } autre regroupement
+   *[other] { $count } autres regroupements
+}
+grouping-ask-others = Autres tags Regroupement dans votre bibliothèque : { $count }
+grouping-ask-more = { $count } de plus
+grouping-ask-queue = Que faut-il mettre dans la file quand vous ajoutez une partie d'un regroupement ?
+grouping-ask-playlist = Que faut-il mettre dans une playlist quand vous ajoutez une partie d'un regroupement ?
+grouping-ask-whole = Ajoute toutes ses pistes, dans l'ordre de l'album.
+grouping-ask-onward = Ajoute la piste choisie et celles qui la suivent.
+grouping-ask-picked = Ajoute les pistes choisies et rien d'autre. Prenez ce choix si vos tags Regroupement sont des genres ou des ambiances.
+grouping-ask-adds = Cette fois aussi : { $titles }
+grouping-ask-adds-count = { $count ->
+    [one] Cette fois, cela fait { $count } piste de plus.
+   *[other] Cette fois, cela fait { $count } pistes de plus.
+}
+grouping-ask-adds-none = Cette fois, rien de plus.
+grouping-ask-queue-later = rox fera désormais ainsi quand vous ajoutez à la file, sans redemander. Vous pouvez changer cela dans Réglages > Lecture.
+grouping-ask-playlist-later = rox fera désormais ainsi quand vous ajoutez à une playlist, sans redemander. Vous pouvez changer cela dans Réglages > Lecture.
+grouping-ask-add = Ajouter
 playlist-create-not-savable = Nomme la playlist pour l'enregistrer
 playlist-create-placeholder = Nom de la playlist
 playlist-create-rename-title = Renommer la playlist
@@ -4437,7 +4571,7 @@ cover-artwork = Illustration
     .description = Quelle image afficher ; un emplacement absent du fichier retombe sur la pochette avant
 cover-animated = Pochette animée
     .description = Lit une pochette animée du dossier de l'album, comme cover.gif, cover.webp ou cover.mp4, pendant que la musique joue
-cover-animated-needs-ffmpeg = La pochette animée de cet album est une vidéo, et sa lecture nécessite FFmpeg. Configurez-le dans Réglages > { $page } > { $section }.
+cover-animated-needs-ffmpeg = La pochette animée de cet album est une vidéo, et sa lecture nécessite FFmpeg.
 cover-disc-style = Style de disque
     .description = Donner à l'illustration l'aspect d'un CD ou de l'étiquette d'un vinyle
 cover-disc-off = Désactivé
@@ -4574,6 +4708,7 @@ lyrics-edit-warning-count = { $at } sur { $count }
 lyrics-edit-warning-empty-voice = Cette voix n'a pas de nom, la ligne n'en a donc aucune
 lyrics-edit-warning-line = Ligne { $line }
 lyrics-edit-warning-offset = Le décalage n'est pas un nombre, il est donc ignoré
+lyrics-edit-warning-orphan-background = Ces chœurs n'ont pas de ligne de paroles au-dessus, ils ne s'affichent donc pas
 lyrics-edit-warning-orphan-translation = Cette traduction n'a pas de ligne de paroles au-dessus, elle ne s'affiche donc pas
 lyrics-edit-warning-reading = Une lecture s'écrit en kana au-dessus de kanji seuls, celle-ci s'affiche donc comme du texte
 lyrics-edit-warning-time = Ce temps est illisible, la ligne ne s'affiche donc pas
@@ -4840,6 +4975,24 @@ drawer-scope-main = Panneau principal
 drawer-title = Tiroir
 drawer-trigger-hover = Survol
 drawer-trigger-selection = Sélection
+
+## Popover panel
+
+popover-color = Couleur
+popover-empty = Vide. Activez le mode conception pour ajouter un panneau
+popover-fit = Ajuster au contenu
+    .description = S'ouvre à la hauteur de la liste qu'elle contient, quelle que soit la hauteur ci-dessous. Un panneau sans hauteur propre s'ouvre à la hauteur ci-dessous
+popover-height = Hauteur
+    .description = La hauteur du panneau à l'ouverture. Elle se réduit dans une fenêtre trop petite
+popover-icon = Icône
+    .description = L'icône du bouton. Sans icône ni libellé, il prend celle du panneau qu'il ouvre
+popover-label = Libellé
+    .description = Le texte du bouton, à côté de l'icône ou à sa place
+popover-preset-playback-menu = Menu de lecture
+popover-slot-panel = Panneau de la bulle : { $panel }
+popover-title = Bulle
+popover-width = Largeur
+    .description = La largeur du panneau à l'ouverture. Elle se réduit dans une fenêtre trop petite
 
 ## Mini player
 mini-tip-back = Retour à la disposition complète
@@ -5420,7 +5573,10 @@ folder-tree-preset-search = Recherche
 folder-tree-preset-now-playing = En cours
 
 ## Art panel
-art-animated = Lit la pochette animée de l'album sous le pointeur, ou de l'album au premier plan, depuis le dossier de l'album, comme cover.gif, cover.webp ou cover.mp4
+art-animated = Lit une pochette animée depuis le dossier de l'album, comme cover.gif, cover.webp ou cover.mp4. « Au survol » lit celle qui est sous le pointeur, « Toujours » lit aussi celle au premier plan
+art-animated-off = Non
+art-animated-hover = Au survol
+art-animated-always = Toujours
 art-always = Garder les pochettes en retrait même quand rien ne joue ; seule une pochette survolée s'affiche en entier
 art-covers-section = Pochettes
 art-desaturate = Passer en gris toutes les pochettes sauf celle de l'album en cours ; le survol rend sa couleur à une pochette
@@ -5731,6 +5887,8 @@ playback-speed-normal = Vitesse normale
 playback-speed-tip = Vitesse { $speed }
 playback-speed-value = { $speed }x
 playback-speed-keep-pitch = Conserver la hauteur
+playback-pitch = Hauteur { $pitch }
+playback-speed-pitch-tip = Vitesse { $speed }, hauteur { $pitch }
 playback-highlight-circle = Cercle
 playback-highlight-square = Carré
 playback-hold-draw = { $tip }. Maintiens pour choisir un tirage
@@ -6134,6 +6292,7 @@ panel-title-metadata = Métadonnées
 panel-title-output = Sortie
 panel-title-overlay = Surcouche
 panel-title-playlists = Playlists
+panel-title-popover = Bulle
 panel-title-queue = File d'attente
 panel-title-queue-widget = Widget de file
 panel-title-canvas = Canevas
@@ -7079,6 +7238,26 @@ tasks-recordings-no-key = Nécessite AcoustID : activez-le et ajoutez une clé d
 pass-recordings-title = Fichiers à identifier : { $count }
 pass-recordings-body = Calcule l’empreinte de chaque fichier et demande à AcoustID de quel enregistrement il s’agit, une requête par fichier. Seuls les fichiers qui partagent titre et artiste avec un titre d’un autre album sont interrogés, et un fichier sans correspondance n’est pas redemandé. Rien n’est écrit dans vos fichiers
 pass-identify = Identifier
+tasks-job-lyrics = Paroles manquantes
+tasks-start-download-missing = Télécharger les manquantes
+tasks-lyrics-running = Téléchargement des paroles { $progress }
+tasks-lyrics-none = Plus rien à chercher
+tasks-lyrics-partial = Pistes sans paroles à chercher : { $missing } sur { $total }
+tasks-lyrics-takes = , les chercher prend { $estimate }
+tasks-lyrics-no-match = Cherchées sans résultat sûr : { $count }. Elles sont cherchées à nouveau après { $days } jours
+tasks-lyrics-found = Paroles enregistrées lors du dernier passage : { $count }
+tasks-lyrics-no-provider = Aucun fournisseur de paroles n'est activé. Active d'abord LRCLIB dans Paramètres > { settings-page-providers }
+tasks-lyrics-provider-down = le fournisseur de paroles ne répond pas ({ $error }). Le prochain passage reprend ici
+tasks-lyrics-save-failed = les paroles n'ont pas pu être enregistrées ({ $error })
+pass-lyrics-title = { $count ->
+    [one] Chercher les paroles de { $count } piste ?
+   *[other] Chercher les paroles de { $count } pistes ?
+}
+pass-lyrics-body = Chaque piste sans paroles est cherchée en ligne par son artiste, son titre, son album et sa durée, environ une par seconde, et la musique continue. Seul un résultat dont rox est sûr est enregistré, et les paroles qu'une piste a déjà ne sont jamais remplacées. Une piste sans résultat sûr est cherchée à nouveau au plus tôt après { $days } jours. Tu peux arrêter à tout moment, et le prochain passage reprend là. { $lands }
+pass-lyrics-lands-store = Les paroles vont dans le dossier de données de rox et tes fichiers ne sont pas touchés.
+pass-lyrics-lands-sidecar = Les paroles vont dans un fichier à côté de chaque piste.
+pass-lyrics-lands-tag = Les paroles sont écrites dans les tags de tes fichiers de musique.
+pass-download = Télécharger
 metadata-field-linked = Enregistrements liés
 metadata-linked-original = { $album } (original)
 settings-providers-acoustid-key-kind = Attend une clé d’application, enregistrée sur acoustid.org/new-application. La clé d’API utilisateur de votre page de compte AcoustID est une autre clé et sera refusée

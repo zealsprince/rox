@@ -433,6 +433,33 @@ pub const STATES: &[StateSpec] = &[
         icons::GAUGE,
         |live| pace_case(live, 1.0, false)
     ),
+    StateSpec {
+        id: "player.pitch",
+        label_key: "button-state-pitch",
+        action: "reset_pitch",
+        read: read_pitch,
+        cases: &[
+            StateCase {
+                id: "normal",
+                label_key: "button-state-pitch-normal",
+                icon: icons::MUSIC,
+                color: "text_faint",
+            },
+            StateCase {
+                id: "changed",
+                label_key: "button-state-pitch-changed",
+                icon: icons::MUSIC,
+                color: "accent",
+            },
+        ],
+    },
+    own_state!(
+        "player.pitch_at",
+        "keymap-set-pitch",
+        "set_pitch",
+        icons::MUSIC,
+        |live| pitch_case(live.arg, live.player.pitch())
+    ),
     own_state!(
         "player.volume_at",
         "keymap-set-volume",
@@ -1275,9 +1302,25 @@ fn own_case(own: bool) -> &'static str {
     if own { "active" } else { "inactive" }
 }
 
-/// `drops_pitch` for a speed that goes with Keep Pitch off.
+fn read_pitch(live: &Live) -> &'static str {
+    match live.player.pitch() == 0.0 {
+        true => "normal",
+        false => "changed",
+    }
+}
+
+fn pitch_case(arg: Option<&str>, semitones: f32) -> &'static str {
+    let own = arg.and_then(pitch_arg);
+
+    own_case(own.is_some_and(|own| pace::is_pitch(own, semitones)))
+}
+
+/// For the speeds that set the pitch shift back to 0. `drops_pitch` for one that goes with Keep
+/// Pitch off.
 fn pace_case(live: &Live, speed: f32, drops_pitch: bool) -> &'static str {
-    let there = !live.player.gliding() && pace::is_speed(live.player.speed(), speed);
+    let there = !live.player.gliding()
+        && pace::is_speed(live.player.speed(), speed)
+        && live.player.pitch() == 0.0;
 
     own_case(there && !(drops_pitch && live.player.keep_pitch()))
 }
@@ -1353,6 +1396,16 @@ pub fn speed_arg(arg: &str) -> Option<f32> {
     let speed: f64 = arg.parse().ok()?;
 
     speed.is_finite().then(|| pace::clamp_speed(speed) as f32)
+}
+
+/// The shift a command's argument names, in semitones, held to the range the player takes.
+/// Written with a point in every language: `-1.5`.
+pub fn pitch_arg(arg: &str) -> Option<f32> {
+    let semitones: f64 = arg.parse().ok()?;
+
+    semitones
+        .is_finite()
+        .then(|| pace::clamp_pitch(semitones) as f32)
 }
 
 fn read_keep_groupings(live: &Live) -> &'static str {
@@ -1645,6 +1698,20 @@ mod tests {
     }
 
     #[test]
+    fn a_pitch_button_lights_at_its_own_shift() {
+        assert_eq!(pitch_case(Some("3"), 3.0), "active");
+        assert_eq!(pitch_case(Some("+3"), 3.0), "active");
+        assert_eq!(pitch_case(Some("-1.5"), -1.5), "active");
+        assert_eq!(pitch_case(Some("3"), 3.1), "inactive");
+        assert_eq!(pitch_case(Some("0"), 0.0), "active");
+        assert_eq!(pitch_case(Some("40"), 12.0), "active", "held to the range");
+
+        for odd in [Some("high"), Some("inf"), None] {
+            assert_eq!(pitch_case(odd, 0.0), "inactive");
+        }
+    }
+
+    #[test]
     fn an_argument_out_of_range_names_nothing() {
         assert_eq!(percent_arg("75"), Some(0.75));
         assert_eq!(percent_arg("0"), Some(0.0));
@@ -1671,6 +1738,7 @@ mod tests {
             ("set_speed", SPEED_STATE),
             ("nightcore", "player.nightcore"),
             ("set_volume", "player.volume_at"),
+            ("set_pitch", "player.pitch_at"),
             ("rate_playing", RATING_STATE),
         ] {
             assert_eq!(own_state(command).map(|spec| spec.id), Some(state));

@@ -19,6 +19,7 @@ use rox_dock::{OpenPanelSettings, Panel, PanelInfo, PanelState, PanelView, TabPa
 use serde::{Deserialize, Serialize};
 
 use crate::actions::{FocusSearch, SeekBackward, SeekForward, TogglePlayback};
+use crate::grouping_adds;
 use crate::pin::Pin;
 use crate::query::shared_query::SharedQuery;
 use crate::toast::{self, Toast};
@@ -53,17 +54,18 @@ pub use rox_panel_kit::ui::{PageBody, Query, Rows, Section};
 pub use rox_panel_kit::{
     Align, FlickState, ModeSpec, PANEL_NAV_CONTEXT, PatternNote, RailLabel, ResumeIdle,
     SLIDER_STEP, ScrubState, SliderWidth, TYPE_AHEAD_CYCLE_CONTEXT, Tip, Tone, TrackedImage,
-    VAlign, ValueEdit, align_rows, banner, banner_flow, banner_with, check_row, choices,
+    VAlign, ValueEdit, Valued, align_rows, banner, banner_flow, banner_with, check_row, choices,
     choices_gated, choices_icons, choices_shared, display_name, flick_on_paint_axis, follow_panel,
     font_picker, fraction_volume, glide_snap_axis, glide_step, glide_step_axis, glide_target,
     glide_target_at, glide_target_axis, icon_choices, icon_control, icon_control_sized,
     icon_toggles, item_in_view, items, justify, justify_v, language_picker, letter_rail, list_nav,
-    mode_list, paint_slider, paint_volume_slider, paint_volume_slider_vertical, panel_nav_context,
-    pattern_input, picker, scrub_on_paint, scrub_on_paint_vertical, setting_block, setting_row,
-    setting_row_dyn, setting_row_wrap, title_text, toggle, toggle_face, toggle_locked,
-    tracking_rows, type_ahead_context, type_ahead_fade, type_ahead_grow, type_ahead_hit,
-    type_ahead_live, type_ahead_overlay, type_ahead_scan, valign_rows, value_dial_edit,
-    value_slider_edit, value_slider_edit_between, value_slider_edit_over, value_slider_edit_sized,
+    locked_unless, mode_list, paint_slider, paint_volume_slider, paint_volume_slider_vertical,
+    panel_nav_context, pattern_input, picker, scrub_on_paint, scrub_on_paint_vertical,
+    setting_block, setting_block_noted, setting_row, setting_row_dyn, setting_row_noted,
+    setting_row_wrap, title_text, toggle, toggle_face, toggle_locked, tracking_rows,
+    type_ahead_context, type_ahead_fade, type_ahead_grow, type_ahead_hit, type_ahead_live,
+    type_ahead_overlay, type_ahead_scan, valign_rows, value_dial_edit, value_slider_edit,
+    value_slider_edit_between, value_slider_edit_over, value_slider_edit_sized, valued,
     window_body, workspace_body,
 };
 
@@ -1066,18 +1068,9 @@ pub fn shuffled_ids(
     ids
 }
 
+/// A person's own add, so one that holds part of a grouping may ask.
 pub fn queue_tracks(state: &AppState, ids: &[i64], next: bool, cx: &mut App) {
-    let keys = match state.library.read(cx).keys_for(ids) {
-        Ok(keys) if !keys.is_empty() => keys,
-        _ => return,
-    };
-    state.player.update(cx, |player, cx| {
-        if next {
-            player.play_next(keys, cx);
-        } else {
-            player.enqueue(keys, cx);
-        }
-    });
+    grouping_adds::queue_ids(state, ids, next, cx);
 }
 
 pub fn playlist_item(
@@ -1112,7 +1105,16 @@ pub fn playlist_item_deferred(
                 .on_click(move |_, _, cx| {
                     let state = new_state.clone();
                     new_ids(
-                        Box::new(move |ids, cx| crate::openers::playlist_create(state, ids, cx)),
+                        Box::new(move |ids, cx| {
+                            let made = state.clone();
+                            grouping_adds::playlist_ids(
+                                &state,
+                                ids,
+                                None,
+                                move |ids, cx| crate::openers::playlist_create(made, ids, cx),
+                                cx,
+                            );
+                        }),
                         cx,
                     );
                 }),
@@ -1149,9 +1151,7 @@ pub fn playlist_item_deferred(
                 let state = add_state.clone();
                 add_ids(
                     Box::new(move |ids, cx| {
-                        state.library.update(cx, |library, cx| {
-                            library.add_to_playlist(id, &ids, cx);
-                        });
+                        grouping_adds::add_to_playlist(&state, id, ids, cx);
                     }),
                     cx,
                 );
@@ -1345,7 +1345,7 @@ fn track_actions_erased(
                 }),
         )
     });
-    let menu = if has_files && crate::openers::convert_available() {
+    let menu = if has_files {
         menu.item(
             PopupMenuItem::new(rox_i18n::t!("panel-convert"))
                 .icon(Icon::default().path(icons::AUDIO_LINES))
@@ -2123,6 +2123,24 @@ pub fn themed(chrome: &PanelChrome, build: impl FnOnce() -> Div) -> AnyElement {
     themed_root(chrome, rox_panel_kit::arm_window_move, build)
 }
 
+/// How tall [`themed`] draws a panel whose content is `inner` tall. `inner` is measured at the
+/// panel's own text size.
+pub fn framed_height(chrome: &PanelChrome, inner: impl FnOnce() -> Pixels) -> Pixels {
+    let theme = &chrome.theme;
+    let app = rox_core::settings::app_frame();
+
+    let around = [
+        theme.margin.unwrap_or(app.margin),
+        theme.padding.unwrap_or(app.padding),
+        theme.border_sides(app.border),
+    ]
+    .into_iter()
+    .map(|sides| sides.positive())
+    .fold(0., |height, sides| height + sides.top + sides.bottom);
+
+    panel_env(None, own_text_scale(theme), inner) + px(around)
+}
+
 /// [`themed`] for a panel that is mostly bare bar: anchored, a double-click on it zooms the window.
 pub fn themed_bar(chrome: &PanelChrome, build: impl FnOnce() -> Div) -> AnyElement {
     let anchored = |root| rox_panel_kit::zoom_on_second_press(rox_panel_kit::arm_window_move(root));
@@ -2218,10 +2236,7 @@ fn themed_root(
         }
     };
 
-    let rem_scale = theme
-        .font_scale
-        .map(|s| s.clamp(palette::PANEL_FONT_SCALE_MIN, palette::PANEL_FONT_SCALE_MAX))
-        .filter(|s| (s - 1.0).abs() > 0.001);
+    let rem_scale = own_text_scale(theme);
 
     let surface = shader::PanelSurface::build(chrome, margin);
     if scope.is_none() && rem_scale.is_none() && surface.is_none() && !rox_dock::picking() {
@@ -2236,6 +2251,13 @@ fn themed_root(
         child,
     }
     .into_any_element()
+}
+
+fn own_text_scale(theme: &palette::PanelTheme) -> Option<f32> {
+    theme
+        .font_scale
+        .map(|s| s.clamp(palette::PANEL_FONT_SCALE_MIN, palette::PANEL_FONT_SCALE_MAX))
+        .filter(|s| (s - 1.0).abs() > 0.001)
 }
 
 fn panel_env<R>(
@@ -2486,6 +2508,7 @@ impl Render for PopoutHost {
                 })
                 .children(self.backdrop.layer(&self.state.now_art, window, cx))
                 .child(self.panel_view.view())
+                .children(crate::floating::layer(window, cx))
                 .when_some(self.context_menu.as_ref(), |this, (position, menu, _)| {
                     this.child(
                         deferred(

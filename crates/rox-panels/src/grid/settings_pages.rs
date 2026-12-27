@@ -360,16 +360,18 @@ impl PanelSettings for GridPanel {
                         ),
                     );
 
-                reel::switch_row(
+                reel::setting_row(
                     rows,
                     rox_i18n::t!("grid-animated"),
-                    animated,
-                    lacks_ffmpeg,
-                    |this: &mut Self, on, cx| {
-                        this.config.animated = on;
-                        cx.notify();
-                    },
-                    cx,
+                    animated && lacks_ffmpeg,
+                    toggle(
+                        animated,
+                        |this: &mut Self, on, cx| {
+                            this.config.animated = on;
+                            cx.notify();
+                        },
+                        cx,
+                    ),
                 )
             },
         )]

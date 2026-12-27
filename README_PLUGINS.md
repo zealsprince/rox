@@ -682,7 +682,7 @@ uses", as "Starts it as", only when there are arguments. `rox --check` reports t
 card names it as a changed entry. Every
 program name, the interpreter included, is looked up in the plugin's own `bin/`
 folder first, then the folders in Program Folders (Settings > Plugins, and beside
-Convert's ffmpeg row on the Integrations page), then PATH.
+Convert's ffmpeg row on the Application page), then PATH.
 
 On Windows, `python3` tries `py -3`, then `python3`, then `python`. Elsewhere it tries
 `python3`, then `python`.

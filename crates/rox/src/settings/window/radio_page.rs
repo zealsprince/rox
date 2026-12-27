@@ -417,7 +417,7 @@ impl SettingsWindow {
                     let pattern_input = self.capture_pattern.clone();
                     let album_input = self.capture_album.clone();
 
-                    rows.row_dyn(
+                    rows.noted(
                         &[
                             "capture",
                             "folder",
@@ -459,7 +459,7 @@ impl SettingsWindow {
                             )),
                     )
                     .when_some(holder, |rows, holder| {
-                        rows.row_dyn(
+                        rows.noted(
                             &library_keywords,
                             rox_i18n::t!("settings-playback-capture-library"),
                             Some(rox_i18n::t!(
@@ -471,10 +471,9 @@ impl SettingsWindow {
                     })
                     .when(!held, |rows| {
                         let control = if busy {
-                            panel::toggle_locked(in_library).into_any_element()
+                            panel::toggle_locked(in_library)
                         } else {
                             panel::toggle(in_library, Self::set_capture_in_library, cx)
-                                .into_any_element()
                         };
                         rows.keyed(
                             "settings-playback-capture-library",

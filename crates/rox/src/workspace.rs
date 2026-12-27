@@ -38,6 +38,7 @@ use crate::panels::group::GroupPanel;
 use crate::panels::menu::{MenuConfig, MenuPanel};
 use crate::panels::navigation::NavigationPanel;
 use crate::panels::overlay::OverlayPanel;
+use crate::panels::popover::PopoverPanel;
 use crate::panels::queue_widget::QueueWidgetPanel;
 use crate::panels::slide::SlidePanel;
 use crate::panels::window_controls::{ControlItem, WindowControlsConfig, WindowControlsPanel};
@@ -1597,6 +1598,9 @@ impl Render for Workspace {
                 .on_action(cx.listener(|this, _: &RomanizeLibrary, _, cx| {
                     this.start_pass_prompt(pass_prompt::Pass::Romanize, cx);
                 }))
+                .on_action(cx.listener(|this, _: &DownloadLyrics, _, cx| {
+                    this.start_pass_prompt(pass_prompt::Pass::Lyrics, cx);
+                }))
                 .on_action(cx.listener(|this, _: &FindDuplicates, _, cx| {
                     this.open_duplicates(cx);
                 }))
@@ -1626,6 +1630,13 @@ impl Render for Workspace {
                         return;
                     }
                     if this.unpin_menubar(cx) {
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if !rox_panel_api::floating::cards(window, cx).is_empty() {
+                        window.defer(cx, |window, cx| {
+                            rox_panel_api::floating::close_newest(window, cx);
+                        });
                         cx.stop_propagation();
                         return;
                     }
@@ -1725,6 +1736,7 @@ impl Render for Workspace {
                             .child(palette::floored(|| self.menubar(true, window, cx))),
                     )
                 })
+                .children(rox_panel_api::floating::layer(window, cx))
                 // Not deferred: gpui panics on a defer_draw inside a deferred draw.
                 // `overlay_phase` keeps a panel's end-of-frame shader pass from swallowing it.
                 .when_some(self.quick_play.clone(), |d, modal| {
@@ -1935,7 +1947,7 @@ mod tests {
             );
             rows += 1;
         }
-        assert_eq!(rows, 12, "the menu grew or shrank without this test");
+        assert_eq!(rows, 13, "the menu grew or shrank without this test");
     }
 
     #[test]
@@ -2026,6 +2038,30 @@ mod tests {
 
         assert_eq!(speeds, rox_panels::transport::SPEEDS);
         assert!(MenuAction::from_command_id("speed:110").is_none());
+    }
+
+    #[test]
+    fn the_pitch_menu_is_the_transports_presets_and_each_round_trips() {
+        use super::{MenuAction, menu_model::keymap_command, pitch_items};
+
+        let mut shifts = Vec::new();
+        for item in pitch_items() {
+            let MenuAction::Pitch(semitones) = item.action else {
+                panic!("a row that isn't a shift");
+            };
+
+            let id = item.action.command_id().expect("a pitch row encodes");
+            let back = MenuAction::from_command_id(&id).expect("and decodes");
+            assert_eq!(back.command_id(), Some(id));
+            assert!(
+                keymap_command(item.action).is_some(),
+                "{semitones} has a key to show"
+            );
+            shifts.push(semitones);
+        }
+
+        assert_eq!(shifts, rox_panels::transport::PITCHES);
+        assert!(MenuAction::from_command_id("pitch:6").is_none());
     }
 
     #[test]

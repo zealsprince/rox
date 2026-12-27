@@ -56,10 +56,21 @@ pub fn set_language(language: Option<&str>, cx: &mut App) -> bool {
         *running = chosen;
     }
 
+    speak(language, cx);
+    true
+}
+
+/// `set_language` for when the languages there are to pick changed, which can change the text
+/// under a choice that stays the same.
+pub fn reset_language(language: Option<&str>, cx: &mut App) {
+    *LANGUAGE.lock().unwrap_or_else(PoisonError::into_inner) = Some(language.map(str::to_string));
+    speak(language, cx);
+}
+
+fn speak(language: Option<&str>, cx: &mut App) {
     rox_i18n::set_locale(language);
     cx.default_global::<LanguageSwitch>().0 += 1;
     cx.refresh_windows();
-    true
 }
 
 #[derive(Default)]

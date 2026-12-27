@@ -30,6 +30,7 @@ actions!(
         BuildAcoustic,
         FillSortNames,
         RomanizeLibrary,
+        DownloadLyrics,
         FindDuplicates,
         TagGenres,
         OpenWelcome,
@@ -283,6 +284,11 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &RomanizeLibrary, cx| {
         with_front_workspace(cx, |ws, _, cx| {
             ws.start_pass_prompt(pass_prompt::Pass::Romanize, cx);
+        });
+    });
+    cx.on_action(|_: &DownloadLyrics, cx| {
+        with_front_workspace(cx, |ws, _, cx| {
+            ws.start_pass_prompt(pass_prompt::Pass::Lyrics, cx);
         });
     });
     cx.on_action(|_: &FindDuplicates, cx| {

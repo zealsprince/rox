@@ -618,8 +618,8 @@ fn evergreens_bar_buttons_show_the_side_columns_views() {
 
     let mut found = Vec::new();
     configs_named(&layout.dump["center"], "custom controls", &mut found);
-    let [controls] = found.as_slice() else {
-        panic!("Evergreen's bar holds one strip of custom controls");
+    let [_speed, controls] = found.as_slice() else {
+        panic!("Evergreen's bar holds the Speed popover's strip and the view buttons");
     };
     let config: ControlsConfig = serde_json::from_value(controls.clone()).unwrap();
     let actions: Vec<&str> = config.buttons.iter().map(|b| b.action.as_str()).collect();
@@ -656,6 +656,64 @@ fn evergreens_bar_buttons_show_the_side_columns_views() {
                 rail_views.contains(&view.as_str()),
                 "the strip names {view}"
             );
+        }
+    }
+}
+
+#[test]
+fn evergreens_speed_button_opens_its_controls() {
+    use crate::panels::controls::{ControlsConfig, Slider, WellItem, state_spec};
+    use crate::panels::popover::PopoverConfig;
+
+    let (bundle, _) = shipped_bundle("Evergreen").expect("Evergreen ships");
+    let popovers = |layout: &rox_core::settings::NamedLayout| {
+        let mut found = Vec::new();
+        configs_named(&layout.dump["center"], "popover", &mut found);
+        found
+    };
+    assert!(
+        popovers(&bundle.layouts[1]).is_empty(),
+        "the mini has no room for it"
+    );
+
+    let found = popovers(&bundle.layouts[0]);
+    let [popover] = found.as_slice() else {
+        panic!("Evergreen's bar holds one popover");
+    };
+    let popover: PopoverConfig = serde_json::from_value(popover.clone()).unwrap();
+    assert_eq!(popover.chrome.title.as_deref(), Some("Speed"));
+    assert!(rox_design::assets::icons::CATALOG.contains(&popover.icon.as_str()));
+
+    let mut strips = Vec::new();
+    configs_named(
+        &bundle.layouts[0].dump["center"],
+        "custom controls",
+        &mut strips,
+    );
+    let strip: ControlsConfig = serde_json::from_value(strips[0].clone()).unwrap();
+    assert_eq!(
+        strip.items,
+        [
+            WellItem::Button(1),
+            WellItem::Button(2),
+            WellItem::Button(3),
+            WellItem::Slider(Slider::Speed),
+            WellItem::Button(4),
+        ]
+    );
+
+    let actions: Vec<&str> = strip.buttons.iter().map(|b| b.action.as_str()).collect();
+    assert_eq!(
+        actions,
+        ["daycore", "normal_speed", "nightcore", "toggle_keep_pitch"]
+    );
+    for button in &strip.buttons {
+        assert!(crate::keymap::dispatches(&button.action));
+
+        let spec = state_spec(&button.state).expect("a known state");
+        assert_eq!(spec.action, button.action, "it lights for its own command");
+        for case in spec.cases {
+            assert!(button.cases.iter().any(|held| held.when == case.id));
         }
     }
 }
@@ -3000,7 +3058,7 @@ mod playback {
     #[test]
     fn each_playback_value_is_seen_changing_alone() {
         let base = Settings::default();
-        let edits: [(Playback, Edit); 12] = [
+        let edits: [(Playback, Edit); 13] = [
             (Playback::GainMode, |s| {
                 s.replay_gain.mode = GainModeSetting::Album
             }),
@@ -3020,6 +3078,7 @@ mod playback {
             (Playback::KeepPitch, |s| {
                 s.speed_keep_pitch = !s.speed_keep_pitch
             }),
+            (Playback::Pitch, |s| s.pitch += 1.0),
             (Playback::Step, |s| s.step_ms += 1.0),
             (Playback::StepPreview, |s| s.step_preview_ms += 1.0),
             (Playback::LiveBuffer, |s| s.live_buffer_secs += 1),

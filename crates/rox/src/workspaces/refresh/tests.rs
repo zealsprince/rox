@@ -580,6 +580,61 @@ fn an_evergreen_in_use_gains_the_titles_jump() {
     }
 }
 
+/// Works on a copy of Evergreen without the Speed button, so it holds whatever else a later
+/// version changes.
+#[test]
+fn an_evergreen_with_its_own_view_buttons_gains_the_speed_button() {
+    fn strip_button(value: &mut Value) {
+        if panel_name(value) == Some("group")
+            && child_names(value) == [Some("popover"), Some("custom controls")]
+        {
+            let mut buttons = value["children"][1].take();
+            buttons["info"]["panel"]["max_width"] = json!(248.0);
+            *value = buttons;
+        }
+
+        match value {
+            Value::Object(map) => map.values_mut().for_each(strip_button),
+            Value::Array(items) => items.iter_mut().for_each(strip_button),
+            _ => {}
+        }
+    }
+
+    let shipped = shipped_bundle("Evergreen").expect("Evergreen ships").0;
+    let mut before = shipped.clone();
+    for layout in &mut before.layouts {
+        strip_button(&mut layout.dump);
+    }
+    let past = [revision_of(&before)];
+
+    let mut live = before.layouts[0].dump.clone();
+    assert!(panels(&live, "popover").is_empty());
+    let buttons = panel_mut(&mut live, "custom controls").unwrap();
+    buttons["info"]["panel"]["items"] = json!([3, 1]);
+    let mut look = LookState {
+        active_layout: Some("Evergreen".into()),
+        layout: Some(live),
+        bundle: before,
+        ..LookState::default()
+    };
+
+    refresh(
+        &mut look,
+        &mut PostShaderConfig::default(),
+        &shipped,
+        &past,
+        None,
+    );
+
+    let live = look.layout.as_ref().unwrap();
+    assert_eq!(
+        panels(live, "popover"),
+        panels(&shipped.layouts[0].dump, "popover")
+    );
+    let buttons = panels(live, "custom controls")[1];
+    assert_eq!(buttons["info"]["panel"]["items"], json!([3, 1]));
+}
+
 /// Runs `change` on the settings of Default's one-line lyrics panel.
 fn strip_line(value: &mut Value, change: &mut impl FnMut(&mut Map<String, Value>)) {
     match value {

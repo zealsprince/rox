@@ -37,8 +37,12 @@ url = "2"
 # The user's named folders for a renderer's read asks. Same line as
 # rox-core's.
 dirs = "5"
+# Unpacks the ffmpeg download. Same line as rox-package's.
+zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2"] }
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 # A scratch folder per test that deletes itself, on a pass or a panic.
 tempfile = "3"
+# The checksum a test download is held to. Same line as rox-net's.
+sha2 = "0.10"

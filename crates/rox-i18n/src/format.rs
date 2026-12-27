@@ -245,6 +245,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(feature = "verified-languages"))]
     fn hertz_takes_the_locales_symbol() {
         crate::pin_thread_locale("ru");
         assert_eq!(format_hz(120.0, 0), "120 Гц");
@@ -254,6 +255,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(feature = "verified-languages"))]
     fn percent_placement_is_the_locales_call() {
         crate::pin_thread_locale("fr");
         assert_eq!(format_percent(50.0), "50 %");
@@ -277,11 +279,11 @@ mod tests {
 
     #[test]
     fn dates_follow_locale() {
-        crate::pin_thread_locale("it");
-        let it = format_date(2026, 8, 25);
+        crate::pin_thread_locale("de");
+        let de = format_date(2026, 8, 25);
         crate::pin_thread_locale("en-CA");
         let en = format_date(2026, 8, 25);
-        assert_ne!(it, en);
+        assert_ne!(de, en);
         assert!(en.contains("2026"));
     }
 
@@ -307,7 +309,7 @@ mod tests {
         assert_eq!(format_month_day(2020, 5, 10), "May 10");
         assert_eq!(format_weekday_month_day(2020, 5, 10), "Sun, May 10");
 
-        for locale in ["de", "ja", "ru", "zh-Hans"] {
+        for locale in crate::LOCALES.iter().map(|loc| loc.id) {
             crate::pin_thread_locale(locale);
             let day = format_month_day(2020, 5, 10);
             assert!(

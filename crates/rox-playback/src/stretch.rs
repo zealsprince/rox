@@ -5,6 +5,8 @@
 //! that most resembles what would have followed the block before it, so the two waveforms line
 //! up where they overlap.
 
+use std::collections::VecDeque;
+
 /// A block's length. Half of it overlaps the block before and half the one after.
 const BLOCK_SECS: f64 = 0.020;
 /// How far either side of its place a block may be moved to line up. This is also how far the
@@ -15,6 +17,13 @@ const SEARCH_SECS: f64 = 0.015;
 /// in so many of each, at 48 kHz. Both scale with the rate.
 const COARSE_PER_48K: usize = 4;
 const STRIDE_PER_48K: usize = 2;
+
+/// Frames kept behind the ones a later block can reach. A stage that takes over starts from
+/// what's been heard, and with a filter behind the stretch that's up to a chunk and the
+/// filter's length back, at four program frames to each stretched one.
+const HISTORY: u64 = 4096;
+/// Block starts kept, enough to place any frame such a filter still holds.
+const STARTS: usize = 64;
 
 pub(crate) struct Stretch {
     block: usize,
@@ -35,16 +44,13 @@ pub(crate) struct Stretch {
 
     /// Where the next block starts if it isn't moved.
     ideal: f64,
-    /// Where the block before it started.
-    last: Option<u64>,
+    /// Where the block before it runs on to, or where the first one starts.
+    natural: u64,
+    /// Where the latest blocks started, the last of them block `blocks - 1`.
+    starts: VecDeque<u64>,
+    blocks: u64,
     /// The second half of the block before, faded out, waiting for the next one's first half.
     tail: Vec<f32>,
-}
-
-pub(crate) struct Handed {
-    pub frames: Vec<f32>,
-    pub fading: Vec<f32>,
-    pub resume: Option<u64>,
 }
 
 /// How far into a fade of `len` frames frame `n` has come up.
@@ -73,7 +79,9 @@ impl Stretch {
             base: 0,
 
             ideal: 0.0,
-            last: None,
+            natural: 0,
+            starts: VecDeque::new(),
+            blocks: 0,
             tail: Vec::new(),
         }
     }
@@ -83,16 +91,48 @@ impl Stretch {
     }
 
     /// Starts over at program frame `from`, holding `frames`, the first of which is frame
-    /// `base`. The first block goes out as it is, with nothing before it to fade from.
-    pub fn begin(&mut self, base: u64, frames: &[f32], from: u64) {
+    /// `base`. The first block goes out as it is, with nothing before it to fade from. `ideal`
+    /// is where the clock has that block, which may be off `from` by up to the search.
+    pub fn begin(&mut self, base: u64, frames: &[f32], from: u64, ideal: f64) {
         self.input.clear();
         self.mono.clear();
         self.tail.clear();
+        self.starts.clear();
 
         self.base = base;
-        self.ideal = from as f64;
-        self.last = None;
+        self.ideal = ideal;
+        self.natural = from;
+        self.blocks = 0;
         self.take(frames);
+    }
+
+    /// Half a block, the length of a fade.
+    pub fn hop(&self) -> usize {
+        self.hop
+    }
+
+    /// Moves the clock's place for the next block.
+    pub fn aim(&mut self, ideal: f64) {
+        self.ideal = ideal;
+    }
+
+    /// Frames of output so far.
+    pub fn made(&self) -> u64 {
+        self.blocks * self.hop as u64
+    }
+
+    /// The program frame heard at output frame `at`, by whichever block is the louder there.
+    /// Before the first block it counts back from where that one starts.
+    pub fn program_at(&self, at: f64) -> f64 {
+        let hop = self.hop as f64;
+        let louder = (at / hop - 0.5).floor().max(0.0) as u64;
+        let oldest = self.blocks - self.starts.len() as u64;
+
+        let Some(last) = self.blocks.checked_sub(1) else {
+            return self.natural as f64 + at;
+        };
+        let block = louder.clamp(oldest, last);
+        self.starts[(block - oldest) as usize] as f64 + at - block as f64 * hop
     }
 
     pub fn take(&mut self, frames: &[f32]) {
@@ -110,17 +150,17 @@ impl Stretch {
         made
     }
 
-    /// What takes over from a stretch: the frames in hand from `base` on, the half block that
-    /// was still to fade out, and the frame that half block runs on into. Played from there,
-    /// the fade adds back up to the input itself.
-    pub fn hand_back(&mut self) -> Handed {
-        self.mono.clear();
+    /// The frames that would follow the output so far if the last block ran on, as far as the
+    /// ones in hand go.
+    pub fn onward(&self) -> &[f32] {
+        let from = self.natural.saturating_sub(self.base) as usize * 2;
+        &self.input[from.min(self.input.len())..]
+    }
 
-        Handed {
-            frames: std::mem::take(&mut self.input),
-            fading: std::mem::take(&mut self.tail),
-            resume: self.last.map(|last| last + self.hop as u64),
-        }
+    /// Gives up the frames in hand to what takes over.
+    pub fn hand_back(&mut self) -> Vec<f32> {
+        self.mono.clear();
+        std::mem::take(&mut self.input)
     }
 
     fn end(&self) -> u64 {
@@ -133,16 +173,15 @@ impl Stretch {
         let centre = (self.ideal.round() as u64).max(self.base);
         let lo = centre.saturating_sub(self.search).max(self.base);
         let hi = centre + self.search;
-        let natural = self.last.map(|last| last + self.hop as u64);
+        let natural = self.natural;
 
-        if hi.max(natural.unwrap_or(0)) + block > self.end() {
+        if hi.max(natural) + block > self.end() {
             return false;
         }
 
-        let at = match natural {
-            None => centre,
-            Some(natural) if (lo..=hi).contains(&natural) => natural,
-            Some(natural) => self.best(natural, centre, lo, hi),
+        let at = match (lo..=hi).contains(&natural) {
+            true => natural,
+            false => self.best(natural, centre, lo, hi),
         };
 
         let from = (at - self.base) as usize * 2;
@@ -168,17 +207,26 @@ impl Stretch {
             self.tail.push(frame[1] * (1.0 - up));
         }
 
-        self.last = Some(at);
+        self.natural = at + self.hop as u64;
+        self.blocks += 1;
+        self.starts.push_back(at);
+        if self.starts.len() > STARTS {
+            self.starts.pop_front();
+        }
+
         self.ideal += self.hop as f64 * self.speed;
-        self.forget(at);
+        self.forget();
         true
     }
 
     /// Drops the frames no later block can reach: the next one is looked for from the search's
-    /// near edge, and matched against what follows the block just taken from `at`.
-    fn forget(&mut self, at: u64) {
+    /// near edge, and matched against what follows the block just taken.
+    fn forget(&mut self) {
         let next = (self.ideal.round() as u64).saturating_sub(self.search);
-        let keep = next.min(at + self.hop as u64).max(self.base);
+        let keep = next
+            .min(self.natural)
+            .saturating_sub(HISTORY)
+            .max(self.base);
         let gone = (keep - self.base) as usize;
 
         self.input.drain(..gone * 2);
@@ -239,7 +287,7 @@ mod tests {
 
     fn run(speed: f64, input: &[f32]) -> Vec<f32> {
         let mut stretch = Stretch::new(RATE, speed);
-        stretch.begin(0, &[], 0);
+        stretch.begin(0, &[], 0, 0.0);
 
         let mut out = Vec::new();
         for piece in input.chunks(1_400) {
@@ -323,7 +371,7 @@ mod tests {
     #[test]
     fn it_holds_only_the_frames_a_later_block_can_reach() {
         let mut stretch = Stretch::new(RATE, 2.0);
-        stretch.begin(0, &[], 0);
+        stretch.begin(0, &[], 0, 0.0);
 
         let mut out = Vec::new();
         for _ in 0..200 {
@@ -331,8 +379,12 @@ mod tests {
             stretch.give(&mut out);
         }
 
-        // A block, the search either side of it, and what one feed leaves over.
-        assert!(stretch.mono.len() < 6_000, "holding {}", stretch.mono.len());
+        // A block, the search either side of it, what one feed leaves over, and the history.
+        assert!(
+            stretch.mono.len() < 6_000 + HISTORY as usize,
+            "holding {}",
+            stretch.mono.len()
+        );
         assert_eq!(stretch.input.len(), stretch.mono.len() * 2);
     }
 
@@ -340,23 +392,44 @@ mod tests {
     fn what_it_hands_back_starts_where_it_says() {
         let input = tone(20_000, 440.0, 440.0);
         let mut stretch = Stretch::new(RATE, 1.25);
-        stretch.begin(0, &input, 0);
+        stretch.begin(0, &input, 0, 0.0);
 
         let mut out = Vec::new();
         stretch.give(&mut out);
-        let base = stretch.base as usize;
+        let (tail, onward) = (stretch.tail.clone(), stretch.onward().to_vec());
+        assert_eq!(
+            stretch.program_at(stretch.made() as f64),
+            stretch.natural as f64
+        );
 
         let hop = stretch.hop;
-        let handed = stretch.hand_back();
-        assert_eq!(handed.frames, input[base * 2..]);
-        assert_eq!(handed.fading.len(), hop * 2);
+        assert_eq!(onward, input[stretch.natural as usize * 2..]);
+        assert_eq!(stretch.hand_back(), input[stretch.base as usize * 2..]);
 
-        // The half block fading out and the input from `resume` fading in make the input.
-        let resume = handed.resume.unwrap() as usize;
+        // The half block still to come is the first of what runs on, faded out.
         for n in 0..hop {
-            let up = rise(n, hop);
-            let sum = handed.fading[n * 2] + input[(resume + n) * 2] * up;
-            assert!((sum - input[(resume + n) * 2]).abs() < 1e-6);
+            let down = 1.0 - rise(n, hop);
+            assert!((tail[n * 2] - onward[n * 2] * down).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn it_places_its_output_on_the_input() {
+        let input = tone(96_000, 100.0, 100.0);
+        let mut stretch = Stretch::new(RATE, 0.75);
+        stretch.begin(0, &input, 0, 0.0);
+
+        let mut out = Vec::new();
+        let made = stretch.give(&mut out);
+
+        // Past the middle of a hop only one block is loud, so the input there is the output.
+        for block in 1..20 {
+            let at = made - block * stretch.hop as u64 - 1;
+            let from = stretch.program_at(at as f64);
+
+            assert!((from - at as f64 * 0.75).abs() <= stretch.search as f64 + 480.0);
+            let miss = out[at as usize * 2] - input[from as usize * 2];
+            assert!(miss.abs() < 0.03, "{miss} at {at}");
         }
     }
 }

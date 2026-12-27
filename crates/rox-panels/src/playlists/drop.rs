@@ -1,3 +1,5 @@
+use rox_panel_api::grouping_adds::{self, PlaylistPlace};
+
 use super::*;
 
 impl PlaylistsPanel {
@@ -75,7 +77,7 @@ impl PlaylistsPanel {
             return;
         }
 
-        let mut ids: Vec<i64> = if drag.ids.is_empty() {
+        let ids: Vec<i64> = if drag.ids.is_empty() {
             let library = self.state.library.read(cx);
             drag.keys
                 .iter()
@@ -99,12 +101,26 @@ impl PlaylistsPanel {
             return;
         }
 
-        if self.is_reversed(playlist_id) {
-            ids.reverse();
-        }
+        let place = PlaylistPlace {
+            playlist: playlist_id,
+            before,
+            reversed: self.is_reversed(playlist_id),
+        };
+        let library = self.state.library.clone();
+        grouping_adds::playlist_ids(
+            &self.state,
+            ids,
+            Some(place),
+            move |mut ids, cx| {
+                if place.reversed {
+                    ids.reverse();
+                }
 
-        self.state.library.update(cx, |library, cx| {
-            library.add_to_playlist_at(playlist_id, &ids, before, cx);
-        });
+                library.update(cx, |library, cx| {
+                    library.add_to_playlist_at(playlist_id, &ids, before, cx);
+                });
+            },
+            cx,
+        );
     }
 }

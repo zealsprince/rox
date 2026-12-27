@@ -57,6 +57,9 @@ pub enum Cmd {
     SetSpeed(f64),
     /// Whether a speed away from 1 leaves the pitch where it was.
     SetKeepPitch(bool),
+    /// Semitones on top of what the speed does to the pitch. A station takes it too: it leaves
+    /// the length alone.
+    SetPitch(f64),
     /// A hand took the disc. The hold itself is read off the shared state: this only wakes
     /// the loop, which may be napping on a full ring.
     Scratch,
@@ -290,6 +293,7 @@ pub struct Engine {
     /// The speed asked for, and the stage the mix goes through to play at it.
     speed: f64,
     keep_pitch: bool,
+    pitch: f64,
     pace: Pace,
     chain: Chain,
     rule: gain::GainRule,
@@ -441,6 +445,7 @@ impl Engine {
             pending_pos: 0,
             speed: 1.0,
             keep_pitch: false,
+            pitch: 0.0,
             pace: Pace::new(device_rate),
             chain: Chain::new(),
             rule: gain::GainRule::default(),
@@ -546,6 +551,7 @@ impl Engine {
                     Cmd::Audition(secs) => self.audition = Some(secs),
                     Cmd::SetSpeed(speed) => self.speed = pace::clamp_speed(speed),
                     Cmd::SetKeepPitch(keep) => self.keep_pitch = keep,
+                    Cmd::SetPitch(semitones) => self.pitch = pace::clamp_pitch(semitones),
                     Cmd::Scratch => self.cancel_audition(),
                     Cmd::Volume(v) => {
                         let v = v.clamp(0.0, 2.0);
@@ -2280,16 +2286,10 @@ impl Engine {
         prune_segments(&mut segments, self.kept_from(consumed));
     }
 
-    /// Brings the speed stage to the speed asked for, and the clock with it. Under a station
-    /// that's 1: a live stream arrives as fast as it plays, so it can be neither outrun nor
+    /// Brings the stage to the speed and pitch asked for, and the clock with it. Under a station
+    /// the speed is 1: a live stream arrives as fast as it plays, so it can be neither outrun nor
     /// fallen behind. Only with nothing pending, when everything the stage gave is counted.
     fn keep_pace(&mut self, source: Option<&Source>) {
-        // The same speed either way, so the clock's segments stand as they are.
-        if self.pace.keeps_pitch() != self.keep_pitch && !self.pace.set_keep_pitch(self.keep_pitch)
-        {
-            self.keep_pitch = self.pace.keeps_pitch();
-        }
-
         let live = source.is_some_and(|src| src.tape.is_some());
         let want = match live {
             true => 1.0,
@@ -2297,11 +2297,15 @@ impl Engine {
         };
 
         let was = self.pace.speed();
-        if was == want {
+        if !self.pace.tune(want, self.keep_pitch, self.pitch) {
+            self.speed = was;
+            self.keep_pitch = self.pace.keeps_pitch();
+            self.pitch = self.pace.pitch();
             return;
         }
-        if !self.pace.set_speed(want) {
-            self.speed = was;
+
+        // The pitch changes no lengths, so the clock's segments stand as they are.
+        if was == want {
             return;
         }
 

@@ -3,6 +3,14 @@
 ### enforces. Keys are surface-prefixed kebab-case; a row's description
 ### is an attribute on the label's message.
 
+## Language
+
+# Which language this file is in. An imported file is read by these two:
+# language-code is the language's BCP 47 tag, like sv, pt-BR or zh-Hans, and
+# language-name is the language's own name for itself.
+language-code = en-CA
+language-name = English
+
 ## Shared widgets
 
 # The tracking section in every scrolling panel's panel settings window.
@@ -159,7 +167,7 @@ menubar-lowered-tip = Visuals are at { $fps } fps while rox is in the background
 settings-appearance-section-visuals = Visuals
 settings-visuals-max-fps = Maximum Frame Rate
     .description = The most frames a second Milkdrop, renderers, shaders and the built-in visualizers draw. Off follows the display. A visual's own Maximum Frame Rate can go lower than this, never higher
-settings-visuals-background = Lower in the Background
+settings-visuals-background = Lower Frame Rate in Background
     .description = Visuals drop to this rate while no rox window is active. A popped-out panel or the settings window in front counts as rox
 settings-visuals-high-dpi = High DPI
     .description = Milkdrop and renderers draw at the display's full resolution. Off, a display past 1x gets one pixel per logical pixel, scaled up to fit, with the render scale on top. Shaders always draw at full resolution
@@ -341,9 +349,41 @@ unsaved-discard = Discard
 
 settings-language = Language
     .description = The interface language. System matches against the OS's list and falls back to English when nothing matches
-    .keywords = translation locale language
+    .keywords = translation locale language import ftl
 settings-language-system = (System Language)
 settings-language-search = Search languages
+settings-language-imported = { $name } (Imported)
+settings-language-missing = { $language } (Not Available)
+settings-language-import = Import a Language...
+settings-language-get = Get Languages
+settings-language-imported-title = Imported Languages
+settings-language-count = { $done } of { $total } texts translated
+settings-language-added = Added { $name }
+settings-language-added-part = { $done } of { $total } texts are translated. The rest are in English.
+settings-language-left-out = { $count ->
+    [one] { $count } text in the file can't be used.
+   *[other] { $count } texts in the file can't be used.
+}
+settings-language-left-out-first = Line { $line }, { $key }: { $reason }
+settings-language-skipped = Couldn't load { $file }
+settings-language-remove-body = The copy rox keeps is deleted. The file you imported stays where it is.
+settings-language-remove-failed = Couldn't remove { $file }: { $reason }
+settings-language-too-large = The file is over { $mib } MB
+settings-language-not-text = The file isn't UTF-8 text
+settings-language-character = Line { $line } holds a character that can't be shown
+settings-language-syntax = Line { $line } can't be read: { $reason }
+settings-language-deep = Line { $line } has too many parts inside each other
+settings-language-no-code = The file doesn't say which language it's in. Add a language-code message to it, or name it after the language's code, like sv.ftl.
+settings-language-bad-code = "{ $code }" isn't a language code. It should look like sv or pt-BR.
+settings-language-nothing = The file has none of the texts rox uses
+settings-language-why-variable = rox has no value for { $name } in this text
+settings-language-why-reference = it refers to { $name }, which the file doesn't have
+settings-language-why-loop = it refers to itself
+settings-language-why-long = it's too long
+settings-language-why-function = it uses the function { $name }, and rox has none
+settings-language-why-character = it holds a character that can't be shown
+settings-language-why-number = it holds a number that's too long
+settings-language-why-twice = the file has it twice
 picker-no-matches = No matches
 command-palette-recent = Recent
 command-palette-unavailable = Not available right now
@@ -728,8 +768,8 @@ discord-unknown-track = Unknown Track
 discord-unknown-artist = Unknown Artist
 discord-button-lastfm = View on Last.fm
 discord-button-youtube = Search on YouTube
-settings-library-acoustic-extractor-installed = Built-in needs no download and describes timbre and rhythm. { $model } hears more, and is the model the ML Models page is offering. Switching re-describes the library under the new one
-settings-library-acoustic-extractor-none = Built-in needs no download and describes timbre and rhythm. No model is installed, so there's nothing to switch to yet: download { $model }, or pick a weights file of your own, on the ML Models page
+settings-library-acoustic-extractor-installed = Built-in needs no download and describes timbre and rhythm. { $model } hears more, and is the model Application > AI is offering. Switching re-describes the library under the new one
+settings-library-acoustic-extractor-none = Built-in needs no download and describes timbre and rhythm. No model is installed, so there's nothing to switch to yet: download { $model }, or pick a weights file of your own, under Application > AI
 settings-library-watch-over-limit = Off: this library spans { $dirs } folders and each needs one Linux file watch, more than the { $limit } the app will take from the system's shared budget. Rescan by hand to fold in changes
 settings-storage-vectors-known = { $model }, { $dim } values a track. Clearing gives the space back, and having the descriptions again means a whole pass over the library
 settings-storage-vectors-orphaned = { $dim } values a track, from a model rox doesn't write. Clearing them loses nothing.
@@ -788,6 +828,9 @@ button-state-speed-at-active = On
 button-state-keep-pitch = Keep Pitch
 button-state-keep-pitch-off = Off
 button-state-keep-pitch-on = On
+button-state-pitch = Pitch
+button-state-pitch-normal = Normal
+button-state-pitch-changed = Shifted
 button-state-sleep = Sleep Timer
 button-state-sleep-armed = Armed
 button-state-sleep-off = Off
@@ -912,8 +955,15 @@ button-editor-layout-none = Choose a layout
 button-layout-leave = Back from { $name }
 button-layout-missing = This workspace has no layout named { $name }
 button-layout-unset = No layout chosen yet
+controls-show-as = Show As
+    .description = A row of icons, or a list with a name and a state on every line
+controls-show-as-list = List
+controls-show-as-row = Row
+controls-slider-speed = Speed Slider
+controls-slider-pitch = Pitch Slider
+controls-slider-volume = Volume Slider
 button-editor-view = View/Tab
-    .description = What a click shows. A Navigation's view by that name comes first, then a panel in a tab, a drawer or a slide.
+    .description = What a click shows. A Navigation's view by that name comes first, then a panel in a tab, a drawer, a popover or a slide.
 button-editor-view-none = Choose a view or tab
 button-editor-jump-view-description = The view or tab to show before the jump, so the playing track comes up there. Without one, every list in the window jumps and nothing else changes.
 button-editor-jump-view-none = Keep the current view
@@ -1263,7 +1313,6 @@ settings-page-keymap = Keymap
 settings-page-layout = Layout
 settings-page-library = Library
 settings-page-mcp = MCP
-settings-page-ml-models = ML Models
 settings-page-playback = Playback
 settings-page-plugins = Plugins
 settings-page-providers = Providers
@@ -1374,6 +1423,16 @@ settings-appearance-resize-border = Resize Border
     .description = Resizing the main windows by dragging their edges; only applies with OS Decorations off, and switching it off leaves snapping and Win+arrow as the way to resize
 settings-appearance-rounding = Rounding
     .description = Round every panel's corners off into the backdrop
+settings-group-album-art = Album Art
+settings-group-edges = Edges and Spacing
+settings-group-sliders = Sliders
+settings-group-presets = Presets
+settings-group-beat = Beat Response
+settings-group-performance = Performance
+settings-group-look = Look
+settings-group-device = Device
+settings-group-format = Format
+settings-group-updates = Updates
 settings-appearance-section-colors = Colors
 settings-appearance-section-frame = Frame
 settings-appearance-section-interface = Interface
@@ -1597,11 +1656,12 @@ settings-integrations-discord-status-line-app = App Name
 settings-integrations-discord-status-line-first = First Line
 settings-integrations-discord-status-line-second = Second Line
 settings-integrations-ffmpeg-binary = FFmpeg Binary
-    .description = Which ffmpeg runs conversions; leave empty to use a build in rox's data folder, then Program Folders, then PATH
-settings-integrations-ffmpeg-fail-note = Convert stays hidden until ffmpeg is set to a working binary
+    .description = Which ffmpeg runs conversions; leave empty to use a build in rox's data folder, then Program Folders, PATH, and the one rox downloaded
+settings-integrations-ffmpeg-downloaded = Downloaded by rox, { $size } on disk
+settings-integrations-ffmpeg-fail-note = Converting files and playing video covers need an ffmpeg that runs
 settings-integrations-ffmpeg-fail-title = This ffmpeg didn't run
-settings-integrations-ffmpeg-missing-note = Convert stays hidden; install ffmpeg or point the path at a binary
-settings-integrations-ffmpeg-missing-note-flatpak = Convert stays hidden. Drop a static ffmpeg build into rox's data folder; one installed on your system can't run inside the sandbox.
+settings-integrations-ffmpeg-missing-note = Converting files and playing video covers need it. Install ffmpeg, point the path at a binary, or set it up here.
+settings-integrations-ffmpeg-missing-note-flatpak = Converting files and playing video covers need it. Set it up here, or drop a static ffmpeg build into rox's data folder; one installed on your system can't run inside the sandbox.
 settings-integrations-ffmpeg-missing-title = No working ffmpeg found
 settings-integrations-ffmpeg-ok-note = ffmpeg works. Convert is available.
 settings-integrations-ffmpeg-reveal = Reveal Data Folder
@@ -1861,6 +1921,8 @@ settings-playback-continuation-weighted = Weighted
     .description = Draw from the whole library, what you've never played first and what you heard recently last
 settings-playback-keep-groupings = Keep Groupings Together
     .description = Tracks on an album with the same Grouping play one after another in album order, with Play Order on Random or Similar. To make a group, select the tracks, edit their tags and give them the same Grouping
+settings-playback-grouping-adds = Adding Part of a Grouping
+    .description = A grouping is the tracks on one album with the same Grouping tag. This is what goes in when you add some of them to the queue or a playlist and leave out the rest. Playing a track never adds others
 settings-playback-keep-playing = Keep Playing
     .description = What plays when the queue runs out. What it picks joins the timeline like anything else, where you can see and remove it. With Play Order on Similar it keeps finding tracks that sound like the one playing, whichever this is
     .keywords = continuation refill autoplay queue
@@ -1922,6 +1984,8 @@ settings-playback-speed = Speed
     .description = How fast the queue plays. A station always plays at normal speed
 settings-playback-keep-pitch = Keep Pitch
     .description = Play faster or slower at the pitch the track was recorded at. Turned off, the pitch follows the speed, so faster sounds higher and slower sounds lower
+settings-playback-pitch = Pitch
+    .description = Raise or lower the pitch in semitones, up to an octave either way, without changing how fast the track plays. With Keep Pitch off, it adds to the change the speed makes
 settings-playback-shuffle-random = Random
     .description = The shuffle everyone means by the word. What's coming plays in no particular order
 settings-playback-shuffle-similar = Similar
@@ -2380,7 +2444,9 @@ settings-storage-model-fallback-this = This model
 ## plural-correct without this message selecting on anything itself.
 settings-storage-music-summary = { $tracks }, { $albums }, { $size }
 settings-storage-model-weights = Model Weights
-    .description = The models downloaded for acoustic analysis (models/). The ML Models page is where they're fetched and deleted, one row a model
+    .description = The models downloaded for acoustic analysis (models/). Application > AI is where they're fetched and deleted, one row a model
+settings-storage-ffmpeg = FFmpeg
+    .description = The FFmpeg rox downloaded to convert files and play video covers (programs/)
 settings-storage-models-empty = Models
     .description = Nothing has described the library yet. Turning on acoustic analysis on the Library page fills this in, and every model that has run gets a row here
 settings-storage-music-files = Music Files
@@ -2553,6 +2619,7 @@ settings-confirm-delete-layout-body = This deletes the saved layout and leaves e
 settings-confirm-delete-panel-preset-body = This deletes the saved preset and leaves every panel as it is.
 settings-confirm-delete-asset-body = The file leaves the workspace, and anything that uses it loses it.
 settings-dictionary-delete-body = This deletes the { $size } download and keeps what it already romanized.
+settings-ffmpeg-delete-body = This deletes the { $size } download. Converting files and playing video covers need another FFmpeg after that.
 settings-mlmodels-delete-body = This deletes the { $size } download and keeps the vectors it already built.
 settings-sidebar-data-folder = Data Folder
 settings-sidebar-settings-file = Settings File
@@ -2578,6 +2645,7 @@ menu-fill-sort-names = Fill Sort Names...
 menu-help = Help
 menu-pick-color = Pick a Color
 menu-romanize-library = Romanize Library...
+menu-download-lyrics = Download Missing Lyrics...
 menu-find-duplicates = Find Duplicates...
 menu-go-to-time = Go to Time...
 menu-tag-genres = Tag Genres...
@@ -3279,6 +3347,30 @@ about-version-available = Version { $version } is available
 about-version-ready = Version { $version } is ready
 about-window-title = rox - About
 
+## FFmpeg setup window
+
+ffmpeg-setup-open = Set Up FFmpeg...
+ffmpeg-setup-title = Set Up FFmpeg
+ffmpeg-setup-about = rox uses FFmpeg to convert files and play video covers.
+ffmpeg-setup-missing = It isn't installed on this computer.
+ffmpeg-setup-set-path = The FFmpeg set in Settings doesn't run: { $path }. Downloading one clears that setting.
+ffmpeg-setup-label-download = Download
+ffmpeg-setup-label-from = From
+ffmpeg-setup-label-license = License
+ffmpeg-setup-label-folder = Saved in
+ffmpeg-setup-download = FFmpeg { $version }, { $size } ({ $disk } on disk)
+ffmpeg-setup-from-imageio = { $host }, packaged by the imageio project
+ffmpeg-setup-from-riedl = { $host }, built by Martin Riedl
+ffmpeg-setup-license = GPL version 3 or later
+ffmpeg-setup-choose = Choose a File...
+ffmpeg-setup-testing = Checking that the file runs
+ffmpeg-setup-downloading = Downloading FFmpeg: { $done } of { $total }
+ffmpeg-setup-wrong-file = The downloaded file isn't the one rox expects, so it was deleted. Nothing was installed.
+ffmpeg-setup-wont-run = FFmpeg was downloaded but doesn't run on this system, so it was deleted.
+ffmpeg-setup-failed = FFmpeg could not be downloaded: { $reason }
+ffmpeg-setup-no-build = There's no FFmpeg download for this system. Install FFmpeg yourself, or choose its file.
+ffmpeg-setup-ready = FFmpeg is ready.
+
 ## Licenses window
 
 licenses-none-match = Nothing matches the search.
@@ -3698,11 +3790,19 @@ keymap-toggle-keep-pitch = Toggle Keep Pitch
     .description = Flip whether a changed speed leaves the pitch where it was
 keymap-with-argument = { $command }: { $name }
 keymap-nightcore = Nightcore
-    .description = Play at 1.25x with Keep Pitch off, so the music runs faster and higher
+    .description = Play at 1.25x with Keep Pitch off and no pitch shift, so the music runs faster and higher
 keymap-daycore = Daycore
-    .description = Play at 0.85x with Keep Pitch off, so the music runs slower and deeper
+    .description = Play at 0.85x with Keep Pitch off and no pitch shift, so the music runs slower and deeper
 keymap-normal-speed = Normal Speed
-    .description = Play at 1x, with Keep Pitch left as it is
+    .description = Play at 1x with no pitch shift, with Keep Pitch left as it is
+keymap-pitch-up = Pitch Up
+    .description = Raise the pitch one semitone, up to an octave
+keymap-pitch-down = Pitch Down
+    .description = Lower the pitch one semitone, down to an octave
+keymap-reset-pitch = Reset Pitch
+    .description = Play at the pitch the speed gives, with no shift
+keymap-set-pitch = Set Pitch
+    .description = Shift the pitch by a set number of semitones
 keymap-set-volume = Set Volume
     .description = Set the volume to a quarter, a half, three quarters, full or silent
 keymap-eq-preset = Equalizer Preset
@@ -3870,6 +3970,8 @@ keymap-fill-sort-names = Fill Sort Names
     .description = Raise the prompt that asks MusicBrainz for the sort names the files don't carry
 keymap-romanize-library = Romanize Library
     .description = Raise the prompt that reads non-Latin titles, albums and artists into Latin letters
+keymap-download-lyrics = Download Missing Lyrics
+    .description = Raise the prompt that looks up lyrics for every track without them
 keymap-find-duplicates = Find Duplicates
     .description = Open the duplicate finder over the library
 keymap-tag-genres = Tag Genres
@@ -3911,6 +4013,7 @@ panel-catalog-queue-widget = Queue Widget
 panel-catalog-renderer = Renderer
 panel-catalog-canvas = Canvas
 panel-catalog-seek = Seek
+panel-catalog-popover = Popover
 panel-catalog-slide = Slide
 panel-catalog-spectrogram = Spectrogram
 panel-catalog-spectrum = Spectrum
@@ -4393,6 +4496,37 @@ smart-playlist-window-title = rox - { $verb }
 
 ## Playlist creation
 
+grouping-add-ask = Ask
+grouping-add-whole = Whole Grouping
+grouping-add-onward = From the Track On
+grouping-add-picked = Only What I Pick
+grouping-ask-intro = Tracks on an album with the same Grouping tag can belong together, such as songs that run into each other. You picked some of them and left out the rest.
+grouping-ask-name = Grouping: { $name } ({ $album })
+grouping-ask-reach = This tag in your library: { $reach }
+grouping-ask-more-tracks = { $count ->
+    [one] { $count } more track
+   *[other] { $count } more tracks
+}
+grouping-ask-more-groupings = { $count ->
+    [one] { $count } more grouping
+   *[other] { $count } more groupings
+}
+grouping-ask-others = Other Grouping tags in your library: { $count }
+grouping-ask-more = { $count } more
+grouping-ask-queue = What should go into the queue when you add part of a grouping?
+grouping-ask-playlist = What should go into a playlist when you add part of a grouping?
+grouping-ask-whole = Adds all of its tracks, in album order.
+grouping-ask-onward = Adds the track you picked and the ones after it.
+grouping-ask-picked = Adds the tracks you picked and nothing else. Choose this if your Grouping tags are genres or moods.
+grouping-ask-adds = This time also: { $titles }
+grouping-ask-adds-count = { $count ->
+    [one] This time that's { $count } more track.
+   *[other] This time that's { $count } more tracks.
+}
+grouping-ask-adds-none = This time that's nothing more.
+grouping-ask-queue-later = rox does this from now on when you add to the queue, and doesn't ask again. You can change it in Settings > Playback.
+grouping-ask-playlist-later = rox does this from now on when you add to a playlist, and doesn't ask again. You can change it in Settings > Playback.
+grouping-ask-add = Add
 playlist-create-not-savable = Name the playlist to save it
 playlist-create-placeholder = Playlist name
 playlist-create-rename-title = Rename Playlist
@@ -4419,7 +4553,7 @@ cover-artwork = Artwork
     .description = Which picture to show; a slot the file doesn't have falls back to the front cover
 cover-animated = Animated Cover
     .description = Play an animated cover from the album's folder, like cover.gif, cover.webp or cover.mp4, while the music plays
-cover-animated-needs-ffmpeg = This album's animated cover is a video, and playing it needs FFmpeg. Set it up under Settings > { $page } > { $section }.
+cover-animated-needs-ffmpeg = This album's animated cover is a video, and playing it needs FFmpeg.
 cover-disc-style = Disc Style
     .description = Style the artwork as a CD or as a vinyl record's label
 cover-disc-off = Off
@@ -4554,6 +4688,7 @@ lyrics-edit-warning-count = { $at } of { $count }
 lyrics-edit-warning-empty-voice = This voice has no name, so the line has none
 lyrics-edit-warning-line = Line { $line }
 lyrics-edit-warning-offset = The offset isn't a number, so it's ignored
+lyrics-edit-warning-orphan-background = This background vocal has no lyric line above it, so it doesn't show
 lyrics-edit-warning-orphan-translation = This translation has no lyric line above it, so it doesn't show
 lyrics-edit-warning-reading = A reading needs kana over kanji alone, so this one shows as text
 lyrics-edit-warning-time = This time can't be read, so the line doesn't show
@@ -4823,6 +4958,24 @@ drawer-scope-main = Main Panel
 drawer-title = Drawer
 drawer-trigger-hover = Hover
 drawer-trigger-selection = Selection
+
+## Popover panel
+
+popover-color = Color
+popover-empty = Empty. Turn on Design Mode to add a panel
+popover-fit = Fit Contents
+    .description = Opens as tall as the list in it, whatever the height below. A panel without a height of its own opens at the height below
+popover-height = Height
+    .description = How tall the panel opens. It shrinks in a window with less room
+popover-icon = Icon
+    .description = The icon on the button. With no icon and no label, it shows the icon of the panel it opens
+popover-label = Label
+    .description = The text on the button, beside the icon or instead of it
+popover-preset-playback-menu = Playback Menu
+popover-slot-panel = Popover panel: { $panel }
+popover-title = Popover
+popover-width = Width
+    .description = How wide the panel opens. It shrinks in a window with less room
 
 ## Mini player
 
@@ -5419,7 +5572,10 @@ folder-tree-preset-now-playing = Now Playing
 
 ## Art panel
 
-art-animated = Play the animated cover of the album under the pointer, or of the one in front, from the album's folder, like cover.gif, cover.webp or cover.mp4
+art-animated = Play an animated cover from the album's folder, like cover.gif, cover.webp or cover.mp4. On Hover plays the one under the pointer, Always also plays the one in front
+art-animated-off = Off
+art-animated-hover = On Hover
+art-animated-always = Always
 art-always = Keep the covers pushed back even when nothing plays; only a hovered cover shows in full
 art-covers-section = Covers
 art-desaturate = Drain every cover but the playing album's to grayscale; hovering brings a cover's color back
@@ -5736,6 +5892,8 @@ playback-speed-normal = Normal speed
 playback-speed-tip = Speed { $speed }
 playback-speed-value = { $speed }x
 playback-speed-keep-pitch = Keep Pitch
+playback-pitch = Pitch { $pitch }
+playback-speed-pitch-tip = Speed { $speed }, pitch { $pitch }
 playback-highlight-circle = Circle
 playback-highlight-square = Square
 playback-hold-draw = { $tip }. Hold to pick a draw
@@ -6154,6 +6312,7 @@ panel-title-metadata = Metadata
 panel-title-output = Output
 panel-title-overlay = Overlay
 panel-title-playlists = Playlists
+panel-title-popover = Popover
 panel-title-queue = Queue
 panel-title-queue-widget = Queue Widget
 panel-title-canvas = Canvas
@@ -7108,6 +7267,26 @@ tasks-recordings-no-key = Needs AcoustID: turn it on and add an application key 
 pass-recordings-title = Files to identify: { $count }
 pass-recordings-body = Fingerprints each file and asks AcoustID which recording it is, one request a file. Only files that share a title and artist with a track on another album are asked about, and a file with no match is not asked about again. Nothing is written to your files
 pass-identify = Identify
+tasks-job-lyrics = Missing Lyrics
+tasks-start-download-missing = Download Missing
+tasks-lyrics-running = Downloading lyrics { $progress }
+tasks-lyrics-none = Nothing left to look up
+tasks-lyrics-partial = Tracks without lyrics to look up: { $missing } of { $total }
+tasks-lyrics-takes = , looking them up takes { $estimate }
+tasks-lyrics-no-match = Looked up with no sure match: { $count }. These are looked up again after { $days } days
+tasks-lyrics-found = Lyrics saved in the last run: { $count }
+tasks-lyrics-no-provider = No lyrics provider is on. Turn on LRCLIB in Settings > { settings-page-providers } first
+tasks-lyrics-provider-down = the lyrics provider isn't answering ({ $error }). The next run goes on from here
+tasks-lyrics-save-failed = the lyrics couldn't be saved ({ $error })
+pass-lyrics-title = { $count ->
+    [one] Look up lyrics for 1 track?
+   *[other] Look up lyrics for { $count } tracks?
+}
+pass-lyrics-body = Every track without lyrics is looked up online by its artist, title, album and length, about one a second, and music keeps playing. Only a match rox is sure of is saved, and lyrics a track already has are never replaced. A track with no sure match is looked up again after { $days } days at the earliest. You can stop at any time, and the next run goes on from there. { $lands }
+pass-lyrics-lands-store = The lyrics go in rox's data folder and your files are left alone.
+pass-lyrics-lands-sidecar = The lyrics go in a file next to each track.
+pass-lyrics-lands-tag = The lyrics are written into the tags of your music files.
+pass-download = Download
 metadata-field-linked = Linked recordings
 metadata-linked-original = { $album } (original)
 settings-providers-acoustid-key-kind = Takes an application key, registered at acoustid.org/new-application. The user API key on your AcoustID account page is a different key and is refused

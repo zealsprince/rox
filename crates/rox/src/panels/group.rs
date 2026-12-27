@@ -66,6 +66,10 @@ pub struct GroupConfig {
     /// What a click on a heading runs, by the number of its slot.
     #[serde(default, skip_serializing_if = "PieceActions::is_empty")]
     pub title_actions: PieceActions,
+    /// A panel that leaves takes its cell along, so the ones left fill the room. A popover's card
+    /// splits into one of these.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub closes_up: bool,
 }
 
 impl Default for GroupConfig {
@@ -77,6 +81,7 @@ impl Default for GroupConfig {
             dividers: Vec::new(),
             titles: false,
             title_actions: PieceActions::default(),
+            closes_up: false,
         }
     }
 }
@@ -99,6 +104,105 @@ fn normalized_dividers(config: &GroupConfig, count: usize) -> Vec<f32> {
     dividers
 }
 
+/// Whether a cell takes room. A split that closes up keeps two cells, and the one its panel left
+/// takes none.
+fn drawn<T>(slots: &[Option<T>], config: &GroupConfig, ix: usize) -> bool {
+    if !config.closes_up || slots.len() != 2 || slots[ix].is_some() {
+        return true;
+    }
+    ix == 0 && slots[1].is_none()
+}
+
+/// The cells with what goes along with them: where the lines between them sit and what a click on
+/// each heading runs.
+struct Cells<'a, T> {
+    slots: &'a mut Vec<Option<T>>,
+    config: &'a mut GroupConfig,
+}
+
+impl<T> Cells<'_, T> {
+    fn sync_ratio(&mut self) {
+        if let Some(first) = self.config.dividers.first() {
+            self.config.ratio = *first;
+        }
+    }
+
+    fn push(&mut self) {
+        let last = self.config.dividers.last().copied().unwrap_or(0.0);
+        self.config.dividers.push((last + 1.0) / 2.0);
+        self.slots.push(None);
+    }
+
+    fn drop_empty(&mut self, ix: usize) {
+        if self.slots.len() <= 2 || ix >= self.slots.len() || self.slots[ix].is_some() {
+            return;
+        }
+        self.slots.remove(ix);
+
+        // The empty slot had no heading. Each one after it moves up a place.
+        for pair in HEADINGS.windows(2).skip(ix) {
+            self.config.title_actions.swap(pair[0], pair[1]);
+        }
+
+        let seam = ix.min(self.config.dividers.len() - 1);
+        self.config.dividers.remove(seam);
+        self.sync_ratio();
+    }
+
+    fn swap(&mut self, ix: usize, other: usize) {
+        if ix >= self.slots.len() || other >= self.slots.len() {
+            return;
+        }
+        self.slots.swap(ix, other);
+
+        if let (Some(&a), Some(&b)) = (HEADINGS.get(ix), HEADINGS.get(other)) {
+            self.config.title_actions.swap(a, b);
+        }
+    }
+
+    /// An empty cell after every filled one, made if there is none.
+    fn free_last(&mut self) -> usize {
+        // The one cell a split that closes up shows with nothing in it is its first.
+        if self.config.closes_up && self.slots.iter().all(|slot| slot.is_none()) {
+            return 0;
+        }
+
+        let len = self.slots.len();
+        if self.config.closes_up && len == 2 && self.slots[0].is_none() {
+            self.swap(0, 1);
+        }
+        if self.slots.last().is_none_or(|slot| slot.is_some()) {
+            self.push();
+        }
+        self.slots.len() - 1
+    }
+
+    /// Empties the cell at `ix` for a panel that left a split which closed up behind it, moving
+    /// what's there along.
+    fn make_room(&mut self, ix: usize) {
+        let ix = ix.min(self.slots.len());
+        if self.slots.get(ix).is_some_and(|slot| slot.is_none()) {
+            return;
+        }
+
+        let mut at = match self.slots.iter().position(|slot| slot.is_none()) {
+            Some(empty) => empty,
+            None => {
+                self.push();
+                self.slots.len() - 1
+            }
+        };
+        while at < ix {
+            self.swap(at, at + 1);
+            at += 1;
+        }
+        while at > ix {
+            self.swap(at, at - 1);
+            at -= 1;
+        }
+    }
+}
+
 pub struct GroupPanel {
     state: AppState,
     workspace: WeakEntity<Workspace>,
@@ -112,6 +216,15 @@ pub struct GroupPanel {
     window: Option<AnyWindowHandle>,
     /// Headings folded or unfolded by hand in the settings, by the panel under them.
     unfolded: HashMap<EntityId, bool>,
+    /// The popover whose card this fills, as the card last drew it.
+    card: Option<Card>,
+}
+
+#[derive(Clone, Copy)]
+struct Card {
+    /// Set when the card is as tall as the panels in it: each cell is as tall as its panel, and one
+    /// whose panel has no height of its own is this tall.
+    fits: Option<gpui::Pixels>,
 }
 
 impl GroupPanel {
@@ -147,7 +260,95 @@ impl GroupPanel {
             introduced: false,
             window: None,
             unfolded: HashMap::new(),
+            card: None,
         }
+    }
+
+    /// Two panels, one under the other, in a split that closes up again.
+    pub fn stack(
+        state: AppState,
+        workspace: WeakEntity<Workspace>,
+        panels: [Arc<dyn PanelView>; 2],
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let config = GroupConfig {
+            stacked: true,
+            closes_up: true,
+            ..GroupConfig::default()
+        };
+        Self::restore(state, workspace, config, panels.map(Some).into(), cx)
+    }
+
+    pub fn closes_up(&self) -> bool {
+        self.config.closes_up
+    }
+
+    /// Whether [`Self::add_last`] puts a panel where one added under the others belongs.
+    pub fn takes_more(&self) -> bool {
+        self.config.stacked || self.config.closes_up
+    }
+
+    /// Puts `panel` after the others, in the last cell when that one is empty.
+    pub fn add_last(&mut self, panel: Arc<dyn PanelView>, cx: &mut Context<Self>) {
+        let mut last = 0;
+        self.recut(cx, |cells| last = cells.free_last());
+        self.set_slot(last, Some(panel), cx);
+    }
+
+    fn drawn(&self, ix: usize) -> bool {
+        drawn(&self.slots, &self.config, ix)
+    }
+
+    /// The card this fills draws its panels' buttons, so the split draws none of its own.
+    pub fn draw_in_card(&mut self, fits: Option<gpui::Pixels>) {
+        self.card = Some(Card { fits });
+    }
+
+    fn fits(&self) -> Option<gpui::Pixels> {
+        self.card.and_then(|card| card.fits)
+    }
+
+    /// The buttons of the panels in here, for the card around them.
+    pub fn slot_buttons(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
+        (0..self.slots.len())
+            .filter_map(|ix| {
+                let child = self.slots[ix].clone()?;
+                Some(self.slot_button(ix, child, window, cx))
+            })
+            .collect()
+    }
+
+    /// How tall a card's split is with everything in it in sight, a panel with no height of its own
+    /// counting for `other`. None when no panel in it has one.
+    pub fn natural_height(&self, other: gpui::Pixels, cx: &App) -> Option<gpui::Pixels> {
+        if !self.config.closes_up || !self.config.stacked {
+            return None;
+        }
+
+        let cells: Vec<Option<gpui::Pixels>> = (0..self.slots.len())
+            .filter(|ix| self.drawn(*ix))
+            .map(|ix| self.cell_height(ix, cx))
+            .collect();
+        if cells.iter().all(|cell| cell.is_none()) {
+            return None;
+        }
+
+        let lines = px(DIVIDER_W) * cells.len().saturating_sub(1) as f32;
+        Some(panel::framed_height(&self.config.chrome, || {
+            cells
+                .into_iter()
+                .fold(lines, |height, cell| height + cell.unwrap_or(other))
+        }))
+    }
+
+    fn cell_height(&self, ix: usize, cx: &App) -> Option<gpui::Pixels> {
+        let height = composite::natural_height(self.slots[ix].as_ref()?, cx)?;
+        let heading = self.heading(ix, cx).map_or(0., |_| TITLE_H);
+        Some(height + px(heading))
     }
 
     pub fn slots(&self) -> &[Slot] {
@@ -191,51 +392,38 @@ impl GroupPanel {
         true
     }
 
-    fn sync_ratio(&mut self) {
-        if let Some(first) = self.config.dividers.first() {
-            self.config.ratio = *first;
+    fn cells(&mut self) -> Cells<'_, Arc<dyn PanelView>> {
+        Cells {
+            slots: &mut self.slots,
+            config: &mut self.config,
         }
+    }
+
+    /// Runs `edit` on the cells and tells the layout.
+    fn recut(
+        &mut self,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut Cells<'_, Arc<dyn PanelView>>),
+    ) {
+        edit(&mut self.cells());
+
+        let seams = self.slots.len() - 1;
+        self.dividers.resize_with(seams, DividerState::default);
+        composite::layout_changed(&self.tab_panel, cx);
+        cx.notify();
     }
 
     fn add_slot(&mut self, cx: &mut Context<Self>) {
-        let last = self.config.dividers.last().copied().unwrap_or(0.0);
-        self.config.dividers.push((last + 1.0) / 2.0);
-        self.slots.push(None);
-        self.dividers.push(DividerState::default());
-        composite::layout_changed(&self.tab_panel, cx);
-        cx.notify();
+        self.recut(cx, |cells| cells.push());
     }
 
     fn remove_slot(&mut self, ix: usize, cx: &mut Context<Self>) {
-        if self.slots.len() <= 2 || ix >= self.slots.len() || self.slots[ix].is_some() {
-            return;
-        }
-        self.slots.remove(ix);
-
-        // The empty slot had no heading. Each one after it moves up a place.
-        for pair in HEADINGS.windows(2).skip(ix) {
-            self.config.title_actions.swap(pair[0], pair[1]);
-        }
-
-        let seam = ix.min(self.config.dividers.len() - 1);
-        self.config.dividers.remove(seam);
-        self.dividers.pop();
-        self.sync_ratio();
-        composite::layout_changed(&self.tab_panel, cx);
-        cx.notify();
+        self.recut(cx, |cells| cells.drop_empty(ix));
     }
 
     fn shift(&mut self, ix: usize, forward: bool, cx: &mut Context<Self>) {
         let other = if forward { ix + 1 } else { ix.wrapping_sub(1) };
-        if ix >= self.slots.len() || other >= self.slots.len() {
-            return;
-        }
-        self.slots.swap(ix, other);
-        if let (Some(&a), Some(&b)) = (HEADINGS.get(ix), HEADINGS.get(other)) {
-            self.config.title_actions.swap(a, b);
-        }
-        composite::layout_changed(&self.tab_panel, cx);
-        cx.notify();
+        self.recut(cx, |cells| cells.swap(ix, other));
     }
 
     fn drag_seam(&mut self, ix: usize, fraction: f32, cx: &mut Context<Self>) {
@@ -254,7 +442,7 @@ impl GroupPanel {
             self.config.dividers[ix + 1]
         } - SHARE_MIN;
         self.config.dividers[ix] = fraction.clamp(lo, hi.max(lo));
-        self.sync_ratio();
+        self.cells().sync_ratio();
         cx.notify();
     }
 
@@ -285,7 +473,75 @@ impl GroupPanel {
                 max.height += px(TITLE_H);
             }
         }
+        if self.fits().is_some()
+            && let Some(height) = self.cell_height(ix, cx)
+        {
+            max.height = height;
+            min.height = min.height.min(height);
+        }
         Some((min, max))
+    }
+
+    fn slot_button(
+        &self,
+        ix: usize,
+        child: Arc<dyn PanelView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let count = self.slots.len();
+        let stacked = self.config.stacked;
+        let moves = count > 2 || self.config.closes_up && self.slots.iter().all(|s| s.is_some());
+
+        composite::slot_button(
+            ("group-slot", ix),
+            child,
+            None,
+            self.state.clone(),
+            self.workspace.clone(),
+            move |this: &mut Self, panel, cx| this.set_slot(ix, Some(panel), cx),
+            move |menu, weak| {
+                if !moves {
+                    return menu;
+                }
+                let (back_label, back_icon) = if stacked {
+                    (rox_i18n::t!("group-panel-move-up"), icons::ARROW_UP)
+                } else {
+                    (rox_i18n::t!("composite-move-left"), icons::CHEVRON_LEFT)
+                };
+                let (fwd_label, fwd_icon) = if stacked {
+                    (rox_i18n::t!("group-panel-move-down"), icons::ARROW_DOWN)
+                } else {
+                    (rox_i18n::t!("composite-move-right"), icons::CHEVRON_RIGHT)
+                };
+                let back = weak.clone();
+                let forward = weak;
+                menu.item(
+                    PopupMenuItem::new(back_label)
+                        .icon(Icon::default().path(back_icon))
+                        .disabled(ix == 0)
+                        .on_click(move |_, _, cx| {
+                            if let Some(this) = back.upgrade() {
+                                this.update(cx, |this, cx| this.shift(ix, false, cx));
+                            }
+                        }),
+                )
+                .item(
+                    PopupMenuItem::new(fwd_label)
+                        .icon(Icon::default().path(fwd_icon))
+                        .disabled(ix + 1 >= count)
+                        .on_click(move |_, _, cx| {
+                            if let Some(this) = forward.upgrade() {
+                                this.update(cx, |this, cx| this.shift(ix, true, cx));
+                            }
+                        }),
+                )
+                .separator()
+            },
+            window,
+            cx,
+        )
+        .into_any_element()
     }
 
     fn cell(&self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -319,68 +575,14 @@ impl GroupPanel {
         };
 
         let level = composite::level(cx.entity_id(), cx);
-        let controls = if self.config.chrome.controls_hidden() {
+        let controls = if self.card.is_some() || self.config.chrome.controls_hidden() {
             None
         } else {
             match self.slots[ix].clone() {
-                Some(child) => {
-                    let count = self.slots.len();
-                    let stacked = self.config.stacked;
-                    Some(
-                        composite::corner_controls(level).child(composite::slot_button(
-                            ("group-slot", ix),
-                            child,
-                            None,
-                            self.state.clone(),
-                            self.workspace.clone(),
-                            move |this: &mut Self, panel, cx| this.set_slot(ix, Some(panel), cx),
-                            move |menu, weak| {
-                                if count <= 2 {
-                                    return menu;
-                                }
-                                let (back_label, back_icon) = if stacked {
-                                    (rox_i18n::t!("group-panel-move-up"), icons::ARROW_UP)
-                                } else {
-                                    (rox_i18n::t!("composite-move-left"), icons::CHEVRON_LEFT)
-                                };
-                                let (fwd_label, fwd_icon) = if stacked {
-                                    (rox_i18n::t!("group-panel-move-down"), icons::ARROW_DOWN)
-                                } else {
-                                    (rox_i18n::t!("composite-move-right"), icons::CHEVRON_RIGHT)
-                                };
-                                let back = weak.clone();
-                                let forward = weak;
-                                menu.item(
-                                    PopupMenuItem::new(back_label)
-                                        .icon(Icon::default().path(back_icon))
-                                        .disabled(ix == 0)
-                                        .on_click(move |_, _, cx| {
-                                            if let Some(this) = back.upgrade() {
-                                                this.update(cx, |this, cx| {
-                                                    this.shift(ix, false, cx)
-                                                });
-                                            }
-                                        }),
-                                )
-                                .item(
-                                    PopupMenuItem::new(fwd_label)
-                                        .icon(Icon::default().path(fwd_icon))
-                                        .disabled(ix + 1 >= count)
-                                        .on_click(move |_, _, cx| {
-                                            if let Some(this) = forward.upgrade() {
-                                                this.update(cx, |this, cx| {
-                                                    this.shift(ix, true, cx)
-                                                });
-                                            }
-                                        }),
-                                )
-                                .separator()
-                            },
-                            window,
-                            cx,
-                        )),
-                    )
-                }
+                Some(child) => Some(
+                    composite::corner_controls(level)
+                        .child(self.slot_button(ix, child, window, cx)),
+                ),
                 _ => {
                     if self.slots.len() > 2 {
                         let weak = cx.entity().downgrade();
@@ -438,7 +640,10 @@ impl GroupPanel {
         let seams = self.config.dividers.clone();
         let weak = cx.entity().downgrade();
 
-        let share = |cell: Div, basis: f32, cap: Option<gpui::Size<gpui::Pixels>>, grow: bool| {
+        let share = |cell: Div,
+                     basis: gpui::DefiniteLength,
+                     cap: Option<gpui::Size<gpui::Pixels>>,
+                     grow: bool| {
             cell.map(|d| match axis {
                 Axis::Horizontal => d.h_full(),
                 Axis::Vertical => d.w_full(),
@@ -457,7 +662,7 @@ impl GroupPanel {
                     d
                 }
             })
-            .flex_basis(relative(basis))
+            .flex_basis(basis)
             .when(grow, |d| d.flex_grow())
             .flex_shrink()
         };
@@ -469,7 +674,9 @@ impl GroupPanel {
             .border_sides(rox_core::settings::app_frame().border)
             .max()
             .clamp(1.0, DIVIDER_W);
-        let live = !rox_dock::resize_locked();
+        // Cells as tall as their panels leave a line between them nothing to move.
+        let fits = self.fits();
+        let live = !rox_dock::resize_locked() && fits.is_none();
 
         let count = self.slots.len();
 
@@ -481,7 +688,7 @@ impl GroupPanel {
                 Axis::Vertical => max.height >= gpui::Pixels::MAX,
             })
         };
-        let open = (0..count).any(unbounded);
+        let open = (0..count).any(|ix| self.drawn(ix) && unbounded(ix));
 
         // A spacer takes only the room no panel can use. Growing beside an open panel, it would
         // split the leftover with it.
@@ -493,7 +700,10 @@ impl GroupPanel {
                     .is_some_and(|child| child.panel_name(cx) == "spacer")
             })
             .collect();
-        let panel_open = (0..count).any(|ix| !spacers[ix] && unbounded(ix));
+        let panel_open = (0..count).any(|ix| self.drawn(ix) && !spacers[ix] && unbounded(ix));
+
+        let drawn: Vec<usize> = (0..count).filter(|ix| self.drawn(*ix)).collect();
+        let alone = drawn.len() == 1;
 
         let mut row = div()
             .size_full()
@@ -504,17 +714,22 @@ impl GroupPanel {
                 Axis::Horizontal => d.flex_row(),
                 Axis::Vertical => d.flex_col(),
             });
-        for ix in 0..count {
+        for ix in drawn {
             let start = if ix == 0 { 0.0 } else { seams[ix - 1] };
             let end = if ix + 1 == count { 1.0 } else { seams[ix] };
             let cap = self.cell_bounds(ix, cx).map(|(_, max)| max);
+            let basis: gpui::DefiniteLength = match fits {
+                Some(other) => self.cell_height(ix, cx).unwrap_or(other).into(),
+                None if alone => relative(1.0),
+                None => relative((end - start).max(0.0)),
+            };
             row = row.child(share(
                 self.cell(ix, window, cx),
-                (end - start).max(0.0),
+                basis,
                 cap,
                 !(panel_open && spacers[ix]),
             ));
-            if ix + 1 < count {
+            if ix + 1 < count && !alone {
                 let line = div()
                     .flex_none()
                     .flex()
@@ -552,7 +767,8 @@ impl GroupPanel {
         }
 
         let level = composite::level(cx.entity_id(), cx);
-        let parent = (!self.config.chrome.controls_hidden()).then(|| {
+        let controls = self.card.is_none() && !self.config.chrome.controls_hidden();
+        let parent = controls.then(|| {
             composite::parent_controls(level).child(composite::parent_button(
                 rox_i18n::t!("group-panel-title"),
                 window,
@@ -887,6 +1103,9 @@ impl composite::Slots for GroupPanel {
         cx: &mut Context<Self>,
     ) -> Option<(usize, Arc<dyn PanelView>)> {
         let taken = composite::take_slot(&mut self.slots, old)?;
+        if self.config.closes_up {
+            self.remove_slot(taken.0, cx);
+        }
         self.slots_changed(cx);
         Some(taken)
     }
@@ -897,6 +1116,10 @@ impl composite::Slots for GroupPanel {
         panel: Arc<dyn PanelView>,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.config.closes_up {
+            self.recut(cx, |cells| cells.make_room(ix));
+        }
+
         let refilled = composite::refill_slot(&mut self.slots, ix, panel);
         if refilled {
             self.slots_changed(cx);
@@ -998,6 +1221,7 @@ impl Panel for GroupPanel {
 
     fn on_removed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.tab_panel = None;
+        self.card = None;
         self.introduced = false;
         for child in self.slots.iter().flatten() {
             child.on_removed(window, cx);
@@ -1134,7 +1358,85 @@ impl Render for GroupPanel {
 
 #[cfg(test)]
 mod tests {
-    use super::{GroupConfig, HEADINGS, reshapes};
+    use super::{Cells, GroupConfig, HEADINGS, drawn, reshapes};
+
+    fn stack() -> GroupConfig {
+        GroupConfig {
+            stacked: true,
+            closes_up: true,
+            dividers: vec![0.5],
+            ..GroupConfig::default()
+        }
+    }
+
+    #[test]
+    fn a_split_saved_before_it_could_close_up_reads_and_writes_the_same() {
+        let saved = serde_json::to_value(GroupConfig::default()).unwrap();
+        assert!(saved.get("closes_up").is_none());
+        let back: GroupConfig = serde_json::from_value(saved).unwrap();
+        assert!(!back.closes_up);
+
+        let saved = serde_json::to_value(stack()).unwrap();
+        assert_eq!(saved["closes_up"], true);
+        assert!(
+            serde_json::from_value::<GroupConfig>(saved)
+                .unwrap()
+                .closes_up
+        );
+    }
+
+    #[test]
+    fn a_stack_grows_at_its_end_and_closes_up_behind_what_leaves() {
+        let mut config = stack();
+        let mut slots = vec![Some("list"), Some("volume")];
+
+        let mut cells = Cells {
+            slots: &mut slots,
+            config: &mut config,
+        };
+        let last = cells.free_last();
+        cells.slots[last] = Some("cover");
+        assert_eq!(slots, [Some("list"), Some("volume"), Some("cover")]);
+        assert_eq!(config.dividers, [0.5, 0.75]);
+
+        // The middle one leaves, and Undo brings it back where it was.
+        slots[1] = None;
+        let mut cells = Cells {
+            slots: &mut slots,
+            config: &mut config,
+        };
+        cells.drop_empty(1);
+        assert_eq!(*cells.slots, [Some("list"), Some("cover")]);
+        assert_eq!(cells.config.dividers.len(), 1);
+
+        cells.make_room(1);
+        assert_eq!(*cells.slots, [Some("list"), None, Some("cover")]);
+        assert_eq!(cells.config.dividers.len(), 2);
+    }
+
+    #[test]
+    fn one_panel_left_in_a_stack_has_all_the_room() {
+        let mut config = stack();
+        let mut slots = vec![None, Some("volume")];
+        assert!(!drawn(&slots, &config, 0));
+        assert!(drawn(&slots, &config, 1));
+
+        let last = Cells {
+            slots: &mut slots,
+            config: &mut config,
+        }
+        .free_last();
+        assert_eq!((last, slots), (1, vec![Some("volume"), None]));
+
+        let empty: Vec<Option<&str>> = vec![None, None];
+        assert!(drawn(&empty, &config, 0) && !drawn(&empty, &config, 1));
+
+        let group = GroupConfig::default();
+        assert!(
+            drawn(&[None, Some("volume")], &group, 0),
+            "a group keeps it"
+        );
+    }
 
     #[test]
     fn headings_that_trade_places_keep_their_actions() {

@@ -44,11 +44,12 @@ did without a second round trip.
 
 | Method                                                     | Params                                        | Answers                                                                |
 | ---------------------------------------------------------- | --------------------------------------------- | ---------------------------------------------------------------------- |
-| `transport.status`                                         |                                               | playing, position, duration, volume, mute, speed, Keep Pitch, A-B section, queue revision, and the current track as a [track row](#track-rows) |
+| `transport.status`                                         |                                               | playing, position, duration, volume, mute, speed, Keep Pitch, pitch, A-B section, queue revision, and the current track as a [track row](#track-rows) |
 | `transport.toggle` `.play` `.pause` `.next` `.prev` `.stop` |                                               | status                                                                 |
 | `transport.seek`                                           | `{"to": secs}` or `{"by": secs}`              | status                                                                 |
 | `transport.set_volume`                                     | `{"volume": 0..1}`, 0..2 with Volume Boost    | status                                                                 |
 | `transport.set_speed`                                      | `{"speed": 0.5..2}`                           | status                                                                 |
+| `transport.set_pitch`                                      | `{"pitch": -12..12}`, in semitones            | status                                                                 |
 | `transport.ab`                                             | `{"action": "mark"/"clear"}` or `{"a": secs, "b": secs}` | status                                                      |
 | `queue.list`                                               |                                               | every entry with its stable id, path, explicit flag, current marker, and its track row under `track` |
 | `queue.add`                                                | `{"paths": [..], "mode": "end"/"next"/"now"}` | `{"queued": n}`                                                        |
@@ -115,11 +116,13 @@ audio, and accepts `path#N` for a cue sheet's Nth track, the same spelling the m
 export uses. `mode` places the batch: `end` behind what's queued, `next` right after
 the playing track, `now` splices and plays.
 
-`transport.set_volume` and `transport.set_speed` bring a number outside their range to
-the nearer end. Status carries the speed as `speed`, 1 being normal. A station plays at
+`transport.set_volume`, `transport.set_speed` and `transport.set_pitch` bring a number
+outside their range to the nearer end. Status carries the speed as `speed`, 1 being normal. A station plays at
 1 whatever `speed` says. `keep_pitch` is true when another speed leaves the pitch as
 recorded, and false when the pitch follows the speed. `settings.set` switches it, under
-the key `speed_keep_pitch`. A change to any of them shows up as an `event.playback`
+the key `speed_keep_pitch`. `pitch` is a shift in semitones, to a tenth, 0 being none. With
+`keep_pitch` it's the whole change in pitch, and without it the shift adds to the one the
+speed makes. It never changes how long a track takes. A change to any of them shows up as an `event.playback`
 frame.
 
 `transport.ab` drives the A-B repeat the transport button runs. `mark` steps the
@@ -428,6 +431,7 @@ commands:
                              many seconds behind it
   volume <0..1>               up to 2 with Volume Boost on
   speed <0.5..2>             1 is normal speed. A station always plays at 1
+  pitch <-12..12>            semitones up or down, 0 for none
   ab [mark|clear|<a> <b>]    A-B repeat: step the cycle (default), clear
                              it, or set a section in seconds outright
   queue                      the play order with entry ids

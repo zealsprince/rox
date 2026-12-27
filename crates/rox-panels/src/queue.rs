@@ -21,6 +21,7 @@ use rox_library::store::TrackMeta;
 use rox_playback::shared::QueueEntry;
 
 use rox_panel_api::actions::{FocusSearch, QUEUE_UNDO_CONTEXT, Redo, Undo};
+use rox_panel_api::grouping_adds;
 
 use gpui_component::tooltip::Tooltip;
 
@@ -1268,10 +1269,7 @@ impl QueuePanel {
         if drag.is_empty() {
             return;
         }
-        let keys = drag.keys.to_vec();
-        self.state
-            .player
-            .update(cx, |player, cx| player.enqueue(keys, cx));
+        grouping_adds::queue_keys(&self.state, drag.keys.to_vec(), false, cx);
     }
 
     fn enqueue_external(&mut self, paths: &ExternalPaths, cx: &mut Context<Self>) {
@@ -1283,9 +1281,7 @@ impl QueuePanel {
         if keys.is_empty() {
             return;
         }
-        self.state
-            .player
-            .update(cx, |player, cx| player.enqueue(keys, cx));
+        grouping_adds::queue_keys(&self.state, keys, false, cx);
     }
 
     fn measured(&mut self, room: Pixels, cx: &mut Context<Self>) {

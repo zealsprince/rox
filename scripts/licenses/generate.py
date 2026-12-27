@@ -490,6 +490,16 @@ def parts(packages, texts):
             "The icons.",
         ),
         part(
+            "FFmpeg",
+            ", ".join(sorted(set(re.findall(r'^ +version: "([\d.]+)",$', read(ROOT / "crates/rox-services/src/ffmpeg/download.rs"), re.M)))),
+            "GPL-3.0-or-later",
+            "https://ffmpeg.org",
+            [read(sysroot_doc() / "licenses/GPL-3.0-or-later.txt")],
+            "Not part of rox. Set Up FFmpeg downloads it when someone asks it to, from the imageio project's "
+            "package on PyPI, https://pypi.org/project/imageio-ffmpeg/, or on macOS from Martin Riedl's builds, "
+            "https://ffmpeg.martin-riedl.de. rox starts it as a separate program. The Flatpak brings a build of its own.",
+        ),
+        part(
             "HeSuVi impulse responses",
             "",
             "MIT",

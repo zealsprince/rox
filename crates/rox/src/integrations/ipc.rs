@@ -459,7 +459,10 @@ fn add_folder(state: &AppState, params: &Value, cx: &mut App) -> Result<Value, R
 fn remove_folder(state: &AppState, params: &Value, cx: &mut App) -> Result<Value, RpcError> {
     let folder = super::ipc_documents::path_param(params)?;
     let library = state.library.read(cx);
-    if let Some(busy) = library.busy() {
+    // A folder can go during a scan, and not during any other job.
+    if let Some(busy) = library.busy()
+        && !library.scanning()
+    {
         return Err(RpcError::app(format!("the library is busy: {busy}")));
     }
     if !library.roots().contains(&folder) {

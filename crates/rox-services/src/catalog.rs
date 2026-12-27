@@ -348,6 +348,7 @@ pub fn watch_limit_dirs() -> Option<u64> {
 
 #[derive(Default)]
 struct ScanProgress {
+    roots: Vec<PathBuf>,
     scanned: AtomicUsize,
     total: AtomicUsize,
     current: Mutex<String>,
@@ -521,6 +522,10 @@ pub struct Library {
     interim_loading: bool,
     load_owed: bool,
     scan: Option<Arc<ScanProgress>>,
+    /// Folders removed during a scan. Their tracks go once the scan has ended.
+    removals_owed: Vec<PathBuf>,
+    /// The other folders of a scan that a removal cut short.
+    rescans_owed: Vec<PathBuf>,
     pending_ratings: HashMap<i64, u8>,
     rating_write_running: bool,
     link_on: bool,
@@ -681,6 +686,8 @@ impl Library {
             interim_loading: false,
             load_owed: false,
             scan: None,
+            removals_owed: Vec::new(),
+            rescans_owed: Vec::new(),
             pending_ratings: HashMap::new(),
             rating_write_running: false,
             link_on: plan.link,
@@ -1454,8 +1461,10 @@ impl Library {
         self.reload(Refresh::Scan(vec![root]), cx);
     }
 
+    /// Works during a scan too: one that covers the folder is stopped, and the tracks go once it
+    /// has ended.
     pub fn remove_root(&mut self, root: &Path, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.busy.is_some() && self.scan.is_none() {
             return;
         }
         let Some(ix) = self.scan_roots.iter().position(|r| r == root) else {
@@ -1464,7 +1473,41 @@ impl Library {
         self.scan_roots.remove(ix);
         self.persist_roots();
         self.rearm_watch(cx);
-        self.reload(Refresh::Remove(root.to_path_buf()), cx);
+
+        let Some(scan) = &self.scan else {
+            self.reload(Refresh::Remove(root.to_path_buf()), cx);
+            return;
+        };
+
+        // A scan that was already stopped by hand stays stopped.
+        if scan.roots.iter().any(|r| r == root) {
+            if !scan.cancel.load(Ordering::Relaxed) {
+                self.rescans_owed = scan.roots.clone();
+            }
+            self.abort_scan(cx);
+        }
+        self.removals_owed.push(root.to_path_buf());
+
+        cx.emit(LibraryEvent::Updated);
+        cx.notify();
+    }
+
+    /// Runs what a removal during a scan left to do, one job at a time.
+    fn settle_removals(&mut self, cx: &mut Context<Self>) {
+        if self.busy.is_some() {
+            return;
+        }
+
+        if let Some(root) = self.removals_owed.pop() {
+            self.reload(Refresh::Remove(root), cx);
+            return;
+        }
+
+        let mut rescans = std::mem::take(&mut self.rescans_owed);
+        rescans.retain(|root| self.scan_roots.contains(root));
+        if !rescans.is_empty() {
+            self.reload(Refresh::Scan(rescans), cx);
+        }
     }
 
     fn persist_roots(&self) {
@@ -3625,7 +3668,13 @@ impl Library {
             Refresh::Prune(_) => rox_i18n::t!("library-busy-removing"),
             Refresh::Watch { .. } => rox_i18n::t!("library-busy-syncing"),
         });
-        let progress = Arc::new(ScanProgress::default());
+        let progress = Arc::new(ScanProgress {
+            roots: match &refresh {
+                Refresh::Scan(roots) => roots.clone(),
+                _ => Vec::new(),
+            },
+            ..ScanProgress::default()
+        });
         if matches!(refresh, Refresh::Scan(_)) {
             self.scan = Some(progress.clone());
             self.poll_scan(progress.clone(), cx);
@@ -3768,6 +3817,7 @@ impl Library {
         cx.emit(LibraryEvent::Updated);
         cx.notify();
 
+        self.settle_removals(cx);
         if owed {
             self.reload(Refresh::Load, cx);
         }
@@ -3944,6 +3994,11 @@ fn load(refresh: Refresh, inputs: LoadInputs) -> LoadResult {
                     exclude,
                     Some(&lyrics_dir),
                     |scanned, total, path| {
+                        // Still listing folders, so there's no count to show yet.
+                        if total == 0 {
+                            return !progress.cancel.load(Ordering::Relaxed);
+                        }
+
                         root_total.store(total, Ordering::Relaxed);
                         progress.tick(done + scanned, done + total, path)
                     },

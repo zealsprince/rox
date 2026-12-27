@@ -73,6 +73,9 @@ pub fn scan(
 }
 
 /// `lyrics_dir` is where rox keeps the lyrics it saves away from the files.
+///
+/// `progress` gets `(done, total, path)` for each file, and `(0, 0, folder)` for each folder while
+/// the files are still being listed. Returning false stops the scan at either point.
 pub fn scan_with(
     conn: &mut Connection,
     root: &Path,
@@ -96,7 +99,14 @@ pub fn scan_with(
     let mut stored_cues = store::cue_subs(conn)?;
     stored_cues.retain(|path, _| Path::new(path).starts_with(root));
     let mut walk = Walk::default();
-    collect(root, root, exclude, &mut walk);
+    let listed = collect(root, root, exclude, &mut walk, &|dir| progress(0, 0, dir));
+
+    // Half a listing can't tell which files are gone.
+    if !listed {
+        summary.aborted = true;
+        return Ok(summary);
+    }
+
     crate::writer::sweep_clones(root, &walk.clones);
     walk.audio
         .extend(crate::writer::restore_hops(root, &walk.clones));
@@ -127,6 +137,11 @@ pub fn scan_with(
         let outcomes: Vec<Outcome> = chunk
             .par_iter()
             .map(|path| {
+                // A stop skips the rest of the batch. Nothing is pruned after one.
+                if cancelled.load(Ordering::Relaxed) {
+                    return Outcome::Missing;
+                }
+
                 let outcome = process_file(path, &known, &unread);
                 let done = scanned.fetch_add(1, Ordering::Relaxed) + 1;
                 if !progress(done, total, path.as_path()) {
@@ -400,7 +415,7 @@ pub fn audio_files(root: &Path, exclude: &Exclusions) -> Vec<PathBuf> {
 
 pub fn audio_files_in(root: &Path, dir: &Path, exclude: &Exclusions) -> Vec<PathBuf> {
     let mut walk = Walk::default();
-    collect(root, dir, exclude, &mut walk);
+    collect(root, dir, exclude, &mut walk, &|_| true);
     walk.audio
 }
 
@@ -460,13 +475,20 @@ struct Walk {
     clones: Vec<PathBuf>,
 }
 
-fn collect(root: &Path, dir: &Path, exclude: &Exclusions, out: &mut Walk) {
+/// Asks `keep_going` at every folder, and returns false when it was stopped.
+fn collect(
+    root: &Path,
+    dir: &Path,
+    exclude: &Exclusions,
+    out: &mut Walk,
+    keep_going: &dyn Fn(&Path) -> bool,
+) -> bool {
     let mut seen = HashSet::new();
 
     if let Ok(canon) = std::fs::canonicalize(dir) {
         seen.insert(canon);
     }
-    collect_into(root, dir, exclude, out, &mut seen);
+    collect_into(root, dir, exclude, out, &mut seen, keep_going)
 }
 
 fn collect_into(
@@ -475,9 +497,14 @@ fn collect_into(
     exclude: &Exclusions,
     out: &mut Walk,
     seen: &mut HashSet<PathBuf>,
-) {
+    keep_going: &dyn Fn(&Path) -> bool,
+) -> bool {
+    if !keep_going(dir) {
+        return false;
+    }
+
     let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
+        return true;
     };
     for entry in entries.flatten() {
         let path = entry.path();
@@ -510,7 +537,9 @@ fn collect_into(
             {
                 continue;
             }
-            collect_into(root, &path, exclude, out, seen);
+            if !collect_into(root, &path, exclude, out, seen, keep_going) {
+                return false;
+            }
         } else if is_audio(&path) {
             out.audio.push(path);
         } else if is_cue(&path) {
@@ -521,6 +550,8 @@ fn collect_into(
             out.clones.push(path);
         }
     }
+
+    true
 }
 
 struct Claim {
@@ -1332,7 +1363,7 @@ mod tests {
         }
 
         let mut walk = Walk::default();
-        collect(&dir, &dir, &Exclusions::default(), &mut walk);
+        collect(&dir, &dir, &Exclusions::default(), &mut walk, &|_| true);
 
         assert_eq!(
             walk.audio,
@@ -2383,6 +2414,35 @@ mod tests {
         let s = scan(&mut conn, &dir, &Exclusions::default(), |_, _, _| true).unwrap();
         assert_eq!(s.removed, 1);
         assert_eq!(store::count(&conn).unwrap(), 2);
+    }
+
+    #[test]
+    fn a_stop_while_listing_folders_ends_the_scan_there() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("music");
+        for album in ["a", "b", "c"] {
+            std::fs::create_dir_all(dir.join(album)).unwrap();
+            std::fs::write(dir.join(album).join("1.mp3"), b"not audio").unwrap();
+        }
+        let mut conn = store::open(&tmp.path().join("library.db")).unwrap();
+        store::init_schema(&conn).unwrap();
+        scan(&mut conn, &dir, &Exclusions::default(), |_, _, _| true).unwrap();
+        std::fs::remove_file(dir.join("a/1.mp3")).unwrap();
+
+        let calls = AtomicUsize::new(0);
+        let s = scan(&mut conn, &dir, &Exclusions::default(), |_, total, _| {
+            assert_eq!(total, 0, "no file is read after the stop");
+            calls.fetch_add(1, Ordering::Relaxed) < 1
+        })
+        .unwrap();
+
+        assert!(s.aborted);
+        assert_eq!(
+            calls.load(Ordering::Relaxed),
+            2,
+            "no folder after the stop is opened"
+        );
+        assert_eq!(store::count(&conn).unwrap(), 3, "nothing is pruned");
     }
 
     #[test]

@@ -191,7 +191,7 @@ impl SettingsWindow {
         &self,
         root: &Path,
         stats: Stats,
-        scanning: bool,
+        locked: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let path: SharedString = root.to_string_lossy().into_owned().into();
@@ -211,7 +211,7 @@ impl SettingsWindow {
                 })
         });
 
-        let remove = icon_button(icons::CLOSE, scanning, {
+        let remove = icon_button(icons::CLOSE, locked, {
             let root = root.to_path_buf();
             cx.listener(move |this, _, _, cx| {
                 this.pending = Some(Pending::RemoveFolder(root.clone()));
@@ -252,6 +252,10 @@ impl SettingsWindow {
     ) -> PageBody {
         let busy = self.library.read(cx).busy();
         let scanning = busy.is_some();
+        let scan = self.library.read(cx).scan_status();
+
+        // A folder can go during a scan, and not during any other job.
+        let locked = scanning && scan.is_none();
 
         let dirs = self.root_stats.iter().map(|(_, s)| s.dirs).sum::<u64>();
         let over_limit = rox_services::catalog::watch_limit_dirs().filter(|limit| dirs > *limit);
@@ -318,7 +322,7 @@ impl SettingsWindow {
             );
         }
         for (root, stats) in &self.root_stats {
-            table = table.child(self.folder_row(root, *stats, scanning, cx));
+            table = table.child(self.folder_row(root, *stats, locked, cx));
 
             if rox_core::install::is_portal_path(root) {
                 table = table.child(portal_banner(root));
@@ -326,11 +330,40 @@ impl SettingsWindow {
         }
         table = table.children(servers).children(plugins);
         let this = cx.entity().downgrade();
+        let note: Option<SharedString> = busy.or_else(|| {
+            let status = self.library.read(cx).status();
+            (!status.is_empty()).then_some(status)
+        });
+        let note = note.map(|note| {
+            let line = div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_xs()
+                .text_color(palette::text_muted());
+
+            match scanning {
+                true => line.child(rox_panel_api::spin::working(note)),
+                false => line.child(note),
+            }
+        });
+        let stop = scan.map(|scan| {
+            small_button(
+                rox_i18n::t!("tasks-stop"),
+                icons::STOP,
+                scan.stopping,
+                cx.listener(|this, _, _, cx| {
+                    this.library
+                        .update(cx, |library, cx| library.abort_scan(cx));
+                }),
+            )
+        });
         table = table.child(
             div()
                 .flex()
                 .flex_row()
                 .items_center()
+                .gap(tokens::SPACE_MD)
                 .pt(tokens::SPACE_XS)
                 .child(
                     settings_ui::menu_button(
@@ -339,32 +372,10 @@ impl SettingsWindow {
                         icons::PLUS,
                     )
                     .dropdown_menu(move |menu, _, _| add_source_menu(menu, &this, scanning)),
-                ),
+                )
+                .children(note)
+                .children(stop),
         );
-        let note: Option<SharedString> = busy.or_else(|| {
-            let status = self.library.read(cx).status();
-            (!status.is_empty()).then_some(status)
-        });
-        let table = div()
-            .flex()
-            .flex_col()
-            .gap(tokens::SPACE_SM)
-            .child(table)
-            .when_some(note, |d, note| {
-                // w_full: truncate with no definite width collapses to a bare ellipsis.
-                let line = div()
-                    .w_full()
-                    .min_w_0()
-                    .truncate()
-                    .text_xs()
-                    .text_color(palette::text_muted());
-
-                d.child(match scanning {
-                    true => line.child(rox_panel_api::spin::working(note)),
-                    false => line.child(note),
-                })
-            });
-
         let this = cx.entity().downgrade();
         let controls = div()
             .flex()

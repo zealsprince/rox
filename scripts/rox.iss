@@ -1,8 +1,21 @@
-; ISCC.exe /DVersion=<x.y.z> scripts\rox.iss. Nothing here signs: the release workflow signs the
+; ISCC.exe /DVersion=<x.y.z> scripts\rox.iss. The ARM build adds /DArtifact=windows-aarch64 and
+; /DBin=target\aarch64-pc-windows-msvc\release. Nothing here signs: the release workflow signs the
 ; binaries before this runs and the installer after.
 
 #ifndef Version
   #error Pass the workspace version with /DVersion=<x.y.z>
+#endif
+
+#ifndef Artifact
+  #define Artifact "windows-x86_64"
+#endif
+#ifndef Bin
+  #define Bin "target\release"
+#endif
+#if Artifact == "windows-aarch64"
+  #define Architecture "arm64"
+#else
+  #define Architecture "x64compatible"
 #endif
 
 [Setup]
@@ -21,14 +34,14 @@ DefaultGroupName=rox
 DisableProgramGroupPage=yes
 LicenseFile=..\LICENSE
 OutputDir=..
-OutputBaseFilename=rox-{#Version}-windows-x86_64-setup
+OutputBaseFilename=rox-{#Version}-{#Artifact}-setup
 SetupIconFile=..\crates\rox\assets\app\rox.ico
 UninstallDisplayIcon={app}\rox.exe
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-ArchitecturesAllowed=x64compatible
-ArchitecturesInstallIn64BitMode=x64compatible
+ArchitecturesAllowed={#Architecture}
+ArchitecturesInstallIn64BitMode={#Architecture}
 
 ChangesAssociations=yes
 
@@ -36,9 +49,9 @@ ChangesAssociations=yes
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "..\target\release\rox.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\{#Bin}\rox.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; Beside the app binary, where the MCP settings page says it is.
-Source: "..\target\release\rox-mcp.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\{#Bin}\rox-mcp.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\licenses\THIRD-PARTY.txt"; DestDir: "{app}"; Flags: ignoreversion
 

@@ -13,33 +13,39 @@ use crate::startup::updates::{self, Offer, Release};
 /// Matches release.yml's matrix.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 const PLATFORM: Option<&str> = Some("linux-x86_64.tar.gz");
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+const PLATFORM: Option<&str> = Some("linux-aarch64.tar.gz");
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const PLATFORM: Option<&str> = Some("macos-aarch64.dmg");
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
 const PLATFORM: Option<&str> = Some("windows-x86_64.zip");
+#[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+const PLATFORM: Option<&str> = Some("windows-aarch64.zip");
 #[cfg(not(any(
     all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "linux", target_arch = "aarch64"),
     all(target_os = "macos", target_arch = "aarch64"),
     all(target_os = "windows", target_arch = "x86_64"),
+    all(target_os = "windows", target_arch = "aarch64"),
 )))]
 const PLATFORM: Option<&str> = None;
+
+#[cfg(target_arch = "x86_64")]
+const APPIMAGE: Option<&str> = Some("linux-x86_64.AppImage");
+#[cfg(target_arch = "aarch64")]
+const APPIMAGE: Option<&str> = Some("linux-aarch64.AppImage");
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+const APPIMAGE: Option<&str> = None;
 
 fn platform() -> Option<&'static str> {
     platform_for(rox_core::install::appimage())
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn platform_for(appimage: Option<&Path>) -> Option<&'static str> {
-    if appimage.is_some() {
-        return Some("linux-x86_64.AppImage");
+    match appimage {
+        Some(_) if cfg!(target_os = "linux") => APPIMAGE,
+        _ => PLATFORM,
     }
-
-    PLATFORM
-}
-
-#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
-fn platform_for(_appimage: Option<&Path>) -> Option<&'static str> {
-    PLATFORM
 }
 
 const SUMS: &str = "SHA256SUMS.txt";
@@ -848,14 +854,19 @@ mod tests {
         let _ = std::fs::remove_file(&archive);
     }
 
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))]
     #[test]
     fn an_appimage_run_resolves_its_own_artifact() {
+        let named = |kind: &str| format!("linux-{}.{kind}", std::env::consts::ARCH);
+
         assert_eq!(
             platform_for(Some(Path::new("/home/me/Apps/rox.AppImage"))),
-            Some("linux-x86_64.AppImage")
+            Some(named("AppImage").as_str())
         );
-        assert_eq!(platform_for(None), Some("linux-x86_64.tar.gz"));
+        assert_eq!(platform_for(None), Some(named("tar.gz").as_str()));
     }
 
     #[cfg(target_os = "linux")]

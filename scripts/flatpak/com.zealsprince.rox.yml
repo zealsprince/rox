@@ -151,7 +151,7 @@ modules:
       # sources below have already put the pristine trees under vendor/.
       - |
         export LC_ALL=C
-        for name in gpui gpui-component blade-graphics projectm; do
+        for name in gpui gpui-component blade-graphics souvlaki projectm; do
           for p in patches/$name/*.patch; do
             patch -p1 -F0 -d "vendor/$name" --no-backup-if-mismatch < "$p"
           done
@@ -174,9 +174,9 @@ modules:
         url: https://github.com/zealsprince/rox.git
         tag: v1.27.0
         commit: 62bdd0ba6cabaea392a2fc58934deb0a8062608e
-      # Every registry crate in Cargo.lock. gpui, gpui-component and
-      # blade-graphics aren't in it: the lock carries them as path deps with
-      # no source, which is why the three tarballs below are fetched here.
+      # Every registry crate in Cargo.lock. gpui, gpui-component,
+      # blade-graphics and souvlaki aren't in it: the lock carries them as path
+      # deps with no source, which is why their tarballs below are fetched here.
       - cargo-sources.json
       - type: archive
         url: https://static.crates.io/crates/gpui/gpui-0.2.2.crate
@@ -196,6 +196,12 @@ modules:
         archive-type: tar-gzip
         strip-components: 1
         dest: vendor/blade-graphics
+      - type: archive
+        url: https://static.crates.io/crates/souvlaki/souvlaki-0.8.3.crate
+        sha256: 5855c8f31521af07d896b852eaa9eca974ddd3211fc2ae292e58dda8eb129bc8
+        archive-type: tar-gzip
+        strip-components: 1
+        dest: vendor/souvlaki
       # Submodules on: vendor/projectm-eval is what the build links when
       # ENABLE_SYSTEM_PROJECTM_EVAL is off, and an empty directory there is a
       # link error a long way downstream.

@@ -882,6 +882,10 @@ button-editor-layout-none = Layout wählen
 button-layout-leave = Zurück von { $name }
 button-layout-missing = Diese Arbeitsfläche hat kein Layout namens { $name }
 button-layout-unset = Noch kein Layout gewählt
+controls-show-as = Darstellen als
+    .description = Eine Reihe aus Symbolen oder eine Liste mit Name und Zustand in jeder Zeile
+controls-show-as-list = Liste
+controls-show-as-row = Reihe
 controls-slider-speed = Geschwindigkeitsregler
 controls-slider-volume = Lautstärkeregler
 button-editor-view = Ansicht/Tab
@@ -4832,12 +4836,16 @@ drawer-trigger-selection = Auswahl
 ## Popover panel
 
 popover-color = Farbe
+popover-empty = Leer. Schalte den Entwurfsmodus ein, um ein Panel hinzuzufügen
+popover-fit = An Inhalt anpassen
+    .description = Öffnet so hoch wie die Liste darin, unabhängig von der Höhe unten. Ein Panel ohne eigene Höhe öffnet in der Höhe unten
 popover-height = Höhe
     .description = Wie hoch das Panel aufgeht. In einem Fenster mit weniger Platz schrumpft es
 popover-icon = Symbol
     .description = Das Symbol auf der Schaltfläche. Ohne Symbol und ohne Beschriftung zeigt sie das Symbol des Panels, das sie öffnet
 popover-label = Beschriftung
     .description = Der Text auf der Schaltfläche, neben dem Symbol oder an seiner Stelle
+popover-preset-playback-menu = Wiedergabemenü
 popover-slot-panel = Popover-Panel: { $panel }
 popover-title = Popover
 popover-width = Breite

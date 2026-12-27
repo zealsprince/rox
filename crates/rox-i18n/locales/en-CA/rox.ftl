@@ -909,6 +909,10 @@ button-editor-layout-none = Choose a layout
 button-layout-leave = Back from { $name }
 button-layout-missing = This workspace has no layout named { $name }
 button-layout-unset = No layout chosen yet
+controls-show-as = Show As
+    .description = A row of icons, or a list with a name and a state on every line
+controls-show-as-list = List
+controls-show-as-row = Row
 controls-slider-speed = Speed Slider
 controls-slider-volume = Volume Slider
 button-editor-view = View/Tab
@@ -4895,12 +4899,16 @@ drawer-trigger-selection = Selection
 ## Popover panel
 
 popover-color = Color
+popover-empty = Empty. Turn on Design Mode to add a panel
+popover-fit = Fit Contents
+    .description = Opens as tall as the list in it, whatever the height below. A panel without a height of its own opens at the height below
 popover-height = Height
     .description = How tall the panel opens. It shrinks in a window with less room
 popover-icon = Icon
     .description = The icon on the button. With no icon and no label, it shows the icon of the panel it opens
 popover-label = Label
     .description = The text on the button, beside the icon or instead of it
+popover-preset-playback-menu = Playback Menu
 popover-slot-panel = Popover panel: { $panel }
 popover-title = Popover
 popover-width = Width

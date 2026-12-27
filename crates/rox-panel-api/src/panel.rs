@@ -2123,6 +2123,24 @@ pub fn themed(chrome: &PanelChrome, build: impl FnOnce() -> Div) -> AnyElement {
     themed_root(chrome, rox_panel_kit::arm_window_move, build)
 }
 
+/// How tall [`themed`] draws a panel whose content is `inner` tall. `inner` is measured at the
+/// panel's own text size.
+pub fn framed_height(chrome: &PanelChrome, inner: impl FnOnce() -> Pixels) -> Pixels {
+    let theme = &chrome.theme;
+    let app = rox_core::settings::app_frame();
+
+    let around = [
+        theme.margin.unwrap_or(app.margin),
+        theme.padding.unwrap_or(app.padding),
+        theme.border_sides(app.border),
+    ]
+    .into_iter()
+    .map(|sides| sides.positive())
+    .fold(0., |height, sides| height + sides.top + sides.bottom);
+
+    panel_env(None, own_text_scale(theme), inner) + px(around)
+}
+
 /// [`themed`] for a panel that is mostly bare bar: anchored, a double-click on it zooms the window.
 pub fn themed_bar(chrome: &PanelChrome, build: impl FnOnce() -> Div) -> AnyElement {
     let anchored = |root| rox_panel_kit::zoom_on_second_press(rox_panel_kit::arm_window_move(root));
@@ -2218,10 +2236,7 @@ fn themed_root(
         }
     };
 
-    let rem_scale = theme
-        .font_scale
-        .map(|s| s.clamp(palette::PANEL_FONT_SCALE_MIN, palette::PANEL_FONT_SCALE_MAX))
-        .filter(|s| (s - 1.0).abs() > 0.001);
+    let rem_scale = own_text_scale(theme);
 
     let surface = shader::PanelSurface::build(chrome, margin);
     if scope.is_none() && rem_scale.is_none() && surface.is_none() && !rox_dock::picking() {
@@ -2236,6 +2251,13 @@ fn themed_root(
         child,
     }
     .into_any_element()
+}
+
+fn own_text_scale(theme: &palette::PanelTheme) -> Option<f32> {
+    theme
+        .font_scale
+        .map(|s| s.clamp(palette::PANEL_FONT_SCALE_MIN, palette::PANEL_FONT_SCALE_MAX))
+        .filter(|s| (s - 1.0).abs() > 0.001)
 }
 
 fn panel_env<R>(

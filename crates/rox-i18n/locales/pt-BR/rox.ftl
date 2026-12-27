@@ -888,6 +888,10 @@ button-editor-layout-none = Escolha um layout
 button-layout-leave = Sair de { $name }
 button-layout-missing = Este espaço de trabalho não tem um layout chamado { $name }
 button-layout-unset = Nenhum layout escolhido ainda
+controls-show-as = Mostrar como
+    .description = Uma fileira de ícones ou uma lista com um nome e um estado em cada linha
+controls-show-as-list = Lista
+controls-show-as-row = Fileira
 controls-slider-speed = Barra de velocidade
 controls-slider-volume = Barra de volume
 button-editor-view = Visão/aba
@@ -4850,12 +4854,16 @@ drawer-trigger-selection = Seleção
 ## Popover panel
 
 popover-color = Cor
+popover-empty = Vazio. Ative o modo de design para adicionar um painel
+popover-fit = Ajustar ao conteúdo
+    .description = Abre com a altura da lista que contém, seja qual for a altura abaixo. Um painel sem altura própria abre com a altura abaixo
 popover-height = Altura
     .description = A altura do painel aberto. Ele encolhe em uma janela com menos espaço
 popover-icon = Ícone
     .description = O ícone do botão. Sem ícone nem rótulo, ele mostra o ícone do painel que abre
 popover-label = Rótulo
     .description = O texto do botão, ao lado do ícone ou no lugar dele
+popover-preset-playback-menu = Menu de reprodução
 popover-slot-panel = Painel do popover: { $panel }
 popover-title = Popover
 popover-width = Largura

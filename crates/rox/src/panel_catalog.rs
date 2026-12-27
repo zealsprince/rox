@@ -356,7 +356,7 @@ pub(crate) static ARRANGEMENT: PanelSection = PanelSection {
             placement: PanelPlacement::Center,
             build: |state, ws, _, cx| {
                 Arc::new(
-                    cx.new(|cx| PopoverPanel::new(state.clone(), ws, PopoverConfig::default(), cx)),
+                    cx.new(|cx| PopoverPanel::new(state.clone(), ws, PopoverConfig::fresh(), cx)),
                 )
             },
         },

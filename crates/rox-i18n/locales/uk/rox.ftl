@@ -916,6 +916,10 @@ button-editor-layout-none = Виберіть розкладку
 button-layout-leave = Вийти з { $name }
 button-layout-missing = У цьому робочому просторі немає розкладки { $name }
 button-layout-unset = Розкладку ще не вибрано
+controls-show-as = Показувати як
+    .description = Ряд значків або список із назвою та станом у кожному рядку
+controls-show-as-list = Список
+controls-show-as-row = Ряд
 controls-slider-speed = Повзунок швидкості
 controls-slider-volume = Повзунок гучності
 button-editor-view = Вигляд/вкладка
@@ -4940,12 +4944,16 @@ drawer-trigger-selection = Вибір
 ## Popover panel
 
 popover-color = Колір
+popover-empty = Порожньо. Увімкніть режим дизайну, щоб додати панель
+popover-fit = За вмістом
+    .description = Відкривається на висоту списку всередині, незалежно від висоти нижче. Панель без власної висоти відкривається на висоту, задану нижче
 popover-height = Висота
     .description = Висота відкритої панелі. У тісному вікні вона зменшується
 popover-icon = Значок
     .description = Значок на кнопці. Без значка й підпису кнопка показує значок панелі, яку відкриває
 popover-label = Підпис
     .description = Текст на кнопці, поруч зі значком або замість нього
+popover-preset-playback-menu = Меню відтворення
 popover-slot-panel = Панель у спливному вікні: { $panel }
 popover-title = Спливна панель
 popover-width = Ширина

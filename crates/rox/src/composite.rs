@@ -542,6 +542,15 @@ pub fn level(id: EntityId, cx: &App) -> usize {
     level
 }
 
+/// Whether `id` is `host` or sits in it, however deep. Read off the reports, so a menu can ask with
+/// its panel mid-update.
+pub fn sits_in(id: EntityId, host: EntityId, cx: &App) -> bool {
+    let hosts = cx.try_global::<Hosts>();
+    std::iter::successors(Some(id), |at| Some(hosts?.0.get(at)?.id))
+        .take(64)
+        .any(|at| at == host)
+}
+
 fn forget(child: EntityId, cx: &mut App) {
     if let Some(hosts) = cx.try_global::<Hosts>()
         && hosts.0.contains_key(&child)
@@ -1095,6 +1104,30 @@ pub fn hosted_children(panel: &Arc<dyn PanelView>, cx: &App) -> Option<Vec<Slot>
         return Some(navigation.read(cx).children());
     }
     None
+}
+
+/// How tall `panel` is with everything in it in sight, for one that has a height of its own.
+pub fn natural_height(panel: &Arc<dyn PanelView>, cx: &App) -> Option<Pixels> {
+    let controls = panel
+        .view()
+        .downcast::<crate::panels::controls::ControlsPanel>()
+        .ok()?;
+    controls.read(cx).natural_height()
+}
+
+/// How many arrangements deep `panel` goes, itself included.
+pub fn depth(panel: &Arc<dyn PanelView>, cx: &App) -> usize {
+    if !arranges(panel.panel_name(cx)) {
+        return 0;
+    }
+
+    let inner = hosted_children(panel, cx)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|child| depth(&child, cx))
+        .max();
+    1 + inner.unwrap_or(0)
 }
 
 pub fn hosted_docks(

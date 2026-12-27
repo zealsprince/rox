@@ -9,19 +9,22 @@ use gpui::{
     SharedString, Size, Subscription, WeakEntity, Window, canvas, div, point, prelude::*, px, size,
     svg,
 };
-use gpui_component::Sizable as _;
+use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
-use gpui_component::menu::PopupMenu;
+use gpui_component::menu::{DropdownMenu as _, PopupMenu};
+use gpui_component::{Icon, Sizable as _};
 use rox_dock::{OpenPanelSettings, Panel, PanelEvent, PanelView, TabPanel};
 use serde::{Deserialize, Serialize};
 
 use crate::composite::{self, Slot};
 use crate::panel_catalog as catalog;
-use crate::panels::controls::{color_for, icon_for};
+use crate::panels::controls::{self, color_for, icon_for};
 use crate::panels::drawer::floating_open;
+use crate::panels::group::GroupPanel;
 use crate::panels::navigation::tabs;
+use crate::preset_sources::preset_of;
 use crate::workspace::Workspace;
-use rox_core::settings::Frame;
+use rox_core::settings::{Frame, PanelPreset};
 use rox_design::assets::icons;
 use rox_design::palette::{PanelTheme, Sides};
 use rox_design::{palette, tokens};
@@ -46,6 +49,15 @@ const LEAST_ROOM: Pixels = px(80.);
 const MIN_WIDTH: f32 = 80.;
 const MIN_HEIGHT: f32 = 40.;
 
+/// The strip of controls over the card's content in design mode.
+const BAR_H: Pixels = px(32.);
+
+/// The controls need this much width, in a card narrower than that.
+const BAR_MIN_W: Pixels = px(120.);
+
+/// From this width on, there's room for Add Panel in words.
+const BAR_LABEL_W: f32 = 220.;
+
 /// How far a square corner pokes out of a round one, per pixel of radius: 1 - 1/√2.
 const CORNER_INSET: f32 = 0.3;
 
@@ -62,6 +74,9 @@ pub struct PopoverConfig {
     pub align: Align,
     pub width: f32,
     pub height: f32,
+    /// Opens as tall as what's in it, when that has a height of its own, and at `height` otherwise.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub fit: bool,
 }
 
 impl Default for PopoverConfig {
@@ -74,11 +89,20 @@ impl Default for PopoverConfig {
             align: Align::Center,
             width: 280.,
             height: 160.,
+            fit: false,
         }
     }
 }
 
 impl PopoverConfig {
+    /// One just added. A saved one with no `fit` keeps the height it was given.
+    pub fn fresh() -> Self {
+        PopoverConfig {
+            fit: true,
+            ..PopoverConfig::default()
+        }
+    }
+
     fn size(&self) -> Size<Pixels> {
         // A layout file isn't checked on the way in, and `max` drops a NaN.
         size(
@@ -143,6 +167,22 @@ impl PopoverConfig {
             ..PanelChrome::default()
         }
     }
+}
+
+pub(crate) fn builtin_presets() -> Vec<PanelPreset> {
+    let config = PopoverConfig {
+        icon: icons::SLIDERS.to_string(),
+        width: 260.,
+        ..PopoverConfig::fresh()
+    };
+    let mut menu = preset_of("popover", "popover-preset-playback-menu", &config);
+    let list = preset_of(
+        "custom controls",
+        "panel-title-custom-controls",
+        &controls::playback_menu(),
+    );
+    menu.panel["children"] = serde_json::json!([list.panel]);
+    vec![menu]
 }
 
 fn card_rounding(theme: &PanelTheme, app: Frame) -> f32 {
@@ -429,12 +469,56 @@ impl PopoverPanel {
                 .at
                 .get()
                 .is_some_and(|button| button.contains(&event.position));
-        if !on_button && !self.menu_open(window, cx) {
+        // Arranging the window means pressing all over it with the card up.
+        if !on_button && !rox_core::settings::design_mode() && !self.menu_open(window, cx) {
             self.set_open(false, window, cx);
         }
     }
 
     // ── Slot ──
+
+    /// The split in the card, when it holds one that a panel can be added to.
+    fn split(&self, cx: &App) -> Option<Entity<GroupPanel>> {
+        let group = self.child()?.view().downcast::<GroupPanel>().ok()?;
+        group.read(cx).takes_more().then_some(group)
+    }
+
+    /// The panel in the card, or the first one in the split it holds.
+    fn lead(&self, cx: &App) -> Option<Arc<dyn PanelView>> {
+        let split = self.split(cx).filter(|split| split.read(cx).closes_up());
+        match split {
+            Some(split) => split.read(cx).slots().iter().flatten().next().cloned(),
+            None => self.child().cloned(),
+        }
+    }
+
+    /// Whether another panel fits under what's there without nesting past the cap.
+    fn takes_more(&self, cx: &Context<Self>) -> bool {
+        let Some(child) = self.child().filter(|_| self.split(cx).is_none()) else {
+            return true;
+        };
+        let level = composite::level(cx.entity_id(), cx) + 1;
+        composite::nests_at(level + composite::depth(child, cx))
+    }
+
+    /// Puts `panel` in the card, under what's already there.
+    fn add(&mut self, panel: Arc<dyn PanelView>, cx: &mut Context<Self>) {
+        let Some(first) = self.child().cloned() else {
+            self.set_child(Some(panel), cx);
+            return;
+        };
+
+        if let Some(split) = self.split(cx) {
+            split.update(cx, |split, cx| split.add_last(panel, cx));
+            self.wake_child = true;
+            cx.notify();
+            return;
+        }
+
+        let (state, workspace) = (self.state.clone(), self.workspace.clone());
+        let split = cx.new(|cx| GroupPanel::stack(state, workspace, [first, panel], cx));
+        self.set_child(Some(Arc::new(split)), cx);
+    }
 
     fn set_child(&mut self, slot: Slot, cx: &mut Context<Self>) {
         self.slots[0] = slot;
@@ -464,8 +548,8 @@ impl PopoverPanel {
             return config.label.clone().into();
         }
 
-        match self.child() {
-            Some(child) => composite::child_name(child, cx).into(),
+        match self.lead(cx) {
+            Some(child) => composite::child_name(&child, cx).into(),
             None => rox_i18n::t!("popover-title"),
         }
     }
@@ -480,7 +564,7 @@ impl PopoverPanel {
         }
 
         let held = self
-            .child()
+            .lead(cx)
             .and_then(|child| catalog::def_for(child.panel_name(cx)));
         Some(held.map_or(icons::BRING_TO_FRONT, |def| def.icon))
     }
@@ -568,6 +652,7 @@ impl PopoverPanel {
 
         let app = rox_core::settings::app_frame();
         let chrome = self.config.card_chrome(&self.around, app);
+        let wanted = self.card_size(&chrome, cx);
         let mut card = div()
             .id("popover-card")
             .size_full()
@@ -592,7 +677,6 @@ impl PopoverPanel {
             .into_any_element();
 
         let at = self.at.clone();
-        let wanted = self.config.size();
         div()
             .absolute()
             .inset_0()
@@ -627,9 +711,50 @@ impl PopoverPanel {
             .into_any_element()
     }
 
+    fn barred(&self) -> bool {
+        !self.config.chrome.controls_hidden()
+    }
+
+    /// The card's size, and with it whether a split inside shares out its panels' own heights.
+    fn card_size(&self, chrome: &PanelChrome, cx: &mut Context<Self>) -> Size<Pixels> {
+        let mut wanted = self.config.size();
+
+        let other = wanted.height;
+        let natural = self.child().filter(|_| self.config.fit).and_then(|child| {
+            match child.view().downcast::<GroupPanel>() {
+                Ok(split) => split.read(cx).natural_height(other, cx),
+                Err(_) => composite::natural_height(child, cx),
+            }
+        });
+        if let Some(height) = natural {
+            wanted.height = panel::framed_height(chrome, || height);
+        }
+        if let Some(split) = self.split(cx).filter(|split| split.read(cx).closes_up()) {
+            split.update(cx, |split, _| split.draw_in_card(natural.map(|_| other)));
+        }
+
+        // On top, so the panels in the card are the size they'll be without the bar.
+        if self.barred() {
+            wanted.height += BAR_H;
+            wanted.width = wanted.width.max(BAR_MIN_W);
+        }
+        wanted
+    }
+
     fn card_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let content = match self.child() {
             Some(child) => composite::menu_routed_slot(child, &self.tab_panel, window, cx),
+
+            None if !rox_core::settings::design_mode() => div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p(tokens::SPACE_MD)
+                .text_sm()
+                .text_center()
+                .text_color(palette::text_muted())
+                .child(rox_i18n::t!("popover-empty")),
 
             None => {
                 let weak = cx.entity().downgrade();
@@ -646,24 +771,110 @@ impl PopoverPanel {
             }
         };
 
-        let body = div()
+        // On the card, since the cell is often no bigger than its button. Above the content, since a
+        // card can be a single row tall.
+        let bar = self.barred().then(|| self.bar(window, cx));
+        div()
             .size_full()
-            .relative()
             .overflow_hidden()
             .bg(palette::bg_root())
-            .children(crate::composition_window::outline::probe(
-                cx.entity_id(),
-                0,
-                cx,
-            ))
-            .child(content);
-        if self.config.chrome.controls_hidden() {
-            return body;
-        }
+            .flex()
+            .flex_col()
+            .children(bar)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_hidden()
+                    .children(crate::composition_window::outline::probe(
+                        cx.entity_id(),
+                        0,
+                        cx,
+                    ))
+                    .child(content),
+            )
+    }
 
-        // On the card, since the cell is often no bigger than its button.
-        let level = composite::level(cx.entity_id(), cx);
-        let slot = self.child().cloned().map(|child| {
+    fn bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let split = self.split(cx).filter(|split| split.read(cx).closes_up());
+        let slots = match split {
+            Some(split) => split.update(cx, |split, cx| split.slot_buttons(window, cx)),
+            None => self.child_button(window, cx).into_iter().collect(),
+        };
+
+        // An empty card has its Add Panel in the middle.
+        let add = self.lead(cx).is_some().then(|| self.add_button(window, cx));
+        let parent = composite::parent_button(rox_i18n::t!("popover-title"), window, cx);
+
+        div()
+            .flex_none()
+            .w_full()
+            .h(BAR_H)
+            .px(tokens::SPACE_XS)
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(tokens::SPACE_XS)
+            .border_b_1()
+            .border_color(palette::border())
+            .child(parent)
+            .child(
+                div()
+                    .id("popover-slots")
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_x_scroll()
+                    .flex()
+                    .flex_row()
+                    .gap(tokens::SPACE_XS)
+                    .children(slots),
+            )
+            .children(add)
+    }
+
+    fn add_button(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let weak = cx.entity().downgrade();
+        let (state, workspace) = (self.state.clone(), self.workspace.clone());
+        // The card, the split in it, then the panel.
+        let level = composite::level(cx.entity_id(), cx) + 2;
+        let fits = self.takes_more(cx);
+
+        let roomy = self.config.width >= BAR_LABEL_W * palette::row_scale();
+
+        let button = Button::new("popover-add-under")
+            .icon(Icon::default().path(icons::PLUS))
+            .when(roomy, |button| {
+                button.label(rox_i18n::t!("composite-add-panel"))
+            })
+            .small()
+            .ghost()
+            .dropdown_menu(move |menu, window, cx| {
+                if !fits {
+                    return composite::too_deep_note(menu);
+                }
+
+                let weak = weak.clone();
+                composite::pick_items_at(
+                    menu,
+                    state.clone(),
+                    workspace.clone(),
+                    level,
+                    window,
+                    cx,
+                    move |panel, _, cx| {
+                        weak.update(cx, |this, cx| this.add(panel, cx)).ok();
+                    },
+                )
+            });
+        let tip = SharedString::from(format!("popover-add-tip-{}", cx.entity_id()));
+        menu_tip(tip, rox_i18n::t!("composite-add-panel"), button, window, cx).into_any_element()
+    }
+
+    fn child_button(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let child = self.child()?.clone();
+        Some(
             composite::slot_button(
                 ("popover-slot", 0),
                 child,
@@ -675,11 +886,8 @@ impl PopoverPanel {
                 window,
                 cx,
             )
-            .into_any_element()
-        });
-        let parent = composite::parent_button(rox_i18n::t!("popover-title"), window, cx);
-        body.child(composite::corner_controls(level).children(slot))
-            .child(composite::parent_controls(level).child(parent))
+            .into_any_element(),
+        )
     }
 
     // ── Settings ──
@@ -706,6 +914,20 @@ impl PopoverPanel {
             _typed,
         });
         input
+    }
+}
+
+/// Whether `panel` is a popover with its card up.
+pub(crate) fn is_open(panel: &Arc<dyn PanelView>, cx: &App) -> bool {
+    panel
+        .view()
+        .downcast::<PopoverPanel>()
+        .is_ok_and(|popover| popover.read(cx).open)
+}
+
+pub(crate) fn open(panel: &Arc<dyn PanelView>, window: &mut Window, cx: &mut App) {
+    if let Ok(popover) = panel.view().downcast::<PopoverPanel>() {
+        popover.update(cx, |popover, cx| popover.set_open(true, window, cx));
     }
 }
 
@@ -806,6 +1028,15 @@ impl PanelSettings for PopoverPanel {
                     |this: &mut Self, width, cx| {
                         this.edit(cx, |config| config.width = width.round())
                     },
+                    cx,
+                ),
+            )
+            .keyed(
+                "popover-fit",
+                &["size", "height", "list", "content"],
+                panel::toggle(
+                    self.config.fit,
+                    |this: &mut Self, fit, cx| this.edit(cx, |config| config.fit = fit),
                     cx,
                 ),
             )
@@ -1075,6 +1306,30 @@ mod tests {
         let bare: PopoverConfig = serde_json::from_value(serde_json::json!({})).unwrap();
         assert_eq!((bare.width, bare.height), (280., 160.));
         assert_eq!(bare.color, "text");
+    }
+
+    #[test]
+    fn only_a_new_popover_fits_its_contents() {
+        let saved = serde_json::to_value(PopoverConfig::default()).unwrap();
+        assert!(saved.get("fit").is_none());
+        let old: PopoverConfig = serde_json::from_value(saved).unwrap();
+        assert!(!old.fit);
+
+        let fresh = serde_json::to_value(PopoverConfig::fresh()).unwrap();
+        assert!(serde_json::from_value::<PopoverConfig>(fresh).unwrap().fit);
+    }
+
+    #[test]
+    fn the_playback_menu_holds_a_list() {
+        let presets = builtin_presets();
+        let panel = &presets[0].panel;
+        let popover: PopoverConfig =
+            serde_json::from_value(panel["info"]["panel"].clone()).unwrap();
+        assert!(popover.fit);
+
+        let child = &panel["children"][0];
+        assert_eq!(child["panel_name"], "custom controls");
+        assert_eq!(child["info"]["panel"]["layout"], "list");
     }
 
     #[test]

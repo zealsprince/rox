@@ -864,6 +864,10 @@ button-editor-layout-none = レイアウトを選択
 button-layout-leave = { $name } から戻る
 button-layout-missing = このワークスペースに { $name } という名前のレイアウトはありません
 button-layout-unset = まだレイアウトが選ばれていません
+controls-show-as = 表示形式
+    .description = アイコンを一列に並べるか、各行に名前と状態を示すリストにします
+controls-show-as-list = リスト
+controls-show-as-row = 横並び
 controls-slider-speed = 速度スライダー
 controls-slider-volume = 音量スライダー
 button-editor-view = ビュー/タブ
@@ -4658,12 +4662,16 @@ drawer-trigger-selection = 選択
 ## Popover panel
 
 popover-color = 色
+popover-empty = 空です。パネルを追加するにはデザインモードをオンにしてください
+popover-fit = 内容に合わせる
+    .description = 下の高さに関係なく、中のリストと同じ高さで開きます。固有の高さがないパネルは下の高さで開きます
 popover-height = 高さ
     .description = 開いたパネルの高さです。ウィンドウが狭いときは縮みます
 popover-icon = アイコン
     .description = ボタンのアイコンです。アイコンもラベルもない場合は、開くパネルのアイコンを表示します
 popover-label = ラベル
     .description = アイコンの横、またはアイコンの代わりにボタンに表示する文字です
+popover-preset-playback-menu = 再生メニュー
 popover-slot-panel = ポップオーバーのパネル: { $panel }
 popover-title = ポップオーバー
 popover-width = 幅

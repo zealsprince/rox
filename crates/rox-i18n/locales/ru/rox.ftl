@@ -911,6 +911,10 @@ button-editor-layout-none = Выберите макет
 button-layout-leave = Выйти из { $name }
 button-layout-missing = В этом рабочем пространстве нет макета { $name }
 button-layout-unset = Макет ещё не выбран
+controls-show-as = Показывать как
+    .description = Ряд значков или список с названием и состоянием в каждой строке
+controls-show-as-list = Список
+controls-show-as-row = Ряд
 controls-slider-speed = Ползунок скорости
 controls-slider-volume = Ползунок громкости
 button-editor-view = Вид/вкладка
@@ -4930,12 +4934,16 @@ drawer-trigger-selection = Выбор
 ## Popover panel
 
 popover-color = Цвет
+popover-empty = Пусто. Включите режим дизайна, чтобы добавить панель
+popover-fit = По содержимому
+    .description = Открывается по высоте списка внутри, какая бы высота ни стояла ниже. Панель без собственной высоты открывается на высоту, заданную ниже
 popover-height = Высота
     .description = Высота открытой панели. В тесном окне она уменьшается
 popover-icon = Значок
     .description = Значок на кнопке. Без значка и подписи кнопка показывает значок панели, которую открывает
 popover-label = Подпись
     .description = Текст на кнопке, рядом со значком или вместо него
+popover-preset-playback-menu = Меню воспроизведения
 popover-slot-panel = Панель во всплывающем окне: { $panel }
 popover-title = Всплывающая панель
 popover-width = Ширина

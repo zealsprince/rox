@@ -897,6 +897,10 @@ button-editor-layout-none = Choisir une disposition
 button-layout-leave = Quitter { $name }
 button-layout-missing = Cet espace de travail n'a pas de disposition nommée { $name }
 button-layout-unset = Aucune disposition choisie
+controls-show-as = Afficher en
+    .description = Une rangée d'icônes, ou une liste avec un nom et un état sur chaque ligne
+controls-show-as-list = Liste
+controls-show-as-row = Rangée
 controls-slider-speed = Curseur de vitesse
 controls-slider-volume = Curseur de volume
 button-editor-view = Vue/onglet
@@ -4912,12 +4916,16 @@ drawer-trigger-selection = Sélection
 ## Popover panel
 
 popover-color = Couleur
+popover-empty = Vide. Activez le mode conception pour ajouter un panneau
+popover-fit = Ajuster au contenu
+    .description = S'ouvre à la hauteur de la liste qu'elle contient, quelle que soit la hauteur ci-dessous. Un panneau sans hauteur propre s'ouvre à la hauteur ci-dessous
 popover-height = Hauteur
     .description = La hauteur du panneau à l'ouverture. Elle se réduit dans une fenêtre trop petite
 popover-icon = Icône
     .description = L'icône du bouton. Sans icône ni libellé, il prend celle du panneau qu'il ouvre
 popover-label = Libellé
     .description = Le texte du bouton, à côté de l'icône ou à sa place
+popover-preset-playback-menu = Menu de lecture
 popover-slot-panel = Panneau de la bulle : { $panel }
 popover-title = Bulle
 popover-width = Largeur

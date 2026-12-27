@@ -4,7 +4,8 @@ use std::sync::Arc;
 use gpui::{
     AnyElement, AnyWindowHandle, App, Bounds, Context, Div, Entity, EventEmitter, FocusHandle,
     Focusable, MouseButton, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Rgba,
-    SharedString, Stateful, Subscription, WeakEntity, Window, canvas, div, prelude::*, px, svg,
+    ScrollWheelEvent, SharedString, Stateful, Subscription, WeakEntity, Window, canvas, div,
+    prelude::*, px, svg,
 };
 use gpui_component::Sizable as _;
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -39,6 +40,8 @@ use crate::panels::navigation::steer;
 use crate::panels::navigation::tabs::{self, Named};
 use rox_panel_kit::PlaceholderKey as _;
 
+mod list;
+
 const GLYPH: f32 = 16.0;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -49,6 +52,22 @@ pub struct ControlsConfig {
     pub buttons: Vec<CustomButton>,
     pub items: Vec<WellItem>,
     pub align: Align,
+    #[serde(skip_serializing_if = "ControlsLayout::is_row")]
+    pub layout: ControlsLayout,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ControlsLayout {
+    #[default]
+    Row,
+    List,
+}
+
+impl ControlsLayout {
+    fn is_row(&self) -> bool {
+        *self == ControlsLayout::Row
+    }
 }
 
 impl Default for ControlsConfig {
@@ -58,6 +77,7 @@ impl Default for ControlsConfig {
             buttons: Vec::new(),
             items: Vec::new(),
             align: Align::Center,
+            layout: ControlsLayout::Row,
         }
     }
 }
@@ -88,6 +108,15 @@ impl Slider {
             Slider::Speed => rox_i18n::t!("controls-slider-speed"),
 
             Slider::Volume => rox_i18n::t!("controls-slider-volume"),
+        }
+    }
+
+    /// What it sets, for a row that is plainly a slider.
+    fn name(self) -> SharedString {
+        match self {
+            Slider::Speed => rox_i18n::t!("playback-item-speed"),
+
+            Slider::Volume => rox_i18n::t!("playback-item-volume"),
         }
     }
 
@@ -635,6 +664,46 @@ pub(crate) fn command_row(command: &'static keymap::Command) -> PickRow {
     }
 }
 
+/// A list of what changes how the music plays, for a popover's card.
+pub(crate) fn playback_menu() -> ControlsConfig {
+    let commands = [
+        ("daycore", "player.daycore"),
+        ("normal_speed", "player.normal_speed"),
+        ("nightcore", "player.nightcore"),
+        ("toggle_keep_pitch", "player.keep_pitch"),
+        ("toggle_eq", "player.eq"),
+        ("sleep_timer:30", "player.sleep_at"),
+        ("sleep_off", "player.sleep"),
+    ];
+    let buttons = (1..)
+        .zip(commands)
+        .map(|(id, (action, state))| CustomButton {
+            id,
+            action: action.to_string(),
+            state: state.to_string(),
+            cases: seed_cases(state_spec(state), &[]),
+        })
+        .collect();
+
+    ControlsConfig {
+        buttons,
+        items: vec![
+            WellItem::Button(1),
+            WellItem::Button(2),
+            WellItem::Button(3),
+            WellItem::Slider(Slider::Speed),
+            WellItem::Button(4),
+            WellItem::Furniture(Furniture::Divider(DividerStyle::Stretch)),
+            WellItem::Slider(Slider::Volume),
+            WellItem::Button(5),
+            WellItem::Button(6),
+            WellItem::Button(7),
+        ],
+        layout: ControlsLayout::List,
+        ..ControlsConfig::default()
+    }
+}
+
 /// `held` is the button's id where it repeats under a hold, which needs its [`hold_watch`].
 fn press(
     held: Option<u64>,
@@ -821,6 +890,32 @@ impl ControlsPanel {
         }
     }
 
+    /// The state a slot reads. A row in the list shows how its command stands, so one that
+    /// follows nothing reads its command's own.
+    fn follows<'a>(&self, slot: &Placed<'a>) -> &'a str {
+        match slot {
+            Placed::Button(def) if self.config.layout == ControlsLayout::List => {
+                list::followed(def).map_or("", |spec| spec.id)
+            }
+
+            Placed::Button(def) => &def.state,
+
+            Placed::Furniture(_) | Placed::Slider(_) => "",
+        }
+    }
+
+    /// How tall the panel is with every row of its list in sight, or None for a strip.
+    pub fn natural_height(&self) -> Option<Pixels> {
+        if self.config.layout != ControlsLayout::List {
+            return None;
+        }
+
+        let placed = placed(&self.config.items, &self.config.buttons);
+        Some(panel::framed_height(&self.config.chrome, || {
+            list::height(&placed)
+        }))
+    }
+
     fn live_cases(
         &self,
         placed: &[Placed<'_>],
@@ -830,14 +925,14 @@ impl ControlsPanel {
     ) -> Vec<Option<&'static str>> {
         let views = placed
             .iter()
-            .any(|slot| matches!(slot, Placed::Button(def) if buttons::needs_views(&def.state)));
+            .any(|slot| buttons::needs_views(self.follows(slot)));
         let mut shell = shell(window, cx);
         if views {
             shell.views = steer::showing(window.window_handle(), cx, None);
         }
         if placed
             .iter()
-            .any(|slot| matches!(slot, Placed::Button(def) if buttons::needs_saved(&def.state)))
+            .any(|slot| buttons::needs_saved(self.follows(slot)))
         {
             commands::read_saved(&mut shell);
         }
@@ -858,7 +953,7 @@ impl ControlsPanel {
                         arg: keymap::split(&def.action).1,
                         ..live.clone()
                     };
-                    buttons::read_state(&def.state, &live)
+                    buttons::read_state(self.follows(slot), &live)
                 }
 
                 Placed::Furniture(_) | Placed::Slider(_) => None,
@@ -870,10 +965,14 @@ impl ControlsPanel {
         let placed = placed(&self.config.items, &self.config.buttons);
         let marked = placed
             .iter()
-            .any(|slot| matches!(slot, Placed::Button(def) if buttons::needs_marks(&def.state)));
+            .any(|slot| buttons::needs_marks(self.follows(slot)));
         let marks = playing_marks(&mut self.marks, &self.state, marked, cx);
         let cases = self.live_cases(&placed, marks, window, cx);
         let unbound = !position_bound::allowed(&self.state, cx);
+
+        if self.config.layout == ControlsLayout::List {
+            return self.list(&placed, &cases, unbound, cx);
+        }
 
         let strip = div()
             .size_full()
@@ -919,9 +1018,9 @@ impl ControlsPanel {
                     panel::divider(*style, panel::bar_height(1.0)).into_any_element()
                 }
 
-                Placed::Slider(Slider::Speed) => self.speed_slider(cx).into_any_element(),
+                Placed::Slider(Slider::Speed) => self.speed_slider(cx),
 
-                Placed::Slider(Slider::Volume) => self.volume_slider(cx).into_any_element(),
+                Placed::Slider(Slider::Volume) => self.volume_slider(cx),
             };
             children.push(child);
         }
@@ -929,7 +1028,34 @@ impl ControlsPanel {
         strip.children(children)
     }
 
-    fn speed_slider(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn list(
+        &self,
+        placed: &[Placed<'_>],
+        cases: &[Option<&'static str>],
+        unbound: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        if placed.is_empty() {
+            return list::frame(vec![list::blank(cx)]);
+        }
+
+        let rows = placed
+            .iter()
+            .zip(cases)
+            .map(|(slot, case)| match slot {
+                Placed::Button(def) => list::button(def, *case, unbound, cx),
+
+                Placed::Furniture(piece) => list::furniture(*piece).into_any_element(),
+
+                Placed::Slider(Slider::Speed) => self.speed_slider(cx),
+
+                Placed::Slider(Slider::Volume) => self.volume_slider(cx),
+            })
+            .collect();
+        list::frame(rows)
+    }
+
+    fn speed_slider(&self, cx: &mut Context<Self>) -> AnyElement {
         let player = self.state.player.clone();
         let speed = player.read(cx).speed();
         let look = tokens::slider_look();
@@ -941,22 +1067,28 @@ impl ControlsPanel {
                 player.update(cx, |player, cx| player.set_speed(speed, cx));
             }
         };
+        let reset = {
+            let player = player.clone();
+            move |cx: &mut App| player.update(cx, |player, cx| player.set_speed(1.0, cx))
+        };
         slider_element(
             Slider::Speed,
+            self.config.layout,
             &self.speed_scrub,
             speed_label(speed),
             move |bounds, window| {
                 panel::paint_slider(speed_fraction(speed), false, look, bounds, window)
             },
             set,
+            (speed != 1.0).then_some(reset),
+            move |event, cx| {
+                let steps = wheel_notches(event);
+                player.update(cx, |player, cx| player.step_speed(f64::from(steps), cx));
+            },
         )
-        .on_scroll_wheel(move |event, _, cx| {
-            let steps = wheel_notches(event);
-            player.update(cx, |player, cx| player.step_speed(f64::from(steps), cx));
-        })
     }
 
-    fn volume_slider(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn volume_slider(&self, cx: &mut Context<Self>) -> AnyElement {
         let player = self.state.player.clone();
         let (volume, muted) = {
             let player = player.read(cx);
@@ -972,16 +1104,23 @@ impl ControlsPanel {
                 player.update(cx, |player, cx| player.set_volume(volume, cx));
             }
         };
+        let reset = {
+            let player = player.clone();
+            move |cx: &mut App| player.update(cx, |player, cx| player.set_volume(1.0, cx))
+        };
+        let usual = ceiling.min(1.0);
         slider_element(
             Slider::Volume,
+            self.config.layout,
             &self.volume_scrub,
             rox_i18n::format::format_percent(f64::from((volume * 100.0).round())),
             move |bounds, window| {
                 panel::paint_volume_slider(volume, ceiling, muted, look, bounds, window)
             },
             set,
+            (volume != usual).then_some(reset),
+            move |event, cx| volume_wheel(&player, event, cx),
         )
-        .on_scroll_wheel(move |event, _, cx| volume_wheel(&player, event, cx))
     }
 }
 
@@ -1008,17 +1147,22 @@ fn fraction_speed(fraction: f32) -> f32 {
     (speed * 100.0).round() / 100.0
 }
 
-/// A slider with its value after it, as wide as the strip lets it be.
+/// In a strip, a slider with its value after it, as wide as the strip lets it be. In a list, a row
+/// of its own. `reset` is None with the value already at its usual.
+#[allow(clippy::too_many_arguments)]
 fn slider_element(
     slider: Slider,
+    layout: ControlsLayout,
     scrub: &ScrubState,
     value: String,
     paint: impl Fn(Bounds<Pixels>, &mut Window) + 'static,
     set: impl Fn(f32, &mut App) + Clone + 'static,
-) -> Stateful<Div> {
-    let id = match slider {
-        Slider::Speed => "controls-speed",
-        Slider::Volume => "controls-volume",
+    reset: Option<impl Fn(&mut App) + 'static>,
+    wheel: impl Fn(&ScrollWheelEvent, &mut App) + 'static,
+) -> AnyElement {
+    let (id, reset_id) = match slider {
+        Slider::Speed => ("controls-speed", "controls-speed-reset"),
+        Slider::Volume => ("controls-volume", "controls-volume-reset"),
     };
 
     let track = div()
@@ -1052,6 +1196,16 @@ fn slider_element(
             .size_full(),
         );
 
+    if layout == ControlsLayout::List {
+        let reset = reset.map(|set| list::reset(reset_id, set));
+        // The list scrolls under it, so a wheel it takes goes no further.
+        let track = track.w_full().id(id).on_scroll_wheel(move |event, _, cx| {
+            cx.stop_propagation();
+            wheel(event, cx);
+        });
+        return list::slider(slider.name(), value, reset, track).into_any_element();
+    }
+
     let row = div()
         .flex_1()
         .max_w(tokens::SLIDER_MAX_W)
@@ -1071,7 +1225,10 @@ fn slider_element(
                 .text_color(palette::text_muted())
                 .child(value),
         );
-    Tip::keyed(id, slider.label()).apply(row)
+    let row = Tip::keyed(id, slider.label())
+        .apply(row)
+        .on_scroll_wheel(move |event, _, cx| wheel(event, cx));
+    row.into_any_element()
 }
 
 impl ControlsPanel {
@@ -1115,16 +1272,39 @@ impl ControlsPanel {
 
     fn layout_page(&mut self, q: &Query, cx: &mut Context<Self>) -> PageBody {
         PageBody::new().section(Section::bare(q, |rows| {
-            panel::align_rows(
-                rows,
-                self.config.align,
-                |this: &mut Self, align, cx| {
-                    this.config.align = align;
-                    cx.notify();
-                },
-                cx,
-            )
-            .block(
+            let rows = rows.keyed(
+                "controls-show-as",
+                &["row", "list", "strip", "vertical", "menu"],
+                panel::choices_shared(
+                    &[
+                        (rox_i18n::t!("controls-show-as-row"), ControlsLayout::Row),
+                        (rox_i18n::t!("controls-show-as-list"), ControlsLayout::List),
+                    ],
+                    self.config.layout,
+                    |this: &mut Self, layout, cx| {
+                        this.config.layout = layout;
+                        cx.notify();
+                    },
+                    cx,
+                ),
+            );
+
+            // A list's rows are as wide as the panel, which leaves nothing to align.
+            let rows = match self.config.layout {
+                ControlsLayout::Row => panel::align_rows(
+                    rows,
+                    self.config.align,
+                    |this: &mut Self, align, cx| {
+                        this.config.align = align;
+                        cx.notify();
+                    },
+                    cx,
+                ),
+
+                ControlsLayout::List => rows,
+            };
+
+            rows.block(
                 "button-editor-section-layout",
                 &["order", "reorder", "hide", "show", "tray"],
                 panel::arrange_editor(
@@ -1802,6 +1982,93 @@ mod tests {
         );
         assert_eq!(back.items, config.items, "the well came back changed");
         assert!(back.align == Align::Center);
+    }
+
+    #[test]
+    fn a_strip_saves_as_it_did_and_a_list_says_so() {
+        let strip = serde_json::to_value(ControlsConfig::default()).unwrap();
+        assert!(strip.get("layout").is_none());
+        let back: ControlsConfig = serde_json::from_value(strip).unwrap();
+        assert_eq!(back.layout, ControlsLayout::Row);
+
+        let list = serde_json::to_value(ControlsConfig {
+            layout: ControlsLayout::List,
+            ..ControlsConfig::default()
+        })
+        .unwrap();
+        assert_eq!(list["layout"], "list");
+        let back: ControlsConfig = serde_json::from_value(list).unwrap();
+        assert_eq!(back.layout, ControlsLayout::List);
+    }
+
+    #[test]
+    fn the_playback_menu_runs_only_commands_there_are() {
+        let menu = playback_menu();
+        for def in &menu.buttons {
+            assert!(keymap::dispatches(&def.action), "{}", def.action);
+            assert!(state_spec(&def.state).is_some(), "{}", def.state);
+        }
+        assert_eq!(normalize_items(&menu.items, &menu.buttons), menu.items);
+        assert_eq!(
+            menu.items
+                .iter()
+                .filter(|i| matches!(i, WellItem::Button(_)))
+                .count(),
+            menu.buttons.len()
+        );
+    }
+
+    #[test]
+    fn a_row_says_how_its_command_stands() {
+        use list::Mark;
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+
+        let mark = |action: &str, state: &str, case: &str| {
+            list::mark(&button(1, action, state, &[]), Some(case))
+        };
+        assert_eq!(mark("toggle_eq", "", "on"), Mark::Switch(true));
+        assert_eq!(mark("toggle_eq", "player.eq", "off"), Mark::Switch(false));
+        assert_eq!(mark("toggle_mute", "", "muted"), Mark::Switch(true));
+        assert_eq!(mark("nightcore", "", "active"), Mark::Tick(true));
+        assert_eq!(mark("set_speed:1.25", "", "inactive"), Mark::Tick(false));
+        assert_eq!(mark("cycle_loop", "", "all"), Mark::Reading("Queue".into()));
+        assert_eq!(mark("toggle_playback", "", "paused"), Mark::Nothing);
+        assert_eq!(
+            mark("play_random", "player.eq", "on"),
+            Mark::Reading("On".into()),
+            "a press on it doesn't switch the equalizer"
+        );
+        assert_eq!(
+            list::mark(&button(1, "play_random", "", &[]), None),
+            Mark::Nothing
+        );
+        assert_eq!(list::mark(&button(1, "", "", &[]), None), Mark::Nothing);
+    }
+
+    #[test]
+    fn a_row_goes_by_its_own_text_then_its_command() {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+        let label = |def: &CustomButton, case| list::label(def, case, &look(def, case));
+
+        let mut random = button(1, "play_random", "", &[("", icons::DICE, "text")]);
+        assert_eq!(label(&random, None), command_label("play_random"));
+        random.cases[0].tip = "Surprise Me".into();
+        assert_eq!(label(&random, None), "Surprise Me");
+
+        let eq = button(2, "toggle_eq", "", &[("", icons::SLIDERS, "text")]);
+        assert_eq!(label(&eq, Some("on")), "Equalizer");
+    }
+
+    #[test]
+    fn a_list_is_as_tall_as_its_rows() {
+        let menu = playback_menu();
+        let all = list::height(&placed(&menu.items, &menu.buttons));
+        let less = list::height(&placed(&menu.items[1..], &menu.buttons));
+        assert!(all > less);
+        assert!(
+            list::height(&[]) > px(0.),
+            "an empty list still has its hint"
+        );
     }
 
     #[test]

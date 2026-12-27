@@ -864,6 +864,10 @@ button-editor-layout-none = 选择布局
 button-layout-leave = 离开 { $name }
 button-layout-missing = 此工作区没有名为 { $name } 的布局
 button-layout-unset = 尚未选择布局
+controls-show-as = 显示方式
+    .description = 一排图标，或每行显示名称和状态的列表
+controls-show-as-list = 列表
+controls-show-as-row = 横排
 controls-slider-speed = 速度滑块
 controls-slider-volume = 音量滑块
 button-editor-view = 视图/标签页
@@ -4657,12 +4661,16 @@ drawer-trigger-selection = 选中
 ## Popover panel
 
 popover-color = 颜色
+popover-empty = 这里是空的。开启设计模式即可添加面板
+popover-fit = 适应内容
+    .description = 按其中列表的高度打开，不受下方高度影响。没有自身高度的面板按下方高度打开
 popover-height = 高度
     .description = 面板打开时的高度。窗口空间不足时会缩小
 popover-icon = 图标
     .description = 按钮上的图标。没有图标也没有标签时，显示它所打开的面板的图标
 popover-label = 标签
     .description = 按钮上的文字，放在图标旁边或代替图标
+popover-preset-playback-menu = 播放菜单
 popover-slot-panel = 弹出的面板：{ $panel }
 popover-title = 弹出面板
 popover-width = 宽度

@@ -6502,6 +6502,7 @@ canvas-section-position = Положение
 canvas-section-size = Размер
 canvas-section-rotation = Поворот
 canvas-section-look = Вид
+canvas-section-visibility = Видимость
 canvas-section-pointer = Указатель
 canvas-section-state = Состояние
 canvas-length-both = Оба
@@ -6844,6 +6845,25 @@ canvas-ease = Смена случая
 canvas-ease-default = По умолчанию ({ $ms } мс)
 canvas-ease-cut = Сразу
 canvas-ease-ms = { $ms } мс
+canvas-visibility-show = Показывать
+    .description = Вне режима дизайна элемент может оставаться скрытым, пока его не вызовет указатель.
+canvas-visibility-always = Всегда
+canvas-visibility-hovered = При наведении
+canvas-visibility-moving = Пока указатель движется
+canvas-visibility-area = Область наведения
+canvas-visibility-area-item = Сам элемент
+canvas-visibility-area-canvas = Весь холст
+canvas-visibility-hidden = В скрытом виде
+    .description = Непрозрачность до появления. При 0% элемент не рисуется, а щелчки достаются тому, что лежит позади.
+canvas-visibility-fade-in = Появление
+canvas-visibility-fade-out = Исчезновение
+canvas-visibility-hide-after = Скрывать через
+canvas-visibility-hide-after-hovered = Сколько элемент остаётся после ухода указателя.
+canvas-visibility-hide-after-moving = Сколько элемент остаётся после остановки указателя.
+canvas-visibility-effect = Эффект
+canvas-visibility-effect-fade = Затухание
+canvas-visibility-effect-slide = Затухание и сдвиг
+canvas-visibility-preview = Проиграть затухание на холсте. Затем наведите указатель на элемент, чтобы вернуть его
 
 ## Add-ons: renderers, what a look needs, and the Add-ons address
 

@@ -10,7 +10,7 @@ use gpui::{
 };
 use gpui_component::Icon;
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
-use rox_canvas::Content;
+use rox_canvas::{Content, Show};
 use rox_dock::{PanelView, StackPanel, TabPanel};
 use rox_panel_api::panel::{self, AppState, PanelSettings as _};
 use rox_panel_api::panel_settings;
@@ -436,12 +436,14 @@ impl CanvasPanel {
         let foot = (!from_row).then(|| self.foot(cx));
         if self.selected.several() {
             let count = self.selected.ids().len();
+            let shows = self.shared_show();
             let me = cx.entity().downgrade();
             let menu = PopupMenu::build(window, cx, move |menu, window, cx| {
                 let menu = workspace::popup_heading(
                     menu,
                     rox_i18n::t!("canvas-menu-items-selected", count = count),
                 );
+                let menu = visibility_submenu(menu, &me, shows, window, cx);
                 let menu = arrange_submenu(menu, &me, window, cx);
                 let menu = edit_rows(menu, &me, None);
                 match &foot {
@@ -472,6 +474,8 @@ impl CanvasPanel {
             let mut menu = kind(menu, window, cx);
 
             menu = state_rows(menu.separator(), &me, &item);
+            let show = item.visibility.map(|held| held.show);
+            menu = visibility_submenu(menu, &me, Some(show), window, cx);
             menu = arrange_submenu(menu, &me, window, cx);
             menu = edit_rows(menu, &me, Some(&item));
 
@@ -505,6 +509,34 @@ impl CanvasPanel {
             composite::host_submenu(menu.separator(), foot.canvas.entity_id(), window, cx)
         });
         self.open_menu(position, menu, window, cx);
+    }
+
+    fn show_selected(&mut self, show: Option<Show>, window: &mut Window, cx: &mut Context<Self>) {
+        let ids = self.selected.ids().to_vec();
+        self.change(
+            move |canvas| {
+                for id in &ids {
+                    if let Some(item) = canvas.find_mut(id) {
+                        crate::canvas::overlay::set_mode(item, show);
+                    }
+                }
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// The Show every selected item has, or None where they differ.
+    fn shared_show(&self) -> Option<Option<Show>> {
+        let mut shows = self
+            .selected
+            .ids()
+            .iter()
+            .filter_map(|id| self.config.canvas.find(id))
+            .map(|item| item.visibility.map(|held| held.show));
+
+        let first = shows.next()?;
+        shows.all(|show| show == first).then_some(first)
     }
 
     fn foot(&self, cx: &Context<Self>) -> Foot {
@@ -916,6 +948,35 @@ fn state_rows(
     )
     .item(row(hide, hide_icon).on_click(flip(id.clone(), |item| item.visible = !item.visible)))
     .item(row(lock, lock_icon).on_click(flip(id, |item| item.locked = !item.locked)))
+}
+
+/// When the selection shows, `current` ticked.
+fn visibility_submenu(
+    menu: PopupMenu,
+    me: &WeakEntity<CanvasPanel>,
+    current: Option<Option<Show>>,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let me = me.clone();
+    menu.submenu_with_icon(
+        Some(Icon::default().path(icons::POINTER)),
+        rox_i18n::t!("canvas-section-visibility"),
+        window,
+        cx,
+        move |mut menu, _, _| {
+            for show in [None, Some(Show::Hovered), Some(Show::Moving)] {
+                menu = menu.item(
+                    PopupMenuItem::new(crate::canvas::overlay::mode_label(show))
+                        .checked(current == Some(show))
+                        .on_click(on_canvas(&me, move |this, window, cx| {
+                            this.show_selected(show, window, cx)
+                        })),
+                );
+            }
+            menu
+        },
+    )
 }
 
 fn arrange_submenu(

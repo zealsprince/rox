@@ -493,7 +493,13 @@ fn an_untouched_default_takes_the_new_lyrics_line() {
             .map(|panel| panel["info"]["panel"].clone());
         config.unwrap()
     };
-    let keys = ["word_style", "word_dim", "hide_upcoming", "one_line"];
+    let keys = [
+        "wheel",
+        "word_style",
+        "word_dim",
+        "hide_upcoming",
+        "one_line",
+    ];
 
     let mut base = shipped.dump.clone();
     let mut ours = shipped.dump.clone();
@@ -809,4 +815,64 @@ fn colours_settings_and_shaders_the_user_changed_stay() {
             "shaders/Extra"
         ]
     );
+}
+
+/// Diffuse as 2.3.0 shipped it, with a menu bar and no menu panel, in use.
+fn diffuse_with_a_menu_bar() -> LookState {
+    let bundle: WorkspaceBundle =
+        serde_json::from_str(include_str!("../../../tests/fixtures/Diffuse-2.3.0.json")).unwrap();
+    let bundle = as_read(bundle);
+
+    LookState {
+        layout: Some(bundle.layouts[0].dump.clone()),
+        active_layout: Some("Diffuse".into()),
+        bundle,
+        ..LookState::default()
+    }
+}
+
+#[test]
+fn an_untouched_diffuse_becomes_the_canvas_one_without_a_menu_bar() {
+    let mut look = diffuse_with_a_menu_bar();
+    assert!(!look.bundle.appearance.hide_menubar);
+
+    let done = refreshed(&mut look);
+
+    assert_eq!(done.replaced, ["Diffuse"]);
+    assert!(look.bundle.appearance.hide_menubar);
+    assert_eq!(panels(look.layout.as_ref().unwrap(), "menu").len(), 1);
+}
+
+#[test]
+fn a_changed_diffuse_keeps_its_menu_bar() {
+    // Changed and saved.
+    let mut look = diffuse_with_a_menu_bar();
+    let spare = json!({ "panel_name": "group", "children": [] });
+    let widen = |dump: &mut Value| {
+        let card = panel_mut(dump, "drawer").unwrap();
+        card["children"].as_array_mut().unwrap().push(spare.clone());
+    };
+    widen(&mut look.bundle.layouts[0].dump);
+    look.layout = Some(look.bundle.layouts[0].dump.clone());
+
+    let done = refreshed(&mut look);
+    assert_eq!(done.kept, ["Diffuse"]);
+    assert!(!look.bundle.appearance.hide_menubar);
+
+    // Changed on screen only.
+    let mut look = diffuse_with_a_menu_bar();
+    widen(look.layout.as_mut().unwrap());
+
+    refreshed(&mut look);
+    assert!(panels(look.layout.as_ref().unwrap(), "menu").is_empty());
+    assert!(!look.bundle.appearance.hide_menubar);
+
+    // A layout of the user's own beside an untouched Diffuse.
+    let mut look = diffuse_with_a_menu_bar();
+    let mut own = look.bundle.layouts[0].clone();
+    own.name = "Mine".into();
+    look.bundle.layouts.push(own);
+
+    refreshed(&mut look);
+    assert!(!look.bundle.appearance.hide_menubar);
 }

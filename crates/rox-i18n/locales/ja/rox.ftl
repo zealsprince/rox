@@ -6140,6 +6140,7 @@ canvas-section-position = 位置
 canvas-section-size = サイズ
 canvas-section-rotation = 回転
 canvas-section-look = 見た目
+canvas-section-visibility = 表示条件
 canvas-section-pointer = ポインター
 canvas-section-state = 状態
 canvas-length-both = 両方
@@ -6475,6 +6476,25 @@ canvas-ease = ケースの切り替え
 canvas-ease-default = 既定 ({ $ms } ミリ秒)
 canvas-ease-cut = 即時
 canvas-ease-ms = { $ms } ミリ秒
+canvas-visibility-show = 表示
+    .description = デザインモード外で、ポインターに反応するまで項目を隠しておけます。
+canvas-visibility-always = 常に
+canvas-visibility-hovered = ポインターを重ねたとき
+canvas-visibility-moving = ポインターが動いている間
+canvas-visibility-area = 反応する範囲
+canvas-visibility-area-item = この項目
+canvas-visibility-area-canvas = キャンバス全体
+canvas-visibility-hidden = 隠れているとき
+    .description = 隠れている間の不透明度です。0% では描画されず、クリックは後ろにあるものに届きます。
+canvas-visibility-fade-in = フェードイン
+canvas-visibility-fade-out = フェードアウト
+canvas-visibility-hide-after = 隠すまでの時間
+canvas-visibility-hide-after-hovered = ポインターが離れてから表示が残る時間です。
+canvas-visibility-hide-after-moving = ポインターが止まってから表示が残る時間です。
+canvas-visibility-effect = 効果
+canvas-visibility-effect-fade = フェード
+canvas-visibility-effect-slide = フェードとスライド
+canvas-visibility-preview = キャンバスでフェードを再生します。その後、項目にポインターを重ねると戻ります
 
 ## Add-ons: renderers, what a look needs, and the Add-ons address
 

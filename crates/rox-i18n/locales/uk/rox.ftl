@@ -6524,6 +6524,7 @@ canvas-section-position = Положення
 canvas-section-size = Розмір
 canvas-section-rotation = Поворот
 canvas-section-look = Вигляд
+canvas-section-visibility = Видимість
 canvas-section-pointer = Вказівник
 canvas-section-state = Стан
 canvas-length-both = Обидва
@@ -6866,6 +6867,25 @@ canvas-ease = Зміна випадку
 canvas-ease-default = Типово ({ $ms } мс)
 canvas-ease-cut = Одразу
 canvas-ease-ms = { $ms } мс
+canvas-visibility-show = Показувати
+    .description = Поза режимом дизайну елемент може лишатися схованим, доки його не викличе вказівник.
+canvas-visibility-always = Завжди
+canvas-visibility-hovered = При наведенні
+canvas-visibility-moving = Поки вказівник рухається
+canvas-visibility-area = Область наведення
+canvas-visibility-area-item = Сам елемент
+canvas-visibility-area-canvas = Усе полотно
+canvas-visibility-hidden = У схованому вигляді
+    .description = Непрозорість до появи. При 0% елемент не малюється, а клацання дістаються тому, що лежить позаду.
+canvas-visibility-fade-in = Поява
+canvas-visibility-fade-out = Зникнення
+canvas-visibility-hide-after = Ховати через
+canvas-visibility-hide-after-hovered = Скільки елемент лишається після того, як вказівник пішов.
+canvas-visibility-hide-after-moving = Скільки елемент лишається після зупинки вказівника.
+canvas-visibility-effect = Ефект
+canvas-visibility-effect-fade = Згасання
+canvas-visibility-effect-slide = Згасання і зсув
+canvas-visibility-preview = Програти згасання на полотні. Потім наведіть вказівник на елемент, щоб повернути його
 
 ## Add-ons: renderers, what a look needs, and the Add-ons address
 

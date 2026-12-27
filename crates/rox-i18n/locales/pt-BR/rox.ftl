@@ -6378,6 +6378,7 @@ canvas-section-position = Posição
 canvas-section-size = Tamanho
 canvas-section-rotation = Rotação
 canvas-section-look = Aparência
+canvas-section-visibility = Visibilidade
 canvas-section-pointer = Ponteiro
 canvas-section-state = Estado
 canvas-length-both = Ambos
@@ -6735,6 +6736,25 @@ canvas-ease = Troca de caso
 canvas-ease-default = Padrão ({ $ms } ms)
 canvas-ease-cut = Corte
 canvas-ease-ms = { $ms } ms
+canvas-visibility-show = Mostrar
+    .description = Fora do modo de design, o item pode ficar oculto até que o ponteiro o faça aparecer.
+canvas-visibility-always = Sempre
+canvas-visibility-hovered = Ao passar o ponteiro
+canvas-visibility-moving = Enquanto o ponteiro se move
+canvas-visibility-area = Área do ponteiro
+canvas-visibility-area-item = O item
+canvas-visibility-area-canvas = Todo o canvas
+canvas-visibility-hidden = Quando oculto
+    .description = A opacidade dele até lá. Em 0%, ele não é desenhado e os cliques vão para o que estiver atrás.
+canvas-visibility-fade-in = Surgimento
+canvas-visibility-fade-out = Desaparecimento
+canvas-visibility-hide-after = Ocultar após
+canvas-visibility-hide-after-hovered = Quanto tempo ele fica depois que o ponteiro sai.
+canvas-visibility-hide-after-moving = Quanto tempo ele fica depois que o ponteiro para.
+canvas-visibility-effect = Efeito
+canvas-visibility-effect-fade = Esmaecer
+canvas-visibility-effect-slide = Esmaecer e deslizar
+canvas-visibility-preview = Reproduz a transição no canvas. Depois aponte para o item para trazê-lo de volta
 
 ## Add-ons: renderers, what a look needs, and the Add-ons address
 

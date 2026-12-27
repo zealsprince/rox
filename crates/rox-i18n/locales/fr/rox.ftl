@@ -6448,6 +6448,7 @@ canvas-section-position = Position
 canvas-section-size = Taille
 canvas-section-rotation = Rotation
 canvas-section-look = Apparence
+canvas-section-visibility = Visibilité
 canvas-section-pointer = Pointeur
 canvas-section-state = État
 canvas-length-both = Les deux
@@ -6805,6 +6806,25 @@ canvas-ease = Changement de cas
 canvas-ease-default = Par défaut ({ $ms } ms)
 canvas-ease-cut = Coupe
 canvas-ease-ms = { $ms } ms
+canvas-visibility-show = Afficher
+    .description = Hors du mode conception, l'élément peut rester masqué jusqu'à ce que le pointeur le fasse apparaître.
+canvas-visibility-always = Toujours
+canvas-visibility-hovered = Au survol
+canvas-visibility-moving = Quand le pointeur bouge
+canvas-visibility-area = Zone de survol
+canvas-visibility-area-item = L'élément
+canvas-visibility-area-canvas = Tout le canevas
+canvas-visibility-hidden = Une fois masqué
+    .description = Son opacité en attendant. À 0 %, il n'est pas dessiné et les clics vont à ce qui est derrière.
+canvas-visibility-fade-in = Apparition
+canvas-visibility-fade-out = Disparition
+canvas-visibility-hide-after = Masquer après
+canvas-visibility-hide-after-hovered = Le temps qu'il reste une fois le pointeur parti.
+canvas-visibility-hide-after-moving = Le temps qu'il reste une fois le pointeur immobile.
+canvas-visibility-effect = Effet
+canvas-visibility-effect-fade = Fondu
+canvas-visibility-effect-slide = Fondu et glissement
+canvas-visibility-preview = Jouer le fondu sur le canevas. Pointez ensuite l'élément pour le faire revenir
 
 ## Add-ons: renderers, what a look needs, and the Add-ons address
 

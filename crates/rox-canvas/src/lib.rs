@@ -12,6 +12,7 @@ pub use project::{
 };
 pub use stack::{Stack, StackAlign, StackAxis, StackCell, StackHug, StackJustify};
 pub use state::{
-    Align, Anchor, CANVAS_VERSION, Camera, CanvasItem, CanvasState, Case, Content, Cost, Fit, Hit,
-    Idle, ImageFit, Length, Look, MAX_CANVAS_DEPTH, MAX_DEPTH, Place, Stage, Sway, TargetSize,
+    Align, Anchor, CANVAS_VERSION, Camera, CanvasItem, CanvasState, Case, Content, Cost, Effect,
+    Fit, Hit, HoverArea, Idle, ImageFit, Length, Look, MAX_CANVAS_DEPTH, MAX_DEPTH, Place, Show,
+    Stage, Sway, TargetSize, Visibility,
 };

@@ -7,9 +7,12 @@ use gpui::{
 use rox_canvas::{CanvasItem, CanvasState, Content};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
+use rox_panel_kit::Tip;
 use rox_panel_kit::ui as settings_ui;
 
-use super::{INDENT, RowDrag, RowDragView, Weighed, begin_typing, typing_field, typing_input};
+use super::{
+    INDENT, RowDrag, RowDragView, Weighed, begin_typing, mode_label, typing_field, typing_input,
+};
 use crate::canvas::cost;
 use crate::canvas::edit::{self, Side};
 use crate::panels::canvas::CanvasPanel;
@@ -233,6 +236,7 @@ fn tree_row(
                 .text_color(palette::text_muted()),
         )
         .child(name)
+        .children(hides_mark(item))
         .child(toggle(
             if item.visible {
                 icons::EYE
@@ -337,6 +341,22 @@ fn tree_row(
     });
 
     body.children(bands).children(into).into_any_element()
+}
+
+/// Marks an item that's only there while the pointer calls it up.
+fn hides_mark(item: &CanvasItem) -> Option<AnyElement> {
+    let show = item.visibility?.show;
+    let icon = svg()
+        .path(icons::POINTER)
+        .size(px(12.))
+        .text_color(palette::text_muted());
+
+    let mark = Tip::keyed(
+        ElementId::Name(format!("canvas-tree-hides:{}", item.id).into()),
+        mode_label(Some(show)),
+    )
+    .apply(div().flex_none().child(icon));
+    Some(mark.into_any_element())
 }
 
 /// A band of a row that takes a drop. `span` is its top and height within the row. An edge

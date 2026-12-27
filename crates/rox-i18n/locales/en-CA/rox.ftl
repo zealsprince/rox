@@ -6474,6 +6474,7 @@ canvas-section-position = Position
 canvas-section-size = Size
 canvas-section-rotation = Rotation
 canvas-section-look = Look
+canvas-section-visibility = Visibility
 canvas-section-pointer = Pointer
 canvas-section-state = State
 canvas-length-both = Both
@@ -6833,6 +6834,25 @@ canvas-ease = Case Change
 canvas-ease-default = Default ({ $ms } ms)
 canvas-ease-cut = Cut
 canvas-ease-ms = { $ms } ms
+canvas-visibility-show = Show
+    .description = Outside design mode, the item can stay hidden until the pointer calls it up.
+canvas-visibility-always = Always
+canvas-visibility-hovered = While Hovered
+canvas-visibility-moving = While the Pointer Moves
+canvas-visibility-area = Hover Area
+canvas-visibility-area-item = The Item
+canvas-visibility-area-canvas = The Whole Canvas
+canvas-visibility-hidden = When Hidden
+    .description = Its opacity until then. At 0% it isn't drawn and clicks go to whatever is behind it.
+canvas-visibility-fade-in = Fade In
+canvas-visibility-fade-out = Fade Out
+canvas-visibility-hide-after = Hide After
+canvas-visibility-hide-after-hovered = How long it stays once the pointer has left.
+canvas-visibility-hide-after-moving = How long it stays once the pointer has come to rest.
+canvas-visibility-effect = Effect
+canvas-visibility-effect-fade = Fade
+canvas-visibility-effect-slide = Fade and Slide
+canvas-visibility-preview = Play the fade on the canvas, then point at the item to bring it back
 
 ## Add-ons: renderers, what a look needs, and the Add-ons address
 

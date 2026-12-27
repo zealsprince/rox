@@ -6412,6 +6412,7 @@ canvas-section-position = Posizione
 canvas-section-size = Dimensioni
 canvas-section-rotation = Rotazione
 canvas-section-look = Aspetto
+canvas-section-visibility = Visibilità
 canvas-section-pointer = Puntatore
 canvas-section-state = Stato
 canvas-length-both = Entrambi
@@ -6769,6 +6770,25 @@ canvas-ease = Cambio di caso
 canvas-ease-default = Predefinito ({ $ms } ms)
 canvas-ease-cut = Stacco
 canvas-ease-ms = { $ms } ms
+canvas-visibility-show = Mostra
+    .description = Fuori dalla modalità progettazione, l'elemento può restare nascosto finché il puntatore non lo richiama.
+canvas-visibility-always = Sempre
+canvas-visibility-hovered = Al passaggio
+canvas-visibility-moving = Mentre il puntatore si muove
+canvas-visibility-area = Area del puntatore
+canvas-visibility-area-item = L'elemento
+canvas-visibility-area-canvas = Tutta la tela
+canvas-visibility-hidden = Quando è nascosto
+    .description = La sua opacità fino ad allora. Allo 0% non viene disegnato e i clic arrivano a ciò che sta dietro.
+canvas-visibility-fade-in = Comparsa
+canvas-visibility-fade-out = Scomparsa
+canvas-visibility-hide-after = Nascondi dopo
+canvas-visibility-hide-after-hovered = Quanto resta dopo che il puntatore è uscito.
+canvas-visibility-hide-after-moving = Quanto resta dopo che il puntatore si è fermato.
+canvas-visibility-effect = Effetto
+canvas-visibility-effect-fade = Dissolvenza
+canvas-visibility-effect-slide = Dissolvenza e scorrimento
+canvas-visibility-preview = Riproduce la dissolvenza sulla tela. Poi punta l'elemento per farlo tornare
 
 ## Add-ons: renderers, what a look needs, and the Add-ons address
 

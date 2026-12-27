@@ -7,7 +7,10 @@ use rox_design::{palette, tokens};
 use rox_panel_api::panel::{self, setting_block, setting_row};
 use rox_panel_kit::ui as settings_ui;
 
-use super::{ToolPress, anchor_picker, column, line_face, order_tools, section, tool, tool_row};
+use super::{
+    ToolPress, anchor_picker, column, line_face, order_tools, section, tool, tool_row,
+    visibility_section,
+};
 use crate::canvas::align::{Arrange, Line};
 use crate::canvas::edit;
 use crate::panels::canvas::CanvasPanel;
@@ -52,6 +55,7 @@ pub(super) fn rows(panel: &CanvasPanel, cx: &mut Context<CanvasPanel>) -> AnyEle
             rox_i18n::t!("canvas-section-look"),
             look_rows(panel, &items, cx),
         ))
+        .child(visibility_section(panel, &items, cx))
         .child(actions(&items, cx))
         .into_any_element()
 }
@@ -143,7 +147,7 @@ fn with_mixed(control: impl IntoElement, differ: bool) -> Div {
         .child(control)
 }
 
-fn same(items: &[CanvasItem], same: impl Fn(&CanvasItem, &CanvasItem) -> bool) -> bool {
+pub(super) fn same(items: &[CanvasItem], same: impl Fn(&CanvasItem, &CanvasItem) -> bool) -> bool {
     items
         .first()
         .is_none_or(|first| items.iter().all(|item| same(first, item)))

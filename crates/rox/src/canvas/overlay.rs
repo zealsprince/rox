@@ -1,7 +1,6 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use gpui::{
     AnyElement, Context, Div, ElementId, Entity, Focusable, KeyContext, MouseButton, Pixels,
@@ -19,7 +18,7 @@ use rox_panel_api::buttons::{StateCase, StateSpec};
 use rox_panel_api::panel::{self, ScrubState, ValueEdit, setting_block, setting_row};
 use rox_panel_api::signal_ui::{self, bindable_row};
 use rox_panel_kit::ui as settings_ui;
-use rox_panel_kit::{PickRow, Tip, search_picker};
+use rox_panel_kit::{Tip, search_picker};
 
 use crate::canvas::shader::RowState;
 use crate::canvas::states::Pick;
@@ -40,6 +39,7 @@ mod stack_rows;
 mod target_rows;
 mod text_rows;
 mod tree_rows;
+mod visibility_rows;
 
 use image_rows::image_rows;
 pub(crate) use objects_ui::{dialog_layer, object_dialog, objects_menu};
@@ -49,6 +49,8 @@ use target_rows::target_rows;
 pub(crate) use text_rows::text_roles;
 use text_rows::{sync_pattern, text_rows};
 use tree_rows::{tree, weight};
+use visibility_rows::visibility_section;
+pub(crate) use visibility_rows::{mode_label, set_mode};
 
 const WIDTH: f32 = 340.;
 
@@ -742,6 +744,7 @@ fn item_rows(
             rox_i18n::t!("canvas-section-look"),
             look,
         ))
+        .child(visibility_section(panel, std::slice::from_ref(item), cx))
         .when(!pointer.is_empty(), |d| {
             d.child(section(
                 icons::POINTER,
@@ -842,7 +845,7 @@ fn command_row(
     let id = item.id.clone();
     let picker = search_picker(
         "canvas-item-action",
-        command_choices(),
+        controls::click_rows(),
         label,
         current,
         rox_i18n::t!("button-editor-action-search"),
@@ -881,9 +884,9 @@ fn command_row(
     let id = item.id.clone();
     let command = id_part.to_string();
     let named = rox_panel_kit::picker(
-        key,
+        "canvas-item-argument",
         arg.unwrap_or_default().to_string(),
-        options,
+        argument.options,
         false,
         move |this: &mut CanvasPanel, name: String, cx| {
             let id = id.clone();
@@ -909,7 +912,11 @@ fn command_row(
         .flex_col()
         .gap(tokens::SPACE_SM)
         .child(row)
-        .child(setting_row(label, Some(description), named))
+        .child(setting_row(
+            argument.label,
+            Some(argument.description),
+            named,
+        ))
         .into_any_element()
 }
 

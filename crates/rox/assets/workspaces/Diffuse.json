@@ -13,430 +13,8 @@
               "panel_name": "TabPanel",
               "children": [
                 {
-                  "panel_name": "drawer",
-                  "children": [
-                    {
-                      "panel_name": "group",
-                      "children": [
-                        {
-                          "panel_name": "cover art",
-                          "children": [],
-                          "info": {
-                            "panel": {
-                              "theme": {
-                                "surface_opacity": 0.0,
-                                "margin": {
-                                  "top": 48.0,
-                                  "right": 16.0,
-                                  "bottom": 48.0,
-                                  "left": 48.0
-                                },
-                                "padding": 0.0,
-                                "rounding": 24.0,
-                                "border": 0.0
-                              },
-                              "source": "playing",
-                              "art": "front",
-                              "align": "center",
-                              "stretch": false,
-                              "spin": false,
-                              "spin_rpm": 10.0,
-                              "spin_ramp": 2.0,
-                              "disc_style": "off",
-                              "shader": {
-                                "enabled": true,
-                                "name": "Glass",
-                                "manual": [
-                                  [
-                                    0,
-                                    1.0
-                                  ],
-                                  [
-                                    1,
-                                    0.6
-                                  ],
-                                  [
-                                    2,
-                                    1.0
-                                  ],
-                                  [
-                                    3,
-                                    1.0
-                                  ],
-                                  [
-                                    5,
-                                    1.0
-                                  ],
-                                  [
-                                    6,
-                                    1.0
-                                  ],
-                                  [
-                                    7,
-                                    0.6
-                                  ]
-                                ],
-                                "run_when_idle": false
-                              }
-                            }
-                          }
-                        },
-                        {
-                          "panel_name": "group",
-                          "children": [
-                            {
-                              "panel_name": "spacer",
-                              "children": [],
-                              "info": {
-                                "panel": {
-                                  "theme": {
-                                    "surface_opacity": 0.0
-                                  },
-                                  "locked": true
-                                }
-                              }
-                            },
-                            {
-                              "panel_name": "track info",
-                              "children": [],
-                              "info": {
-                                "panel": {
-                                  "theme": {
-                                    "surface_opacity": 0.0,
-                                    "margin": {
-                                      "top": 0.0,
-                                      "right": 24.0,
-                                      "bottom": 0.0,
-                                      "left": 34.0
-                                    }
-                                  },
-                                  "locked": true,
-                                  "max_height": 116.0,
-                                  "align": "left",
-                                  "marquee": "off",
-                                  "marquee_speed": 30.0,
-                                  "marquee_delay": 2.0,
-                                  "swap": false,
-                                  "swap_secs": 4.0,
-                                  "output_tint": true,
-                                  "items": [
-                                    "title",
-                                    "spacer",
-                                    "favourite",
-                                    "break",
-                                    "artist",
-                                    "break",
-                                    "album"
-                                  ],
-                                  "scales": [
-                                    1.8,
-                                    1.0,
-                                    1.0
-                                  ]
-                                }
-                              }
-                            },
-                            {
-                              "panel_name": "seek",
-                              "children": [],
-                              "info": {
-                                "panel": {
-                                  "theme": {
-                                    "surface_opacity": 0.0,
-                                    "margin": {
-                                      "top": 0.0,
-                                      "right": 32.0,
-                                      "bottom": 0.0,
-                                      "left": 48.0
-                                    }
-                                  },
-                                  "locked": true,
-                                  "max_height": 52.0,
-                                  "show_total": true,
-                                  "scrobble_marker": false,
-                                  "thickness": 4.0,
-                                  "rounding": 8.0,
-                                  "playhead_width": 12.0,
-                                  "playhead_full": true,
-                                  "playhead_max": 12.0,
-                                  "items": [
-                                    "strip",
-                                    "break",
-                                    "elapsed",
-                                    "spacer",
-                                    "duration"
-                                  ]
-                                }
-                              }
-                            },
-                            {
-                              "panel_name": "group",
-                              "children": [
-                                {
-                                  "panel_name": "playback",
-                                  "children": [],
-                                  "info": {
-                                    "panel": {
-                                      "theme": {
-                                        "surface_opacity": 0.0,
-                                        "margin": {
-                                          "top": 8.0,
-                                          "right": 0.0,
-                                          "bottom": 0.0,
-                                          "left": 32.0
-                                        },
-                                        "border": 0.0
-                                      },
-                                      "locked": true,
-                                      "max_height": 64.0,
-                                      "align": "left",
-                                      "play_highlight": "circle",
-                                      "items": [
-                                        "prev",
-                                        "play",
-                                        "next",
-                                        "repeat",
-                                        "shuffle",
-                                        "random"
-                                      ],
-                                      "random_mode": "random"
-                                    }
-                                  }
-                                },
-                                {
-                                  "panel_name": "volume",
-                                  "children": [],
-                                  "info": {
-                                    "panel": {
-                                      "theme": {
-                                        "surface_opacity": 0.0,
-                                        "margin": {
-                                          "top": 8.0,
-                                          "right": 24.0,
-                                          "bottom": 0.0,
-                                          "left": 0.0
-                                        }
-                                      },
-                                      "locked": true,
-                                      "max_width": 200.0,
-                                      "max_height": 64.0,
-                                      "align": "right",
-                                      "stretch": false,
-                                      "percent_db": false,
-                                      "items": [
-                                        "icon",
-                                        "slider"
-                                      ]
-                                    }
-                                  }
-                                }
-                              ],
-                              "info": {
-                                "panel": {
-                                  "theme": {
-                                    "surface_opacity": 0.0
-                                  },
-                                  "hide_controls": true,
-                                  "max_height": 64.0,
-                                  "stacked": false,
-                                  "ratio": 0.63,
-                                  "dividers": [
-                                    0.63
-                                  ]
-                                }
-                              }
-                            },
-                            {
-                              "panel_name": "spacer",
-                              "children": [],
-                              "info": {
-                                "panel": {
-                                  "theme": {
-                                    "surface_opacity": 0.0
-                                  },
-                                  "locked": true
-                                }
-                              }
-                            }
-                          ],
-                          "info": {
-                            "panel": {
-                              "theme": {
-                                "surface_opacity": 0.0
-                              },
-                              "hide_controls": true,
-                              "stacked": true,
-                              "ratio": 0.32,
-                              "dividers": [
-                                0.32,
-                                0.49,
-                                0.57,
-                                0.68
-                              ],
-                              "shader": {
-                                "enabled": true,
-                                "source": "// rox preset: Shadow.\n//\n// A drop shadow cast by the panel's own content. The `mask` binding is the\n// body's draws isolated on transparency, so the shadow hugs glyphs, icons\n// and controls exactly, whatever the backdrop looks like: the soft pass\n// blurs that coverage at half size, and the out pass lays it down dark,\n// shifted, and cut away under the content itself, so the ink stays exactly\n// as bright as it was drawn.\n//\n// Output is premultiplied, and most of the rect stays transparent: this is\n// an overlay in the same sense Sheen is, riding a panel (or a whole group)\n// that already draws.\n//\n// @overlay\n// @slot 0: soften\n// @slot 1: strength\n// @slot 2: drop\n// @slot 3: lift\n\n// A knob resting at zero means \"unrouted, unset\", so each one has a spot\n// the shadow defaults to rather than vanishing.\nfn shadow_knob(value: f32, rest: f32) -> f32 {\n    return mix(rest, value, step(0.001, value));\n}\n\n// @pass soft: 0.5\n\nfn fs_user(uv: vec2<f32>) -> vec4<f32> {\n    let soften = shadow_knob(params.signals[0].x, 0.35);\n    // Tap spread in uv, off the pass's own half resolution: the half-size\n    // target and its bilinear reads are the inner half of the blur.\n    let res = max(params.resolution, vec2<f32>(1.0));\n    let reach = vec2<f32>(soften * 12.0) / res;\n\n    var cover = textureSampleLevel(mask, samp, uv, 0.0).a;\n    var weight = 1.0;\n    for (var i = 0u; i < 8u; i = i + 1u) {\n        let a = f32(i) * 0.78539816;\n        let dir = vec2<f32>(cos(a), sin(a));\n        cover = cover + textureSampleLevel(mask, samp, uv + dir * reach * 0.5, 0.0).a * 0.75;\n        cover = cover + textureSampleLevel(mask, samp, uv + dir * reach, 0.0).a * 0.35;\n        weight = weight + 1.1;\n    }\n    return vec4<f32>(0.0, 0.0, 0.0, cover / weight);\n}\n\n// @pass out\n\nfn fs_user(uv: vec2<f32>) -> vec4<f32> {\n    let strength = shadow_knob(params.signals[0].y, 0.55);\n    let drop = shadow_knob(params.signals[0].z, 0.18);\n    let lift = clamp(params.signals[0].w, 0.0, 1.0);\n\n    // The shadow sits below its caster, so its coverage is read from above\n    // the pixel in hand.\n    let res = max(params.resolution, vec2<f32>(1.0));\n    let offset = vec2<f32>(0.0, drop * 14.0) / res;\n    let spread = textureSampleLevel(soft, samp, uv - offset, 0.0).a;\n\n    // The cutout: this pixel's own ink wins over any shadow behind it, and\n    // an anti-aliased edge wins by exactly its coverage.\n    let ink = textureSampleLevel(mask, samp, uv, 0.0).a;\n    let shade = smoothstep(0.0, 0.85, spread) * strength * (1.0 - ink);\n\n    // Black shadow at rest; the lift walks it toward white for the looks\n    // where a dark backdrop wants a halo instead.\n    let tone = vec3<f32>(lift);\n    return vec4<f32>(tone * shade, shade);\n}\n",
-                                "run_when_idle": false
-                              }
-                            }
-                          }
-                        }
-                      ],
-                      "info": {
-                        "panel": {
-                          "theme": {
-                            "surface_opacity": 0.0
-                          },
-                          "locked": true,
-                          "hide_controls": true,
-                          "stacked": false,
-                          "ratio": 0.44,
-                          "dividers": [
-                            0.44
-                          ]
-                        }
-                      }
-                    },
-                    {
-                      "panel_name": "slide",
-                      "children": [
-                        {
-                          "panel_name": "library",
-                          "children": [],
-                          "info": {
-                            "panel": {
-                              "theme": {
-                                "surface_opacity": 0.0,
-                                "font_scale": 1.0,
-                                "padding": 24.0
-                              },
-                              "query": "",
-                              "search": true,
-                              "query_source": "global",
-                              "row_height": 18.0,
-                              "head_height": 30.0,
-                              "row_spacing": 12.0,
-                              "headers": "expanded",
-                              "group_by": "album",
-                              "column_layout": [
-                                {
-                                  "key": "track",
-                                  "width": 61.0
-                                },
-                                {
-                                  "key": "title",
-                                  "width": 394.0
-                                },
-                                {
-                                  "key": "duration",
-                                  "width": 53.0
-                                }
-                              ],
-                              "sort_key": null,
-                              "sort_desc": false,
-                              "follow_playing": true,
-                              "resume_playing": false,
-                              "smooth_follow": false,
-                              "art_rounding": 8.0,
-                              "art_side": "left",
-                              "art_margin": 4.0,
-                              "header_gap_above": 48.0,
-                              "header_gap_below": 8.0,
-                              "header_art": true,
-                              "portrait_circle": true,
-                              "genre_face": "tinted",
-                              "header_flush": false,
-                              "header_compact": [
-                                "artist",
-                                "album",
-                                "spacer",
-                                "year"
-                              ],
-                              "header_lines": [
-                                [
-                                  "artist",
-                                  "spacer",
-                                  "year"
-                                ],
-                                [
-                                  "album",
-                                  "spacer",
-                                  "tracks",
-                                  "time"
-                                ],
-                                []
-                              ],
-                              "compact_plays": false,
-                              "stripes": false,
-                              "row_borders": false,
-                              "column_headers": false
-                            }
-                          }
-                        },
-                        {
-                          "panel_name": "queue",
-                          "children": [],
-                          "info": {
-                            "panel": {
-                              "headers": "off",
-                              "columns": [
-                                "number",
-                                "name",
-                                "artist"
-                              ],
-                              "search": true,
-                              "query_source": "global",
-                              "query": "",
-                              "theme": {
-                                "surface_opacity": 0.0,
-                                "padding": 24.0
-                              }
-                            }
-                          }
-                        },
-                        {
-                          "panel_name": "lyrics",
-                          "children": [],
-                          "info": {
-                            "panel": {
-                              "source": "playing",
-                              "align": "center",
-                              "bold": false,
-                              "font_size": 18.0,
-                              "line_spacing": 1.9,
-                              "follow": true,
-                              "pre_scroll": true,
-                              "fade_lines": false,
-                              "word_by_word": "synced",
-                              "intro_rest": false,
-                              "gap_rest": false,
-                              "gap_secs": 5.0,
-                              "dim": 0.0,
-                              "dim_edge": "both",
-                              "search_button": false,
-                              "auto_search": false,
-                              "show_name": false,
-                              "show_title": false,
-                              "rest_mark": "note",
-                              "theme": {
-                                "surface_opacity": 0.0,
-                                "padding": 24.0
-                              }
-                            }
-                          }
-                        }
-                      ],
-                      "info": {
-                        "panel": {
-                          "hide_controls": true,
-                          "active": 0,
-                          "theme": {
-                            "surface_opacity": 0.8
-                          }
-                        }
-                      }
-                    }
-                  ],
+                  "panel_name": "canvas",
+                  "children": [],
                   "info": {
                     "panel": {
                       "theme": {
@@ -444,31 +22,855 @@
                       },
                       "locked": true,
                       "hide_controls": true,
-                      "edge": "right",
-                      "reveal": 0.38,
-                      "dim": 0.25,
-                      "open_on": "hover",
-                      "scope": "main",
-                      "hide_handle": false,
-                      "shader": {
-                        "enabled": true,
-                        "name": "Glass Slab",
-                        "manual": [
-                          [
-                            0,
-                            0.5
-                          ],
-                          [
-                            1,
-                            0.5
-                          ],
-                          [
-                            2,
-                            0.5
-                          ]
-                        ],
-                        "run_when_idle": false
-                      }
+                      "version": 1,
+                      "stage": {
+                        "width": 1386.0,
+                        "height": 690.0,
+                        "fit": "anchor"
+                      },
+                      "camera": {
+                        "fov": 35.0,
+                        "parallax": 0.0
+                      },
+                      "items": [
+                        {
+                          "id": "cover",
+                          "name": "Cover Art",
+                          "place": {
+                            "anchor": "left",
+                            "position": [
+                              0.0,
+                              0.0,
+                              0.0
+                            ],
+                            "size": [
+                              {
+                                "stage": 0.44
+                              },
+                              {
+                                "stage": 1
+                              }
+                            ],
+                            "rotation": [
+                              0.0,
+                              0.0,
+                              0.0
+                            ],
+                            "scale": 1.0
+                          },
+                          "visible": true,
+                          "locked": false,
+                          "opacity": 1.0,
+                          "content": {
+                            "kind": "grid",
+                            "dock": {
+                              "version": 1,
+                              "center": {
+                                "panel_name": "StackPanel",
+                                "children": [
+                                  {
+                                    "panel_name": "TabPanel",
+                                    "children": [
+                                      {
+                                        "panel_name": "cover art",
+                                        "children": [],
+                                        "info": {
+                                          "panel": {
+                                            "theme": {
+                                              "surface_opacity": 0.0,
+                                              "margin": {
+                                                "top": 48.0,
+                                                "right": 16.0,
+                                                "bottom": 48.0,
+                                                "left": 48.0
+                                              },
+                                              "padding": 0.0,
+                                              "rounding": 24.0,
+                                              "border": 0.0
+                                            },
+                                            "source": "playing",
+                                            "art": "front",
+                                            "align": "center",
+                                            "stretch": false,
+                                            "spin": false,
+                                            "spin_rpm": 10.0,
+                                            "spin_ramp": 2.0,
+                                            "disc_style": "off",
+                                            "shader": {
+                                              "enabled": true,
+                                              "name": "Glass",
+                                              "manual": [
+                                                [
+                                                  0,
+                                                  1.0
+                                                ],
+                                                [
+                                                  1,
+                                                  0.6
+                                                ],
+                                                [
+                                                  2,
+                                                  1.0
+                                                ],
+                                                [
+                                                  3,
+                                                  1.0
+                                                ],
+                                                [
+                                                  5,
+                                                  1.0
+                                                ],
+                                                [
+                                                  6,
+                                                  1.0
+                                                ],
+                                                [
+                                                  7,
+                                                  0.6
+                                                ]
+                                              ],
+                                              "run_when_idle": false
+                                            }
+                                          }
+                                        }
+                                      }
+                                    ],
+                                    "info": {
+                                      "tabs": {
+                                        "active_index": 0
+                                      }
+                                    }
+                                  }
+                                ],
+                                "info": {
+                                  "stack": {
+                                    "sizes": [],
+                                    "axis": 1,
+                                    "seams": false
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        },
+                        {
+                          "id": "track",
+                          "name": "Track",
+                          "place": {
+                            "anchor": "right",
+                            "position": [
+                              0.0,
+                              -32.0,
+                              0.0
+                            ],
+                            "size": [
+                              {
+                                "stage": 0.56
+                              },
+                              {
+                                "units": 168
+                              }
+                            ],
+                            "rotation": [
+                              0.0,
+                              0.0,
+                              0.0
+                            ],
+                            "scale": 1.0
+                          },
+                          "visible": true,
+                          "locked": false,
+                          "opacity": 1.0,
+                          "content": {
+                            "kind": "grid",
+                            "dock": {
+                              "version": 1,
+                              "center": {
+                                "panel_name": "StackPanel",
+                                "children": [
+                                  {
+                                    "panel_name": "TabPanel",
+                                    "children": [
+                                      {
+                                        "panel_name": "group",
+                                        "children": [
+                                          {
+                                            "panel_name": "track info",
+                                            "children": [],
+                                            "info": {
+                                              "panel": {
+                                                "theme": {
+                                                  "surface_opacity": 0.0,
+                                                  "margin": {
+                                                    "top": 0.0,
+                                                    "right": 24.0,
+                                                    "bottom": 0.0,
+                                                    "left": 34.0
+                                                  }
+                                                },
+                                                "locked": true,
+                                                "max_height": 116.0,
+                                                "align": "left",
+                                                "marquee": "off",
+                                                "marquee_speed": 30.0,
+                                                "marquee_delay": 2.0,
+                                                "swap": false,
+                                                "swap_secs": 4.0,
+                                                "output_tint": true,
+                                                "items": [
+                                                  "title",
+                                                  "spacer",
+                                                  "favourite",
+                                                  "break",
+                                                  "artist",
+                                                  "break",
+                                                  "album"
+                                                ],
+                                                "scales": [
+                                                  1.8,
+                                                  1.0,
+                                                  1.0
+                                                ],
+                                                "piece_actions": {
+                                                  "title": {
+                                                    "action": "jump_to_playing:library",
+                                                    "click": "single"
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          },
+                                          {
+                                            "panel_name": "seek",
+                                            "children": [],
+                                            "info": {
+                                              "panel": {
+                                                "theme": {
+                                                  "surface_opacity": 0.0,
+                                                  "margin": {
+                                                    "top": 0.0,
+                                                    "right": 32.0,
+                                                    "bottom": 0.0,
+                                                    "left": 48.0
+                                                  }
+                                                },
+                                                "locked": true,
+                                                "max_height": 52.0,
+                                                "show_total": true,
+                                                "scrobble_marker": false,
+                                                "thickness": 4.0,
+                                                "rounding": 8.0,
+                                                "playhead_width": 12.0,
+                                                "playhead_full": true,
+                                                "playhead_max": 12.0,
+                                                "items": [
+                                                  "strip",
+                                                  "break",
+                                                  "elapsed",
+                                                  "spacer",
+                                                  "duration"
+                                                ]
+                                              }
+                                            }
+                                          }
+                                        ],
+                                        "info": {
+                                          "panel": {
+                                            "theme": {
+                                              "surface_opacity": 0.0
+                                            },
+                                            "locked": true,
+                                            "hide_controls": true,
+                                            "stacked": true,
+                                            "ratio": 0.6904761904761905,
+                                            "dividers": [
+                                              0.6904761904761905
+                                            ],
+                                            "shader": {
+                                              "enabled": true,
+                                              "name": "Shadow",
+                                              "run_when_idle": false
+                                            }
+                                          }
+                                        }
+                                      }
+                                    ],
+                                    "info": {
+                                      "tabs": {
+                                        "active_index": 0
+                                      }
+                                    }
+                                  }
+                                ],
+                                "info": {
+                                  "stack": {
+                                    "sizes": [],
+                                    "axis": 1,
+                                    "seams": false
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        },
+                        {
+                          "id": "controls",
+                          "name": "Controls",
+                          "place": {
+                            "anchor": "right",
+                            "position": [
+                              0.0,
+                              84.0,
+                              0.0
+                            ],
+                            "size": [
+                              {
+                                "stage": 0.56
+                              },
+                              {
+                                "units": 64
+                              }
+                            ],
+                            "rotation": [
+                              0.0,
+                              0.0,
+                              0.0
+                            ],
+                            "scale": 1.0
+                          },
+                          "visible": true,
+                          "locked": false,
+                          "opacity": 1.0,
+                          "visibility": {
+                            "show": "moving"
+                          },
+                          "content": {
+                            "kind": "grid",
+                            "dock": {
+                              "version": 1,
+                              "center": {
+                                "panel_name": "StackPanel",
+                                "children": [
+                                  {
+                                    "panel_name": "TabPanel",
+                                    "children": [
+                                      {
+                                        "panel_name": "group",
+                                        "children": [
+                                          {
+                                            "panel_name": "playback",
+                                            "children": [],
+                                            "info": {
+                                              "panel": {
+                                                "theme": {
+                                                  "surface_opacity": 0.0,
+                                                  "margin": {
+                                                    "top": 8.0,
+                                                    "right": 0.0,
+                                                    "bottom": 0.0,
+                                                    "left": 32.0
+                                                  },
+                                                  "border": 0.0
+                                                },
+                                                "locked": true,
+                                                "max_height": 64.0,
+                                                "align": "left",
+                                                "play_highlight": "circle",
+                                                "items": [
+                                                  "prev",
+                                                  "play",
+                                                  "next",
+                                                  "repeat",
+                                                  "shuffle",
+                                                  "random"
+                                                ],
+                                                "random_mode": "random"
+                                              }
+                                            }
+                                          },
+                                          {
+                                            "panel_name": "volume",
+                                            "children": [],
+                                            "info": {
+                                              "panel": {
+                                                "theme": {
+                                                  "surface_opacity": 0.0,
+                                                  "margin": {
+                                                    "top": 8.0,
+                                                    "right": 24.0,
+                                                    "bottom": 0.0,
+                                                    "left": 0.0
+                                                  }
+                                                },
+                                                "locked": true,
+                                                "max_width": 200.0,
+                                                "max_height": 64.0,
+                                                "align": "right",
+                                                "stretch": false,
+                                                "percent_db": false,
+                                                "items": [
+                                                  "icon",
+                                                  "slider"
+                                                ]
+                                              }
+                                            }
+                                          }
+                                        ],
+                                        "info": {
+                                          "panel": {
+                                            "theme": {
+                                              "surface_opacity": 0.0
+                                            },
+                                            "locked": true,
+                                            "hide_controls": true,
+                                            "stacked": false,
+                                            "ratio": 0.63,
+                                            "dividers": [
+                                              0.63
+                                            ],
+                                            "shader": {
+                                              "enabled": true,
+                                              "name": "Shadow",
+                                              "run_when_idle": false
+                                            }
+                                          }
+                                        }
+                                      }
+                                    ],
+                                    "info": {
+                                      "tabs": {
+                                        "active_index": 0
+                                      }
+                                    }
+                                  }
+                                ],
+                                "info": {
+                                  "stack": {
+                                    "sizes": [],
+                                    "axis": 1,
+                                    "seams": false
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        },
+                        {
+                          "id": "library",
+                          "name": "Library Drawer",
+                          "place": {
+                            "anchor": "center",
+                            "position": [
+                              0.0,
+                              0.0,
+                              0.0
+                            ],
+                            "size": [
+                              {
+                                "stage": 1
+                              },
+                              {
+                                "stage": 1
+                              }
+                            ],
+                            "rotation": [
+                              0.0,
+                              0.0,
+                              0.0
+                            ],
+                            "scale": 1.0
+                          },
+                          "visible": true,
+                          "locked": false,
+                          "opacity": 1.0,
+                          "content": {
+                            "kind": "grid",
+                            "dock": {
+                              "version": 1,
+                              "center": {
+                                "panel_name": "StackPanel",
+                                "children": [
+                                  {
+                                    "panel_name": "TabPanel",
+                                    "children": [
+                                      {
+                                        "panel_name": "drawer",
+                                        "children": [
+                                          {
+                                            "panel_name": "spacer",
+                                            "children": [],
+                                            "info": {
+                                              "panel": {
+                                                "theme": {
+                                                  "surface_opacity": 0.0
+                                                },
+                                                "locked": true
+                                              }
+                                            }
+                                          },
+                                          {
+                                            "panel_name": "slide",
+                                            "children": [
+                                              {
+                                                "panel_name": "library",
+                                                "children": [],
+                                                "info": {
+                                                  "panel": {
+                                                    "theme": {
+                                                      "surface_opacity": 0.0,
+                                                      "font_scale": 1.0,
+                                                      "padding": 24.0,
+                                                      "margin": {
+                                                        "top": 20.0,
+                                                        "right": 0.0,
+                                                        "bottom": 0.0,
+                                                        "left": 0.0
+                                                      }
+                                                    },
+                                                    "query": "",
+                                                    "search": true,
+                                                    "query_source": "global",
+                                                    "row_height": 18.0,
+                                                    "head_height": 30.0,
+                                                    "row_spacing": 12.0,
+                                                    "headers": "expanded",
+                                                    "group_by": "album",
+                                                    "column_layout": [
+                                                      {
+                                                        "key": "track",
+                                                        "width": 61.0
+                                                      },
+                                                      {
+                                                        "key": "title",
+                                                        "width": 394.0
+                                                      },
+                                                      {
+                                                        "key": "duration",
+                                                        "width": 53.0
+                                                      }
+                                                    ],
+                                                    "sort_key": null,
+                                                    "sort_desc": false,
+                                                    "follow_playing": true,
+                                                    "resume_playing": false,
+                                                    "smooth_follow": false,
+                                                    "art_rounding": 8.0,
+                                                    "art_side": "left",
+                                                    "art_margin": 4.0,
+                                                    "header_gap_above": 48.0,
+                                                    "header_gap_below": 8.0,
+                                                    "header_art": true,
+                                                    "portrait_circle": true,
+                                                    "genre_face": "tinted",
+                                                    "header_flush": false,
+                                                    "header_compact": [
+                                                      "artist",
+                                                      "album",
+                                                      "spacer",
+                                                      "year"
+                                                    ],
+                                                    "header_lines": [
+                                                      [
+                                                        "artist",
+                                                        "spacer",
+                                                        "year"
+                                                      ],
+                                                      [
+                                                        "album",
+                                                        "spacer",
+                                                        "tracks",
+                                                        "time"
+                                                      ],
+                                                      []
+                                                    ],
+                                                    "compact_plays": false,
+                                                    "stripes": false,
+                                                    "row_borders": false,
+                                                    "column_headers": false
+                                                  }
+                                                }
+                                              },
+                                              {
+                                                "panel_name": "queue",
+                                                "children": [],
+                                                "info": {
+                                                  "panel": {
+                                                    "headers": "off",
+                                                    "columns": [
+                                                      "number",
+                                                      "name",
+                                                      "artist"
+                                                    ],
+                                                    "search": true,
+                                                    "query_source": "global",
+                                                    "query": "",
+                                                    "theme": {
+                                                      "surface_opacity": 0.0,
+                                                      "padding": 24.0,
+                                                      "margin": {
+                                                        "top": 20.0,
+                                                        "right": 0.0,
+                                                        "bottom": 0.0,
+                                                        "left": 0.0
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              },
+                                              {
+                                                "panel_name": "lyrics",
+                                                "children": [],
+                                                "info": {
+                                                  "panel": {
+                                                    "source": "playing",
+                                                    "align": "center",
+                                                    "bold": false,
+                                                    "font_size": 18.0,
+                                                    "line_spacing": 1.9,
+                                                    "follow": true,
+                                                    "pre_scroll": true,
+                                                    "fade_lines": false,
+                                                    "word_by_word": "synced",
+                                                    "intro_rest": false,
+                                                    "gap_rest": false,
+                                                    "gap_secs": 5.0,
+                                                    "dim": 0.0,
+                                                    "dim_edge": "both",
+                                                    "search_button": false,
+                                                    "auto_search": false,
+                                                    "show_name": false,
+                                                    "show_title": false,
+                                                    "rest_mark": "note",
+                                                    "theme": {
+                                                      "surface_opacity": 0.0,
+                                                      "padding": 24.0,
+                                                      "margin": {
+                                                        "top": 20.0,
+                                                        "right": 0.0,
+                                                        "bottom": 0.0,
+                                                        "left": 0.0
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            ],
+                                            "info": {
+                                              "panel": {
+                                                "hide_controls": true,
+                                                "active": 0,
+                                                "theme": {
+                                                  "surface_opacity": 0.8
+                                                }
+                                              }
+                                            }
+                                          }
+                                        ],
+                                        "info": {
+                                          "panel": {
+                                            "theme": {
+                                              "surface_opacity": 0.0
+                                            },
+                                            "locked": true,
+                                            "hide_controls": true,
+                                            "edge": "right",
+                                            "reveal": 0.38,
+                                            "dim": 0.25,
+                                            "open_on": "hover",
+                                            "scope": "main",
+                                            "hide_handle": false,
+                                            "shader": {
+                                              "enabled": true,
+                                              "name": "Glass Slab",
+                                              "manual": [
+                                                [
+                                                  0,
+                                                  0.5
+                                                ],
+                                                [
+                                                  1,
+                                                  0.5
+                                                ],
+                                                [
+                                                  2,
+                                                  0.5
+                                                ]
+                                              ],
+                                              "run_when_idle": false
+                                            }
+                                          }
+                                        }
+                                      }
+                                    ],
+                                    "info": {
+                                      "tabs": {
+                                        "active_index": 0
+                                      }
+                                    }
+                                  }
+                                ],
+                                "info": {
+                                  "stack": {
+                                    "sizes": [],
+                                    "axis": 1,
+                                    "seams": false
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        },
+                        {
+                          "id": "titlebar",
+                          "name": "Titlebar",
+                          "place": {
+                            "anchor": "top",
+                            "position": [
+                              0.0,
+                              0.0,
+                              0.0
+                            ],
+                            "size": [
+                              {
+                                "stage": 1
+                              },
+                              {
+                                "units": 44
+                              }
+                            ],
+                            "rotation": [
+                              0.0,
+                              0.0,
+                              0.0
+                            ],
+                            "scale": 1.0
+                          },
+                          "visible": true,
+                          "locked": false,
+                          "opacity": 1.0,
+                          "visibility": {
+                            "show": "hovered",
+                            "effect": "slide"
+                          },
+                          "content": {
+                            "kind": "grid",
+                            "dock": {
+                              "version": 1,
+                              "center": {
+                                "panel_name": "StackPanel",
+                                "children": [
+                                  {
+                                    "panel_name": "TabPanel",
+                                    "children": [
+                                      {
+                                        "panel_name": "menu",
+                                        "children": [],
+                                        "info": {
+                                          "panel": {
+                                            "theme": {
+                                              "surface_opacity": 0.0
+                                            },
+                                            "shader": {
+                                              "enabled": true,
+                                              "name": "Shadow",
+                                              "run_when_idle": false
+                                            },
+                                            "locked": true,
+                                            "anchor": true,
+                                            "min_width": 56.0,
+                                            "max_width": 56.0,
+                                            "align": "left"
+                                          }
+                                        }
+                                      }
+                                    ],
+                                    "info": {
+                                      "tabs": {
+                                        "active_index": 0
+                                      }
+                                    }
+                                  },
+                                  {
+                                    "panel_name": "TabPanel",
+                                    "children": [
+                                      {
+                                        "panel_name": "spacer",
+                                        "children": [],
+                                        "info": {
+                                          "panel": {
+                                            "theme": {
+                                              "surface_opacity": 0.0
+                                            },
+                                            "locked": true,
+                                            "anchor": true
+                                          }
+                                        }
+                                      }
+                                    ],
+                                    "info": {
+                                      "tabs": {
+                                        "active_index": 0
+                                      }
+                                    }
+                                  },
+                                  {
+                                    "panel_name": "TabPanel",
+                                    "children": [
+                                      {
+                                        "panel_name": "window controls",
+                                        "children": [],
+                                        "info": {
+                                          "panel": {
+                                            "shader": {
+                                              "enabled": true,
+                                              "name": "Shadow",
+                                              "run_when_idle": false
+                                            },
+                                            "theme": {
+                                              "surface_opacity": 0.0,
+                                              "margin": {
+                                                "top": 0.0,
+                                                "right": 22.0,
+                                                "bottom": 0.0,
+                                                "left": 0.0
+                                              }
+                                            },
+                                            "locked": true,
+                                            "anchor": true,
+                                            "min_width": 162.0,
+                                            "max_width": 162.0,
+                                            "style": "icons",
+                                            "items": [
+                                              "mini",
+                                              "minimize",
+                                              "maximize",
+                                              "close"
+                                            ],
+                                            "pin_mini_only": false,
+                                            "align": "right"
+                                          }
+                                        }
+                                      }
+                                    ],
+                                    "info": {
+                                      "tabs": {
+                                        "active_index": 0
+                                      }
+                                    }
+                                  }
+                                ],
+                                "info": {
+                                  "stack": {
+                                    "sizes": [],
+                                    "axis": 0,
+                                    "seams": false
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      ]
                     }
                   }
                 }
@@ -584,6 +986,10 @@
     {
       "name": "Glass Slab",
       "source": "// rox shader: Glass Slab. The drawer's sheet of glass, worn entirely on\n// its face: no rim optics, no bent content, just the reflections. Two\n// soft diagonal streaks ride the sheet, a whisper of light grades down\n// it, and a glow drifts under the pointer. The hand is what animates\n// it: the streaks travel as the pointer moves, the way reflections walk\n// across a pane as it tilts, and a streak catches bright while the hand\n// stands on its line. Everything is additive brightness a few percent\n// tall, so the text under it stays text.\n//\n// Presence eases the whole reaction out: reflections drift home, the\n// catch lets go, the glow fades, and the surface stops asking for\n// frames. A parked pointer costs nothing.\n//\n// The phase slot is for a slow aggregate: routed there, the reflections\n// sway across the sheet with the music's own time, through the wrap\n// without a snap since it reads as sin. Nothing routed leaves them\n// resting, which is the drawer's tuning; the backdrop is the wearer\n// that routes it.\n//\n// @overlay\n// @slot 0: sheen\n// @slot 1: glint\n// @slot 2: drift\n// @slot 3: phase\n\nconst TAU: f32 = 6.28318530718;\n\nfn fs_user(uv: vec2<f32>) -> vec4<f32> {\n    let sheen_k = clamp(params.signals[0].x, 0.0, 1.0);\n    let glint_k = clamp(params.signals[0].y, 0.0, 1.0);\n    let drift_k = clamp(params.signals[0].z, 0.0, 1.0);\n    let phase = clamp(params.signals[0].w, 0.0, 1.0);\n\n    let res = max(params.resolution, vec2<f32>(1.0));\n    let p = (uv - vec2<f32>(0.5)) * res;\n    let base = textureSampleLevel(screen, samp, uv, 0.0).rgb;\n\n    // The pointer in sheet-centered pixels, and how much the hand still\n    // counts for.\n    let here = clamp(params.user_meta[1].z, 0.0, 1.0);\n    let hand = params.mouse.xy - res * 0.5;\n    let gap = length(hand - p);\n\n    // The tilt: where the hand stands on the sheet, scaled by the drift\n    // slot and eased out with presence, so the reflections walk with the\n    // pointer and drift home when it leaves.\n    let tilt = clamp(hand / res, vec2<f32>(-0.6), vec2<f32>(0.6)) * here * drift_k * 2.0;\n\n    // The streak coordinate: a diagonal across the sheet, slid by the\n    // tilt and swayed by the phase. Evaluated once for this pixel and\n    // once for the hand, since a streak catches bright while the hand\n    // stands on its line; both carry the sway, so the catch stays true\n    // while the pattern moves.\n    let sway = 0.30 * sin(TAU * phase);\n    let s = (p.x - 0.45 * p.y) / res.x - 0.35 * tilt.x + 0.15 * tilt.y + sway;\n    let h = (hand.x - 0.45 * hand.y) / res.x - 0.35 * tilt.x + 0.15 * tilt.y + sway;\n    let catch_a = 0.5 + 1.5 * exp(-pow((h + 0.12) / 0.14, 2.0)) * here;\n    let catch_b = 0.5 + 1.5 * exp(-pow((h - 0.16) / 0.08, 2.0)) * here;\n    let streaks = exp(-pow((s + 0.12) / 0.10, 2.0)) * catch_a\n        + 0.6 * exp(-pow((s - 0.16) / 0.05, 2.0)) * catch_b;\n\n    // Light grading down the sheet, and the glow under the hand.\n    let grade = 0.5 - uv.y;\n    let sigma = 0.4 * min(res.x, res.y);\n    let glow = exp(-(gap * gap) / (2.0 * sigma * sigma));\n\n    let face = (0.05 * streaks + 0.04 * grade) * sheen_k * 2.0\n        + 0.06 * glow * here * glint_k * 2.0;\n    return vec4<f32>(clamp(base + vec3<f32>(face), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);\n}\n"
+    },
+    {
+      "name": "Shadow",
+      "source": "// rox preset: Shadow.\n//\n// A drop shadow cast by the panel's own content. The `mask` binding is the\n// body's draws isolated on transparency, so the shadow hugs glyphs, icons\n// and controls exactly, whatever the backdrop looks like: the soft pass\n// blurs that coverage at half size, and the out pass lays it down dark,\n// shifted, and cut away under the content itself, so the ink stays exactly\n// as bright as it was drawn.\n//\n// Output is premultiplied, and most of the rect stays transparent: this is\n// an overlay in the same sense Sheen is, riding a panel (or a whole group)\n// that already draws.\n//\n// @overlay\n// @slot 0: soften\n// @slot 1: strength\n// @slot 2: drop\n// @slot 3: lift\n\n// A knob resting at zero means \"unrouted, unset\", so each one has a spot\n// the shadow defaults to rather than vanishing.\nfn shadow_knob(value: f32, rest: f32) -> f32 {\n    return mix(rest, value, step(0.001, value));\n}\n\n// @pass soft: 0.5\n\nfn fs_user(uv: vec2<f32>) -> vec4<f32> {\n    let soften = shadow_knob(params.signals[0].x, 0.35);\n    // Tap spread in uv, off the pass's own half resolution: the half-size\n    // target and its bilinear reads are the inner half of the blur.\n    let res = max(params.resolution, vec2<f32>(1.0));\n    let reach = vec2<f32>(soften * 12.0) / res;\n\n    var cover = textureSampleLevel(mask, samp, uv, 0.0).a;\n    var weight = 1.0;\n    for (var i = 0u; i < 8u; i = i + 1u) {\n        let a = f32(i) * 0.78539816;\n        let dir = vec2<f32>(cos(a), sin(a));\n        cover = cover + textureSampleLevel(mask, samp, uv + dir * reach * 0.5, 0.0).a * 0.75;\n        cover = cover + textureSampleLevel(mask, samp, uv + dir * reach, 0.0).a * 0.35;\n        weight = weight + 1.1;\n    }\n    return vec4<f32>(0.0, 0.0, 0.0, cover / weight);\n}\n\n// @pass out\n\nfn fs_user(uv: vec2<f32>) -> vec4<f32> {\n    let strength = shadow_knob(params.signals[0].y, 0.55);\n    let drop = shadow_knob(params.signals[0].z, 0.18);\n    let lift = clamp(params.signals[0].w, 0.0, 1.0);\n\n    // The shadow sits below its caster, so its coverage is read from above\n    // the pixel in hand.\n    let res = max(params.resolution, vec2<f32>(1.0));\n    let offset = vec2<f32>(0.0, drop * 14.0) / res;\n    let spread = textureSampleLevel(soft, samp, uv - offset, 0.0).a;\n\n    // The cutout: this pixel's own ink wins over any shadow behind it, and\n    // an anti-aliased edge wins by exactly its coverage.\n    let ink = textureSampleLevel(mask, samp, uv, 0.0).a;\n    let shade = smoothstep(0.0, 0.85, spread) * strength * (1.0 - ink);\n\n    // Black shadow at rest; the lift walks it toward white for the looks\n    // where a dark backdrop wants a halo instead.\n    let tone = vec3<f32>(lift);\n    return vec4<f32>(tone * shade, shade);\n}\n"
     }
   ],
   "meta": {
@@ -641,7 +1047,7 @@
       "show_duration": true,
       "comfortable": true
     },
-    "hide_menubar": false,
+    "hide_menubar": true,
     "os_decorations": false,
     "window_rounding": 16.0,
     "resize_border": true,

@@ -6139,6 +6139,7 @@ canvas-section-position = 位置
 canvas-section-size = 尺寸
 canvas-section-rotation = 旋转
 canvas-section-look = 外观
+canvas-section-visibility = 可见性
 canvas-section-pointer = 指针
 canvas-section-state = 状态
 canvas-length-both = 两者
@@ -6474,6 +6475,25 @@ canvas-ease = 情况切换
 canvas-ease-default = 默认（{ $ms } 毫秒）
 canvas-ease-cut = 立即
 canvas-ease-ms = { $ms } 毫秒
+canvas-visibility-show = 显示
+    .description = 在设计模式之外，项目可以保持隐藏，直到指针将它唤出。
+canvas-visibility-always = 始终
+canvas-visibility-hovered = 指针悬停时
+canvas-visibility-moving = 指针移动时
+canvas-visibility-area = 悬停区域
+canvas-visibility-area-item = 项目本身
+canvas-visibility-area-canvas = 整个画布
+canvas-visibility-hidden = 隐藏时
+    .description = 唤出之前的不透明度。为 0% 时不绘制，点击会落到它后面的内容上。
+canvas-visibility-fade-in = 淡入
+canvas-visibility-fade-out = 淡出
+canvas-visibility-hide-after = 隐藏延迟
+canvas-visibility-hide-after-hovered = 指针离开后它停留的时间。
+canvas-visibility-hide-after-moving = 指针静止后它停留的时间。
+canvas-visibility-effect = 效果
+canvas-visibility-effect-fade = 淡入淡出
+canvas-visibility-effect-slide = 淡入淡出并滑动
+canvas-visibility-preview = 在画布上播放淡出，然后将指针移到项目上让它回来
 
 ## Add-ons: renderers, what a look needs, and the Add-ons address
 

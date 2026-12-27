@@ -698,6 +698,7 @@ fn shallow(item: &CanvasItem) -> CanvasItem {
         pressed: item.pressed.clone(),
         hit: item.hit,
         ease: item.ease,
+        visibility: item.visibility,
         stack: item.stack,
         content,
     }

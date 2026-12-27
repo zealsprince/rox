@@ -6350,6 +6350,7 @@ canvas-section-position = Position
 canvas-section-size = Größe
 canvas-section-rotation = Drehung
 canvas-section-look = Aussehen
+canvas-section-visibility = Sichtbarkeit
 canvas-section-pointer = Zeiger
 canvas-section-state = Zustand
 canvas-length-both = Beides
@@ -6704,6 +6705,25 @@ canvas-ease = Fallwechsel
 canvas-ease-default = Standard ({ $ms } ms)
 canvas-ease-cut = Sofort
 canvas-ease-ms = { $ms } ms
+canvas-visibility-show = Anzeigen
+    .description = Außerhalb des Entwurfsmodus kann das Element ausgeblendet bleiben, bis der Zeiger es hervorholt.
+canvas-visibility-always = Immer
+canvas-visibility-hovered = Beim Überfahren
+canvas-visibility-moving = Während sich der Zeiger bewegt
+canvas-visibility-area = Bereich für den Zeiger
+canvas-visibility-area-item = Das Element
+canvas-visibility-area-canvas = Die ganze Leinwand
+canvas-visibility-hidden = Wenn ausgeblendet
+    .description = Die Deckkraft bis dahin. Bei 0 % wird es nicht gezeichnet, und Klicks gehen an das, was dahinter liegt.
+canvas-visibility-fade-in = Einblenden
+canvas-visibility-fade-out = Ausblenden
+canvas-visibility-hide-after = Ausblenden nach
+canvas-visibility-hide-after-hovered = Wie lange es bleibt, nachdem der Zeiger es verlassen hat.
+canvas-visibility-hide-after-moving = Wie lange es bleibt, nachdem der Zeiger zur Ruhe gekommen ist.
+canvas-visibility-effect = Effekt
+canvas-visibility-effect-fade = Blenden
+canvas-visibility-effect-slide = Blenden und Schieben
+canvas-visibility-preview = Spielt die Blende auf der Leinwand ab. Zeige danach auf das Element, um es zurückzuholen
 
 ## Add-ons: renderers, what a look needs, and the Add-ons address
 

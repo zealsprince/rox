@@ -23,7 +23,6 @@ use rox_services::ffmpeg;
 
 use crate::assets::icons;
 use crate::design::{palette, tokens};
-use crate::panel;
 
 /// How long a held cover keeps its decoder, so a short pause picks up at once.
 const PARK_AFTER: Duration = Duration::from_secs(10);
@@ -376,14 +375,12 @@ pub(crate) fn setup_note(lines: Vec<SharedString>) -> Div {
 pub(crate) const SWITCH_KEYWORDS: &[&str] =
     &["animated", "animation", "gif", "video", "motion", "ffmpeg"];
 
-/// The Animated Cover switch of a wall of albums, which says itself which album plays.
-pub(crate) fn switch_row<'a, P: 'static>(
+/// The Animated Cover row of a wall of albums, which says itself which album plays.
+pub(crate) fn setting_row<'a>(
     rows: Rows<'a>,
     description: SharedString,
-    on: bool,
-    lacks_ffmpeg: bool,
-    set: impl Fn(&mut P, bool, &mut Context<P>) + 'static,
-    cx: &mut Context<P>,
+    needs_ffmpeg: bool,
+    control: impl IntoElement,
 ) -> Rows<'a> {
     let label = rox_i18n::t!("cover-animated");
     let shown = description.clone();
@@ -393,14 +390,8 @@ pub(crate) fn switch_row<'a, P: 'static>(
             .flex()
             .flex_col()
             .gap(tokens::SPACE_MD)
-            .child(rox_panel_kit::setting_row_dyn(
-                label,
-                Some(shown),
-                panel::toggle(on, set, cx),
-            ))
-            .when(on && lacks_ffmpeg, |d| {
-                d.child(setup_note(vec![ffmpeg_note()]))
-            })
+            .child(rox_panel_kit::setting_row_dyn(label, Some(shown), control))
+            .when(needs_ffmpeg, |d| d.child(setup_note(vec![ffmpeg_note()])))
             .into_any_element()
     })
 }

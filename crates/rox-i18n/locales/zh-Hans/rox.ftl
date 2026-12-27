@@ -5225,7 +5225,10 @@ folder-tree-preset-search = 搜索
 folder-tree-preset-now-playing = 正在播放
 
 ## Art panel
-art-animated = 播放指针所指专辑或最前面专辑的动态封面，取自专辑文件夹，例如 cover.gif、cover.webp 或 cover.mp4
+art-animated = 播放专辑文件夹中的动态封面，例如 cover.gif、cover.webp 或 cover.mp4。“指针悬停时”播放指针所指的封面，“始终”还会播放最前面的封面
+art-animated-off = 关
+art-animated-hover = 指针悬停时
+art-animated-always = 始终
 art-always = 什么都没播时也让封面退到后面；只有悬停的那张完整显示
 art-covers-section = 封面
 art-desaturate = 让除正在播放的专辑外每张封面都变灰；悬停能让某张恢复颜色

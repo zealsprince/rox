@@ -5492,7 +5492,10 @@ folder-tree-preset-now-playing = Now Playing
 
 ## Art panel
 
-art-animated = Play the animated cover of the album under the pointer, or of the one in front, from the album's folder, like cover.gif, cover.webp or cover.mp4
+art-animated = Play an animated cover from the album's folder, like cover.gif, cover.webp or cover.mp4. On Hover plays the one under the pointer, Always also plays the one in front
+art-animated-off = Off
+art-animated-hover = On Hover
+art-animated-always = Always
 art-always = Keep the covers pushed back even when nothing plays; only a hovered cover shows in full
 art-covers-section = Covers
 art-desaturate = Drain every cover but the playing album's to grayscale; hovering brings a cover's color back

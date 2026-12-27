@@ -5226,7 +5226,10 @@ folder-tree-preset-search = 検索
 folder-tree-preset-now-playing = 再生中
 
 ## Art panel
-art-animated = ポインターの下にあるアルバム、または手前のアルバムの動くカバーを、アルバムのフォルダーにある cover.gif、cover.webp、cover.mp4 などから再生します
+art-animated = アルバムのフォルダーにある cover.gif、cover.webp、cover.mp4 などの動くカバーを再生します。「ポインターを重ねたとき」はポインターの下のカバー、「常に」は手前のカバーも再生します
+art-animated-off = オフ
+art-animated-hover = ポインターを重ねたとき
+art-animated-always = 常に
 art-always = 何も再生していなくてもカバーを引っ込めたままにする。カーソルを乗せたカバーだけがはっきり見える
 art-covers-section = カバー
 art-desaturate = 再生中のアルバム以外のカバーをグレースケールにする。カーソルを乗せたカバーは色が戻る

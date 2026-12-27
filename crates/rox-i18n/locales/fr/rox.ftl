@@ -5493,7 +5493,10 @@ folder-tree-preset-search = Recherche
 folder-tree-preset-now-playing = En cours
 
 ## Art panel
-art-animated = Lit la pochette animée de l'album sous le pointeur, ou de l'album au premier plan, depuis le dossier de l'album, comme cover.gif, cover.webp ou cover.mp4
+art-animated = Lit une pochette animée depuis le dossier de l'album, comme cover.gif, cover.webp ou cover.mp4. « Au survol » lit celle qui est sous le pointeur, « Toujours » lit aussi celle au premier plan
+art-animated-off = Non
+art-animated-hover = Au survol
+art-animated-always = Toujours
 art-always = Garder les pochettes en retrait même quand rien ne joue ; seule une pochette survolée s'affiche en entier
 art-covers-section = Pochettes
 art-desaturate = Passer en gris toutes les pochettes sauf celle de l'album en cours ; le survol rend sa couleur à une pochette

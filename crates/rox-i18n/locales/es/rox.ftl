@@ -5500,7 +5500,10 @@ folder-tree-preset-search = Búsqueda
 folder-tree-preset-now-playing = Sonando
 
 ## Art panel
-art-animated = Reproduce la carátula animada del álbum que está bajo el puntero, o del que está al frente, desde la carpeta del álbum, como cover.gif, cover.webp o cover.mp4
+art-animated = Reproduce una carátula animada desde la carpeta del álbum, como cover.gif, cover.webp o cover.mp4. «Al pasar el puntero» reproduce la que está bajo el puntero, «Siempre» también la que está al frente
+art-animated-off = No
+art-animated-hover = Al pasar el puntero
+art-animated-always = Siempre
 art-always = Mantén las carátulas atrás incluso cuando no suena nada; solo la carátula bajo el cursor se ve entera
 art-covers-section = Carátulas
 art-desaturate = Pasa a escala de grises todas las carátulas salvo la del álbum que suena; al pasar el cursor vuelve el color de una carátula

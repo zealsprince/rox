@@ -5463,7 +5463,10 @@ folder-tree-preset-search = Ricerca
 folder-tree-preset-now-playing = In riproduzione
 
 ## Art panel
-art-animated = Riproduce la copertina animata dell'album sotto il puntatore, o di quello in primo piano, dalla cartella dell'album, come cover.gif, cover.webp o cover.mp4
+art-animated = Riproduce una copertina animata dalla cartella dell'album, come cover.gif, cover.webp o cover.mp4. «Al passaggio» riproduce quella sotto il puntatore, «Sempre» anche quella in primo piano
+art-animated-off = No
+art-animated-hover = Al passaggio
+art-animated-always = Sempre
 art-always = Tieni le copertine in secondo piano anche quando non suona niente; solo la copertina sotto il puntatore si vede intera
 art-covers-section = Copertine
 art-desaturate = Porta ogni copertina in scala di grigi tranne quella dell'album in riproduzione; passandoci sopra torna il colore della copertina

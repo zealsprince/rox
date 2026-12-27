@@ -68,11 +68,10 @@ impl ArtPanel {
         }
 
         // A disc turns the still.
-        let plays = self.config.animated && self.config.disc_style == DiscStyle::Off;
+        let turns = self.config.disc_style != DiscStyle::Off;
         let front = self.goal.round().max(0.) as usize;
-        let ix = plays
-            .then(|| meant(moving, self.pointed, self.aimed, front))
-            .flatten();
+        let ix =
+            meant(self.config.moves, moving, self.pointed, self.aimed, front).filter(|_| !turns);
         let target = ix.and_then(|ix| self.art_id(ix, cx));
 
         self.aimed = target.and(ix);

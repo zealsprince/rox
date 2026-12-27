@@ -5431,7 +5431,10 @@ folder-tree-preset-search = Busca
 folder-tree-preset-now-playing = Tocando agora
 
 ## Art panel
-art-animated = Reproduz a capa animada do álbum sob o ponteiro, ou do álbum à frente, a partir da pasta do álbum, como cover.gif, cover.webp ou cover.mp4
+art-animated = Reproduz uma capa animada da pasta do álbum, como cover.gif, cover.webp ou cover.mp4. “Ao passar o ponteiro” reproduz a que está sob o ponteiro, “Sempre” também a que está à frente
+art-animated-off = Não
+art-animated-hover = Ao passar o ponteiro
+art-animated-always = Sempre
 art-always = Manter as capas recuadas mesmo quando nada toca; só uma capa sob o mouse aparece por inteiro
 art-covers-section = Capas
 art-desaturate = Deixar todas as capas menos a do álbum tocando em tons de cinza; passar o mouse traz a cor de uma capa de volta

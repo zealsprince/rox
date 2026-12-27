@@ -1,0 +1,69 @@
+A lost X11 connection ends the app instead of spinning the loop.
+
+Once the X server is gone the connection's socket stays readable, and
+`process_x11_events` logged the error and carried on, so the event source
+fired again at once: a core at full load and over 100,000 log lines a
+second for as long as the app ran. The error now reaches the drain that
+`run` does before each sleep, which logs it once and stops the loop. That
+runs the app's quit handlers, as it does when a Wayland connection breaks.
+
+--- a/src/platform/linux/x11/client.rs
++++ b/src/platform/linux/x11/client.rs
+@@ -44,8 +44,7 @@
+     ButtonOrScroll, ScrollDirection, X11Display, X11WindowStatePtr, XcbAtoms, XimCallbackEvent,
+     XimHandler, button_or_scroll_from_event_detail, check_reply,
+     clipboard::{self, Clipboard},
+-    get_reply, get_valuator_axis_index, handle_connection_error, modifiers_from_state,
+-    pressed_button_from_mask,
++    get_reply, get_valuator_axis_index, modifiers_from_state, pressed_button_from_mask,
+ };
+ 
+ use crate::platform::{
+@@ -447,7 +446,9 @@
+                 {
+                     let xcb_connection = xcb_connection.clone();
+                     move |_readiness, _, client| {
+-                        client.process_x11_events(&xcb_connection)?;
++                        // rox patch: an error here is the connection's, and the drain in `run` meets
++                        // it again right after this and ends the loop.
++                        client.process_x11_events(&xcb_connection).ok();
+                         Ok(calloop::PostAction::Continue)
+                     }
+                 },
+@@ -592,11 +593,9 @@
+                     Ok(None) => {
+                         break;
+                     }
+-                    Err(err) => {
+-                        let err = handle_connection_error(err);
+-                        log::warn!("error while polling for X11 events: {err:?}");
+-                        break;
+-                    }
++                    // rox patch: the socket stays readable once the server is gone, so an
++                    // error swallowed here spins the loop.
++                    Err(err) => return Err(err.into()),
+                 }
+             }
+ 
+@@ -1625,7 +1624,10 @@
+         event_loop
+             .run(None, &mut self.clone(), |client| {
+                 let xcb_connection = client.0.borrow().xcb_connection.clone();
+-                client.process_x11_events(&xcb_connection).log_err();
++                if let Err(err) = client.process_x11_events(&xcb_connection) {
++                    log::error!("lost the X11 connection, quitting: {err}");
++                    client.with_common(|common| common.signal.stop());
++                }
+             })
+             .log_err();
+     }
+@@ -1823,7 +1825,8 @@
+                         }
+                         xcb_connection
+                     };
+-                    client.process_x11_events(&xcb_connection).log_err();
++                    // rox patch: the drain in `run` meets a lost connection again and ends the loop.
++                    client.process_x11_events(&xcb_connection).ok();
+ 
+                     // Take into account that some frames have been skipped
+                     let now = Instant::now();

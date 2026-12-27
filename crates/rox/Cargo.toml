@@ -169,7 +169,9 @@ windows = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_System_Com",
     "Win32_System_Registry",
+    "Win32_UI_HiDpi",
     "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
     # Track notifications are toasts.
     "Data_Xml_Dom",
     "UI_Notifications",

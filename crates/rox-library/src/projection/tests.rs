@@ -248,9 +248,15 @@ fn the_control_docs_list_every_field_a_search_takes() {
             .split(|c: char| !c.is_alphanumeric())
             .filter(|word| !word.is_empty() && *word != "and")
             .collect();
-        let known: Vec<&str> = QUERY_FIELDS.iter().map(|(field, _)| *field).collect();
+        let known: Vec<&str> = QUERY_FIELDS
+            .iter()
+            .filter(|(_, field)| *field != QueryField::Lyrics)
+            .map(|(field, _)| *field)
+            .collect();
 
         assert_eq!(listed, known, "{name}");
+        // Takes no pin, so it has a sentence of its own.
+        assert!(text.contains("has:lyrics"), "{name}");
     }
 }
 
@@ -479,6 +485,82 @@ fn absence_terms_find_the_missing_values() {
     for query in ["-folder", "-codec", "-added"] {
         assert!(titles_for(&p, query).is_empty(), "{query}");
     }
+}
+
+/// Dated 3 and 40 days before `NOW`, and one that isn't a file.
+fn dated_rows() -> Projection {
+    let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+    store::init_schema(&conn).unwrap();
+    let mut fresh = track("/m/1.mp3", "Fresh", "A", 0);
+    fresh.mtime = NOW - 3 * 86_400;
+    fresh.lyrics = true;
+    let mut old = track("/m/2.mp3", "Old", "A", 0);
+    old.mtime = NOW - 40 * 86_400;
+    store::insert_batch(&mut conn, &[fresh, old]).unwrap();
+
+    let mut plugin = track("p", "Plugin", "A", 0);
+    plugin.mtime = NOW;
+    store::upsert_source_rows(&mut conn, "plugin:demo", &[plugin]).unwrap();
+    Projection::load_serial(&conn, false).unwrap()
+}
+
+const NOW: i64 = 1_800_000_000;
+
+#[test]
+fn a_modified_date_compares_in_days_and_only_a_file_has_one() {
+    let p = dated_rows();
+    let titles = |query: &str| -> Vec<String> {
+        p.search_at(query, NOW)
+            .into_iter()
+            .map(|row| p.resolve(row).title.to_string())
+            .collect()
+    };
+
+    assert_eq!(titles("modified:<7d"), ["Fresh"]);
+    assert_eq!(titles("modified:>7d"), ["Old"]);
+    assert_eq!(titles("-modified:<7d"), ["Old", "Plugin"]);
+    assert_eq!(titles("-modified"), ["Plugin"]);
+    assert_eq!(titles("has:modified"), ["Fresh", "Old"]);
+}
+
+#[test]
+fn a_presence_term_is_the_opposite_of_an_absence() {
+    let p = dated_rows();
+    assert_eq!(titles_for(&p, "has:lyrics"), ["Fresh"]);
+    assert_eq!(titles_for(&p, "HAS:Lyrics"), ["Fresh"]);
+    assert_eq!(titles_for(&p, "-lyrics"), ["Old", "Plugin"]);
+    assert_eq!(titles_for(&p, "-has:lyrics"), ["Old", "Plugin"]);
+
+    let p = hyphen_rows();
+    for field in ["year", "genre", "artist", "album", "title", "rating"] {
+        let mut both = titles_for(&p, &format!("has:{field}"));
+        let without = titles_for(&p, &format!("-{field}"));
+        assert!(both.iter().all(|title| !without.contains(title)), "{field}");
+        both.extend(without);
+        assert_eq!(both.len(), 3, "{field}");
+    }
+
+    for text in ["has:folder", "has:nothing", "lyrics:love", "lyrics:"] {
+        let terms = parse_query(text);
+        assert_eq!((terms.len(), terms[0].field), (1, None), "{text} is text");
+    }
+}
+
+#[test]
+fn tracks_with_no_file_sort_last_by_date_both_ways() {
+    let p = dated_rows();
+    let titles = |key, descending| -> Vec<String> {
+        let rows: Vec<u32> = (0..p.len() as u32).collect();
+        p.sort_view(&rows, key, descending)
+            .into_iter()
+            .map(|row| p.resolve(row).title.to_string())
+            .collect()
+    };
+
+    assert_eq!(titles(SortKey::Modified, false), ["Old", "Fresh", "Plugin"]);
+    assert_eq!(titles(SortKey::Modified, true), ["Fresh", "Old", "Plugin"]);
+    assert_eq!(titles(SortKey::Lyrics, false), ["Old", "Fresh", "Plugin"]);
+    assert_eq!(titles(SortKey::Lyrics, true), ["Fresh", "Old", "Plugin"]);
 }
 
 #[test]
@@ -2457,7 +2539,7 @@ fn row_snapshot(p: &Projection, row: u32) -> String {
     let v = p.resolve(row);
     format!(
         "{id} {title:?} {artist:?} {album_artist:?} {album:?} {genre:?} {year} {disc}/{track} \
-             {duration} {codec:?} {bitrate} {rate}/{depth} r{rating} p{plays} a{added} \
+             {duration} {codec:?} {bitrate} {rate}/{depth} r{rating} p{plays} a{added} m{modified} l{lyrics:?} \
              {track_gain:?}/{album_gain:?} {bpm:?} {bpm_source:?} {source:?} {folder:?} sub{sub} \
              sorts {title_sort:?}/{artist_sort:?}/{aa_sort:?}/{album_sort:?} \
              keys {title_key:?}/{artist_key:?}/{aa_key:?}/{album_key:?}/{genre_key:?} \
@@ -2479,6 +2561,8 @@ fn row_snapshot(p: &Projection, row: u32) -> String {
         rating = v.rating,
         plays = v.plays,
         added = v.added,
+        modified = v.modified,
+        lyrics = v.lyrics,
         track_gain = v.track_gain_db,
         album_gain = v.album_gain_db,
         bpm = v.bpm,

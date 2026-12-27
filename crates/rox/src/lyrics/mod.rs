@@ -1,10 +1,11 @@
 pub mod edit;
 pub mod matcher;
 
-use gpui::{App, Global, WeakEntity};
+use gpui::{App, Entity, Global, WeakEntity};
 
 use rox_library::lyrics::Subject;
 use rox_panels::lyrics::LyricsPanel;
+use rox_services::catalog::Library;
 
 #[derive(Default)]
 struct Watchers(Vec<WeakEntity<LyricsPanel>>);
@@ -24,7 +25,8 @@ pub fn watch(panel: WeakEntity<LyricsPanel>, cx: &mut App) {
     watchers.0.push(panel);
 }
 
-pub fn saved(subject: &Subject, cx: &mut App) {
+pub fn saved(subject: &Subject, library: &Entity<Library>, cx: &mut App) {
+    library.update(cx, |library, cx| library.lyrics_saved(subject, cx));
     poke(cx, |panel, cx| panel.reload(subject, cx));
 }
 

@@ -747,8 +747,11 @@ impl Workspace {
                 crate::canvas::target::renderers_moved(cx);
             });
             let lyrics_lookup = cx.new(|cx| LyricsLookup::new(&player, &library, cx));
-            App::subscribe(cx, &lyrics_lookup, |_, saved: &LyricsSaved, cx| {
-                crate::lyrics::saved(&saved.0, cx);
+            App::subscribe(cx, &lyrics_lookup, {
+                let library = library.clone();
+                move |_, saved: &LyricsSaved, cx| {
+                    crate::lyrics::saved(&saved.0, &library, cx);
+                }
             })
             .detach();
 

@@ -69,6 +69,17 @@ pub fn scan(
     exclude: &Exclusions,
     progress: impl Fn(usize, usize, &Path) -> bool + Sync,
 ) -> rusqlite::Result<ScanSummary> {
+    scan_with(conn, root, exclude, None, progress)
+}
+
+/// `lyrics_dir` is where rox keeps the lyrics it saves away from the files.
+pub fn scan_with(
+    conn: &mut Connection,
+    root: &Path,
+    exclude: &Exclusions,
+    lyrics_dir: Option<&Path>,
+    progress: impl Fn(usize, usize, &Path) -> bool + Sync,
+) -> rusqlite::Result<ScanSummary> {
     let mut summary = ScanSummary::default();
 
     // Nothing to walk and nothing a walk could tell apart from a deleted folder, so every row
@@ -203,6 +214,7 @@ pub fn scan(
         }
 
         summary.removed = store::prune_missing(conn, root, &walk.audio)?;
+        crate::lyrics::held::settle_under(conn, root, &walk.sheets, lyrics_dir)?;
     }
 
     crate::playlists::reattach(conn)?;
@@ -343,6 +355,27 @@ fn process_file(
     }
 }
 
+/// Whether a local file is no longer the one the library last read. False for one it doesn't hold.
+pub fn is_stale(conn: &Connection, path: &Path) -> bool {
+    let known: rusqlite::Result<(i64, i64)> = conn.query_row(
+        "SELECT mtime, size FROM tracks WHERE source = 'local' AND path = ?1 LIMIT 1",
+        [path.to_string_lossy()],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    );
+    let (Ok(known), Ok(meta)) = (known, std::fs::metadata(path)) else {
+        return false;
+    };
+
+    known != (modified_secs(&meta), meta.len() as i64)
+}
+
+fn modified_secs(meta: &std::fs::Metadata) -> i64 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
 pub fn read_one(path: &Path) -> Option<TrackRow> {
     let meta = std::fs::metadata(path).ok()?;
     let size = meta.len();
@@ -422,6 +455,7 @@ pub fn is_relevant(path: &Path) -> bool {
 #[derive(Default)]
 struct Walk {
     audio: Vec<PathBuf>,
+    sheets: Vec<PathBuf>,
     cues: Vec<PathBuf>,
     clones: Vec<PathBuf>,
 }
@@ -481,6 +515,8 @@ fn collect_into(
             out.audio.push(path);
         } else if is_cue(&path) {
             out.cues.push(path);
+        } else if crate::lyrics::is_sidecar(&path) {
+            out.sheets.push(path);
         } else if crate::writer::is_clone_path(&path) {
             out.clones.push(path);
         }
@@ -773,6 +809,7 @@ fn cue_rows(
                 }),
                 size,
                 mtime,
+                lyrics: image_tags.lyrics,
             }
         })
         .collect()
@@ -1068,6 +1105,7 @@ fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
         row.replay_gain = gain;
     }
     row.rating = reads.rating.unwrap_or(0);
+    row.lyrics = crate::writer::holds_lyrics(&file);
     Some(row)
 }
 

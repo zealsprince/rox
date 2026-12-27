@@ -589,6 +589,8 @@ impl TableDelegate for Matches {
         match library_wait::face(phase, false, true) {
             Face::Wait => library_wait::wait(&self.wait).into_any_element(),
 
+            Face::Unopened => library_wait::unopened(&self.state.library, cx).into_any_element(),
+
             _ => div()
                 .size_full()
                 .flex()

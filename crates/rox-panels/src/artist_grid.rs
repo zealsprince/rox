@@ -2006,6 +2006,8 @@ impl ArtistGridPanel {
             library_wait::shared_wait(&self.wait).into_any_element()
         } else if let Face::Prompt { folders } = face {
             library_wait::prompt(folders, &self.state.library).into_any_element()
+        } else if face == Face::Unopened {
+            library_wait::unopened(&self.state.library, cx).into_any_element()
         } else if face != Face::Rows {
             div()
                 .flex_1()

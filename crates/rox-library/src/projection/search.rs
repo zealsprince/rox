@@ -118,6 +118,8 @@ impl Projection {
             OriginalYear(Vec<bool>),
             Num(QueryField, NumTerm),
             Unplayed,
+            Undated,
+            NoLyrics,
         }
 
         let hit = |table: &SymTable, q: &str| -> Vec<bool> {
@@ -180,6 +182,8 @@ impl Projection {
                     }
                 }
                 QueryField::LastPlayed => Hits::Unplayed,
+                QueryField::Modified => Hits::Undated,
+                QueryField::Lyrics => Hits::NoLyrics,
 
                 field => Hits::Num(field, NO_NUMBER),
             }
@@ -188,7 +192,7 @@ impl Projection {
             .iter()
             .map(|t| {
                 let hit = match (t.mode, t.field) {
-                    (TermMode::Absent, Some(field)) => absent(field),
+                    (TermMode::Absent | TermMode::Present, Some(field)) => absent(field),
 
                     _ => match t.field {
                         None => Hits::Any {
@@ -251,6 +255,8 @@ impl Projection {
                         }
                         // Always an extra tag, taken above.
                         Some(QueryField::Custom(_)) => Hits::Rows(Vec::new()),
+                        // Has no value to match, only the two modes taken above.
+                        Some(QueryField::Lyrics) => Hits::Rows(vec![false; self.len()]),
                         Some(QueryField::FileName) => {
                             Hits::FileName(memmem::Finder::new(t.needle.as_bytes()))
                         }
@@ -277,6 +283,7 @@ impl Projection {
                             | QueryField::Plays
                             | QueryField::LastPlayed
                             | QueryField::Added
+                            | QueryField::Modified
                             | QueryField::TrackNo
                             | QueryField::DiscNo
                             | QueryField::Length
@@ -287,7 +294,7 @@ impl Projection {
                         ) => Hits::Num(field, t.num.unwrap_or(NUM_NEVER)),
                     },
                 };
-                (t.negated(), hit)
+                (t.negated() || t.mode == TermMode::Present, hit)
             })
             .collect();
 
@@ -327,6 +334,13 @@ impl Projection {
                             at => num.holds((now - i64::from(at)) / 86_400),
                         }
                     }
+                    Hits::Undated => self.modified[i] == 0,
+                    Hits::NoLyrics => !self.has_lyrics(i),
+                    // Nor does a track with no file.
+                    Hits::Num(QueryField::Modified, num) => match self.modified[i] {
+                        0 => false,
+                        at => num.holds((now - i64::from(at)) / 86_400),
+                    },
                     Hits::Num(field, num) if field.measured() => match self.measure(*field, i) {
                         0 => *num == NO_NUMBER,
                         n => num.holds(n),
@@ -374,7 +388,7 @@ impl Projection {
 
         let matches = |name_lower: &str, sort_lower: &str| {
             terms.iter().all(|t| {
-                if t.mode == TermMode::Absent {
+                if matches!(t.mode, TermMode::Absent | TermMode::Present) {
                     return false;
                 }
                 let hit = match t.field {
@@ -418,7 +432,7 @@ impl Projection {
             let artist = |n: &str| artist_lower.contains(n) || artist_sort.contains(n);
             let album = |n: &str| album_lower.contains(n) || album_sort.contains(n);
             terms.iter().all(|t| {
-                if t.mode == TermMode::Absent {
+                if matches!(t.mode, TermMode::Absent | TermMode::Present) {
                     return false;
                 }
                 let hit = match t.field {

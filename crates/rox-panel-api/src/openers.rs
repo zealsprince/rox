@@ -80,7 +80,7 @@ pub struct Openers {
     pub lyrics_watch: fn(AnyWeakEntity, &mut App),
     pub lyrics_edit: fn(AppState, LyricsTarget, &mut App),
     pub lyrics_matcher: fn(AppState, LyricsTarget, &mut App),
-    pub lyrics_saved: fn(&Subject, &mut App),
+    pub lyrics_saved: fn(&Subject, &Entity<Library>, &mut App),
     pub lyrics_preview: fn(&Subject, Option<&str>, &mut App),
     pub add_panel_submenu:
         fn(PopupMenu, EntityId, Option<WeakEntity<TabPanel>>, &mut Window, &mut App) -> PopupMenu,
@@ -336,9 +336,9 @@ pub fn shader_editor(state: AppState, target: ShaderEditTarget, cx: &mut App) {
     }
 }
 
-pub fn lyrics_saved(subject: &Subject, cx: &mut App) {
+pub fn lyrics_saved(subject: &Subject, library: &Entity<Library>, cx: &mut App) {
     if let Some(openers) = openers("the lyrics reload broadcast") {
-        (openers.lyrics_saved)(subject, cx);
+        (openers.lyrics_saved)(subject, library, cx);
     }
 }
 

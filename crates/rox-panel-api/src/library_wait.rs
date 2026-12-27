@@ -19,6 +19,8 @@ pub enum Face {
     Prompt {
         folders: bool,
     },
+    /// The database couldn't be opened.
+    Unopened,
     NoMatches,
     /// Tracks in the projection, none of them this panel's to show.
     Bare,
@@ -32,6 +34,7 @@ pub fn face(phase: Phase, rows: bool, searching: bool) -> Face {
     match phase {
         Phase::Loading | Phase::Scanning { .. } => Face::Wait,
         Phase::Empty { folders } => Face::Prompt { folders },
+        Phase::Unopened => Face::Unopened,
         Phase::Filled if searching => Face::NoMatches,
         Phase::Filled => Face::Bare,
     }
@@ -51,7 +54,7 @@ pub fn wait_line(phase: Phase) -> Option<SharedString> {
             total = total as u64
         )),
 
-        Phase::Empty { .. } | Phase::Filled => None,
+        Phase::Empty { .. } | Phase::Unopened | Phase::Filled => None,
     }
 }
 
@@ -160,6 +163,39 @@ pub fn prompt(folders: bool, library: &Entity<Library>) -> impl IntoElement + us
         .on_click(move |_, _, cx| catalog::browse(&library, cx))
         .child(div().text_lg().child(title))
         .child(div().text_color(palette::text_muted()).child(note))
+        .into_any_element();
+
+    Spoken { face }
+}
+
+/// Says why there's no library to show, drawn like the prompt by the window's largest panel.
+pub fn unopened(library: &Entity<Library>, cx: &App) -> impl IntoElement + use<> {
+    let why = library.read(cx).unopened().unwrap_or_default();
+
+    let face = div()
+        .flex_1()
+        .size_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(tokens::SPACE_SM)
+        .p(tokens::SPACE_MD)
+        .text_center()
+        .child(
+            div()
+                .text_lg()
+                .child(rox_i18n::t!("library-unopened-title")),
+        )
+        .child(rox_i18n::t!(
+            "library-unopened-reason",
+            reason = why.to_string()
+        ))
+        .child(
+            div()
+                .text_color(palette::text_muted())
+                .child(rox_i18n::t!("library-unopened-note")),
+        )
         .into_any_element();
 
     Spoken { face }
@@ -320,6 +356,7 @@ mod tests {
                 Face::Prompt { folders: true }
             );
         }
+        assert_eq!(face(Phase::Unopened, false, true), Face::Unopened);
         assert_eq!(face(Phase::Filled, false, true), Face::NoMatches);
         assert_eq!(face(Phase::Filled, false, false), Face::Bare);
     }

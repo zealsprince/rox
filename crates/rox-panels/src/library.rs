@@ -1613,7 +1613,9 @@ impl TrackTable {
             | QueryField::Rating
             | QueryField::Plays
             | QueryField::LastPlayed
-            | QueryField::Added => return None,
+            | QueryField::Added
+            | QueryField::Modified
+            | QueryField::Lyrics => return None,
         };
         Some((key, rest))
     }
@@ -2911,6 +2913,17 @@ impl LibraryPanel {
     }
 
     fn place_cursor(&mut self, ix: usize, extend: bool, scroll: bool, cx: &mut Context<Self>) {
+        self.pick_row(ix, extend, scroll, true, cx);
+    }
+
+    fn pick_row(
+        &mut self,
+        ix: usize,
+        extend: bool,
+        scroll: bool,
+        publish: bool,
+        cx: &mut Context<Self>,
+    ) {
         self.table.update(cx, |table, cx| {
             let delegate = table.delegate_mut();
             let Some(ix) = delegate.stop_at(ix) else {
@@ -2933,7 +2946,9 @@ impl LibraryPanel {
                 delegate.anchor = Some(ix);
             }
             delegate.sel_gen += 1;
-            table.delegate().publish_selection(cx);
+            if publish {
+                table.delegate().publish_selection(cx);
+            }
             if scroll {
                 table.scroll_to_row(ix, cx);
             }
@@ -3056,7 +3071,12 @@ impl LibraryPanel {
             return;
         }
 
-        self.set_cursor_on_playing(cx);
+        let row = self.table.read(cx).delegate().playing_row;
+        if row.is_some_and(|row| self.row_in_sight(row, cx)) {
+            self.pick_playing_row(cx);
+        } else {
+            self.center_on_playing(cx);
+        }
     }
 
     fn set_cursor_on_playing(&mut self, cx: &mut Context<Self>) {
@@ -3064,6 +3084,45 @@ impl LibraryPanel {
         if let Some(row) = row {
             self.set_cursor(row, false, cx);
         }
+
+        self.center_on_playing(cx);
+    }
+
+    fn pick_playing_row(&mut self, cx: &mut Context<Self>) -> Option<usize> {
+        let row = self.table.read(cx).delegate().playing_row?;
+        // The jump makes Select Playing's pick, which would glide to the row once more.
+        self.select_due = false;
+        self.glide_to = None;
+
+        // A list of what's selected lists the album a grid beside it picks in the same jump.
+        // Its own pick published over that would leave it holding one track.
+        let publish = self.query_source != QuerySource::Selection;
+        self.pick_row(row, false, false, publish, cx);
+        Some(row)
+    }
+
+    /// Selects the playing row in the middle of the list.
+    fn center_on_playing(&mut self, cx: &mut Context<Self>) {
+        let Some(row) = self.pick_playing_row(cx) else {
+            return;
+        };
+
+        self.table
+            .read(cx)
+            .vertical_scroll_handle
+            .scroll_to_item_strict(row, ScrollStrategy::Center);
+    }
+
+    /// Whether the whole row shows, by the last frame's layout.
+    fn row_in_sight(&self, row: usize, cx: &App) -> bool {
+        let table = self.table.read(cx);
+        let Some((y, height)) = table.row_bounds(row) else {
+            return false;
+        };
+
+        let handle = table.vertical_scroll_handle.base_handle();
+        let top = -handle.offset().y;
+        y >= top && y + height <= top + handle.bounds().size.height
     }
 
     fn reveal_playing(&mut self, cx: &mut Context<Self>) -> bool {
@@ -3265,7 +3324,7 @@ impl LibraryPanel {
             self.scroll_to_playing(cx);
         }
         if std::mem::take(&mut self.jump_on_view) {
-            self.set_cursor_on_playing(cx);
+            self.center_on_playing(cx);
         }
 
         if std::mem::take(&mut self.follow_on_view)
@@ -4680,6 +4739,8 @@ impl LibraryPanel {
             Phase::Empty { folders } => {
                 library_wait::prompt(folders, &self.state.library).into_any_element()
             }
+
+            Phase::Unopened => library_wait::unopened(&self.state.library, cx).into_any_element(),
 
             // A list that follows the selection is blank until something's picked, which reads
             // as broken beside the grid it follows.

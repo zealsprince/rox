@@ -22,6 +22,7 @@ const EXAMPLES: &[&str] = &[
     "quick-play-syntax-year",
     "quick-play-syntax-custom",
     "quick-play-syntax-absent",
+    "quick-play-syntax-lyrics",
     "quick-play-syntax-exclude",
 ];
 
@@ -43,6 +44,8 @@ pub fn field_label(field: QueryField) -> SharedString {
         QueryField::Plays => rox_i18n::t!("order-key-plays"),
         QueryField::LastPlayed => rox_i18n::t!("order-key-last-played"),
         QueryField::Added => rox_i18n::t!("order-key-added"),
+        QueryField::Modified => rox_i18n::t!("order-key-modified"),
+        QueryField::Lyrics => rox_i18n::t!("tags-field-lyrics"),
         QueryField::TrackNo => rox_i18n::t!("order-key-track-number"),
         QueryField::DiscNo => rox_i18n::t!("tags-field-disc"),
         QueryField::Length => rox_i18n::t!("order-key-length"),
@@ -60,6 +63,8 @@ pub fn field_label(field: QueryField) -> SharedString {
 pub fn empty_label(field: QueryField) -> SharedString {
     match field {
         QueryField::LastPlayed | QueryField::Plays => rox_i18n::t!("smart-playlist-op-never"),
+
+        QueryField::Lyrics => rox_i18n::t!("smart-playlist-op-no"),
 
         _ => rox_i18n::t!("smart-playlist-op-empty"),
     }

@@ -1018,6 +1018,28 @@ fn file_type(path: &Path) -> Result<FileType, WriteError> {
     }
 }
 
+/// Whether a file the scanner parsed holds the lyrics `read` would give. Only the formats and
+/// the one tag it reads count, or a track would claim lyrics no panel shows.
+pub(crate) fn holds_lyrics(file: &lofty::file::TaggedFile) -> bool {
+    let read = matches!(
+        file.file_type(),
+        FileType::Mpeg
+            | FileType::Flac
+            | FileType::Opus
+            | FileType::Mp4
+            | FileType::WavPack
+            | FileType::Ape
+            | FileType::Mpc
+    );
+
+    read && file.primary_tag().is_some_and(|tag| {
+        [ItemKey::UnsyncLyrics, ItemKey::Lyrics]
+            .into_iter()
+            .flat_map(|key| tag.get_strings(key))
+            .any(|text| !text.trim().is_empty())
+    })
+}
+
 pub fn readable(path: &Path) -> Result<(), String> {
     catch_unwind(AssertUnwindSafe(|| {
         let Ok(kind) = file_type(path) else {

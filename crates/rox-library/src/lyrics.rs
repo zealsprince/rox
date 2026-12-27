@@ -6,6 +6,7 @@ use std::sync::Arc;
 use crate::writer::{self, Change, Field, WriteError};
 
 pub mod authoring;
+pub mod held;
 mod xlrc;
 
 /// In the order a load tries them, so an `.xlrc` beside an `.lrc` wins.
@@ -242,6 +243,14 @@ pub fn load(subject: &Subject, store_dir: Option<&Path>) -> Option<Lyrics> {
     if marked_none(subject, store_dir) {
         return None;
     }
+    if let Some((text, source)) = sheet_text(subject, store_dir) {
+        return Some(Lyrics::from_text(text, source));
+    }
+    Some(Lyrics::from_text(tag_lyrics(subject.file()?)?, Source::Tag))
+}
+
+/// The text of the sheet a load shows ahead of the file's tag, with where it is.
+fn sheet_text(subject: &Subject, store_dir: Option<&Path>) -> Option<(String, Source)> {
     if let Some(path) = subject.file() {
         for side in sidecar_candidates(path) {
             if !crate::regular_file(&side) {
@@ -251,19 +260,14 @@ pub fn load(subject: &Subject, store_dir: Option<&Path>) -> Option<Lyrics> {
             if let Ok(text) = fs::read_to_string(&side)
                 && !text.trim().is_empty()
             {
-                return Some(Lyrics::from_text(text, Source::Sidecar(side)));
+                return Some((text, Source::Sidecar(side)));
             }
         }
     }
-    if let Some(dir) = store_dir {
-        let file = store_file(dir, subject);
-        if let Ok(text) = fs::read_to_string(&file)
-            && !text.trim().is_empty()
-        {
-            return Some(Lyrics::from_text(text, Source::Store(file)));
-        }
-    }
-    Some(Lyrics::from_text(tag_lyrics(subject.file()?)?, Source::Tag))
+
+    let file = store_file(store_dir?, subject);
+    let text = fs::read_to_string(&file).ok()?;
+    (!text.trim().is_empty()).then_some((text, Source::Store(file)))
 }
 
 pub fn has_sheet_file(subject: &Subject, store_dir: Option<&Path>) -> bool {
@@ -525,6 +529,12 @@ pub fn strip_leading_stamps(line: &str) -> &str {
         }
         rest = &trimmed[inner_end + 2..];
     }
+}
+
+/// Whether a path is named like a sheet beside a track. A text file that belongs to no track is
+/// one too.
+pub fn is_sidecar(path: &Path) -> bool {
+    !crate::scanner::is_junk(path) && held::is_sheet_name(path)
 }
 
 pub fn sidecar_candidates(path: &Path) -> Vec<PathBuf> {

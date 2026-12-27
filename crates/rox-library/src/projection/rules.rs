@@ -17,6 +17,7 @@ pub enum RuleOp {
     Within,
     NotWithin,
     Absent,
+    Present,
     Num(NumOp),
     NumNot(NumOp),
 }
@@ -24,7 +25,7 @@ pub enum RuleOp {
 impl RuleOp {
     /// Whether the rule needs a value beside the operator.
     pub fn takes_value(self) -> bool {
-        self != RuleOp::Absent
+        !matches!(self, RuleOp::Absent | RuleOp::Present)
     }
 }
 
@@ -42,7 +43,10 @@ pub(super) const JOINS: [&str; 3] = ["and", "or", "not"];
 
 /// Whether a field counts days.
 pub fn counts_days(field: QueryField) -> bool {
-    matches!(field, QueryField::LastPlayed | QueryField::Added)
+    matches!(
+        field,
+        QueryField::LastPlayed | QueryField::Added | QueryField::Modified
+    )
 }
 
 /// The operators a field offers, the first being the one a new rule starts on.
@@ -54,11 +58,15 @@ pub fn rule_ops(field: Option<QueryField>) -> &'static [RuleOp] {
     };
 
     match field {
-        QueryField::LastPlayed => &[Num(NumOp::Lt), NumNot(NumOp::Lt), Num(NumOp::Gt), Absent],
+        QueryField::LastPlayed | QueryField::Modified => {
+            &[Num(NumOp::Lt), NumNot(NumOp::Lt), Num(NumOp::Gt), Absent]
+        }
 
         QueryField::Added => &[Num(NumOp::Lt), NumNot(NumOp::Lt), Num(NumOp::Gt)],
 
         QueryField::Folder => &[Within, NotWithin, Has, HasNot],
+
+        QueryField::Lyrics => &[Present, Absent],
 
         field if field.numeric() => &[
             Num(NumOp::Ge),
@@ -92,7 +100,7 @@ impl Rule {
     /// a folder without its full path.
     pub fn print(&self) -> Option<String> {
         let hyphen = match self.op {
-            RuleOp::Has | RuleOp::Within | RuleOp::Num(_) => "",
+            RuleOp::Has | RuleOp::Within | RuleOp::Num(_) | RuleOp::Present => "",
             RuleOp::HasNot | RuleOp::NotWithin | RuleOp::NumNot(_) | RuleOp::Absent => "-",
         };
 
@@ -101,6 +109,11 @@ impl Rule {
                 .field
                 .filter(|field| field.absence())
                 .map(|field| format!("-{}", field.name())),
+
+            RuleOp::Present => self
+                .field
+                .filter(|field| field.absence())
+                .map(|field| format!("has:{}", field.name())),
 
             RuleOp::Num(op) | RuleOp::NumNot(op) => {
                 let field = self.field.filter(|field| field.numeric())?;
@@ -150,7 +163,7 @@ impl Rule {
     fn read(raw: &str) -> Option<Rule> {
         let term = term(raw)?;
         let body = match term.mode {
-            TermMode::Match => raw,
+            TermMode::Match | TermMode::Present => raw,
             TermMode::Exclude | TermMode::Absent => &raw[1..],
         };
         let typed = match term.field {
@@ -165,6 +178,7 @@ impl Rule {
 
         let (op, value) = match (term.mode, term.num) {
             (TermMode::Absent, _) => (RuleOp::Absent, String::new()),
+            (TermMode::Present, _) => (RuleOp::Present, String::new()),
             (TermMode::Match, Some(num)) => (RuleOp::Num(num.op), number(num.value)),
             (TermMode::Exclude, Some(num)) => (RuleOp::NumNot(num.op), number(num.value)),
             (TermMode::Match, None) if term.whole => (RuleOp::Within, whole_folder(typed)?),
@@ -288,7 +302,7 @@ mod tests {
         for field in fields() {
             for &op in rule_ops(field) {
                 let values: &[&str] = match op {
-                    RuleOp::Absent => &[""],
+                    RuleOp::Absent | RuleOp::Present => &[""],
                     RuleOp::Num(_) | RuleOp::NumNot(_) => &["0", "5", "200"],
                     RuleOp::Within | RuleOp::NotWithin => &folders,
                     RuleOp::Has | RuleOp::HasNot => &texts,

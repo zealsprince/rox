@@ -17,6 +17,7 @@ use rox_panel_api::panel::AppState;
 use rox_panel_kit::PlaceholderKey as _;
 use rox_panel_kit::ui::{self as settings_ui, SECTION_GAP, footer_buttons, section, window_footer};
 use rox_services::backdrop::{NowPlayingArt, WindowBackdrop};
+use rox_services::catalog::Library;
 use rox_services::lyrics::{LyricsTarget, PluginLyrics, ask_own, save_target};
 use rox_services::player::fmt_time;
 
@@ -44,6 +45,7 @@ pub fn open(state: AppState, target: LyricsTarget, cx: &mut App) {
 }
 
 struct LyricsMatch {
+    library: Entity<Library>,
     subject: Subject,
     duration_ms: u32,
     base: TrackQuery,
@@ -107,6 +109,7 @@ impl LyricsMatch {
         let _backdrop_changed = cx.observe(&state.now_art, |_, _, cx| cx.notify());
 
         let mut this = LyricsMatch {
+            library: state.library,
             subject,
             duration_ms,
             base: query,
@@ -229,7 +232,7 @@ impl LyricsMatch {
                 .await;
             this.update_in(cx, |this, window, cx| match saved {
                 Ok(()) => {
-                    crate::lyrics::saved(&subject, cx);
+                    crate::lyrics::saved(&subject, &this.library, cx);
                     window.remove_window();
                 }
                 Err(e) => {

@@ -801,7 +801,7 @@ impl LyricsPanel {
 
             // An unmark that fails stays quiet, as it always has. Only a failed wipe gets a line.
             cx.update(|cx| match done {
-                Ok(()) => rox_panel_api::openers::lyrics_saved(&subject, cx),
+                Ok(()) => rox_panel_api::openers::lyrics_saved(&subject, &library, cx),
                 Err(_) if !on => {}
                 Err(e) => {
                     let reason = rox_services::tag_errors::describe_lyrics(&e).to_string();

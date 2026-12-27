@@ -45,6 +45,8 @@ const COMMON: &[&[QueryField]] = &[
         QueryField::Plays,
         QueryField::LastPlayed,
         QueryField::Added,
+        QueryField::Modified,
+        QueryField::Lyrics,
     ],
 ];
 
@@ -120,6 +122,7 @@ fn op_label(field: Option<QueryField>, op: RuleOp) -> SharedString {
         RuleOp::HasNot => rox_i18n::t!("smart-playlist-op-has-not"),
         RuleOp::Within => rox_i18n::t!("smart-playlist-op-in"),
         RuleOp::NotWithin => rox_i18n::t!("smart-playlist-op-not-in"),
+        RuleOp::Present => rox_i18n::t!("smart-playlist-op-yes"),
         RuleOp::Absent => field.map(empty_label).unwrap_or_default(),
 
         RuleOp::Num(NumOp::Lt) if dated => rox_i18n::t!("smart-playlist-op-within"),

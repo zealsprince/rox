@@ -395,7 +395,9 @@ fn field_values(
         | QueryField::Rating
         | QueryField::Plays
         | QueryField::LastPlayed
-        | QueryField::Added => return Vec::new(),
+        | QueryField::Added
+        | QueryField::Modified
+        | QueryField::Lyrics => return Vec::new(),
     };
 
     ranked(table, typed).into_iter().cloned().collect()
@@ -429,6 +431,9 @@ fn field_term(raw: &str) -> Option<(QueryField, usize)> {
     Some((field, raw.len() - value.len()))
 }
 
+/// The term for tracks with lyrics, which have no text to pin.
+const HAS_LYRICS: &str = "has:lyrics";
+
 fn field_completions(typed: &str) -> Option<Vec<String>> {
     let (hyphen, name) = match typed.strip_prefix('-') {
         Some(rest) => ("-", rest),
@@ -437,15 +442,21 @@ fn field_completions(typed: &str) -> Option<Vec<String>> {
     if name.len() < 2 {
         return None;
     }
+    let offers_lyrics = hyphen.is_empty()
+        && name != HAS_LYRICS
+        && (HAS_LYRICS.starts_with(name) || "lyrics".starts_with(name));
+
     Some(
         QUERY_FIELDS
             .iter()
             .filter(|(field, _)| field.starts_with(name))
             .flat_map(|(field, kind)| {
                 let absence = (!hyphen.is_empty() && kind.absence()).then(|| format!("-{field}"));
-                [Some(format!("{hyphen}{field}:")), absence]
+                let pin = (*kind != QueryField::Lyrics).then(|| format!("{hyphen}{field}:"));
+                [pin, absence]
             })
             .flatten()
+            .chain(offers_lyrics.then(|| HAS_LYRICS.to_string()))
             .chain("tag:".starts_with(name).then(|| format!("{hyphen}tag:")))
             .collect(),
     )
@@ -517,6 +528,14 @@ fn term_detail(term: &str) -> Option<String> {
     let name = term.trim_start_matches('-').trim_end_matches(':');
     if name == "tag" {
         return Some(rox_i18n::t!("column-group-custom").to_string());
+    }
+
+    if term == HAS_LYRICS {
+        return Some(format!(
+            "{}: {}",
+            field_label(QueryField::Lyrics),
+            rox_i18n::t!("smart-playlist-op-yes")
+        ));
     }
 
     let label = field_label(QueryField::named(name)?);
@@ -753,7 +772,7 @@ impl CompletionProvider for QuerySuggestions {
         } else {
             let typed = strip(raw);
             let named = custom_completions(&projection.extras().custom(), &typed);
-            if named.is_none() && raw.contains(':') {
+            if named.is_none() && raw.contains(':') && !typed.starts_with("has:") {
                 return none();
             }
             let Some(terms) = named.or_else(|| field_completions(&typed)) else {
@@ -1010,6 +1029,22 @@ mod tests {
         assert!(!hints[0].whole);
         assert!(hints[1].whole, "it replaces the field as well");
         assert!(hints[1].detail.as_ref().unwrap().contains("never"));
+    }
+
+    #[test]
+    fn lyrics_complete_to_the_two_terms_that_find_them() {
+        assert_eq!(
+            field_completions("lyr").unwrap(),
+            ["lyricist:", "has:lyrics"]
+        );
+        for typed in ["lyrics", "has", "has:", "has:ly"] {
+            assert_eq!(field_completions(typed).unwrap(), ["has:lyrics"], "{typed}");
+        }
+        assert!(field_completions("has:lyrics").unwrap().is_empty());
+        assert_eq!(field_completions("-lyrics").unwrap(), ["-lyrics"]);
+
+        assert_eq!(term_detail("has:lyrics").as_deref(), Some("Lyrics: yes"));
+        assert_eq!(term_detail("-lyrics").as_deref(), Some("Lyrics: no"));
     }
 
     #[test]

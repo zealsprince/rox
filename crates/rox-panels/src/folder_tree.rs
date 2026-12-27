@@ -2360,6 +2360,9 @@ impl FolderTreePanel {
                     Face::Prompt { folders } => {
                         return root.child(library_wait::prompt(folders, &self.state.library));
                     }
+                    Face::Unopened => {
+                        return root.child(library_wait::unopened(&self.state.library, cx));
+                    }
                     Face::NoMatches => rox_i18n::t!("picker-no-matches"),
                     Face::Bare | Face::Rows => rox_i18n::t!("folder-tree-empty"),
                 };

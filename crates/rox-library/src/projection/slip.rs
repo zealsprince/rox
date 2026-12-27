@@ -1,7 +1,7 @@
 //! The mistakes a query can hold without failing: a term the language has no meaning for is
 //! searched as plain text, which mostly finds nothing.
 
-use super::query::{full_path, pinned, term, tokens, unquoted};
+use super::query::{full_path, pinned, present, term, tokens, unquoted};
 use super::rules::{JOINS, counts_days};
 use super::{QueryField, Term};
 
@@ -24,6 +24,8 @@ pub enum Slip {
     /// An equals sign on a folder that isn't followed by its full path, or that is in quotes,
     /// where it's a character of the path to look for.
     Folder,
+    /// Text looked for in the lyrics, which a search can only ask whether a track has.
+    Lyrics(String),
     /// A unit written after a count of days.
     Unit(String),
     Or(String),
@@ -64,6 +66,10 @@ fn slip_at(tokens: &[&str], at: usize, typing: bool) -> Option<Slip> {
         return None;
     }
 
+    if present(body).is_some() || (typing && body.to_lowercase().starts_with("has:")) {
+        return None;
+    }
+
     if let Some((name, _)) = raw.split_once(':')
         && !name.contains('"')
         && !name.trim_start_matches('-').is_empty()
@@ -87,6 +93,10 @@ fn field_slip(raw: &str, field: QueryField, value: &str, typing: bool) -> Option
 
     if field == QueryField::Folder {
         return folder_slip(raw, value, typing);
+    }
+
+    if field == QueryField::Lyrics {
+        return (!typing || !value.is_empty()).then(|| Slip::Lyrics(raw.to_string()));
     }
 
     if !field.numeric() {
@@ -188,6 +198,7 @@ mod tests {
 
         assert_eq!(slip("lastplayed:<200w"), days("lastplayed:<200w"));
         assert_eq!(slip("-added:<30days"), days("-added:<30days"));
+        assert_eq!(slip("modified:<30days "), days("modified:<30days"));
         assert_eq!(slip("lastplayed: <200d"), days("lastplayed:"));
         assert_eq!(
             slip(r#"lastplayed:"last week""#),
@@ -250,6 +261,9 @@ mod tests {
             "year:1997 rating:>=4 added:<90d folder:live",
             r#"rating:">= 4""#,
             "added:<30 jazz",
+            "has:lyrics jazz",
+            "-lyrics has:year",
+            "has:",
             "lastplayed:<200d days",
             "composer:bach -composer:telemann -composer",
             r#"folder:"D:\Music\Jazz" -lastplayed:<200d"#,

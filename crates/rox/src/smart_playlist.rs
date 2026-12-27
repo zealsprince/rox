@@ -91,6 +91,7 @@ pub(crate) fn query_note(query: &str) -> Option<SharedString> {
         Slip::Stars => rox_i18n::t!("smart-playlist-slip-stars"),
         Slip::Year => rox_i18n::t!("smart-playlist-slip-year"),
         Slip::Folder => rox_i18n::t!("smart-playlist-slip-folder"),
+        Slip::Lyrics(term) => rox_i18n::t!("smart-playlist-slip-lyrics", term = term),
         Slip::Unit(word) => rox_i18n::t!("smart-playlist-slip-unit", word = word),
         Slip::Or(word) => rox_i18n::t!("smart-playlist-slip-or", word = word),
         Slip::And(word) => rox_i18n::t!("smart-playlist-slip-and", word = word),

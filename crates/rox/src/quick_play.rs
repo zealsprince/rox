@@ -61,7 +61,9 @@ const PAGE_ROWS: isize = 10;
 /// Whether a field has a chip in the row of hints. The file's own numbers and the rarer tags
 /// complete as they're typed.
 fn hinted(field: QueryField) -> bool {
-    !field.measured() && field != QueryField::FileName && field.extra().is_none()
+    !field.measured()
+        && !matches!(field, QueryField::FileName | QueryField::Lyrics)
+        && field.extra().is_none()
 }
 
 const ABSENCE_FIELDS: &[&str] = &[
@@ -74,6 +76,7 @@ const ABSENCE_FIELDS: &[&str] = &[
     "rating",
     "plays",
     "lastplayed",
+    "lyrics",
 ];
 
 #[derive(Clone, Copy)]
@@ -856,6 +859,7 @@ impl QuickPlay {
                     .filter(|(_, field)| hinted(*field))
                     .map(|(name, _)| self.hint_chip(SharedString::from(format!("{name}:")), cx)),
             )
+            .child(self.hint_chip("has:lyrics ".into(), cx))
             .children(
                 ABSENCE_FIELDS
                     .iter()
@@ -1088,10 +1092,10 @@ impl Render for QuickPlay {
                 .items_center()
                 .justify_center()
                 .text_color(palette::text_muted())
-                .child(if face == Face::NoMatches {
-                    rox_i18n::t!("picker-no-matches")
-                } else {
-                    rox_i18n::t!("quick-play-library-empty")
+                .child(match face {
+                    Face::NoMatches => rox_i18n::t!("picker-no-matches"),
+                    Face::Unopened => rox_i18n::t!("library-unopened-title"),
+                    _ => rox_i18n::t!("quick-play-library-empty"),
                 })
                 .into_any_element()
         } else {

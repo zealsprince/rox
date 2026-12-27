@@ -362,7 +362,7 @@ fn sorts_line(kind: Kind, sorts: &Order) -> Div {
 
 impl SettingsWindow {
     /// Scrolls the page to `section` when it is the one the window was asked to open at.
-    fn landed(&self, section: Section, window: &mut Window, cx: &mut App) -> Section {
+    pub(super) fn landed(&self, section: Section, window: &mut Window, cx: &mut App) -> Section {
         if section.name().is_none() || self.landing.get() != section.name() {
             return section;
         }

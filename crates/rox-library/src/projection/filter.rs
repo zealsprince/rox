@@ -255,22 +255,24 @@ pub fn track_matches(terms: &[Term], fields: &TrackFields) -> bool {
                         | QueryField::Composer
                         | QueryField::OriginalYear
                         | QueryField::FileName
+                        | QueryField::Lyrics
                         | QueryField::Text(_)
                         | QueryField::Custom(_)
                 )
         }) {
             return false;
         }
-        if t.mode == TermMode::Absent {
-            return match t.field {
+        if matches!(t.mode, TermMode::Absent | TermMode::Present) {
+            let empty = match t.field {
                 Some(QueryField::Title) => fields.title.is_empty(),
                 Some(QueryField::Artist) => fields.artist.is_empty(),
                 Some(QueryField::AlbumArtist) => fields.album_artist.is_empty(),
                 Some(QueryField::Album) => fields.album.is_empty(),
                 Some(QueryField::Genre) => fields.genre.is_empty(),
                 Some(QueryField::Year) => fields.year == 0,
-                _ => false,
+                _ => return false,
             };
+            return empty == (t.mode == TermMode::Absent);
         }
         let hit = match t.field {
             None => {
@@ -297,6 +299,8 @@ pub fn track_matches(terms: &[Term], fields: &TrackFields) -> bool {
                 | QueryField::Plays
                 | QueryField::LastPlayed
                 | QueryField::Added
+                | QueryField::Modified
+                | QueryField::Lyrics
                 | QueryField::Comment
                 | QueryField::Composer
                 | QueryField::OriginalYear

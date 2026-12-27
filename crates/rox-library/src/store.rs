@@ -268,10 +268,10 @@ pub fn insert_batch(conn: &mut Connection, rows: &[TrackRow]) -> rusqlite::Resul
         [crate::replaygain::Source::Measured.code()],
         |r| r.get::<_, i64>(0),
     )? == 1;
-    // The tag columns follow the 34 numbered parameters, each overwritten on a rescan.
+    // The tag columns follow the 35 numbered parameters, each overwritten on a rescan.
     let columns = tag_columns();
     let tag_names = columns.join(", ");
-    let tag_params = (35..35 + columns.len())
+    let tag_params = (36..36 + columns.len())
         .map(|n| format!("?{n}"))
         .collect::<Vec<_>>()
         .join(", ");
@@ -290,10 +290,10 @@ pub fn insert_batch(conn: &mut Connection, rows: &[TrackRow]) -> rusqlite::Resul
               rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak, rg_source,
               bpm, bpm_source,
               title_sort, artist_sort, album_artist_sort, album_sort, comment, month, day,
-              recording_id, isrc, composer, {tag_names})
+              recording_id, isrc, composer, lyrics, {tag_names})
              VALUES (?1, ?23, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
                      ?17, ?18, ?19, ?20, ?21, ?22, 0, ?24, 0, ?25, ?26, ?27, ?28, ?29, ?30, ?31,
-                     ?32, ?33, ?34, {tag_params})
+                     ?32, ?33, ?34, ?35, {tag_params})
              ON CONFLICT (source, path, sub) DO UPDATE SET
                 {tag_updates}
                 title = excluded.title, artist = excluded.artist,
@@ -301,6 +301,7 @@ pub fn insert_batch(conn: &mut Connection, rows: &[TrackRow]) -> rusqlite::Resul
                 album = excluded.album, genre = excluded.genre,
                 comment = excluded.comment,
                 composer = excluded.composer,
+                lyrics = (lyrics & ~{tag_lyrics}) | excluded.lyrics,
                 recording_id = CASE
                     WHEN excluded.recording_id <> '' THEN excluded.recording_id
                     WHEN recording_source = 1 THEN recording_id
@@ -334,6 +335,7 @@ pub fn insert_batch(conn: &mut Connection, rows: &[TrackRow]) -> rusqlite::Resul
                 mtime = excluded.mtime",
             keep = KEEPS_MEASURED_GAIN,
             keep_bpm = KEEPS_MEASURED_BPM,
+            tag_lyrics = crate::lyrics::held::TAG,
         ))?;
 
         let mut key_id = tx.prepare_cached(
@@ -399,6 +401,11 @@ pub fn insert_batch(conn: &mut Connection, rows: &[TrackRow]) -> rusqlite::Resul
                 r.recording_id,
                 r.isrc,
                 r.composer,
+                if r.lyrics {
+                    crate::lyrics::held::TAG
+                } else {
+                    0
+                },
             ];
             stmt.execute(rusqlite::params_from_iter(
                 numbered.iter().copied().chain(tag_values(r)),
@@ -1360,6 +1367,9 @@ pub struct ScanRow<'a> {
     pub bit_depth: u8,
     pub rating: u8,
     pub added: i64,
+    /// Unix seconds, 0 off a local file.
+    pub modified: u32,
+    pub lyrics: u8,
     pub track_gain_db: Option<f32>,
     pub album_gain_db: Option<f32>,
     pub bpm: Option<f32>,
@@ -1388,8 +1398,10 @@ pub fn scan_range(
                     genre, year, disc_no, track_no,
                     duration_ms, codec, bitrate, sample_rate, bit_depth, rating, added,
                     rg_track_gain, rg_album_gain, bpm, bpm_source, sub, comment, month, day,
-                    composer, original_year, original_month, original_day, {}
+                    composer, original_year, original_month, original_day,
+                    CASE source WHEN 'local' THEN abs(mtime) ELSE 0 END, {}, {}
              FROM tracks WHERE id > ?1 AND id <= ?2 AND source <> 'unknown' ORDER BY id",
+            crate::lyrics::held::SHOWN,
             texts.join(", ")
         )
     });
@@ -1419,6 +1431,8 @@ pub fn scan_range(
             bit_depth: row.get::<_, i64>(19)? as u8,
             rating: row.get::<_, i64>(20)? as u8,
             added: row.get::<_, i64>(21)?,
+            modified: row.get::<_, i64>(34)?.clamp(0, u32::MAX.into()) as u32,
+            lyrics: row.get(35)?,
             track_gain_db: row.get(22)?,
             album_gain_db: row.get(23)?,
             bpm: row.get(24)?,
@@ -1434,7 +1448,7 @@ pub fn scan_range(
                 day: row.get::<_, i64>(33)? as u8,
             },
             texts: std::array::from_fn(|at| {
-                row.get_ref(34 + at)
+                row.get_ref(36 + at)
                     .ok()
                     .and_then(|value| value.as_str().ok())
                     .unwrap_or("")

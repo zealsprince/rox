@@ -2285,6 +2285,29 @@ fn schema_41() -> serde_json::Value {
     schema
 }
 
+/// The schema at 42: 41 plus what each track has for lyrics.
+fn schema_42() -> serde_json::Value {
+    let mut schema = schema_41();
+    schema["user_version"] = 42.into();
+
+    let master = schema["master"].as_array_mut().unwrap();
+    let tracks = master
+        .iter_mut()
+        .find(|row| row[0] == "table" && row[1] == "tracks")
+        .unwrap();
+    let last = "mb_disc_id TEXT NOT NULL DEFAULT ''";
+    let sql = tracks[3].as_str().unwrap();
+    assert_eq!(sql.matches(last).count(), 1);
+    tracks[3] = sql
+        .replace(last, &format!("{last}, lyrics INTEGER NOT NULL DEFAULT 0"))
+        .into();
+
+    let columns = schema["tables"]["tracks"].as_array_mut().unwrap();
+    let next = columns.len();
+    columns.push(serde_json::json!([next, "lyrics", "INTEGER", 1, "0", 0, 0]));
+    schema
+}
+
 #[test]
 fn every_text_tag_has_a_column_the_ladder_made() {
     let names: Vec<&str> = MORE_TAGS_COLUMNS.iter().map(|(name, ..)| *name).collect();
@@ -2310,7 +2333,7 @@ fn the_more_tags_step_owes_local_files_a_reread() {
 
     init_schema(&conn).unwrap();
 
-    assert_eq!(schema_of(&conn), schema_41());
+    assert_eq!(schema_of(&conn), schema_42());
     let rows: Vec<(String, i64, i64, Option<bool>, String)> = conn
         .prepare(
             "SELECT source, mtime, original_year, compilation, label
@@ -2326,7 +2349,7 @@ fn the_more_tags_step_owes_local_files_a_reread() {
     assert_eq!(
         rows,
         [
-            ("local".into(), 0, 0, None, String::new()),
+            ("local".into(), -500, 0, None, String::new()),
             ("plugin:demo".into(), 600, 0, None, String::new()),
         ],
         "the local file is owed a re-read for its tags"
@@ -2412,7 +2435,7 @@ fn the_listen_time_step_stamps_when_it_ran_and_keeps_every_listen() {
     init_schema(&conn).unwrap();
     let after = now();
 
-    assert_eq!(schema_of(&conn), schema_41());
+    assert_eq!(schema_of(&conn), schema_42());
     let began = crate::listen_time::began(&conn).unwrap();
     assert!(
         (before..=after).contains(&began),
@@ -2435,9 +2458,9 @@ fn a_fresh_library_ends_at_41_with_every_step_run() {
     let conn = Connection::open(tmp.path().join("library.db")).unwrap();
     init_schema(&conn).unwrap();
 
-    assert_eq!(latest_version(), 41);
+    assert_eq!(latest_version(), 42);
     assert_eq!(LAST_V1_VERSION, 31);
-    assert_eq!(schema_of(&conn), schema_41());
+    assert_eq!(schema_of(&conn), schema_42());
 }
 
 #[test]
@@ -2503,7 +2526,7 @@ fn the_folders_step_keeps_the_folders_a_library_at_37_already_has() {
 
     init_schema(&conn).unwrap();
 
-    assert_eq!(schema_of(&conn), schema_41());
+    assert_eq!(schema_of(&conn), schema_42());
     let folders = playlist_folders::load(&conn).unwrap();
     assert_eq!(folders.playlist_path(rain, "Rain"), "Mood / Rain");
 }
@@ -2576,7 +2599,7 @@ fn the_playlists_step_keeps_every_playlist_and_member_and_never_hands_out_their_
 
     init_schema(&conn).unwrap();
 
-    assert_eq!(schema_of(&conn), schema_41());
+    assert_eq!(schema_of(&conn), schema_42());
     assert_eq!(dump(&conn, playlists_sql), playlists_before);
     assert_eq!(dump(&conn, members_sql), members_before);
 
@@ -2634,7 +2657,7 @@ fn a_library_1_36_4_left_runs_only_the_steps_after_it() {
     // The baseline would fail on its first CREATE TABLE, so a clean run means it was skipped.
     init_schema(&conn).unwrap();
 
-    assert_eq!(schema_of(&conn), schema_41());
+    assert_eq!(schema_of(&conn), schema_42());
     let rows: Vec<(String, i64, String)> = conn
         .prepare("SELECT source, mtime, composer FROM tracks ORDER BY source")
         .unwrap()
@@ -2645,7 +2668,7 @@ fn a_library_1_36_4_left_runs_only_the_steps_after_it() {
     assert_eq!(
         rows,
         [
-            ("local".into(), 0, String::new()),
+            ("local".into(), -500, String::new()),
             ("plugin:demo".into(), 600, String::new()),
         ],
         "the local file is owed a re-read for its composer"
@@ -2671,7 +2694,7 @@ fn a_library_at_the_latest_step_runs_nothing() {
         .query_row("SELECT mtime FROM tracks", [], |r| r.get(0))
         .unwrap();
     assert_eq!(mtime, 500, "no step ran, so nothing was owed a re-read");
-    assert_eq!(schema_of(&conn), schema_41());
+    assert_eq!(schema_of(&conn), schema_42());
 }
 
 #[test]
@@ -2795,7 +2818,11 @@ fn a_rescan_step_leaves_a_plugin_picks_age_and_the_pick_survives_expiry() {
         )
         .unwrap()
     };
-    assert_eq!(mtime("local"), 0, "the local file is owed a re-read");
+    assert_eq!(
+        mtime("local"),
+        -now,
+        "the local file is owed a re-read and keeps its date"
+    );
     assert_eq!(mtime("plugin:demo"), now, "the pick keeps its age");
 
     let cutoff = now - crate::members::PICK_KEEP_SECS;
@@ -3264,4 +3291,28 @@ fn a_tracks_custom_tags_are_replaced_with_it_and_go_with_it() {
 
     conn.execute("DELETE FROM tracks", []).unwrap();
     assert!(kept(&conn).is_empty());
+}
+
+#[test]
+fn a_file_owed_a_reread_keeps_the_date_it_shows() {
+    let tmp = tempfile::tempdir().unwrap();
+    let conn = Connection::open(tmp.path().join("library.db")).unwrap();
+    run_ladder(&conn, &super::schema::MIGRATIONS[..6]).unwrap();
+    conn.execute(
+        "INSERT INTO tracks (source, path, title, artist, album_artist, album, genre, year,
+                             track_no, duration_ms, size, mtime)
+         VALUES ('local', '/m/a.flac', 'L', 'A', 'A', 'B', '', 0, 0, 0, 10, 500),
+                ('plugin:demo', 'p', 'P', 'A', 'A', 'B', '', 0, 0, 0, 0, 600)",
+        [],
+    )
+    .unwrap();
+
+    init_schema(&conn).unwrap();
+
+    let known = local_files(&conn).unwrap();
+    assert_ne!(known["/m/a.flac"], (500, 10), "the scan reads it again");
+
+    let mut dates = Vec::new();
+    scan_range(&conn, 0, i64::MAX, |row| dates.push(row.modified)).unwrap();
+    assert_eq!(dates, [500, 0], "a plugin's track has no file to date");
 }

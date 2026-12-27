@@ -69,6 +69,14 @@ pub(super) const MIGRATIONS: &[crate::migrate::Migration] = &[
         up: |_| Ok(()),
         rescan: true,
     },
+    // Owes a reread because no earlier scan recorded whether a file's tag holds lyrics.
+    crate::migrate::Migration {
+        name: "lyrics",
+        up: |conn| {
+            conn.execute_batch("ALTER TABLE tracks ADD COLUMN lyrics INTEGER NOT NULL DEFAULT 0;")
+        },
+        rescan: true,
+    },
 ];
 
 /// Spelled out, never built from `text_tags::TextTag`: a step runs once, so a tag added to the
@@ -134,8 +142,10 @@ pub(super) fn run_ladder(
 }
 
 /// Local files only. On a plugin row mtime is a pick's age, and a zero one expires the pick.
+/// Negative, no file matches it, and the date a track shows is still there to read until the
+/// scan gets to the file.
 fn reset_mtimes(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute_batch("UPDATE tracks SET mtime = 0 WHERE source = 'local';")
+    conn.execute_batch("UPDATE tracks SET mtime = -mtime WHERE source = 'local' AND mtime > 0;")
 }
 
 /// The SQL that makes the schema 1.36.4 leaves. Public for tests elsewhere that need a library

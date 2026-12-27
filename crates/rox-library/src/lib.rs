@@ -137,4 +137,6 @@ pub struct TrackRow {
     pub custom_tags: Vec<(String, String)>,
     pub size: u64,
     pub mtime: i64,
+    /// Whether the file's tag holds lyrics.
+    pub lyrics: bool,
 }

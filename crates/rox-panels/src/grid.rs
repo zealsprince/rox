@@ -7,10 +7,10 @@ use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use gpui::{
-    Along, AnyElement, App, Axis, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, ObjectFit, Pixels,
-    ScrollStrategy, ScrollWheelEvent, SharedString, Size, Subscription, WeakEntity, Window, canvas,
-    div, img, prelude::*, px, size, svg,
+    Along, AnyElement, AnyView, App, Axis, Bounds, Context, Div, Entity, EventEmitter, FocusHandle,
+    Focusable, ImageSource, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
+    ObjectFit, Pixels, ScrollStrategy, ScrollWheelEvent, SharedString, Size, StyleRefinement,
+    Subscription, WeakEntity, Window, canvas, div, img, prelude::*, px, size, svg,
 };
 use gpui_component::button::Button;
 use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
@@ -34,6 +34,7 @@ use crate::design::{palette, tokens};
 use crate::grid_core::{self, GridCore};
 use crate::panel::{self, AppState, PageBody, PanelChrome, PanelSettings, Query, Section, toggle};
 use crate::panel_settings;
+use crate::preview::{self, Preview};
 use crate::query::search::{SearchBox, SearchEvent};
 use crate::query::shared_query::{
     QueryFields, QueryFieldsMut, QueryFilter, QuerySource, SharedQueryEvent,
@@ -43,6 +44,9 @@ use crate::settings::ui as settings_ui;
 use crate::thumbs::Thumb;
 
 mod settings_pages;
+mod wall;
+
+use wall::{Spot, Stage, Wall};
 
 /// The top is the stored thumbnail's long side, so scrubbing never upscales.
 const TILE_MIN: f32 = 96.;
@@ -205,6 +209,9 @@ pub struct GridConfig {
     #[serde(default)]
     pub label_tracks: bool,
 
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub animated: bool,
+
     #[serde(default, skip_serializing_if = "is_zero")]
     pub scroll: usize,
 }
@@ -244,6 +251,7 @@ impl Default for GridConfig {
             label_last_played: false,
             label_duration: false,
             label_tracks: false,
+            animated: true,
             scroll: 0,
         }
     }
@@ -431,6 +439,17 @@ pub struct GridPanel {
     order_control: Entity<OrderControl>,
     focus: FocusHandle,
     wait: Entity<LibraryWait>,
+    preview: Entity<Preview>,
+    /// The pointer left the window, with `hovered` still on the last tile it crossed.
+    pointer_away: bool,
+    /// The tile `preview` is aimed at.
+    aimed: Option<usize>,
+    /// Whether `preview` had a frame to show at the last draw.
+    on_show: bool,
+    spot: Rc<std::cell::Cell<Option<Spot>>>,
+    wall: Entity<Wall>,
+    stage: Entity<Stage>,
+    _preview_changed: Subscription,
     _library_changed: Subscription,
     _thumbs_changed: Subscription,
     _search_events: Subscription,
@@ -514,6 +533,19 @@ impl GridPanel {
             .new(|cx| OrderControl::new(Kind::Album, Some(Cut::Album), state.library.clone(), cx));
         rox_panel_api::order::enlist(cx);
 
+        let panel_id = cx.entity_id();
+        let library = state.library.clone();
+        let preview = cx.new(|cx| Preview::new(panel_id, library, cx));
+        // The wall gives the tile up when the clip has something to show, and takes it back.
+        let _preview_changed = cx.observe(&preview, |this: &mut Self, preview, cx| {
+            if preview.read(cx).frame().is_some() != this.on_show {
+                cx.notify();
+            }
+        });
+        let grid = cx.entity();
+        let wall = cx.new(|cx| Wall::new(&grid, cx));
+        let stage = cx.new(|cx| Stage::new(grid.downgrade(), &preview, cx));
+
         let mut this = GridPanel {
             state,
             config,
@@ -524,6 +556,14 @@ impl GridPanel {
             order_control,
             focus,
             wait,
+            preview,
+            pointer_away: false,
+            aimed: None,
+            on_show: false,
+            spot: Rc::default(),
+            wall,
+            stage,
+            _preview_changed,
             _library_changed,
             _thumbs_changed,
             _search_events,
@@ -837,24 +877,26 @@ impl GridPanel {
         true
     }
 
+    /// The track an album's cover comes from. None for tracks that only share a missing album.
+    fn art_id(&self, ix: usize, cx: &App) -> Option<i64> {
+        let cell = self.cells.get(ix)?;
+        let row = *self.view.get(cell.start)?;
+        let projection = self.state.library.read(cx).projection()?;
+
+        projection
+            .resolve(row)
+            .wears_art(cell.len as usize)
+            .then(|| projection.db_id[row as usize])
+    }
+
     fn art_path(&mut self, ix: usize, cx: &Context<Self>) -> Option<PathBuf> {
         if let Some(art) = self.cells.get(ix).and_then(|cell| cell.art.clone()) {
             return art;
         }
-        let path = {
+        let path = self.art_id(ix, cx).and_then(|id| {
             let library = self.state.library.read(cx);
-            let id = self.cells.get(ix).and_then(|cell| {
-                let projection = library.projection()?;
-                let row = *self.view.get(cell.start)?;
-
-                if !projection.resolve(row).wears_art(cell.len as usize) {
-                    return None;
-                }
-                Some(projection.db_id[row as usize])
-            });
-            id.and_then(|id| library.paths_for(&[id]).ok())
-                .and_then(|mut paths| paths.pop())
-        };
+            library.paths_for(&[id]).ok()?.pop()
+        });
         if let Some(cell) = self.cells.get_mut(ix) {
             cell.art = Some(path.clone());
         }
@@ -1155,52 +1197,18 @@ impl GridPanel {
                 .update(cx, |thumbs, cx| thumbs.get(&path, cx)),
             None => Thumb::Missing,
         };
-        // Round the image itself, not just the tile: gpui content masks stay rectangular.
-        let radius = side * (self.config.rounding / 200.);
-        let desaturated = self.desaturated(ix);
-        let content: AnyElement = match thumb {
-            Thumb::Ready(image) => img(image)
-                .size_full()
-                .overflow_hidden()
-                .object_fit(ObjectFit::Cover)
-                .grayscale(desaturated)
-                .rounded(radius)
-                .into_any_element(),
-            _ => div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    svg()
-                        .path(icons::MUSIC)
-                        .size(px(24.))
-                        .text_color(palette::text_faint()),
-                )
-                .into_any_element(),
-        };
         let labels = self.config.labels;
-        let cover = div()
-            .w(side)
-            .h(side)
-            .relative()
-            .overflow_hidden()
-            .rounded(radius)
-            .bg(palette::bg_elevated())
-            .child(content)
-            .when(!labels && self.core.hovered == Some(ix), |d| {
-                d.child(self.label(ix, cx))
-            })
-            .when(self.core.selected.contains(&ix), |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .border_2()
-                        .rounded(radius)
-                        .border_color(palette::accent()),
-                )
-            });
+        let cover = match self.moves(ix) {
+            true => div().size(side),
+            false => {
+                let art = match thumb {
+                    Thumb::Ready(image) => Some(image.into()),
+                    _ => None,
+                };
+                self.cover(ix, side, art, cx)
+            }
+        };
+        let cover = cover.children(self.spot_probe(ix));
         div()
             .id(ix)
             .w(side)
@@ -1234,6 +1242,55 @@ impl GridPanel {
             .child(cover)
             .when(labels, |d| d.child(self.caption(ix, side, cx)))
             .into_any_element()
+    }
+
+    /// The tile's square: the art, or a stand-in for none, with what's marked over it.
+    fn cover(&self, ix: usize, side: Pixels, art: Option<ImageSource>, cx: &App) -> Div {
+        // Round the image itself, not just the tile: gpui content masks stay rectangular.
+        let radius = side * (self.config.rounding / 200.);
+        let content: AnyElement = match art {
+            Some(image) => img(image)
+                .size_full()
+                .overflow_hidden()
+                .object_fit(ObjectFit::Cover)
+                .grayscale(self.desaturated(ix))
+                .rounded(radius)
+                .into_any_element(),
+            None => div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    svg()
+                        .path(icons::MUSIC)
+                        .size(px(24.))
+                        .text_color(palette::text_faint()),
+                )
+                .into_any_element(),
+        };
+
+        div()
+            .w(side)
+            .h(side)
+            .relative()
+            .overflow_hidden()
+            .rounded(radius)
+            .bg(palette::bg_elevated())
+            .child(content)
+            .when(!self.config.labels && self.core.hovered == Some(ix), |d| {
+                d.child(self.label(ix, cx))
+            })
+            .when(self.core.selected.contains(&ix), |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .border_2()
+                        .rounded(radius)
+                        .border_color(palette::accent()),
+                )
+            })
     }
 
     fn cell_labels(&self, ix: usize, cx: &App) -> TileLabels {
@@ -1463,6 +1520,34 @@ impl GridPanel {
         base
     }
 
+    fn list(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let axis = self.axis();
+        let side = self.tile_side();
+        let line_count = self.cells.len().div_ceil(self.lanes());
+        let line_extent = match axis {
+            Axis::Vertical => side + px(self.label_height()),
+            Axis::Horizontal => side,
+        };
+        let item_sizes: Rc<Vec<Size<Pixels>>> = Rc::new(vec![size(side, line_extent); line_count]);
+        let entity = cx.entity();
+
+        match axis {
+            Axis::Vertical => {
+                v_virtual_list(entity, "album-grid", item_sizes, |this, range, _, cx| {
+                    this.lines(range, cx)
+                })
+            }
+            Axis::Horizontal => {
+                h_virtual_list(entity, "album-grid", item_sizes, |this, range, _, cx| {
+                    this.lines(range, cx)
+                })
+            }
+        }
+        .track_scroll(&self.core.scroll)
+        .gap(px(self.config.gap))
+        .size_full()
+    }
+
     fn lines(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<Div> {
         let axis = self.axis();
         // The list spaced its lines by the last cross, so the tiles keep it until the redraw
@@ -1479,7 +1564,9 @@ impl GridPanel {
             .along(axis.invert());
         if measured > px(0.) && measured != self.core.cross {
             self.core.cross = measured;
-            cx.notify();
+            // Past this draw: a notify made during one redraws nothing and reaches no observer.
+            let grid = cx.entity_id();
+            cx.defer(move |cx| cx.notify(grid));
         }
         let gap = px(self.config.gap);
         let vertical = self.config.vertical;
@@ -1850,11 +1937,12 @@ impl GridPanel {
             });
         }
 
+        self.aim(cx);
+
         self.core.caption_scale = palette::row_scale();
         let axis = self.axis();
         let lanes = self.lanes();
         let line_count = self.cells.len().div_ceil(lanes);
-        let side = self.tile_side();
         self.core.settle_follow(lanes);
 
         let dt = self.core.last_tick.elapsed().as_secs_f32().min(0.05);
@@ -1913,7 +2001,8 @@ impl GridPanel {
                 });
             }
             self.core.dim_fading = fading;
-            if fading {
+            // A frame of the clip can take the last step, and the wall doesn't draw for one.
+            if fading || self.aimed.is_some() {
                 window.request_animation_frame();
             }
         }
@@ -1987,30 +2076,6 @@ impl GridPanel {
                 })
                 .into_any_element()
         } else {
-            let entity = cx.entity();
-
-            let line_extent = if self.config.vertical {
-                side + px(self.label_height())
-            } else {
-                side
-            };
-            let item_sizes: Rc<Vec<Size<Pixels>>> =
-                Rc::new(vec![size(side, line_extent); line_count]);
-            let list = match axis {
-                Axis::Vertical => {
-                    v_virtual_list(entity, "album-grid", item_sizes, |this, range, _, cx| {
-                        this.lines(range, cx)
-                    })
-                }
-                Axis::Horizontal => {
-                    h_virtual_list(entity, "album-grid", item_sizes, |this, range, _, cx| {
-                        this.lines(range, cx)
-                    })
-                }
-            }
-            .track_scroll(&self.core.scroll)
-            .gap(px(self.config.gap))
-            .size_full();
             let scrollbar = match axis {
                 Axis::Vertical => Scrollbar::vertical(&self.core.scroll),
                 Axis::Horizontal => Scrollbar::horizontal(&self.core.scroll),
@@ -2053,7 +2118,18 @@ impl GridPanel {
                         cx.notify();
                     }))
                 })
-                .child(list)
+                .child(
+                    AnyView::from(self.wall.clone()).cached(StyleRefinement::default().size_full()),
+                )
+                .when(self.aimed.is_some(), |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .overflow_hidden()
+                            .child(self.stage.clone()),
+                    )
+                })
                 // The drag-scroll's window handlers arm in a paint pass. The lines closure can't arm
                 // them, since it also runs during layout.
                 .child(
@@ -2063,6 +2139,17 @@ impl GridPanel {
                         let weak = cx.entity().downgrade();
                         move |_, _, window, _| {
                             let scroll = scroll.clone();
+                            preview::watch_pointer(
+                                weak.clone(),
+                                window,
+                                |this: &mut Self, here, cx| {
+                                    if this.pointer_away == here {
+                                        this.pointer_away = !here;
+                                        cx.notify();
+                                    }
+                                },
+                            );
+
                             let weak = weak.clone();
                             panel::flick_on_paint_axis(&flick, axis, window, move |d, cx| {
                                 let base = scroll.base_handle().clone();
@@ -2351,6 +2438,26 @@ mod tests {
     }
 
     #[test]
+    fn a_grid_saved_without_the_animated_setting_has_it_on() {
+        let load = |value: serde_json::Value| -> GridConfig {
+            panel::config_from_info(&rox_dock::PanelInfo::panel(value))
+        };
+        assert!(load(serde_json::json!({ "tile": 128.0 })).animated);
+
+        let saved = serde_json::to_value(GridConfig::default()).unwrap();
+        assert!(
+            saved.get("animated").is_none(),
+            "a saved grid reads as it was"
+        );
+
+        let off = GridConfig {
+            animated: false,
+            ..GridConfig::default()
+        };
+        assert!(!load(serde_json::to_value(&off).unwrap()).animated);
+    }
+
+    #[test]
     fn builtin_presets_round_trip_through_the_dump() {
         let presets = builtin_presets();
         let keys: HashSet<&str> = presets.iter().map(|(key, _)| *key).collect();
@@ -2383,6 +2490,7 @@ mod tests {
             assert_eq!(back.label_duration, config.label_duration, "{key}");
             assert_eq!(back.label_tracks, config.label_tracks, "{key}");
             assert_eq!(back.order, config.order, "{key}");
+            assert_eq!(back.animated, config.animated, "{key}");
             assert!(back.label_align == config.label_align, "{key}");
             assert!(back.chrome.title.is_none(), "{key}");
         }

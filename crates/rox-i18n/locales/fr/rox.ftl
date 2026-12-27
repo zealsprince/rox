@@ -1214,6 +1214,7 @@ grid-dim-amount = Intensité
     .description = À quel point les autres pochettes s'estompent ; 100 % les masque
 grid-desaturate = Désaturer pendant la lecture
     .description = Passer en gris toutes les pochettes sauf celle de l'album en cours ; le survol rend sa couleur à une tuile
+grid-animated = Lit la pochette animée de l'album sous le pointeur, ou de l'album sélectionné, depuis le dossier de l'album, comme cover.gif, cover.webp ou cover.mp4
 grid-always = Toujours
     .description = Garder les pochettes en retrait même quand rien ne joue ; seule la tuile survolée s'affiche pleinement
 grid-show-titles = Afficher les titres
@@ -5410,6 +5411,7 @@ folder-tree-preset-search = Recherche
 folder-tree-preset-now-playing = En cours
 
 ## Art panel
+art-animated = Lit la pochette animée de l'album sous le pointeur, ou de l'album au premier plan, depuis le dossier de l'album, comme cover.gif, cover.webp ou cover.mp4
 art-always = Garder les pochettes en retrait même quand rien ne joue ; seule une pochette survolée s'affiche en entier
 art-covers-section = Pochettes
 art-desaturate = Passer en gris toutes les pochettes sauf celle de l'album en cours ; le survol rend sa couleur à une pochette

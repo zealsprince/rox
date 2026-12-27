@@ -1205,6 +1205,7 @@ grid-dim-amount = Intensidade
     .description = Quanto as outras capas apagam; 100% as esconde
 grid-desaturate = Dessaturar durante a reprodução
     .description = Deixar todas as capas menos a do álbum tocando em tons de cinza; passar o mouse traz a cor de um bloco de volta
+grid-animated = Reproduz a capa animada do álbum sob o ponteiro, ou do álbum selecionado, a partir da pasta do álbum, como cover.gif, cover.webp ou cover.mp4
 grid-always = Sempre
     .description = Manter as capas recuadas mesmo quando nada toca; só um bloco sob o mouse aparece por inteiro
 grid-show-titles = Mostrar títulos
@@ -5348,6 +5349,7 @@ folder-tree-preset-search = Busca
 folder-tree-preset-now-playing = Tocando agora
 
 ## Art panel
+art-animated = Reproduz a capa animada do álbum sob o ponteiro, ou do álbum à frente, a partir da pasta do álbum, como cover.gif, cover.webp ou cover.mp4
 art-always = Manter as capas recuadas mesmo quando nada toca; só uma capa sob o mouse aparece por inteiro
 art-covers-section = Capas
 art-desaturate = Deixar todas as capas menos a do álbum tocando em tons de cinza; passar o mouse traz a cor de uma capa de volta

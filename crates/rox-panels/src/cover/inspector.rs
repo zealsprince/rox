@@ -1,6 +1,7 @@
 //! The cover inspector: one window that shows a cover panel's art at full size, fitted on open,
 //! with wheel zoom about the pointer and drag to pan. It holds the image it was opened on and
-//! never follows the playing track. It shows the raw art, never the panel's disc rendering.
+//! never follows the playing track. It shows the raw art, never the panel's disc rendering. An
+//! album's moving cover is one more of its pictures, and plays for as long as it's the one shown.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -15,12 +16,15 @@ use gpui::{
 use gpui_component::Root;
 use image::Frame;
 use rox_core::settings::{LayoutSize, Settings};
+use rox_library::art::{AnimatedCover, Moving};
 use rox_panel_kit::ui as settings_ui;
+use rox_services::clip;
 
 use super::ArtPick;
 use crate::assets::icons;
 use crate::design::{palette, tokens};
 use crate::panel;
+use crate::reel::{self, Found, Reel, Screen};
 
 actions!(
     cover_inspector,
@@ -67,16 +71,23 @@ struct OpenInspector(WindowHandle<Root>, WeakEntity<CoverInspector>);
 
 impl Global for OpenInspector {}
 
-/// Shows `image` in the inspector, opening it or replacing what it shows and raising it.
-/// `track` is the local file the image came from, which lets the window step through that
+/// What the window opens on.
+#[derive(Clone)]
+pub enum Shown {
+    Still(Arc<Image>),
+    Clip(AnimatedCover),
+}
+
+/// Shows `shown` in the inspector, opening it or replacing what it shows and raising it.
+/// `track` is the local file the picture came from, which lets the window step through that
 /// file's other art.
-pub fn open(player: EntityId, image: Arc<Image>, track: Option<PathBuf>, cx: &mut App) {
+pub fn open(player: EntityId, shown: Shown, track: Option<PathBuf>, cx: &mut App) {
     if let Some(OpenInspector(handle, inspector)) = cx.try_global::<OpenInspector>()
         && let Some(inspector) = inspector.upgrade()
     {
-        let (handle, image, track) = (*handle, image.clone(), track.clone());
+        let (handle, shown, track) = (*handle, shown.clone(), track.clone());
         let raised = handle.update(cx, |_, window, cx| {
-            inspector.update(cx, |this, cx| this.show(player, image, track, window, cx));
+            inspector.update(cx, |this, cx| this.show(player, shown, track, window, cx));
             window.activate_window();
         });
         if raised.is_ok() {
@@ -103,7 +114,7 @@ pub fn open(player: EntityId, image: Arc<Image>, track: Option<PathBuf>, cx: &mu
             move |window, cx| {
                 let inspector = cx.new(|cx| {
                     let mut this = CoverInspector::new(player, window, cx);
-                    this.show(player, image, track, window, cx);
+                    this.show(player, shown, track, window, cx);
                     this
                 });
                 *made.borrow_mut() = Some(inspector.downgrade());
@@ -123,19 +134,71 @@ enum Decoded {
     Ready(Arc<RenderImage>, [u32; 2]),
 }
 
+enum Art {
+    Still(Arc<Image>, Decoded),
+    /// The album's moving cover. The window's reel has its frames while it's the one shown.
+    Clip(Clip),
+}
+
+enum Clip {
+    Plays(AnimatedCover),
+    /// A video, with no working ffmpeg to play it.
+    NeedsFfmpeg(AnimatedCover),
+    Failed(AnimatedCover),
+}
+
+impl Clip {
+    fn of(found: Found) -> Option<Clip> {
+        match found {
+            Found::Nothing => None,
+            Found::Plays(cover) => Some(Clip::Plays(cover)),
+            Found::NeedsFfmpeg(cover) => Some(Clip::NeedsFfmpeg(cover)),
+        }
+    }
+
+    fn cover(&self) -> &AnimatedCover {
+        match self {
+            Clip::Plays(cover) | Clip::NeedsFfmpeg(cover) | Clip::Failed(cover) => cover,
+        }
+    }
+}
+
 struct Picture {
-    image: Arc<Image>,
+    art: Art,
     /// The first kind that returned this image. Unknown until the track's art is read.
     kind: Option<ArtPick>,
-    decoded: Decoded,
 }
 
 impl Picture {
-    fn new(image: Arc<Image>) -> Self {
+    fn still(image: Arc<Image>, kind: Option<ArtPick>) -> Self {
         Picture {
-            image,
+            art: Art::Still(image, Decoded::Pending),
+            kind,
+        }
+    }
+
+    fn clip(clip: Clip) -> Self {
+        Picture {
+            art: Art::Clip(clip),
             kind: None,
-            decoded: Decoded::Pending,
+        }
+    }
+
+    fn is_clip(&self) -> bool {
+        matches!(self.art, Art::Clip(_))
+    }
+
+    fn image_id(&self) -> Option<u64> {
+        match &self.art {
+            Art::Still(image, _) => Some(image.id()),
+            Art::Clip(_) => None,
+        }
+    }
+
+    fn into_decoded(self) -> Option<Arc<RenderImage>> {
+        match self.art {
+            Art::Still(_, Decoded::Ready(decoded, _)) => Some(decoded),
+            _ => None,
         }
     }
 }
@@ -158,6 +221,8 @@ pub struct CoverInspector {
     track: Option<PathBuf>,
     pictures: Vec<Picture>,
     index: usize,
+    /// Plays the clip while it's the picture shown.
+    reel: Option<Reel>,
     placement: Option<Placement>,
     viewport: [f32; 2],
     /// Follows the window's size until the user zooms.
@@ -166,6 +231,7 @@ pub struct CoverInspector {
     generation: u64,
     focus: FocusHandle,
     _release: Subscription,
+    _activation: Subscription,
 }
 
 impl CoverInspector {
@@ -182,18 +248,20 @@ impl CoverInspector {
         });
 
         let _release = cx.on_release(|this, cx| {
-            for picture in this.pictures.drain(..) {
-                if let Decoded::Ready(decoded, _) = picture.decoded {
-                    cx.drop_image(decoded, None);
-                }
+            this.stop_reel(cx);
+            for decoded in this.pictures.drain(..).filter_map(Picture::into_decoded) {
+                cx.drop_image(decoded, None);
             }
         });
+
+        let _activation = cx.observe_window_activation(window, |this, _, cx| this.recheck(cx));
 
         CoverInspector {
             player,
             track: None,
             pictures: Vec::new(),
             index: 0,
+            reel: None,
             placement: None,
             viewport: [0.0; 2],
             fitted: true,
@@ -201,25 +269,28 @@ impl CoverInspector {
             generation: 0,
             focus: cx.focus_handle(),
             _release,
+            _activation,
         }
     }
 
     fn show(
         &mut self,
         player: EntityId,
-        image: Arc<Image>,
+        shown: Shown,
         track: Option<PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        for picture in self.pictures.drain(..) {
-            if let Decoded::Ready(decoded, _) = picture.decoded {
-                cx.drop_image(decoded, Some(window));
-            }
+        self.stop_reel(cx);
+        for decoded in self.pictures.drain(..).filter_map(Picture::into_decoded) {
+            cx.drop_image(decoded, Some(window));
         }
 
         self.player = player;
-        self.pictures.push(Picture::new(image.clone()));
+        self.pictures.push(match shown {
+            Shown::Still(image) => Picture::still(image, None),
+            Shown::Clip(cover) => Picture::clip(Clip::Plays(cover)),
+        });
         self.index = 0;
         self.track = track.clone();
         self.generation += 1;
@@ -229,18 +300,18 @@ impl CoverInspector {
         cx.notify();
 
         if let Some(track) = track {
-            self.gather(track, image, cx);
+            self.gather(track, cx);
         }
     }
 
     /// Reads every kind of art the track holds, so the window can step through them.
-    fn gather(&mut self, track: PathBuf, shown: Arc<Image>, cx: &mut Context<Self>) {
+    fn gather(&mut self, track: PathBuf, cx: &mut Context<Self>) {
         let generation = self.generation;
 
         cx.spawn(async move |this, cx| {
             let found = cx
                 .background_executor()
-                .spawn(async move { art_of(&track) })
+                .spawn(async move { (art_of(&track), Found::beside(&track)) })
                 .await;
 
             this.update(cx, |this, cx| {
@@ -248,20 +319,32 @@ impl CoverInspector {
                     return;
                 }
 
-                let (found, at) = distinct(found, |(_, image)| image.id(), shown.id());
-                let Some(at) = at else {
+                let (stills, moving) = found;
+                let mut pictures: Vec<Picture> = distinct(stills, |(_, image)| image.id())
+                    .into_iter()
+                    .map(|(kind, image)| Picture::still(image, Some(kind)))
+                    .collect();
+                if let Some(clip) = Clip::of(moving) {
+                    let front = pictures
+                        .iter()
+                        .position(|picture| picture.kind == Some(ArtPick::Front));
+                    pictures.insert(after(front), Picture::clip(clip));
+                }
+
+                let Some(shown) = this.current() else {
+                    return;
+                };
+                let same = |picture: &Picture| match shown.is_clip() {
+                    true => picture.is_clip(),
+                    false => picture.image_id() == shown.image_id(),
+                };
+                let Some(at) = pictures.iter().position(same) else {
                     return;
                 };
 
-                let mut pictures: Vec<Picture> = found
-                    .into_iter()
-                    .map(|(kind, image)| Picture {
-                        kind: Some(kind),
-                        ..Picture::new(image)
-                    })
-                    .collect();
+                // What's shown keeps its decode, and a clip that failed since stays failed.
                 let current = this.pictures.swap_remove(this.index);
-                pictures[at].decoded = current.decoded;
+                pictures[at].art = current.art;
 
                 this.pictures = pictures;
                 this.index = at;
@@ -273,14 +356,15 @@ impl CoverInspector {
     }
 
     fn decode_current(&mut self, cx: &mut Context<Self>) {
-        let Some(picture) = self.pictures.get(self.index) else {
+        let Some(Picture {
+            art: Art::Still(image, Decoded::Pending),
+            ..
+        }) = self.pictures.get(self.index)
+        else {
             return;
         };
-        if !matches!(picture.decoded, Decoded::Pending) {
-            return;
-        }
 
-        let image = picture.image.clone();
+        let image = image.clone();
         let generation = self.generation;
         cx.spawn(async move |this, cx| {
             let decoded = cx
@@ -295,15 +379,18 @@ impl CoverInspector {
                 if this.generation != generation {
                     return;
                 }
-                let Some(picture) = this
+                let slot = this
                     .pictures
                     .iter_mut()
-                    .find(|picture| picture.image.id() == image.id())
-                else {
+                    .find_map(|picture| match &mut picture.art {
+                        Art::Still(held, slot) if held.id() == image.id() => Some(slot),
+                        _ => None,
+                    });
+                let Some(slot) = slot else {
                     return;
                 };
 
-                picture.decoded = match decoded {
+                *slot = match decoded {
                     Some((decoded, pixels)) => Decoded::Ready(decoded, pixels),
                     None => {
                         log::warn!("cover inspector: the image did not decode");
@@ -321,10 +408,80 @@ impl CoverInspector {
         self.pictures.get(self.index)
     }
 
+    /// What there is to draw, a clip's frame on show included.
+    fn drawn(&self) -> Option<Arc<RenderImage>> {
+        match &self.current()?.art {
+            Art::Still(_, Decoded::Ready(decoded, _)) => Some(decoded.clone()),
+            Art::Still(..) => None,
+            Art::Clip(_) => self.reel.as_ref()?.face().shown(),
+        }
+    }
+
     fn pixels(&self) -> Option<[f32; 2]> {
-        match self.current()?.decoded {
-            Decoded::Ready(_, [w, h]) => Some([w as f32, h as f32]),
-            _ => None,
+        let size = match &self.current()?.art {
+            Art::Still(_, Decoded::Ready(_, size)) => *size,
+            Art::Still(..) => return None,
+            Art::Clip(_) => pixel_size(self.drawn()?.as_ref()),
+        };
+        Some(size.map(|side| side as f32))
+    }
+
+    /// Keeps the reel in step with the picture shown. Call it from render only: each call lets
+    /// the next frame come.
+    fn turn_reel(&mut self, cx: &mut Context<Self>) {
+        let cover = match self.current().map(|picture| &picture.art) {
+            Some(Art::Clip(Clip::Plays(cover))) => cover.clone(),
+            _ => return self.stop_reel(cx),
+        };
+
+        let reel = self
+            .reel
+            .get_or_insert_with(|| Reel::new(cover, clip::MAX_SIDE, cx.entity_id(), cx));
+        // A held clip still needs its first frame.
+        let held = rox_core::settings::reduce_motion() && reel.face().shown().is_some();
+        reel.drew(!held, clip::MAX_SIDE);
+    }
+
+    /// Asks again for a video that had no working ffmpeg, which can be set up while this is open.
+    fn recheck(&mut self, cx: &mut Context<Self>) {
+        let waits = matches!(
+            self.current(),
+            Some(Picture {
+                art: Art::Clip(Clip::NeedsFfmpeg(_)),
+                ..
+            })
+        );
+        let Some(track) = self.track.clone().filter(|_| waits) else {
+            return;
+        };
+
+        cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_executor()
+                .spawn(async move { Found::beside(&track) })
+                .await;
+
+            this.update(cx, |this, cx| {
+                let Found::Plays(cover) = found else {
+                    return;
+                };
+                for picture in &mut this.pictures {
+                    if let Art::Clip(clip) = &mut picture.art
+                        && clip.cover() == &cover
+                    {
+                        *clip = Clip::Plays(cover.clone());
+                        cx.notify();
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn stop_reel(&mut self, cx: &mut App) {
+        if let Some(reel) = self.reel.take() {
+            reel.face().clear(cx);
         }
     }
 
@@ -402,6 +559,7 @@ impl CoverInspector {
         };
         self.refit();
         self.decode_current(cx);
+        self.recheck(cx);
         cx.notify();
     }
 
@@ -410,8 +568,33 @@ impl CoverInspector {
             return;
         };
 
-        cx.write_to_clipboard(ClipboardItem::new_image(&picture.image));
-        rox_panel_api::toast::copied().show(window, cx);
+        if let Art::Still(image, _) = &picture.art {
+            cx.write_to_clipboard(ClipboardItem::new_image(image));
+            rox_panel_api::toast::copied().show(window, cx);
+            return;
+        }
+
+        let Some(frame) = self.drawn() else {
+            return;
+        };
+        cx.spawn_in(window, async move |_, cx| {
+            let image = cx
+                .background_executor()
+                .spawn(async move { png_of(&frame) })
+                .await;
+
+            match image {
+                Ok(image) => {
+                    cx.update(|window, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_image(&image));
+                        rox_panel_api::toast::copied().show(window, cx);
+                    })
+                    .ok();
+                }
+                Err(e) => log::warn!("cover inspector: copying the frame: {e}"),
+            }
+        })
+        .detach();
     }
 
     /// Suggests the name rox reads back as folder art of the same kind.
@@ -420,13 +603,18 @@ impl CoverInspector {
             return;
         };
 
-        let bytes = picture.image.clone();
-        let file = format!(
-            "{}.{}",
-            stem(picture.kind),
-            rox_library::art::image_extension(&bytes.bytes)
-                .unwrap_or_else(|| extension(bytes.format))
-        );
+        let (source, extension) = match &picture.art {
+            Art::Still(image, _) => (
+                Source::Bytes(image.clone()),
+                rox_library::art::image_extension(&image.bytes)
+                    .unwrap_or_else(|| extension(image.format)),
+            ),
+            Art::Clip(clip) => {
+                let cover = clip.cover();
+                (Source::File(cover.file.clone()), clip_extension(cover.kind))
+            }
+        };
+        let file = format!("{}.{extension}", stem(picture.kind));
         let folder = self
             .track
             .as_deref()
@@ -441,13 +629,19 @@ impl CoverInspector {
             &folder,
             Some(file.as_str()),
         );
+        let background = cx.background_executor().clone();
         cx.spawn(async move |_, _| {
             let Ok(Ok(Some(path))) = rx.await else {
                 return;
             };
-            if let Err(e) = std::fs::write(&path, &bytes.bytes) {
-                log::warn!("cover inspector: saving to {}: {e}", path.display());
-            }
+
+            background
+                .spawn(async move {
+                    if let Err(e) = source.write(&path) {
+                        log::warn!("cover inspector: saving to {}: {e}", path.display());
+                    }
+                })
+                .await;
         })
         .detach();
     }
@@ -458,8 +652,10 @@ impl CoverInspector {
         };
         let mut parts: Vec<SharedString> = Vec::new();
 
-        if let Some(kind) = picture.kind {
-            parts.push(kind_label(kind));
+        match picture.kind {
+            _ if picture.is_clip() => parts.push(rox_i18n::t!("cover-animated")),
+            Some(kind) => parts.push(kind_label(kind)),
+            None => {}
         }
         if self.pictures.len() > 1 {
             parts.push(rox_i18n::t!(
@@ -468,16 +664,23 @@ impl CoverInspector {
                 count = self.pictures.len() as u64
             ));
         }
-        if let Decoded::Ready(_, [w, h]) = picture.decoded {
+        if let Some([w, h]) = self.pixels() {
             parts.push(rox_i18n::t!(
                 "cover-inspector-pixels",
-                width = u64::from(w),
-                height = u64::from(h)
+                width = w as u64,
+                height = h as u64
             ));
         }
 
-        parts.push(format_name(picture.image.format).into());
-        parts.push(rox_core::fmt::fmt_bytes(picture.image.bytes.len() as u64).into());
+        let (format, bytes) = match &picture.art {
+            Art::Still(image, _) => (format_name(image.format), image.bytes.len() as u64),
+            Art::Clip(clip) => {
+                let cover = clip.cover();
+                (clip_format_name(cover.kind), cover.size.max(0) as u64)
+            }
+        };
+        parts.push(format.into());
+        parts.push(rox_core::fmt::fmt_bytes(bytes).into());
         parts
     }
 
@@ -491,15 +694,15 @@ impl CoverInspector {
 
     fn stage(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let me = cx.entity().downgrade();
-        let drawn = match self.current().map(|picture| &picture.decoded) {
-            Some(Decoded::Ready(decoded, _)) => Some(decoded.clone()),
+        let drawn = self.drawn();
+        let dragging = self.drag.is_some();
+        let trouble = match self.current().map(|picture| &picture.art) {
+            Some(Art::Still(_, Decoded::Failed) | Art::Clip(Clip::Failed(_))) => {
+                Some(rox_i18n::t!("cover-editor-not-decoded"))
+            }
+            Some(Art::Clip(Clip::NeedsFfmpeg(_))) => Some(reel::ffmpeg_note()),
             _ => None,
         };
-        let dragging = self.drag.is_some();
-        let failed = matches!(
-            self.current().map(|picture| &picture.decoded),
-            Some(Decoded::Failed)
-        );
 
         let surface = canvas(
             |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
@@ -643,7 +846,7 @@ impl CoverInspector {
             .overflow_hidden()
             .bg(palette::bg_root())
             .child(surface)
-            .when(failed, |d| {
+            .when_some(trouble, |d, trouble| {
                 d.child(
                     div()
                         .absolute()
@@ -651,8 +854,10 @@ impl CoverInspector {
                         .flex()
                         .items_center()
                         .justify_center()
+                        .p(tokens::SPACE_MD)
+                        .text_center()
                         .text_color(palette::text_muted())
-                        .child(rox_i18n::t!("cover-editor-not-decoded")),
+                        .child(trouble),
                 )
             })
     }
@@ -660,6 +865,7 @@ impl CoverInspector {
     fn toolbar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let steps = self.pictures.len() > 1;
         let ready = self.pixels().is_some();
+        let copies = ready || !self.current().is_some_and(Picture::is_clip);
 
         div()
             .flex()
@@ -743,7 +949,7 @@ impl CoverInspector {
             .child(settings_ui::small_button(
                 rox_i18n::t!("cover-inspector-copy"),
                 icons::COPY,
-                false,
+                !copies,
                 cx.listener(|this, _, window, cx| this.copy(window, cx)),
             ))
             .child(settings_ui::small_button(
@@ -755,9 +961,22 @@ impl CoverInspector {
     }
 }
 
+impl Screen for CoverInspector {
+    fn reel_failed(&mut self, _: &AnimatedCover, cx: &mut Context<Self>) {
+        self.stop_reel(cx);
+        for picture in &mut self.pictures {
+            if let Art::Clip(clip) = &mut picture.art {
+                *clip = Clip::Failed(clip.cover().clone());
+            }
+        }
+        cx.notify();
+    }
+}
+
 impl Render for CoverInspector {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         palette::note_focus(self.player, window.is_window_active(), cx);
+        self.turn_reel(cx);
         let stage = self.stage(cx).into_any_element();
         let toolbar = self.toolbar(window, cx);
         let focus = self.focus.clone();
@@ -816,8 +1035,8 @@ fn art_of(track: &Path) -> Vec<(ArtPick, Arc<Image>)> {
     .collect()
 }
 
-/// Each image once, in the order found, with where `shown` sits among them.
-fn distinct<T>(found: Vec<T>, id: impl Fn(&T) -> u64, shown: u64) -> (Vec<T>, Option<usize>) {
+/// Each image once, in the order found.
+fn distinct<T>(found: Vec<T>, id: impl Fn(&T) -> u64) -> Vec<T> {
     let mut kept: Vec<T> = Vec::with_capacity(found.len());
     for item in found {
         if !kept.iter().any(|other| id(other) == id(&item)) {
@@ -825,8 +1044,63 @@ fn distinct<T>(found: Vec<T>, id: impl Fn(&T) -> u64, shown: u64) -> (Vec<T>, Op
         }
     }
 
-    let at = kept.iter().position(|item| id(item) == shown);
-    (kept, at)
+    kept
+}
+
+/// Where the moving cover goes: right behind the front one, or first without one.
+fn after(front: Option<usize>) -> usize {
+    front.map_or(0, |at| at + 1)
+}
+
+fn pixel_size(image: &RenderImage) -> [u32; 2] {
+    let size = image.size(0);
+    [size.width.0 as u32, size.height.0 as u32]
+}
+
+/// A frame as a picture the clipboard takes.
+fn png_of(frame: &RenderImage) -> Result<Image, String> {
+    let [width, height] = pixel_size(frame);
+    let mut pixels = frame.as_bytes(0).ok_or("it has no pixels")?.to_vec();
+    // Frames are the renderer's BGRA.
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_raw(width, height, pixels)
+        .ok_or("its size is off")?
+        .write_to(&mut png, image::ImageFormat::Png)
+        .map_err(|e| e.to_string())?;
+    Ok(Image::from_bytes(ImageFormat::Png, png.into_inner()))
+}
+
+/// What Save writes.
+enum Source {
+    Bytes(Arc<Image>),
+    File(PathBuf),
+}
+
+impl Source {
+    fn write(&self, to: &Path) -> std::io::Result<()> {
+        match self {
+            Source::Bytes(image) => std::fs::write(to, &image.bytes),
+            Source::File(from) => copy_file(from, to),
+        }
+    }
+}
+
+/// The name Save suggests is often the file itself. Copied straight onto itself, or onto a link
+/// to it, a file is cut to nothing first, so the copy is made beside it and moved into place.
+fn copy_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut beside = to.as_os_str().to_owned();
+    beside.push(format!(".{}.part", std::process::id()));
+    let beside = PathBuf::from(beside);
+
+    let copied = std::fs::copy(from, &beside).and_then(|_| std::fs::rename(&beside, to));
+    if copied.is_err() {
+        let _ = std::fs::remove_file(&beside);
+    }
+    copied
 }
 
 fn decode(bytes: &[u8]) -> Option<(Arc<RenderImage>, [u32; 2])> {
@@ -926,6 +1200,26 @@ fn extension(format: ImageFormat) -> &'static str {
     }
 }
 
+fn clip_extension(kind: Moving) -> &'static str {
+    match kind {
+        Moving::Webp => "webp",
+        Moving::Png => "png",
+        Moving::Gif => "gif",
+        Moving::Mp4 => "mp4",
+        Moving::Webm => "webm",
+    }
+}
+
+fn clip_format_name(kind: Moving) -> &'static str {
+    match kind {
+        Moving::Webp => "WebP",
+        Moving::Png => "PNG",
+        Moving::Gif => "GIF",
+        Moving::Mp4 => "MP4",
+        Moving::Webm => "WebM",
+    }
+}
+
 fn format_name(format: ImageFormat) -> &'static str {
     match format {
         ImageFormat::Png => "PNG",
@@ -1018,17 +1312,44 @@ mod tests {
             (ArtPick::Back, 2),
             (ArtPick::Artist, 3),
         ];
-        let (kept, at) = distinct(found, |(_, id)| *id, 2);
+        let kept = distinct(found, |(_, id)| *id);
 
         let kinds: Vec<_> = kept.iter().map(|(kind, _)| *kind).collect();
         assert!(kinds == [ArtPick::Front, ArtPick::Back, ArtPick::Artist]);
-        assert_eq!(at, Some(1));
     }
 
     #[test]
-    fn a_shown_image_the_file_no_longer_holds_has_no_steps() {
-        let found = vec![(ArtPick::Front, 1), (ArtPick::Back, 2)];
-        let (_, at) = distinct(found, |(_, id)| *id, 9);
-        assert_eq!(at, None);
+    fn the_moving_cover_comes_right_after_the_front_one() {
+        assert_eq!(after(Some(0)), 1);
+        assert_eq!(after(None), 0, "an album with only a video opens on it");
+    }
+
+    #[test]
+    fn a_clip_saved_over_itself_stays_whole() {
+        let folder = tempfile::tempdir().unwrap();
+        let clip = folder.path().join("cover.mp4");
+        std::fs::write(&clip, b"frames").unwrap();
+
+        copy_file(&clip, &clip).unwrap();
+        assert_eq!(std::fs::read(&clip).unwrap(), b"frames");
+
+        let other = folder.path().join("other.mp4");
+        copy_file(&clip, &other).unwrap();
+        assert_eq!(std::fs::read(&other).unwrap(), b"frames");
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 2);
+
+        assert!(copy_file(&folder.path().join("gone.mp4"), &other).is_err());
+        assert_eq!(std::fs::read(&other).unwrap(), b"frames");
+    }
+
+    #[test]
+    fn a_copied_frame_keeps_its_colors() {
+        let blue_in_bgra = image::RgbaImage::from_pixel(2, 1, image::Rgba([255, 0, 0, 255]));
+        let frame = RenderImage::new(vec![Frame::new(blue_in_bgra)]);
+
+        let png = png_of(&frame).unwrap();
+        let back = image::load_from_memory(&png.bytes).unwrap().into_rgba8();
+        assert_eq!(back.dimensions(), (2, 1));
+        assert_eq!(back.get_pixel(0, 0).0, [0, 0, 255, 255]);
     }
 }

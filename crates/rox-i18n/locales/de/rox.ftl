@@ -1199,6 +1199,7 @@ grid-dim-amount = Stärke
     .description = Wie weit die anderen Cover verblassen; 100 % blendet sie ganz aus
 grid-desaturate = Bei Wiedergabe entsättigen
     .description = Jedes Cover außer dem des laufenden Albums in Graustufen bringen; beim Überfahren kehrt die Farbe einer Kachel zurück
+grid-animated = Spielt das animierte Cover des Albums unter dem Mauszeiger oder des ausgewählten Albums aus dessen Ordner, etwa cover.gif, cover.webp oder cover.mp4
 grid-always = Immer
     .description = Die Cover auch dann zurücknehmen, wenn nichts läuft; nur eine überfahrene Kachel zeigt sich ganz
 grid-show-titles = Titel anzeigen
@@ -5324,6 +5325,7 @@ folder-tree-preset-search = Suche
 folder-tree-preset-now-playing = Läuft gerade
 
 ## Art panel
+art-animated = Spielt das animierte Cover des Albums unter dem Mauszeiger oder des vordersten Albums aus dessen Ordner, etwa cover.gif, cover.webp oder cover.mp4
 art-always = Die Cover auch dann zurücknehmen, wenn nichts läuft; nur ein überfahrenes Cover zeigt sich ganz
 art-covers-section = Cover
 art-desaturate = Jedes Cover außer dem des laufenden Albums in Graustufen bringen; beim Überfahren kehrt die Farbe eines Covers zurück

@@ -1,6 +1,6 @@
-//! Plays an album's moving cover in the Cover Art panel. A reel holds one clip and the frame on
-//! show, and takes its next frame only once the panel has drawn the last one while the music
-//! plays, so a hidden or paused cover does no work at all.
+//! Plays an album's moving cover in a view. A reel holds one clip and the frame on show, and takes
+//! its next frame only once the view has drawn the last one and wants another, so a hidden or held
+//! cover does no work at all.
 
 use std::cell::{Cell, RefCell};
 use std::path::Path;
@@ -9,15 +9,20 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_channel::{Receiver, Sender};
-use gpui::{App, AsyncApp, Context, FutureExt as _, RenderImage, Task, WeakEntity};
+use gpui::{
+    App, AsyncApp, Context, EntityId, FutureExt as _, RenderImage, SharedString, Task, WeakEntity,
+    div, prelude::*,
+};
 use image::RgbaImage;
 use rox_core::settings::visuals;
 use rox_library::art::{AnimatedCover, animated_cover};
 use rox_panel_api::pace;
+use rox_panel_kit::ui::Rows;
 use rox_services::clip::{self, Clip, Frame, Want};
 use rox_services::ffmpeg;
 
-use super::CoverArtPanel;
+use crate::design::tokens;
+use crate::panel;
 
 /// How long a held cover keeps its decoder, so a short pause picks up at once.
 const PARK_AFTER: Duration = Duration::from_secs(10);
@@ -36,10 +41,10 @@ const RESIZE_AFTER: Duration = Duration::from_millis(500);
 const SIDES: [u32; 7] = [256, 384, 512, 640, 768, 900, 1080];
 
 /// For a cover with no still to have been laid out before it.
-pub(super) const SIDE_UNKNOWN: u32 = 640;
+pub(crate) const SIDE_UNKNOWN: u32 = 640;
 
 /// The step that shows a cover this many pixels long without stretching it.
-pub(super) fn side_for(pixels: f32) -> u32 {
+pub(crate) fn side_for(pixels: f32) -> u32 {
     let last = SIDES[SIDES.len() - 1];
     SIDES
         .into_iter()
@@ -47,9 +52,9 @@ pub(super) fn side_for(pixels: f32) -> u32 {
         .unwrap_or(last)
 }
 
-/// What a track's folder has for the panel to play.
+/// What a track's folder has to play.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(super) enum Found {
+pub(crate) enum Found {
     #[default]
     Nothing,
     Plays(AnimatedCover),
@@ -59,7 +64,7 @@ pub(super) enum Found {
 
 impl Found {
     /// Reads the folder, and may run ffmpeg to see that it works.
-    pub(super) fn beside(track: &Path) -> Found {
+    pub(crate) fn beside(track: &Path) -> Found {
         match animated_cover(track) {
             None => Found::Nothing,
             Some(cover) if cover.kind.is_video() && !ffmpeg::available() => {
@@ -70,7 +75,7 @@ impl Found {
         }
     }
 
-    pub(super) fn plays(&self) -> Option<&AnimatedCover> {
+    pub(crate) fn plays(&self) -> Option<&AnimatedCover> {
         match self {
             Found::Plays(cover) => Some(cover),
             _ => None,
@@ -80,7 +85,7 @@ impl Found {
 
 /// The frame on show. Its slide outlives the reel while it fades out.
 #[derive(Default)]
-pub(super) struct Face {
+pub(crate) struct Face {
     shown: RefCell<Option<Arc<RenderImage>>>,
     /// The frame before. The GPU can still be drawing it when the next one arrives, and a window
     /// frees a dropped image's texture at once.
@@ -89,11 +94,11 @@ pub(super) struct Face {
 }
 
 impl Face {
-    pub(super) fn shown(&self) -> Option<Arc<RenderImage>> {
+    pub(crate) fn shown(&self) -> Option<Arc<RenderImage>> {
         self.shown.borrow().clone()
     }
 
-    pub(super) fn ratio(&self) -> f32 {
+    pub(crate) fn ratio(&self) -> f32 {
         self.ratio.get()
     }
 
@@ -109,7 +114,7 @@ impl Face {
     }
 
     /// Every image minted for a frame stays in the atlas until it's dropped.
-    pub(super) fn clear(&self, cx: &mut App) {
+    pub(crate) fn clear(&self, cx: &mut App) {
         for image in [self.last.take(), self.shown.take()].into_iter().flatten() {
             drop_after_draw(image, cx);
         }
@@ -118,7 +123,7 @@ impl Face {
 
 /// During a render the app can't reach the window being drawn, and the GPU can still be on the
 /// frame before. Both are over once the draw is.
-pub(super) fn drop_after_draw(image: Arc<RenderImage>, cx: &mut App) {
+pub(crate) fn drop_after_draw(image: Arc<RenderImage>, cx: &mut App) {
     cx.defer(move |cx| cx.drop_image(image, None));
 }
 
@@ -159,7 +164,13 @@ impl Gate {
     }
 }
 
-pub(super) struct Reel {
+/// A view that shows a reel.
+pub(crate) trait Screen: Sized + 'static {
+    /// The clip can't go on, and [`Found::beside`] won't offer it again.
+    fn reel_failed(&mut self, cover: &AnimatedCover, cx: &mut Context<Self>);
+}
+
+pub(crate) struct Reel {
     cover: AnimatedCover,
     face: Rc<Face>,
     gate: Rc<Gate>,
@@ -167,7 +178,13 @@ pub(super) struct Reel {
 }
 
 impl Reel {
-    pub(super) fn new(cover: AnimatedCover, side: u32, cx: &mut Context<CoverArtPanel>) -> Reel {
+    /// `panel` is the panel whose frame rate limit holds the clip.
+    pub(crate) fn new<S: Screen>(
+        cover: AnimatedCover,
+        side: u32,
+        panel: EntityId,
+        cx: &mut Context<S>,
+    ) -> Reel {
         let face = Rc::new(Face::default());
         let (gate, open) = Gate::new(side);
         let gate = Rc::new(gate);
@@ -177,15 +194,16 @@ impl Reel {
             face: face.clone(),
             gate: gate.clone(),
             open,
+            panel,
         };
-        let _play = cx.spawn(async move |panel, cx| {
-            let Err(reason) = play.run(&panel, cx).await else {
+        let _play = cx.spawn(async move |screen, cx| {
+            let Err(reason) = play.run(&screen, cx).await else {
                 return;
             };
 
             clip::note_failure(&play.cover, &reason);
-            panel
-                .update(cx, |panel, cx| panel.reel_failed(&play.cover, cx))
+            screen
+                .update(cx, |screen: &mut S, cx| screen.reel_failed(&play.cover, cx))
                 .ok();
         });
 
@@ -197,16 +215,16 @@ impl Reel {
         }
     }
 
-    pub(super) fn cover(&self) -> &AnimatedCover {
+    pub(crate) fn cover(&self) -> &AnimatedCover {
         &self.cover
     }
 
-    pub(super) fn face(&self) -> &Rc<Face> {
+    pub(crate) fn face(&self) -> &Rc<Face> {
         &self.face
     }
 
-    /// Call it from the panel's render. It's what lets the next frame come.
-    pub(super) fn drew(&self, playing: bool, side: u32) {
+    /// Call it from the view's render. It's what lets the next frame come.
+    pub(crate) fn drew(&self, playing: bool, side: u32) {
         self.gate.drew(playing, side);
     }
 }
@@ -251,13 +269,14 @@ struct Play {
     face: Rc<Face>,
     gate: Rc<Gate>,
     open: Receiver<()>,
+    panel: EntityId,
 }
 
 impl Play {
-    /// Ends only with a reason the clip can't go on, or with the panel.
-    async fn run(
+    /// Ends only with a reason the clip can't go on, or with the view.
+    async fn run<S: 'static>(
         &self,
-        panel: &WeakEntity<CoverArtPanel>,
+        screen: &WeakEntity<S>,
         cx: &mut AsyncApp,
     ) -> Result<(), String> {
         let timers = cx.background_executor().clone();
@@ -296,7 +315,7 @@ impl Play {
                 .await
                 .map_err(|_| "it gave no frame in time".to_string())??;
 
-            let fps = rox_panel_api::share::fps(panel.entity_id(), None);
+            let fps = rox_panel_api::share::fps(self.panel, None);
             let now = Instant::now();
             from = frame.at + frame.lasts;
             let held = clock.due(fps, now);
@@ -312,7 +331,7 @@ impl Play {
             visuals::note_drawn();
 
             self.gate.drawn.set(false);
-            let shown = panel.update(cx, |_, cx| {
+            let shown = screen.update(cx, |_, cx| {
                 if let Some(old) = self.face.show(frame) {
                     cx.drop_image(old, None);
                 }
@@ -332,6 +351,47 @@ impl Play {
             }
         }
     }
+}
+
+/// What a view says in place of a video cover it has no working ffmpeg for.
+pub(crate) fn ffmpeg_note() -> SharedString {
+    rox_i18n::t!(
+        "cover-animated-needs-ffmpeg",
+        page = rox_i18n::t!("settings-page-application").to_string(),
+        section = rox_i18n::t!("settings-integrations-section-conversion").to_string()
+    )
+}
+
+pub(crate) const SWITCH_KEYWORDS: &[&str] =
+    &["animated", "animation", "gif", "video", "motion", "ffmpeg"];
+
+/// The Animated Cover switch of a wall of albums, which says itself which album plays.
+pub(crate) fn switch_row<'a, P: 'static>(
+    rows: Rows<'a>,
+    description: SharedString,
+    on: bool,
+    lacks_ffmpeg: bool,
+    set: impl Fn(&mut P, bool, &mut Context<P>) + 'static,
+    cx: &mut Context<P>,
+) -> Rows<'a> {
+    let label = rox_i18n::t!("cover-animated");
+    let shown = description.clone();
+
+    rows.described(&label.clone(), &description, SWITCH_KEYWORDS, || {
+        div()
+            .flex()
+            .flex_col()
+            .gap(tokens::SPACE_MD)
+            .child(rox_panel_kit::setting_row_dyn(
+                label,
+                Some(shown),
+                panel::toggle(on, set, cx),
+            ))
+            .when(on && lacks_ffmpeg, |d| {
+                d.child(pace::note(vec![ffmpeg_note()]))
+            })
+            .into_any_element()
+    })
 }
 
 #[cfg(test)]

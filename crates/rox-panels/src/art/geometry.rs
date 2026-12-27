@@ -60,6 +60,50 @@ impl ArtPanel {
         self.config.desaturate_playing && self.receded(ix)
     }
 
+    /// Aims the clip at the cover that's meant, and lets its next frame come while that cover
+    /// shows. Call it from render only.
+    pub(super) fn aim(&mut self, moving: bool, window: &Window, cx: &mut Context<Self>) {
+        if moving {
+            self.pointed = None;
+        }
+
+        // A disc turns the still.
+        let plays = self.config.animated && self.config.disc_style == DiscStyle::Off;
+        let front = self.goal.round().max(0.) as usize;
+        let ix = plays
+            .then(|| meant(moving, self.pointed, self.aimed, front))
+            .flatten();
+        let target = ix.and_then(|ix| self.art_id(ix, cx));
+
+        self.aimed = target.and(ix);
+        self.preview
+            .update(cx, |preview, cx| preview.aim(target, cx));
+
+        let Some(ix) = self.aimed else {
+            return;
+        };
+        let away = (ix as f32 - self.pos).abs();
+        if self.edge_fade(away) <= 0. {
+            return;
+        }
+        let side = px(self.hero_side() * SHRINK.powf(away).max(MIN_SCALE));
+        self.preview
+            .update(cx, |preview, cx| preview.drew(side, window, cx));
+    }
+
+    /// What a cover is painted from: its clip's frame while that plays, else the still.
+    pub(super) fn art_of(&self, ix: usize, thumb: Thumb, cx: &App) -> Option<ImageSource> {
+        let frame = (self.aimed == Some(ix))
+            .then(|| self.preview.read(cx).frame())
+            .flatten();
+
+        match (frame, thumb) {
+            (Some(frame), _) => Some(frame.into()),
+            (None, Thumb::Ready(image)) => Some(image.into()),
+            _ => None,
+        }
+    }
+
     pub(super) fn disc_of(
         &mut self,
         path: PathBuf,
@@ -97,7 +141,7 @@ impl ArtPanel {
 
     pub(super) fn quad_canvas(
         quad: [[f32; 2]; 4],
-        image: Option<Arc<gpui::Image>>,
+        image: Option<ImageSource>,
         bake: Option<Arc<RenderImage>>,
         grayscale: bool,
         fade: [f32; 4],
@@ -114,7 +158,7 @@ impl ArtPanel {
                 let data = match &bake {
                     Some(bake) => Some((bake.clone(), full)),
                     None => image.as_ref().and_then(|image| {
-                        ImageSource::from(image.clone())
+                        image
                             .use_data(None, window, cx)
                             .and_then(|result| result.ok())
                             .map(|data| {

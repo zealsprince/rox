@@ -1,4 +1,5 @@
 use super::*;
+use crate::reel;
 
 impl PanelSettings for ArtPanel {
     fn state(&self) -> AppState {
@@ -182,6 +183,8 @@ impl PanelSettings for ArtPanel {
         let disc_style = self.config.disc_style;
         let letters = self.config.letters;
         let axis = self.axis();
+        let animated = self.config.animated;
+        let lacks_ffmpeg = self.preview.read(cx).lacks_ffmpeg();
         vec![Section::new(
             q,
             icons::IMAGE,
@@ -421,6 +424,20 @@ impl PanelSettings for ArtPanel {
                             },
                             cx,
                         ),
+                    )
+                })
+                // A disc turns the still.
+                .when(disc_style == DiscStyle::Off, |rows| {
+                    reel::switch_row(
+                        rows,
+                        rox_i18n::t!("art-animated"),
+                        animated,
+                        lacks_ffmpeg,
+                        |this: &mut Self, on, cx| {
+                            this.config.animated = on;
+                            cx.notify();
+                        },
+                        cx,
                     )
                 })
             },

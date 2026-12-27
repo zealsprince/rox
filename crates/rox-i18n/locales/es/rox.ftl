@@ -1213,6 +1213,7 @@ grid-dim-amount = Intensidad
     .description = Cuánto se apagan las demás carátulas; al 100% desaparecen
 grid-desaturate = Desaturar durante la reproducción
     .description = Pasa a escala de grises todas las carátulas salvo la del álbum que suena; al pasar el cursor vuelve el color de un mosaico
+grid-animated = Reproduce la carátula animada del álbum que está bajo el puntero, o del seleccionado, desde la carpeta del álbum, como cover.gif, cover.webp o cover.mp4
 grid-always = Siempre
     .description = Mantén las carátulas atrás incluso cuando no suena nada; solo el mosaico bajo el cursor se ve entero
 grid-show-titles = Mostrar títulos
@@ -5417,6 +5418,7 @@ folder-tree-preset-search = Búsqueda
 folder-tree-preset-now-playing = Sonando
 
 ## Art panel
+art-animated = Reproduce la carátula animada del álbum que está bajo el puntero, o del que está al frente, desde la carpeta del álbum, como cover.gif, cover.webp o cover.mp4
 art-always = Mantén las carátulas atrás incluso cuando no suena nada; solo la carátula bajo el cursor se ve entera
 art-covers-section = Carátulas
 art-desaturate = Pasa a escala de grises todas las carátulas salvo la del álbum que suena; al pasar el cursor vuelve el color de una carátula

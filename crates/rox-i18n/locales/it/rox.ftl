@@ -1206,6 +1206,7 @@ grid-dim-amount = Intensità
     .description = Quanto sfumano le altre copertine; 100% le nasconde
 grid-desaturate = Desatura durante la riproduzione
     .description = Porta ogni copertina tranne quella dell'album in riproduzione in scala di grigi; passandoci sopra torna il colore
+grid-animated = Riproduce la copertina animata dell'album sotto il puntatore, o di quello selezionato, dalla cartella dell'album, come cover.gif, cover.webp o cover.mp4
 grid-always = Sempre
     .description = Tieni le copertine in secondo piano anche quando non suona niente; solo la tessera sotto il puntatore si vede intera
 grid-show-titles = Mostra i titoli
@@ -5380,6 +5381,7 @@ folder-tree-preset-search = Ricerca
 folder-tree-preset-now-playing = In riproduzione
 
 ## Art panel
+art-animated = Riproduce la copertina animata dell'album sotto il puntatore, o di quello in primo piano, dalla cartella dell'album, come cover.gif, cover.webp o cover.mp4
 art-always = Tieni le copertine in secondo piano anche quando non suona niente; solo la copertina sotto il puntatore si vede intera
 art-covers-section = Copertine
 art-desaturate = Porta ogni copertina in scala di grigi tranne quella dell'album in riproduzione; passandoci sopra torna il colore della copertina

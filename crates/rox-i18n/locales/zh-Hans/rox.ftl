@@ -1175,6 +1175,7 @@ grid-dim-amount = 变暗程度
     .description = 其他封面淡到什么程度；100% 就是藏起来
 grid-desaturate = 播放时去色
     .description = 让除正在播放的专辑外每张封面都变灰；悬停能让某块恢复颜色
+grid-animated = 播放指针所指专辑或所选专辑的动态封面，取自专辑文件夹，例如 cover.gif、cover.webp 或 cover.mp4
 grid-always = 始终
     .description = 什么都没播时也让封面退到后面；只有悬停的那块完整显示
 grid-show-titles = 显示标题
@@ -5145,6 +5146,7 @@ folder-tree-preset-search = 搜索
 folder-tree-preset-now-playing = 正在播放
 
 ## Art panel
+art-animated = 播放指针所指专辑或最前面专辑的动态封面，取自专辑文件夹，例如 cover.gif、cover.webp 或 cover.mp4
 art-always = 什么都没播时也让封面退到后面；只有悬停的那张完整显示
 art-covers-section = 封面
 art-desaturate = 让除正在播放的专辑外每张封面都变灰；悬停能让某张恢复颜色

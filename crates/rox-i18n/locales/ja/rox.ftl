@@ -1175,6 +1175,7 @@ grid-dim-amount = 減光量
     .description = 他のカバーをどこまで暗くするか。100% で見えなくなる
 grid-desaturate = 再生中は彩度を落とす
     .description = 再生中のアルバム以外のカバーをグレースケールにする。カーソルを乗せたタイルは色が戻る
+grid-animated = ポインターの下にあるアルバム、または選択中のアルバムの動くカバーを、アルバムのフォルダーにある cover.gif、cover.webp、cover.mp4 などから再生します
 grid-always = 常に
     .description = 何も再生していなくてもカバーを引っ込めたままにする。カーソルを乗せたタイルだけがはっきり見える
 grid-show-titles = タイトルを表示
@@ -5146,6 +5147,7 @@ folder-tree-preset-search = 検索
 folder-tree-preset-now-playing = 再生中
 
 ## Art panel
+art-animated = ポインターの下にあるアルバム、または手前のアルバムの動くカバーを、アルバムのフォルダーにある cover.gif、cover.webp、cover.mp4 などから再生します
 art-always = 何も再生していなくてもカバーを引っ込めたままにする。カーソルを乗せたカバーだけがはっきり見える
 art-covers-section = カバー
 art-desaturate = 再生中のアルバム以外のカバーをグレースケールにする。カーソルを乗せたカバーは色が戻る

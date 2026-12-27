@@ -1231,6 +1231,7 @@ grid-dim-amount = Dim Amount
     .description = How far the other covers fade; 100% hides them
 grid-desaturate = Desaturate While Playing
     .description = Drain every cover but the playing album's to grayscale; hovering brings a tile's color back
+grid-animated = Play the animated cover of the album under the pointer, or of the selected one, from the album's folder, like cover.gif, cover.webp or cover.mp4
 grid-always = Always
     .description = Keep the covers pushed back even when nothing plays; only a hovered tile shows in full
 grid-show-titles = Show Titles
@@ -5409,6 +5410,7 @@ folder-tree-preset-now-playing = Now Playing
 
 ## Art panel
 
+art-animated = Play the animated cover of the album under the pointer, or of the one in front, from the album's folder, like cover.gif, cover.webp or cover.mp4
 art-always = Keep the covers pushed back even when nothing plays; only a hovered cover shows in full
 art-covers-section = Covers
 art-desaturate = Drain every cover but the playing album's to grayscale; hovering brings a cover's color back

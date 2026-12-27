@@ -16,6 +16,7 @@ use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_component::tooltip::Tooltip;
 use image::Frame;
 use rox_dock::{Panel, PanelEvent, TabPanel};
+use rox_library::art::AnimatedCover;
 use rox_library::cue::{Origin, SourceId, TrackKey};
 use rox_net::providers;
 use rox_services::album_cover::{self, Album, Picture};
@@ -30,13 +31,11 @@ use crate::panel::{
     ValueEdit, align_rows, justify,
 };
 use crate::panel_settings;
+use crate::reel::{self, Face, Found as Moving, Reel, Screen};
 use crate::selection::SelectionEvent;
 use crate::source::{self, ResolvedTrack, TrackSource};
 
-mod animated;
 pub mod inspector;
-
-use animated::{Face, Found as Moving, Reel};
 
 const SPIN_RPM_MIN: f32 = 1.0;
 const SPIN_RPM_MAX: f32 = 60.0;
@@ -295,7 +294,7 @@ impl Slide {
     }
 
     fn inspectable(&self) -> bool {
-        matches!(self, Slide::Art(..) | Slide::Live(..))
+        matches!(self, Slide::Art(..) | Slide::Live(..) | Slide::Moving(_))
     }
 
     /// The image this panel decoded for itself, and so has to drop.
@@ -602,7 +601,7 @@ impl CoverArtPanel {
         let kind = self.config.art.kind();
         let disc = self.disc_mode();
         let remote = source.is_some();
-        let plays = !remote && self.may_move();
+        let may_move = !remote && self.can_move();
         // A sent copy shows the stored thumbnail and leaves the full cover to the panel it was
         // sent from, so a source is never asked twice.
         let source = source.filter(|_| !rox_panel_api::share::mirrored(cx.entity_id()));
@@ -623,7 +622,7 @@ impl CoverArtPanel {
                             None if remote => None,
                             None => rox_library::art::cover_art_of(&path, kind),
                         };
-                        let moving = match plays {
+                        let moving = match may_move {
                             true => Moving::beside(&path),
                             false => Moving::Nothing,
                         };
@@ -684,22 +683,24 @@ impl CoverArtPanel {
         art.as_ref().map(|(image, ..)| image)
     }
 
-    /// Whether the inspector has a picture to open. A moving cover opens as its still.
-    fn inspectable(&self) -> bool {
-        match &self.to {
-            Slide::Moving(_) => self.still().is_some(),
-            slide => slide.inspectable(),
-        }
+    /// Whether the panel is set to a picture that could move. A disc turns the still, and only
+    /// the front cover has a moving one.
+    fn can_move(&self) -> bool {
+        self.config.art == ArtPick::Front && self.disc_mode().is_none()
     }
 
-    /// Whether the panel is set to show a cover that could move. A disc turns the still.
-    fn may_move(&self) -> bool {
-        self.config.animated && self.config.art == ArtPick::Front && self.disc_mode().is_none()
+    /// Whether the cover on show has a moving one, whatever the switch says.
+    fn shows_mover(&self) -> bool {
+        let of_a_file = matches!(
+            self.to,
+            Slide::Art(..) | Slide::Moving(_) | Slide::Disc | Slide::Suggested(..)
+        );
+        of_a_file && self.moving != Moving::Nothing
     }
 
     fn set_animated(&mut self, on: bool, cx: &mut Context<Self>) {
         self.config.animated = on;
-        self.reload_art(cx);
+        cx.notify();
     }
 
     /// Whether the music playing comes from this track's folder. A track that's only selected
@@ -717,7 +718,7 @@ impl CoverArtPanel {
     /// out.
     fn moving_side(&self, window: &Window) -> u32 {
         let Some(art) = self.art_size.get() else {
-            return animated::SIDE_UNKNOWN;
+            return reel::SIDE_UNKNOWN;
         };
         let (width, height) = (f32::from(art.width), f32::from(art.height));
 
@@ -732,7 +733,7 @@ impl CoverArtPanel {
         };
 
         let density = rox_core::settings::visuals::density(window.scale_factor());
-        animated::side_for(longest * density)
+        reel::side_for(longest * density)
     }
 
     /// Keeps the reel in step with the track on show, and answers the slide it has to show, once
@@ -749,7 +750,8 @@ impl CoverArtPanel {
         }
 
         let landed = self.art.as_ref().is_some_and(|(shown, _)| shown == track);
-        let cover = match rox_core::settings::reduce_motion() {
+        let still = !self.config.animated || rox_core::settings::reduce_motion();
+        let cover = match still {
             true => None,
             false => self.moving.plays().cloned(),
         };
@@ -770,7 +772,7 @@ impl CoverArtPanel {
         match (&self.reel, cover) {
             (Some(reel), _) => reel.drew(playing, side),
             (None, Some(cover)) if landed && playing && measured => {
-                self.reel = Some(Reel::new(cover, side, cx));
+                self.reel = Some(Reel::new(cover, side, cx.entity_id(), cx));
             }
             (None, _) => {}
         }
@@ -795,19 +797,12 @@ impl CoverArtPanel {
         }
     }
 
-    fn reel_failed(&mut self, cover: &rox_library::art::AnimatedCover, cx: &mut Context<Self>) {
-        if self.moving.plays() == Some(cover) {
-            self.moving = Moving::Nothing;
-        }
-        cx.notify();
-    }
-
     /// A stand-in slide holds no image, so it opens nothing.
     fn inspect(&mut self, cx: &mut Context<Self>) {
-        let image = match &self.to {
-            Slide::Art(image, ..) | Slide::Live(image, _) => image.clone(),
-            Slide::Moving(_) => match self.still() {
-                Some(image) => image.clone(),
+        let shown = match &self.to {
+            Slide::Art(image, ..) | Slide::Live(image, _) => inspector::Shown::Still(image.clone()),
+            Slide::Moving(_) => match &self.reel {
+                Some(reel) => inspector::Shown::Clip(reel.cover().clone()),
                 None => return,
             },
             Slide::Blank | Slide::Empty | Slide::Disc | Slide::Radio | Slide::Suggested(..) => {
@@ -824,7 +819,7 @@ impl CoverArtPanel {
             _ => None,
         };
         let player = self.state.player.entity_id();
-        cx.defer(move |cx| inspector::open(player, image, track, cx));
+        cx.defer(move |cx| inspector::open(player, shown, track, cx));
     }
 
     /// Keeps the offer in step with a local track that turned out to have no cover.
@@ -1013,7 +1008,7 @@ impl CoverArtPanel {
             let showing =
                 |s: &Slide| matches!(s, Slide::Art(_, _, Some(d)) if Arc::ptr_eq(d, &disc));
             if !showing(&self.from) && !showing(&self.to) {
-                animated::drop_after_draw(disc, cx);
+                reel::drop_after_draw(disc, cx);
             }
         }
         let id = image.id();
@@ -1289,6 +1284,16 @@ impl CoverArtPanel {
         });
         let menu = menu.item(PopupMenuItem::submenu(rox_i18n::t!("cover-fit"), submenu));
 
+        let menu = menu.when(self.shows_mover(), |menu| {
+            menu.item(panel::check_row(
+                rox_i18n::t!("cover-animated"),
+                None,
+                |this: &Self| this.config.animated,
+                |this, cx| this.set_animated(!this.config.animated, cx),
+                &cx.entity(),
+            ))
+        });
+
         // Spin turns a disc, so it's offered only where the cover is one: a disc style, or the
         // disc artwork it crops to a disc.
         if !self.can_spin() {
@@ -1303,6 +1308,15 @@ impl CoverArtPanel {
             |this, cx| this.set_spin(!this.config.spin, cx),
             &panel,
         ))
+    }
+}
+
+impl Screen for CoverArtPanel {
+    fn reel_failed(&mut self, cover: &AnimatedCover, cx: &mut Context<Self>) {
+        if self.moving.plays() == Some(cover) {
+            self.moving = Moving::Nothing;
+        }
+        cx.notify();
     }
 }
 
@@ -1339,15 +1353,9 @@ impl PanelSettings for CoverArtPanel {
         // Spin and its rows are a disc's, as in the context menu.
         let can_spin = self.can_spin();
         let spin = can_spin && self.config.spin;
-        // A disc turns the still, and the other pictures have no moving one.
-        let can_move = self.config.art == ArtPick::Front && self.disc_mode().is_none();
-        let needs_ffmpeg = matches!(self.moving, Moving::NeedsFfmpeg(_)).then(|| {
-            rox_i18n::t!(
-                "cover-animated-needs-ffmpeg",
-                page = rox_i18n::t!("settings-page-application").to_string(),
-                section = rox_i18n::t!("settings-integrations-section-conversion").to_string()
-            )
-        });
+        let can_move = self.can_move();
+        let needs_ffmpeg = (self.config.animated && matches!(self.moving, Moving::NeedsFfmpeg(_)))
+            .then(reel::ffmpeg_note);
         PageBody::new().section(Section::bare(q, |rows| {
             let rows = source::source_rows(
                 rows,
@@ -1417,7 +1425,7 @@ impl PanelSettings for CoverArtPanel {
             let rows = rows.when(can_move, |rows| {
                 rows.keyed_noted(
                     "cover-animated",
-                    &["animated", "animation", "gif", "video", "motion", "ffmpeg"],
+                    reel::SWITCH_KEYWORDS,
                     panel::toggle(
                         self.config.animated,
                         |this: &mut Self, on, cx| this.set_animated(on, cx),
@@ -1940,12 +1948,9 @@ impl CoverArtPanel {
         // Absolute insets resolve against the container minus its border only, so the theme's
         // padding on the root would never apply to them.
         let blocked = self.search_blocked();
-        let overlay = (matches!(self.to, Slide::Moving(_))
-            || self.inspectable()
-            || self.can_search()
-            || self.suggesting()
-            || blocked.is_some())
-        .then(|| self.face_overlay(blocked, cx));
+        let overlay =
+            (self.to.inspectable() || self.can_search() || self.suggesting() || blocked.is_some())
+                .then(|| self.face_overlay(blocked, cx));
         let inner = div().size_full().relative();
         let inner = if u >= 1.0 {
             inner.child(layer(&self.to, angle, 1.0, align, rounding, fit, overlay))
@@ -1971,7 +1976,7 @@ impl CoverArtPanel {
                         return;
                     }
 
-                    match this.inspectable() {
+                    match this.to.inspectable() {
                         true => this.inspect(cx),
                         false => this.search_online(cx),
                     }
@@ -2006,7 +2011,7 @@ impl CoverArtPanel {
         .absolute()
         .size_full();
 
-        let inspect = (roomy && self.inspectable()).then(|| {
+        let inspect = (roomy && self.to.inspectable()).then(|| {
             corner_button("cover-inspect", icons::SEARCH)
                 .right(tokens::SPACE_SM)
                 .w(px(INSPECT_BUTTON))

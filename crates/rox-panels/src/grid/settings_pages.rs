@@ -1,4 +1,5 @@
 use super::*;
+use crate::reel;
 
 impl PanelSettings for GridPanel {
     fn state(&self) -> AppState {
@@ -205,155 +206,170 @@ impl PanelSettings for GridPanel {
         let letters = self.config.letters;
         let labels = self.config.labels;
         let axis = self.axis();
+        let animated = self.config.animated;
+        let lacks_ffmpeg = self.preview.read(cx).lacks_ffmpeg();
         vec![Section::new(
             q,
             icons::LAYOUT_GRID,
             rox_i18n::t!("grid-section-tiles"),
             None,
             |rows| {
-                rows.keyed(
-                    "grid-show-titles",
-                    &["label", "caption"],
-                    toggle(
-                        self.config.labels,
-                        |this: &mut Self, on, cx| {
-                            this.config.labels = on;
-                            cx.notify();
-                        },
-                        cx,
-                    ),
-                )
-                .keyed(
-                    "grid-letter-rail",
-                    &["alphabet", "letter", "index", "year"],
-                    toggle(
-                        self.config.letters,
-                        |this: &mut Self, on, cx| {
-                            this.config.letters = on;
-                            cx.notify();
-                        },
-                        cx,
-                    ),
-                )
-                .when(letters, |rows| {
-                    let side_icons: &'static [(&'static str, LetterSide)] =
-                        if axis == Axis::Horizontal {
-                            &[
-                                (icons::PANEL_TOP, LetterSide::Start),
-                                (icons::PANEL_BOTTOM, LetterSide::End),
-                            ]
-                        } else {
-                            &[
-                                (icons::PANEL_LEFT, LetterSide::Start),
-                                (icons::PANEL_RIGHT, LetterSide::End),
-                            ]
-                        };
-                    rows.keyed(
-                        "letter-rail-compact",
-                        &["small", "narrow"],
+                let rows = rows
+                    .keyed(
+                        "grid-show-titles",
+                        &["label", "caption"],
                         toggle(
-                            self.config.letters_compact,
+                            self.config.labels,
                             |this: &mut Self, on, cx| {
-                                this.config.letters_compact = on;
+                                this.config.labels = on;
                                 cx.notify();
                             },
                             cx,
                         ),
                     )
                     .keyed(
-                        "letter-rail-side",
-                        &["left", "right", "top", "bottom"],
-                        panel::icon_choices(
-                            side_icons,
-                            self.config.letters_side,
-                            |this: &mut Self, side, cx| {
-                                this.config.letters_side = side;
+                        "grid-letter-rail",
+                        &["alphabet", "letter", "index", "year"],
+                        toggle(
+                            self.config.letters,
+                            |this: &mut Self, on, cx| {
+                                this.config.letters = on;
                                 cx.notify();
                             },
                             cx,
                         ),
                     )
-                })
-                .when(labels, |rows| {
-                    let rows = rows.keyed(
-                        "grid-title-alignment",
-                        &["left", "center", "right"],
-                        panel::icon_choices(
-                            &[
-                                (icons::ALIGN_LEFT, TitleAlign::Left),
-                                (icons::ALIGN_CENTER, TitleAlign::Center),
-                                (icons::ALIGN_RIGHT, TitleAlign::Right),
-                            ],
-                            self.config.label_align,
-                            |this: &mut Self, align, cx| {
-                                this.config.label_align = align;
-                                cx.notify();
-                            },
-                            cx,
-                        ),
-                    );
-
-                    METADATA_FIELDS.iter().fold(rows, |rows, field| {
-                        let field = *field;
-                        let on = (field.get)(&self.config);
+                    .when(letters, |rows| {
+                        let side_icons: &'static [(&'static str, LetterSide)] =
+                            if axis == Axis::Horizontal {
+                                &[
+                                    (icons::PANEL_TOP, LetterSide::Start),
+                                    (icons::PANEL_BOTTOM, LetterSide::End),
+                                ]
+                            } else {
+                                &[
+                                    (icons::PANEL_LEFT, LetterSide::Start),
+                                    (icons::PANEL_RIGHT, LetterSide::End),
+                                ]
+                            };
                         rows.keyed(
-                            field.key,
-                            &[],
+                            "letter-rail-compact",
+                            &["small", "narrow"],
                             toggle(
-                                on,
-                                move |this: &mut Self, on, cx| {
-                                    (field.set)(&mut this.config, on);
+                                self.config.letters_compact,
+                                |this: &mut Self, on, cx| {
+                                    this.config.letters_compact = on;
+                                    cx.notify();
+                                },
+                                cx,
+                            ),
+                        )
+                        .keyed(
+                            "letter-rail-side",
+                            &["left", "right", "top", "bottom"],
+                            panel::icon_choices(
+                                side_icons,
+                                self.config.letters_side,
+                                |this: &mut Self, side, cx| {
+                                    this.config.letters_side = side;
                                     cx.notify();
                                 },
                                 cx,
                             ),
                         )
                     })
-                })
-                .keyed(
-                    "grid-tile-size",
-                    &["size"],
-                    settings_ui::scalar(
-                        &self.core.tile_scrub,
-                        &self.core.value_edit,
-                        self.config.tile,
-                        settings_ui::span(TILE_MIN, TILE_MAX, " px"),
-                        |this: &mut Self, value, cx| {
-                            this.config.tile = value;
-                            cx.notify();
-                        },
-                        cx,
-                    ),
-                )
-                .keyed(
-                    "grid-gap",
-                    &["spacing"],
-                    settings_ui::scalar(
-                        &self.core.gap_scrub,
-                        &self.core.value_edit,
-                        self.config.gap,
-                        settings_ui::span(0., TILE_GAP_MAX, " px"),
-                        |this: &mut Self, value, cx| {
-                            this.config.gap = value;
-                            cx.notify();
-                        },
-                        cx,
-                    ),
-                )
-                .row(
-                    rox_i18n::t!("library-art-rounding"),
-                    Some(rox_i18n::t!("grid-art-rounding-description")),
-                    settings_ui::scalar(
-                        &self.core.rounding_scrub,
-                        &self.core.value_edit,
-                        rounding,
-                        settings_ui::span(0., TILE_ROUNDING_MAX, "%").hard(),
-                        |this: &mut Self, value, cx| {
-                            this.config.rounding = value;
-                            cx.notify();
-                        },
-                        cx,
-                    ),
+                    .when(labels, |rows| {
+                        let rows = rows.keyed(
+                            "grid-title-alignment",
+                            &["left", "center", "right"],
+                            panel::icon_choices(
+                                &[
+                                    (icons::ALIGN_LEFT, TitleAlign::Left),
+                                    (icons::ALIGN_CENTER, TitleAlign::Center),
+                                    (icons::ALIGN_RIGHT, TitleAlign::Right),
+                                ],
+                                self.config.label_align,
+                                |this: &mut Self, align, cx| {
+                                    this.config.label_align = align;
+                                    cx.notify();
+                                },
+                                cx,
+                            ),
+                        );
+
+                        METADATA_FIELDS.iter().fold(rows, |rows, field| {
+                            let field = *field;
+                            let on = (field.get)(&self.config);
+                            rows.keyed(
+                                field.key,
+                                &[],
+                                toggle(
+                                    on,
+                                    move |this: &mut Self, on, cx| {
+                                        (field.set)(&mut this.config, on);
+                                        cx.notify();
+                                    },
+                                    cx,
+                                ),
+                            )
+                        })
+                    })
+                    .keyed(
+                        "grid-tile-size",
+                        &["size"],
+                        settings_ui::scalar(
+                            &self.core.tile_scrub,
+                            &self.core.value_edit,
+                            self.config.tile,
+                            settings_ui::span(TILE_MIN, TILE_MAX, " px"),
+                            |this: &mut Self, value, cx| {
+                                this.config.tile = value;
+                                cx.notify();
+                            },
+                            cx,
+                        ),
+                    )
+                    .keyed(
+                        "grid-gap",
+                        &["spacing"],
+                        settings_ui::scalar(
+                            &self.core.gap_scrub,
+                            &self.core.value_edit,
+                            self.config.gap,
+                            settings_ui::span(0., TILE_GAP_MAX, " px"),
+                            |this: &mut Self, value, cx| {
+                                this.config.gap = value;
+                                cx.notify();
+                            },
+                            cx,
+                        ),
+                    )
+                    .row(
+                        rox_i18n::t!("library-art-rounding"),
+                        Some(rox_i18n::t!("grid-art-rounding-description")),
+                        settings_ui::scalar(
+                            &self.core.rounding_scrub,
+                            &self.core.value_edit,
+                            rounding,
+                            settings_ui::span(0., TILE_ROUNDING_MAX, "%").hard(),
+                            |this: &mut Self, value, cx| {
+                                this.config.rounding = value;
+                                cx.notify();
+                            },
+                            cx,
+                        ),
+                    );
+
+                reel::switch_row(
+                    rows,
+                    rox_i18n::t!("grid-animated"),
+                    animated,
+                    lacks_ffmpeg,
+                    |this: &mut Self, on, cx| {
+                        this.config.animated = on;
+                        cx.notify();
+                    },
+                    cx,
                 )
             },
         )]

@@ -1134,6 +1134,21 @@ impl PanelSettings for TransportPanel {
                     cx,
                 ),
             )
+            .when(has_random, |rows| {
+                rows.keyed(
+                    "playback-random-draws",
+                    &["shuffle", "similar", "dice"],
+                    panel::choices_shared(
+                        &draws,
+                        self.random_mode(),
+                        |this: &mut Self, mode, cx| {
+                            this.config.random_mode = mode;
+                            cx.notify();
+                        },
+                        cx,
+                    ),
+                )
+            })
             .when(has_play, |rows| {
                 rows.keyed(
                     "playback-play-highlight",

@@ -20,6 +20,7 @@ use rox_core::settings::{ShowIn, declared};
 use rox_panel_api::actions::FocusSearch;
 use rox_panel_api::openers;
 use rox_panel_api::suggest;
+use rox_panel_kit::ui::{Query, Section};
 
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -276,6 +277,32 @@ impl PanelSettings for SearchPanel {
         self.config.chrome.title = title;
         panel::refresh_tab_panel(&self.tab_panel, cx);
         cx.notify();
+    }
+
+    fn behavior_section(
+        &mut self,
+        q: &Query,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<Section> {
+        vec![Section::bare(q, |rows| {
+            rows.keyed(
+                "search-filter-chips",
+                &["query", "filters", "inline", "below"],
+                panel::choices_shared(
+                    &[
+                        (rox_i18n::t!("search-chips-inline"), ChipsPlacement::Inline),
+                        (rox_i18n::t!("search-chips-below"), ChipsPlacement::Below),
+                    ],
+                    self.config.chips,
+                    |this: &mut Self, chips, cx| {
+                        this.config.chips = chips;
+                        cx.notify();
+                    },
+                    cx,
+                ),
+            )
+        })]
     }
 }
 

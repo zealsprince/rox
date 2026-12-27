@@ -348,7 +348,7 @@ fn settings_row(menu: PopupMenu, panel: Target, keep: AnyEntity) -> PopupMenu {
 const APPEARANCE_PAGE: usize = 0;
 const BEHAVIOR_PAGE: usize = 1;
 
-/// The page a panel's settings were asked to open on, and the named section to scroll to.
+/// The page a panel's settings were asked to open on, and what to scroll to there.
 #[derive(Default)]
 struct RequestedPage(HashMap<EntityId, (usize, Landing)>);
 
@@ -411,7 +411,11 @@ fn open_target(panel: Target, cx: &mut App) {
         .try_global::<OpenPanelSettings>()
         .and_then(|open| open.0.get(&id).copied())
         && handle
-            .update(cx, |_, window, _| window.activate_window())
+            .update(cx, |_, window, _| {
+                window.activate_window();
+                // A page asked for is read as the window draws.
+                window.refresh();
+            })
             .is_ok()
     {
         return;
@@ -1061,6 +1065,12 @@ fn open_rename(panel: Target, cx: &mut App) {
     cx.default_global::<OpenRenames>().0.insert(id, handle);
 }
 
+/// None for an empty field, which goes back to the built-in name.
+fn typed_name(input: &Entity<InputState>, cx: &App) -> Option<String> {
+    let name = input.read(cx).value().trim().to_string();
+    (!name.is_empty()).then_some(name)
+}
+
 struct RenameWindow {
     panel: Target,
     input: Entity<InputState>,
@@ -1085,9 +1095,7 @@ impl RenameWindow {
         let _input_events =
             cx.subscribe_in(&input, window, |this, input, event: &InputEvent, _, cx| {
                 if let InputEvent::Change = event {
-                    let value = input.read(cx).value().trim().to_string();
-                    let title = (!value.is_empty()).then_some(value);
-                    this.panel.edit(Edit::Title(title), cx);
+                    this.panel.edit(Edit::Title(typed_name(input, cx)), cx);
                 }
             });
         let _backdrop_changed = cx.observe(&state.now_art, |_, _, cx| cx.notify());
@@ -1493,10 +1501,12 @@ struct PanelSettingsWindow {
     shader_routes: RouteEditState,
     shader_slots: Vec<ScrubState>,
     shader_name: ShaderNameField,
+    name_input: Entity<InputState>,
     min_width_input: Entity<InputState>,
     min_height_input: Entity<InputState>,
     max_width_input: Entity<InputState>,
     max_height_input: Entity<InputState>,
+    _name_events: Subscription,
     _min_width_events: Subscription,
     _min_height_events: Subscription,
     _max_width_events: Subscription,
@@ -1642,6 +1652,21 @@ impl PanelSettingsWindow {
             },
         ));
 
+        let (builtin, custom) = facts
+            .as_ref()
+            .map(|facts| (panel::display_name(facts.name), facts.custom_title.clone()))
+            .unwrap_or_default();
+        let name_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(builtin)
+                .default_value(custom.unwrap_or_default())
+        });
+        let _name_events = cx.subscribe(&name_input, |this, input, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.panel.edit(Edit::Title(typed_name(&input, cx)), cx);
+            }
+        });
+
         let chrome = facts.map(|facts| facts.chrome).unwrap_or_default();
         let field = |value: Option<f32>, window: &mut Window, cx: &mut Context<Self>| {
             let seed = value.map(|n| format!("{n:.0}")).unwrap_or_default();
@@ -1717,10 +1742,12 @@ impl PanelSettingsWindow {
             shader_routes: RouteEditState::default(),
             shader_slots: (0..shader::SLOTS).map(|_| ScrubState::default()).collect(),
             shader_name: ShaderNameField::default(),
+            name_input,
             min_width_input,
             min_height_input,
             max_width_input,
             max_height_input,
+            _name_events,
             _min_width_events,
             _min_height_events,
             _max_width_events,
@@ -2235,6 +2262,20 @@ impl PanelSettingsWindow {
                     .text_color(palette::text_muted())
                     .child("px"),
             )
+    }
+
+    /// Takes up a name given somewhere else, unless one is being typed here.
+    fn sync_name(&mut self, custom: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.name_input.read(cx);
+        if input.focus_handle(cx).is_focused(window)
+            || typed_name(&self.name_input, cx).as_deref() == custom
+        {
+            return;
+        }
+
+        let name = custom.unwrap_or_default().to_string();
+        self.name_input
+            .update(cx, |input, cx| input.set_value(name, window, cx));
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3113,9 +3154,18 @@ impl PanelSettingsWindow {
             )
         });
 
-        let colors = self.colors_section(q, theme, columns, cx);
+        let colors = self.colors_section(q, theme, columns, mark, cx);
 
         let mut page = PageBody::new()
+            .section(Section::bare(q, |rows| {
+                rows.row(
+                    rox_i18n::t!("panel-rename-name"),
+                    Some(rox_i18n::t!("panel-rename-note")),
+                    Input::new(&self.name_input)
+                        .small()
+                        .w(settings_ui::SELECT_W),
+                )
+            }))
             .section(opacity)
             .section(frame)
             .section(font);
@@ -3248,7 +3298,7 @@ impl PanelSettingsWindow {
                                 .child(link)
                                 .when_some(reset, |d, reset| d.child(reset))
                                 .into_any_element();
-                            settings_ui::color_cell(
+                            let cell = settings_ui::color_cell(
                                 control,
                                 settings_ui::role_label(role.name),
                                 overridden(role.name) || marked(j),
@@ -3707,7 +3757,7 @@ impl PanelSettingsWindow {
 impl Render for PanelSettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.panel.alive()
-            && let Some((page, section)) = cx
+            && let Some((page, landing)) = cx
                 .default_global::<RequestedPage>()
                 .0
                 .remove(&self.panel.entity_id())

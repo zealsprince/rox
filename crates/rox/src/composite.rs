@@ -80,6 +80,7 @@ pub fn open_slot_settings<'a, P: PanelSettings>(
         .into_iter()
         .flatten()
         .find(|child| child.focus_handle(cx).contains_focused(window, cx))
+        .filter(|_| !rox_panel_api::panel_settings::asked_for(host.entity_id(), cx))
         .cloned();
 
     match focused {

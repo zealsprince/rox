@@ -32,6 +32,7 @@ use rox_panel_api::query::search::{SearchBox, SearchEvent};
 use rox_panel_api::track_ui::track_cells;
 use rox_panel_api::track_ui::track_columns::{self, Choice, SourceMark};
 use rox_panel_api::{openers, suggest};
+use rox_panel_kit::Tip;
 use rox_panel_kit::ui::{menu_button, small_button};
 use rox_panels::library::cells;
 use rox_panels::library::columns::{self, ColumnSpec};
@@ -1404,7 +1405,7 @@ impl PowerSearch {
             )
     }
 
-    fn footer(&self, cx: &App) -> Div {
+    fn footer(&self, cx: &mut Context<Self>) -> Div {
         let totals = &self.totals;
         let selected = !self.table.read(cx).delegate().selected.is_empty();
 
@@ -1434,10 +1435,33 @@ impl PowerSearch {
             .text_xs()
             .text_color(palette::text_secondary())
             .when(selected, |d| {
+                let clear = div()
+                    .flex()
+                    .items_center()
+                    .p(px(3.))
+                    .rounded(tokens::RADIUS)
+                    .cursor_pointer()
+                    .hover(|d| d.bg(palette::bg_control()))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| this.clear_selection(cx)),
+                    )
+                    .child(
+                        svg()
+                            .path(icons::CLOSE)
+                            .size(px(10.))
+                            .text_color(palette::accent()),
+                    );
+                let tip = rox_i18n::t!("filter-clear-selection");
+
                 d.child(
                     div()
+                        .flex()
+                        .items_center()
+                        .gap(px(2.))
                         .text_color(palette::accent())
-                        .child(rox_i18n::t!("query-source-selection")),
+                        .child(rox_i18n::t!("query-source-selection"))
+                        .child(Tip::keyed("power-clear-selection", tip).apply(clear)),
                 )
             })
             .children(parts.into_iter().map(|part| div().child(part)))

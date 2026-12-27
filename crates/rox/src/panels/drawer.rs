@@ -25,6 +25,7 @@ use rox_panel_kit::{ScrubState, choices_shared};
 use rox_services::selection::SelectionEvent;
 
 const HANDLE: Pixels = px(18.);
+const BORDER: f32 = 1.;
 
 const MIN_REVEAL: f32 = 0.15;
 
@@ -428,7 +429,18 @@ impl DrawerPanel {
                 )
             });
 
+        // Laid out at the size it has once open and cut off until then, so nothing reflows on the
+        // way. Its near side stays at the handle.
+        let full = px((self.extent(1.0) - self.home() - BORDER).max(0.0));
+        let inside = div().absolute().map(|d| match edge {
+            DrawerEdge::Top => d.left_0().right_0().bottom_0().h(full),
+            DrawerEdge::Bottom => d.left_0().right_0().top_0().h(full),
+            DrawerEdge::Left => d.top_0().bottom_0().right_0().w(full),
+            DrawerEdge::Right => d.top_0().bottom_0().left_0().w(full),
+        });
+
         let content = div()
+            .relative()
             .flex_1()
             .min_h_0()
             .children(
@@ -438,12 +450,12 @@ impl DrawerPanel {
             .min_w_0()
             .overflow_hidden()
             .when(u > 0.001, |d| {
-                d.child(composite::menu_routed_slot(
+                d.child(inside.child(composite::menu_routed_slot(
                     &child,
                     &self.tab_panel,
                     window,
                     cx,
-                ))
+                )))
             });
 
         let boxed = div()
@@ -494,13 +506,18 @@ impl DrawerPanel {
             .map(|bounds| f32::from(bounds.size.along(axis)))
             .unwrap_or(0.0);
         let reveal = self.config.reveal.clamp(MIN_REVEAL, 1.0);
-        let home = if handle_dropped(&self.config, self.primed) {
+        let home = self.home();
+        let reveal_px = (reveal * slot).max(home);
+        home + u * (reveal_px - home)
+    }
+
+    /// The size of the closed drawer: its handle, or nothing when that's hidden.
+    fn home(&self) -> f32 {
+        if handle_dropped(&self.config, self.primed) {
             0.0
         } else {
             f32::from(HANDLE)
-        };
-        let reveal_px = (reveal * slot).max(home);
-        home + u * (reveal_px - home)
+        }
     }
 
     fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {

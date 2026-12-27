@@ -304,28 +304,16 @@ pub fn check_row<P: 'static>(
     let label: SharedString = label.into();
     let read = panel.clone();
     let weak = panel.downgrade();
-    let has_icon = icon.is_some();
     let item = PopupMenuItem::element(move |_, cx| {
         let on = is_on(read.read(cx));
-        if has_icon {
-            h_flex()
-                .w_full()
-                .gap_3()
-                .items_center()
-                .justify_between()
-                .child(label.clone())
-                .when(on, |row| row.child(Icon::new(IconName::Check).xsmall()))
-        } else {
-            h_flex()
-                .gap_x_1()
-                .items_center()
-                .child(if on {
-                    Icon::new(IconName::Check).xsmall().into_any_element()
-                } else {
-                    Icon::empty().xsmall().into_any_element()
-                })
-                .child(label.clone())
-        }
+
+        h_flex()
+            .w_full()
+            .gap_3()
+            .items_center()
+            .justify_between()
+            .child(label.clone())
+            .when(on, |row| row.child(Icon::new(IconName::Check).xsmall()))
     });
     let item = match icon {
         Some(icon) => item.icon(Icon::default().path(icon)),

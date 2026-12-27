@@ -25,8 +25,6 @@ curl -fsSLo "$tmp/Cargo.lock" \
     "https://raw.githubusercontent.com/zealsprince/rox/$commit/Cargo.lock"
 python3 "$tmp/flatpak-cargo-generator.py" "$tmp/Cargo.lock" -o "$out/cargo-sources.json"
 
-cp "$here/flathub.json" "$out/"
-
 # projectM's own commit line further down is out of the range. The build copy drops the tag:
 # the bundle is built before the release creates it, and flatpak-builder refuses a missing tag.
 rox='\|url: https://github.com/zealsprince/rox.git|,/commit:/'
@@ -35,4 +33,4 @@ sed -e "$rox{s|tag: .*|tag: v$version|;s|commit: .*|commit: $commit|;}" \
 sed -e "$rox{/tag: /d;}" "$out/$manifest" > "$out/build/$manifest"
 
 # The crate list resolves beside the manifest, so the build copy needs it too.
-cp "$out/flathub.json" "$out/cargo-sources.json" "$out/build/"
+cp "$out/cargo-sources.json" "$out/build/"

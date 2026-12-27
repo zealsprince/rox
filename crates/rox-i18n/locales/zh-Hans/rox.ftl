@@ -5894,7 +5894,7 @@ workspace-shipped-critters-blurb = 整个应用变成 1 位印刷品：每一块
 workspace-shipped-diffuse-blurb = 只有正在播放的专辑：封面和播放卡片作为一组填满窗口，透明表面浮在背景上，没有接缝。媒体库、队列和歌词在右边缘的抽屉里候着，把手一悬停就滑出来盖在音乐上。单色设计，颜色交给封面。
 workspace-shipped-evergreen-blurb = 左边是视图栏，底部是正在播放的曲目，右边一列放封面、歌词或队列。深绿色，每张封面都把表面和强调色染上它自己的颜色。
 workspace-shipped-foobar-blurb = 整个项目都在跟它较劲的那套布局。不透明的面板、艺术家和专辑筛选列、密集的曲目表格，还有菜单栏一直待着的那个位置。
-workspace-shipped-llama-winamp-blurb = 你记忆里的 Winamp，而不是它当年真实的样子。Tahoma、深色、无窗口装饰、顶部一条点阵频谱，迷你布局上还有一个卷帘模式。
+workspace-shipped-llama-winamp-blurb = 当年的 Winamp：带斜边的播放器，下面接着均衡器条和播放列表，用的是手绘像素皮肤。PL 收起播放列表，窗口够宽时它停靠在旁边，迷你布局则卷成一行。
 workspace-shipped-metro-blurb = Segoe UI 下的扁平面板和宽松行距，封面染色开着，整套调色板跟着正在播放的封面走。
 workspace-shipped-phosphor-blurb = 全等宽。Consolas、黑底绿字、搜索里不放封面：一个碰巧能放音乐的终端。
 

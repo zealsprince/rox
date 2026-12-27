@@ -5895,7 +5895,7 @@ workspace-shipped-critters-blurb = アプリ全体を 1 ビットの印刷物に
 workspace-shipped-diffuse-blurb = 再生中のアルバムだけ。カバーと再生カードをひとつのグループにしてウィンドウを埋め、背景の上に透明な面を継ぎ目なく置く。ライブラリ、キュー、歌詞は右端のドロワーで待ち、ハンドルにカーソルを乗せると音楽の上に滑り出す。モノクロなので、色はカバーが担う。
 workspace-shipped-evergreen-blurb = 左にビューのレール、下に再生中の曲、右にカバーと歌詞とキューを切り替える列。深い緑で、カバーごとに面とアクセントがその色に染まる。
 workspace-shipped-foobar-blurb = このプロジェクト全体が相手取っているレイアウト。不透明なパネル、アーティストとアルバムのフィルター列、詰まった曲のテーブル、そしてメニューバーは昔からの場所に。
-workspace-shipped-llama-winamp-blurb = 実際にそうだった Winamp ではなく、記憶の中の Winamp。Tahoma、ダーク、枠なし、上に点で描いたスペクトラム、ミニレイアウトにはシェードモード。
+workspace-shipped-llama-winamp-blurb = 当時のままの Winamp。面取りされたプレーヤーの下にイコライザーとプレイリストが並ぶ、手描きのピクセルスキン。PL でプレイリストをしまい、横長のウィンドウでは隣に並び、ミニレイアウトは一行のシェード。
 workspace-shipped-metro-blurb = Segoe UI のフラットなパネルとゆったりした行。曲テーマがオンで、パレット全体が再生中のカバーに従う。
 workspace-shipped-phosphor-blurb = すべて等幅。Consolas、黒地に緑、検索にカバーなし。たまたま音楽を鳴らす端末。
 

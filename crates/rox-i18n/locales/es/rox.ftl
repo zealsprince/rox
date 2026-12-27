@@ -6205,7 +6205,7 @@ workspace-shipped-critters-blurb = Toda la aplicación como una impresión de 1 
 workspace-shipped-diffuse-blurb = Solo el álbum en reproducción: la carátula y la tarjeta de reproducción como un único grupo que llena la ventana, superficies transparentes sobre el fondo, sin juntas. La biblioteca, la cola y las letras esperan en un cajón del borde derecho y salen deslizándose sobre la música cuando el cursor toca el tirador. Monocromo, así que el color lo ponen las carátulas.
 workspace-shipped-evergreen-blurb = Una barra de vistas a la izquierda, la pista en reproducción abajo y una columna a la derecha para la carátula, la letra o la cola. Verde profundo, y cada carátula tiñe las superficies y el acento de su color.
 workspace-shipped-foobar-blurb = La disposición con la que discute todo este proyecto. Paneles opacos, columnas de filtro por artista y álbum, una tabla de pistas densa, y la barra de menús justo donde estuvo siempre.
-workspace-shipped-llama-winamp-blurb = Winamp tal como lo recuerdas y no tal como era. Tahoma, oscuro, sin marco, un espectro punteado arriba, y un modo reducido en la disposición mini.
+workspace-shipped-llama-winamp-blurb = Winamp tal como era: un reproductor biselado con una franja de ecualizador y una lista de reproducción acopladas debajo, en una piel de píxeles dibujada a mano. PL guarda la lista, una ventana ancha la acopla al lado, y la disposición mini es una sola fila.
 workspace-shipped-metro-blurb = Paneles planos y filas holgadas en Segoe UI, con el tinte de carátula activado para que toda la paleta siga a la carátula que esté sonando.
 workspace-shipped-phosphor-blurb = Todo en monoespaciada. Consolas, verde sobre negro, sin carátula en la búsqueda: un terminal que resulta que reproduce música.
 

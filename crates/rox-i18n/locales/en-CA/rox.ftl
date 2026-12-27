@@ -6228,7 +6228,7 @@ workspace-shipped-critters-blurb = The whole app as a 1-bit print: an ordered di
 workspace-shipped-diffuse-blurb = Just the playing album: the cover and the playback card as one group filling the window, transparent surfaces over the backdrop, seam-free. The library, the queue, and the lyrics wait in a drawer on the right edge, sliding out over the music when the handle is hovered. Monochrome, so the color comes from the covers.
 workspace-shipped-evergreen-blurb = A rail of views on the left, the playing track along the bottom, and a column on the right for the cover, the lyrics or the queue. Deep green, with each cover tinting the surfaces and the accent toward its own colour.
 workspace-shipped-foobar-blurb = The layout this whole project is an argument with. Opaque panels, artist and album filter columns, a dense track table, and the menubar right where it always was.
-workspace-shipped-llama-winamp-blurb = Winamp the way you remember it rather than the way it was. Tahoma, dark, no chrome, a dotted spectrum across the top, and a shade mode on the mini layout.
+workspace-shipped-llama-winamp-blurb = Winamp the way it was: a beveled player deck with an equalizer strip and a playlist docked under it, in a hand-drawn pixel skin. PL puts the playlist away, a wide window docks it alongside, and the mini layout is a one-row shade.
 workspace-shipped-metro-blurb = Flat panels and comfortable rows in Segoe UI, with art theming on so the whole palette follows whatever cover is playing.
 workspace-shipped-phosphor-blurb = Monospace everything. Consolas, green on black, no cover in search: a terminal that happens to play music.
 

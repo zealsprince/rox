@@ -3324,7 +3324,7 @@ fn the_sort_button_shows_in_the_shipped_panels_that_have_a_row_for_it() {
         ("Evergreen", "library", false),
         ("Evergreen", "library", false),
         ("Foobar", "library", false),
-        ("Llama", "library", true),
+        ("Llama", "library", false),
         ("Metro", "album grid", true),
         ("Metro", "artist grid", true),
         ("Metro", "genre grid", true),

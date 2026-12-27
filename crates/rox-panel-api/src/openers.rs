@@ -65,8 +65,8 @@ pub struct Openers {
     pub convert_dialog: fn(AppState, Vec<i64>, &mut App),
     pub trash_tracks: fn(AppState, Vec<i64>, &mut App),
     pub confirm: fn(Confirm, &mut App),
-    pub convert_available: fn() -> bool,
     pub grouping_ask: fn(Ask, &mut App),
+    pub ffmpeg_setup: fn(&mut App),
     pub playlist_create: fn(AppState, Vec<i64>, &mut App),
     pub playlist_rename: fn(AppState, i64, String, &mut App),
     pub playlist_create_in: fn(AppState, Option<i64>, &mut App),
@@ -203,10 +203,9 @@ pub fn convert_dialog(state: AppState, ids: Vec<i64>, cx: &mut App) {
     }
 }
 
-pub fn convert_available() -> bool {
-    match OPENERS.get() {
-        Some(openers) => (openers.convert_available)(),
-        None => false,
+pub fn ffmpeg_setup(cx: &mut App) {
+    if let Some(openers) = openers("the FFmpeg setup window") {
+        (openers.ffmpeg_setup)(cx);
     }
 }
 

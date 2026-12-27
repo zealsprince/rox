@@ -37,9 +37,14 @@ pub fn bindings() -> Vec<KeyBinding> {
 }
 
 pub fn open(state: AppState, ids: Vec<i64>, cx: &mut App) {
-    if ids.is_empty() || !ffmpeg::available() {
+    if ids.is_empty() {
         return;
     }
+    if !ffmpeg::available() {
+        crate::ffmpeg_setup::open(cx);
+        return;
+    }
+
     let mut key = ids.clone();
     key.sort_unstable();
     open_or_focus::<OpenConverters>(

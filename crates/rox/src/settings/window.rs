@@ -279,6 +279,9 @@ enum Pending {
         file: String,
     },
     DeleteDictionary(&'static rox_romanize::dictionary::Dictionary),
+    DeleteFfmpeg {
+        size: u64,
+    },
     DeleteModel(&'static rox_acoustic::models::Model),
     ApplyOrder {
         kind: rox_library::order::Kind,
@@ -313,6 +316,7 @@ impl Pending {
             | Pending::DeletePanelPreset { .. }
             | Pending::RemoveAsset { .. }
             | Pending::DeleteDictionary(_)
+            | Pending::DeleteFfmpeg { .. }
             | Pending::DeleteModel(_)
             | Pending::ApplyOrder { .. }
             | Pending::DeleteOrder { .. } => true,
@@ -2133,6 +2137,7 @@ mod tests {
                 file: "a.png".into(),
             },
             Pending::DeleteDictionary(&rox_romanize::dictionary::IPADIC),
+            Pending::DeleteFfmpeg { size: 1 },
             Pending::DeleteModel(&rox_acoustic::models::CATALOG[0]),
             Pending::ApplyOrder {
                 kind: rox_library::order::Kind::Album,

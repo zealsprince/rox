@@ -1307,19 +1307,17 @@ impl PowerSearch {
                     },
                 )
             })
-            .when(openers::convert_available(), |d| {
-                d.child(small_button(
-                    rox_i18n::t!("panel-convert"),
-                    icons::AUDIO_LINES,
-                    !files,
-                    move |_, _, cx| {
-                        let ids = local(cx);
-                        if !ids.is_empty() {
-                            openers::convert_dialog(convert.clone(), ids, cx);
-                        }
-                    },
-                ))
-            })
+            .child(small_button(
+                rox_i18n::t!("panel-convert"),
+                icons::AUDIO_LINES,
+                !files,
+                move |_, _, cx| {
+                    let ids = local(cx);
+                    if !ids.is_empty() {
+                        openers::convert_dialog(convert.clone(), ids, cx);
+                    }
+                },
+            ))
             .child(self.save_menu(cx))
             .children(
                 self.seed

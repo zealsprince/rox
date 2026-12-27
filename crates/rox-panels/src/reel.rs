@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use async_channel::{Receiver, Sender};
 use gpui::{
-    App, AsyncApp, Context, EntityId, FutureExt as _, RenderImage, SharedString, Task, WeakEntity,
-    div, prelude::*,
+    App, AsyncApp, Context, Div, EntityId, FutureExt as _, RenderImage, SharedString, Task,
+    WeakEntity, div, prelude::*,
 };
 use image::RgbaImage;
 use rox_core::settings::visuals;
@@ -21,7 +21,8 @@ use rox_panel_kit::ui::Rows;
 use rox_services::clip::{self, Clip, Frame, Want};
 use rox_services::ffmpeg;
 
-use crate::design::tokens;
+use crate::assets::icons;
+use crate::design::{palette, tokens};
 use crate::panel;
 
 /// How long a held cover keeps its decoder, so a short pause picks up at once.
@@ -355,11 +356,21 @@ impl Play {
 
 /// What a view says in place of a video cover it has no working ffmpeg for.
 pub(crate) fn ffmpeg_note() -> SharedString {
-    rox_i18n::t!(
-        "cover-animated-needs-ffmpeg",
-        page = rox_i18n::t!("settings-page-application").to_string(),
-        section = rox_i18n::t!("settings-integrations-section-conversion").to_string()
+    rox_i18n::t!("cover-animated-needs-ffmpeg")
+}
+
+pub(crate) fn setup_button() -> impl IntoElement {
+    rox_panel_kit::ui::small_button(
+        rox_i18n::t!("ffmpeg-setup-open"),
+        icons::DOWNLOAD,
+        false,
+        |_, _, cx| rox_panel_api::openers::ffmpeg_setup(cx),
     )
+    .text_color(palette::text_bright())
+}
+
+pub(crate) fn setup_note(lines: Vec<SharedString>) -> Div {
+    pace::note(lines).items_start().child(setup_button())
 }
 
 pub(crate) const SWITCH_KEYWORDS: &[&str] =
@@ -388,7 +399,7 @@ pub(crate) fn switch_row<'a, P: 'static>(
                 panel::toggle(on, set, cx),
             ))
             .when(on && lacks_ffmpeg, |d| {
-                d.child(pace::note(vec![ffmpeg_note()]))
+                d.child(setup_note(vec![ffmpeg_note()]))
             })
             .into_any_element()
     })

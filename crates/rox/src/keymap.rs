@@ -2494,6 +2494,7 @@ fn fixed() -> Vec<KeyBinding> {
         crate::bookmark_dialog::bindings(),
         crate::bake_dialog::bindings(),
         crate::convert_dialog::bindings(),
+        crate::ffmpeg_setup::bindings(),
         crate::lyrics::edit::bindings(),
         crate::shader_editor::bindings(),
         crate::cover::editor::bindings(),

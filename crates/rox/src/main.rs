@@ -27,6 +27,7 @@ mod embeddings;
 mod enable_card;
 mod eq_presets;
 mod eq_window;
+mod ffmpeg_setup;
 mod goto_dialog;
 mod grouping_ask;
 mod health_window;
@@ -289,8 +290,8 @@ fn install_openers() {
         convert_dialog: convert_dialog::open,
         trash_tracks: workspace::trash_tracks,
         confirm: workspace::confirm_delete,
-        convert_available: rox_services::ffmpeg::available,
         grouping_ask: grouping_ask::open,
+        ffmpeg_setup: ffmpeg_setup::open,
         playlist_create: playlist_create::open,
         playlist_rename: playlist_create::open_rename,
         playlist_create_in: playlist_create::open_in,

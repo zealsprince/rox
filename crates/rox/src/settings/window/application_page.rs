@@ -590,6 +590,7 @@ impl SettingsWindow {
             None,
             |rows| {
                 let flatpak = rox_core::install::kind() == rox_core::install::Kind::Flatpak;
+                let missing = !ffmpeg::available();
                 rows.keyed(
                     plugins_page::PROGRAM_FOLDERS_KEY,
                     plugins_page::PROGRAM_FOLDERS_KEYWORDS,
@@ -631,7 +632,7 @@ impl SettingsWindow {
                         .into_any_element()
                     })
                 })
-                .when(!ffmpeg::available() && self.ffmpeg_test.is_none(), |rows| {
+                .when(missing && self.ffmpeg_test.is_none(), |rows| {
                     // In a Flatpak the host's binary can't run; `ffmpeg::binary()`
                     // checks the data folder.
                     let note = if flatpak {
@@ -651,6 +652,32 @@ impl SettingsWindow {
                             )
                             .into_any_element()
                         },
+                    )
+                })
+                .when(missing, |rows| {
+                    rows.custom(&["ffmpeg", "convert", "missing", "download"], || {
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .child(small_button(
+                                rox_i18n::t!("ffmpeg-setup-open"),
+                                icons::DOWNLOAD,
+                                false,
+                                |_, _, cx| crate::ffmpeg_setup::open(cx),
+                            ))
+                            .into_any_element()
+                    })
+                })
+                .when_some(ffmpeg::download::size_on_disk(), |rows, size| {
+                    rows.row_dyn(
+                        &["ffmpeg", "convert", "download", "delete", "size"],
+                        "FFmpeg",
+                        Some(rox_i18n::t!(
+                            "settings-integrations-ffmpeg-downloaded",
+                            size = human_size(size)
+                        )),
+                        self.ffmpeg_delete(size, cx),
                     )
                 })
                 .when(flatpak, |rows| {

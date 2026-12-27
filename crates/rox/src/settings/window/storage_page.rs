@@ -16,6 +16,7 @@ pub(crate) struct StorageInfo {
     lyrics: u64,
     artists: u64,
     weights: u64,
+    programs: u64,
     app_data: u64,
     backups: u64,
     logs: u64,
@@ -48,6 +49,7 @@ impl StorageInfo {
             lyrics: dir_size(&settings::lyrics_dir()),
             artists: dir_size(&settings::artists_dir()),
             weights: dir_size(&rox_acoustic::models::dir()),
+            programs: dir_size(&rox_services::ffmpeg::download::dir()),
             app_data: file_size(&settings::look_path())
                 + dir_size(&settings::workspaces_dir())
                 + dir_size(&settings::shaders_dir()),
@@ -105,6 +107,48 @@ impl SettingsWindow {
                 .spawn(async move { rox_services::peaks::clear() })
                 .await;
             this.update(cx, |this, cx| this.refresh_storage(cx)).ok();
+        })
+        .detach();
+    }
+
+    /// Inert during a download, which is writing to the same folder.
+    pub(super) fn ffmpeg_delete(
+        &self,
+        size: u64,
+        cx: &mut Context<Self>,
+    ) -> settings_ui::SmallButton {
+        small_button(
+            rox_i18n::t!("settings-common-delete"),
+            icons::TRASH,
+            crate::ffmpeg_setup::job::progress(cx).is_some(),
+            cx.listener(move |this, _, _, cx| {
+                this.pending = Some(Pending::DeleteFfmpeg { size });
+                cx.notify();
+            }),
+        )
+    }
+
+    pub(super) fn delete_ffmpeg(&mut self, cx: &mut Context<Self>) {
+        // One can have started while the confirm was up.
+        if crate::ffmpeg_setup::job::progress(cx).is_some() {
+            return;
+        }
+
+        cx.spawn(async move |this, cx| {
+            let gone = cx
+                .background_executor()
+                .spawn(async { rox_services::ffmpeg::download::delete() })
+                .await;
+            if let Err(e) = gone {
+                log::error!("deleting ffmpeg: {e}");
+            }
+
+            this.update(cx, |this, cx| {
+                this.ffmpeg_test = None;
+                this.refresh_storage(cx);
+                cx.notify();
+            })
+            .ok();
         })
         .detach();
     }
@@ -439,6 +483,19 @@ impl SettingsWindow {
                         "settings-storage-model-weights",
                         &["model", "weights", "download", "ml", "size"],
                         measured_readout(measured, human_size(info.weights)),
+                    )
+                    .keyed(
+                        "settings-storage-ffmpeg",
+                        &["ffmpeg", "download", "delete", "convert", "video", "size"],
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(tokens::SPACE_SM)
+                            .child(measured_readout(measured, human_size(info.programs)))
+                            .when(info.programs > 0, |d| {
+                                d.child(self.ffmpeg_delete(info.programs, cx))
+                            }),
                     )
                     .keyed(
                         "settings-storage-looks-layouts",

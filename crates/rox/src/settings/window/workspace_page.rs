@@ -1226,6 +1226,12 @@ impl SettingsWindow {
                 rox_i18n::t!("settings-common-delete"),
                 None,
             ),
+            Pending::DeleteFfmpeg { size } => (
+                rox_i18n::t!("workspace-dialog-delete-title", name = "FFmpeg"),
+                rox_i18n::t!("settings-ffmpeg-delete-body", size = human_size(*size)),
+                rox_i18n::t!("settings-common-delete"),
+                None,
+            ),
             Pending::DeleteModel(model) => (
                 rox_i18n::t!("workspace-dialog-delete-title", name = model.label),
                 rox_i18n::t!(
@@ -1408,6 +1414,7 @@ impl SettingsWindow {
                 cx.notify();
             }
             Some(Pending::DeleteDictionary(dictionary)) => self.delete_dictionary(dictionary, cx),
+            Some(Pending::DeleteFfmpeg { .. }) => self.delete_ffmpeg(cx),
             Some(Pending::DeleteModel(model)) => self.delete_model(model, cx),
             Some(Pending::ApplyOrder { kind, order, .. }) => {
                 crate::workspace::order_all(kind, &order, cx);

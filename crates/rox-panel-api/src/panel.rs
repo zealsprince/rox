@@ -1344,7 +1344,7 @@ fn track_actions_erased(
                 }),
         )
     });
-    let menu = if has_files && crate::openers::convert_available() {
+    let menu = if has_files {
         menu.item(
             PopupMenuItem::new(rox_i18n::t!("panel-convert"))
                 .icon(Icon::default().path(icons::AUDIO_LINES))

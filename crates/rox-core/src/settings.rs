@@ -1752,6 +1752,9 @@ pub struct IconsWindowState {
     pub view: IconsView,
 }
 
+/// Names a display from one launch to the next.
+pub type DisplayKey = uuid::Uuid;
+
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WindowState {
@@ -1761,6 +1764,9 @@ pub struct WindowState {
     pub height: f32,
     pub maximized: bool,
     pub pinned: bool,
+    /// The display it was on, where rox can open it there again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display: Option<DisplayKey>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]

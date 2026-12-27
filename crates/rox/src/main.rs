@@ -87,11 +87,11 @@ use gpui_component::Root;
 
 use rox_core::settings::declared;
 use rox_core::settings::{
-    MIN_WINDOW_SIZE, Settings, layouts, note_first_run, note_os_appearance, os_decorations,
-    resize_border, seed_os_appearance, set_acoustic_analysis, set_app_font, set_app_frame,
-    set_bare_child_windows, set_child_titlebar, set_display_font, set_gain_mode, set_language,
-    set_menubar_buttons, set_plugin_favourites, set_plugins_enabled, set_tempo_analysis,
-    set_unknown_plugin, split_folders, window_decorations,
+    MIN_WINDOW_SIZE, Settings, WindowState, layouts, note_first_run, note_os_appearance,
+    os_decorations, resize_border, seed_os_appearance, set_acoustic_analysis, set_app_font,
+    set_app_frame, set_bare_child_windows, set_child_titlebar, set_display_font, set_gain_mode,
+    set_language, set_menubar_buttons, set_plugin_favourites, set_plugins_enabled,
+    set_tempo_analysis, set_unknown_plugin, split_folders, window_decorations,
 };
 use rox_core::{APP_ID, logging};
 use rox_design::assets::Assets;
@@ -190,14 +190,28 @@ fn open_workspace_window(
         );
         window_bounds = with_size(window_bounds, fitted);
     }
-    if let WindowBounds::Windowed(bounds) = &mut window_bounds
+    let place = saved.and_then(|saved| {
+        rox_panel_api::windows::saved_place(window_bounds.get_bounds(), saved.display, cx)
+    });
+    if let Some((_, origin)) = place {
+        window_bounds = with_origin(window_bounds, origin);
+    } else if let WindowBounds::Windowed(bounds) = &mut window_bounds
         && let Some(origin) = rox_panel_api::windows::pulled_into_view(*bounds, cx)
     {
         bounds.origin = origin;
     }
 
+    // The move once it's open goes to the place chosen here, or it would undo it.
+    let origin = window_bounds.get_bounds().origin;
+    let saved = saved.map(|saved| WindowState {
+        x: origin.x.into(),
+        y: origin.y.into(),
+        ..saved
+    });
+
     let options = WindowOptions {
         window_bounds: Some(window_bounds),
+        display_id: place.map(|(display, _)| display),
         window_min_size: Some(MIN_WINDOW_SIZE),
         window_decorations: Some(window_decorations()),
         titlebar: Some(TitlebarOptions {
@@ -243,6 +257,14 @@ fn open_workspace_window(
         if rox_panel_api::windows::front_workspace(cx).is_none() {
             startup::no_window::give_up(|| startup::no_window::window_failed(&format!("{err:#}")));
         }
+    }
+}
+
+fn with_origin(bounds: WindowBounds, origin: gpui::Point<gpui::Pixels>) -> WindowBounds {
+    match bounds {
+        WindowBounds::Windowed(b) => WindowBounds::Windowed(Bounds { origin, ..b }),
+        WindowBounds::Maximized(b) => WindowBounds::Maximized(Bounds { origin, ..b }),
+        WindowBounds::Fullscreen(b) => WindowBounds::Fullscreen(Bounds { origin, ..b }),
     }
 }
 
@@ -580,6 +602,7 @@ fn main() {
         workspace_fonts::register_shipped(cx);
         rox_panel_kit::ui::init(cx);
         rox_panel_api::windows::follow_foreground(cx);
+        rox_panel_api::windows::follow_displays(cx);
         rox_dock::init(cx);
         workspace::init(cx);
         share::init(cx);

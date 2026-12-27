@@ -1672,8 +1672,10 @@ fn panel_window(panel: Arc<dyn PanelView>, state: AppState, fresh: bool, cx: &mu
         SharedString::from(format!("rox - {name}"))
     };
     let bounds = Bounds::centered(None, size(px(900.), px(600.)), cx);
+    let (bounds, display_id) = crate::windows::child_place(bounds, cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
+        display_id,
         window_decorations: Some(rox_core::settings::child_window_decorations()),
         titlebar: Some(child_titlebar(title())),
         app_id: Some(rox_core::APP_ID.into()),
@@ -1756,15 +1758,13 @@ fn open_window<V: 'static + Render>(
     resizable: bool,
     build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
 ) -> anyhow::Result<WindowHandle<Root>> {
-    let bounds = Bounds {
-        size: crate::windows::fit_to_displays(bounds.size, cx),
-        ..bounds
-    };
+    let (bounds, display_id) = crate::windows::child_place(bounds, cx);
     // A fixed window's minimum is its own size, which may just have been cut.
     let min_size = min_size.map(|min| min.min(&bounds.size));
 
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
+        display_id,
         window_min_size: min_size,
         is_resizable: resizable,
         window_decorations: Some(rox_core::settings::child_window_decorations()),

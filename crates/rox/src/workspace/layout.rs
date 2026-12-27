@@ -630,6 +630,7 @@ impl Workspace {
             height: frame.size.height.into(),
             maximized: matches!(bounds, WindowBounds::Maximized(_)),
             pinned: self.pinned(window, cx),
+            display: rox_panel_api::windows::display_key(window, cx),
         };
 
         // A restore still on its way, or one the library couldn't read, keeps the saved session.

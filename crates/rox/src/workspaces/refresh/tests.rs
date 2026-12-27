@@ -655,6 +655,7 @@ fn a_refreshed_layout_keeps_its_window_size_and_place() {
         height: 1011.0,
         maximized: false,
         pinned: false,
+        display: None,
     });
     let windows = serde_json::to_value(&s.windows).unwrap();
 

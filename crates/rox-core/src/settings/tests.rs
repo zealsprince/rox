@@ -2158,6 +2158,7 @@ fn shard_files_roundtrip() {
             height: 600.0,
             maximized: true,
             pinned: true,
+            display: Some(DisplayKey::from_u128(7)),
         }),
         queue_view: Some(serde_json::json!({ "columns": ["title"] })),
         placements: BTreeMap::from([
@@ -2176,6 +2177,10 @@ fn shard_files_roundtrip() {
         serde_json::from_str(&serde_json::to_string(&windows).unwrap()).unwrap();
     assert_eq!(back.main.map(|w| w.width), Some(800.0));
     assert_eq!(back.main.map(|w| w.pinned), Some(true));
+    assert_eq!(
+        back.main.and_then(|w| w.display),
+        Some(DisplayKey::from_u128(7))
+    );
     assert!(back.queue_view.is_some());
     let mini = back.placements["Mini"];
     assert_eq!(mini.origin, Some(WindowOrigin { x: 40.0, y: 50.0 }));
@@ -2222,6 +2227,7 @@ fn settings_file_carries_only_preferences() {
         height: 600.0,
         maximized: false,
         pinned: false,
+        display: None,
     });
     let json = serde_json::to_string(&src).unwrap();
     for key in [

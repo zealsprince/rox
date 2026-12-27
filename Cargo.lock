@@ -7109,6 +7109,7 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "usvg",
+ "uuid 1.23.4",
 ]
 
 [[package]]

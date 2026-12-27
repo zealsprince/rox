@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use gpui::{
     AnyWindowHandle, App, Axis, Context, Div, EntityId, EventEmitter, FocusHandle, Focusable,
-    WeakEntity, Window, canvas, div, prelude::*, px, relative,
+    SharedString, WeakEntity, Window, canvas, div, prelude::*, px, relative,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
@@ -20,7 +20,7 @@ use rox_panel_api::panel_settings;
 use rox_panel_api::piece_actions::{
     ActionFields, ActionSlots, PieceActions, PiecePress, PieceSlot,
 };
-use rox_panel_kit::ui::{Query, Section};
+use rox_panel_kit::ui::{Query, Section, small_button};
 
 const DIVIDER_W: f32 = 5.0;
 
@@ -254,7 +254,7 @@ impl GroupPanel {
         cx.notify();
     }
 
-    fn heading(&self, ix: usize, cx: &App) -> Option<gpui::SharedString> {
+    fn heading(&self, ix: usize, cx: &App) -> Option<SharedString> {
         if !self.config.titles {
             return None;
         }
@@ -636,6 +636,46 @@ fn titled(ix: usize, title: gpui::SharedString, press: Option<PiecePress>, slot:
         .child(div().flex_1().min_h_0().child(slot))
 }
 
+/// A heading in the settings: its name, the panel it's on, and a way to that panel's settings.
+fn heading_line(
+    ix: usize,
+    title: SharedString,
+    name: &'static str,
+    child: Arc<dyn PanelView>,
+) -> Div {
+    let icon = crate::panel_catalog::def_for(name).map_or(icons::APP_WINDOW, |def| def.icon);
+    let kind = div()
+        .flex()
+        .flex_row()
+        .flex_none()
+        .items_center()
+        .gap(tokens::SPACE_XS)
+        .text_xs()
+        .text_color(palette::text_muted())
+        .child(Icon::default().path(icon).xsmall())
+        .child(panel::display_name(name));
+
+    // Margins rather than gaps, which come out short beside a cut-off title.
+    let named = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_row()
+        .items_center()
+        .child(div().min_w_0().mr(tokens::SPACE_SM).truncate().child(title))
+        .child(kind.mr(tokens::SPACE_SM));
+
+    div().flex().flex_row().items_center().child(named).child(
+        small_button(
+            rox_i18n::t!("panel-settings"),
+            icons::SETTINGS,
+            false,
+            move |_, _, cx| crate::panel_settings::open_for_view(&child, cx),
+        )
+        .keyed(("group-heading-settings", ix)),
+    )
+}
+
 impl PanelSettings for GroupPanel {
     fn composite(&self) -> bool {
         true
@@ -660,7 +700,11 @@ impl PanelSettings for GroupPanel {
         cx: &mut Context<Self>,
     ) -> Vec<Section> {
         let headings: Vec<_> = (0..self.slots.len())
-            .filter_map(|ix| Some((ix, *HEADINGS.get(ix)?, self.heading(ix, cx)?)))
+            .filter_map(|ix| {
+                let name = self.heading(ix, cx)?;
+                let child = self.slots[ix].clone()?;
+                Some((ix, *HEADINGS.get(ix)?, name, child))
+            })
             .collect();
         let panel = cx.entity().downgrade();
         let slots = ActionSlots {
@@ -712,21 +756,30 @@ impl PanelSettings for GroupPanel {
 
             headings
                 .into_iter()
-                .fold(rows, |rows, (ix, heading, title)| {
+                .fold(rows, |rows, (ix, heading, title, child)| {
                     let fields = ActionFields {
                         slots,
                         panel: panel.clone(),
                         piece: heading,
                     };
+                    let name = child.panel_name(cx);
+                    let kind = panel::display_name(name);
 
-                    rows.labelled(&title.clone(), &["heading", "click"], || {
-                        rox_panel_kit::setting_block(
-                            title,
-                            Some(rox_i18n::t!("group-panel-title-action")),
-                            None,
-                            div().id(("group-heading-action", ix)).child(fields),
-                        )
-                        .into_any_element()
+                    rows.labelled(&title.clone(), &["heading", "click", &kind], || {
+                        let body = div()
+                            .flex()
+                            .flex_col()
+                            .gap(tokens::SPACE_XS)
+                            .child(heading_line(ix, title, name, child))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(palette::text_muted())
+                                    .child(rox_i18n::t!("group-panel-title-action")),
+                            )
+                            .child(div().id(("group-heading-action", ix)).child(fields));
+
+                        rox_panel_kit::ui::nested(body).into_any_element()
                     })
                 })
         })]

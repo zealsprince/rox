@@ -884,8 +884,9 @@ fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
         if content {
             probe = probe.guess_file_type().ok()?;
         }
-        let probe = probe.options(crate::parse_opts());
-        let opts = crate::parse_opts();
+        // A row holds nothing of the pictures, and they're most of what a tagged file's head weighs.
+        let opts = crate::parse_opts().read_cover_art(false);
+        let probe = probe.options(opts);
 
         let kind = probe
             .file_type()

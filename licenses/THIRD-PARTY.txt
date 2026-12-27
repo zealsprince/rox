@@ -3825,18 +3825,18 @@ Texts: 308
 ----------------------------------------------------------------------------------------------------
 
 Name: notify
-Version: 8.2.0
+Version: 9.0.1
 License: CC0-1.0
-Source: https://crates.io/crates/notify/8.2.0
+Source: https://crates.io/crates/notify/9.0.1
 Repository: https://github.com/notify-rs/notify
 Texts: 308
 
 ----------------------------------------------------------------------------------------------------
 
 Name: notify-debouncer-full
-Version: 0.7.0
+Version: 0.8.0
 License: MIT OR Apache-2.0
-Source: https://crates.io/crates/notify-debouncer-full/0.7.0
+Source: https://crates.io/crates/notify-debouncer-full/0.8.0
 Repository: https://github.com/notify-rs/notify
 Texts: 193 194
 
@@ -3852,9 +3852,9 @@ Texts: 193 194
 ----------------------------------------------------------------------------------------------------
 
 Name: notify-types
-Version: 2.1.0
+Version: 2.3.1
 License: MIT OR Apache-2.0
-Source: https://crates.io/crates/notify-types/2.1.0
+Source: https://crates.io/crates/notify-types/2.3.1
 Repository: https://github.com/notify-rs/notify
 Texts: 193 194
 
@@ -4004,6 +4004,16 @@ Name: objc2-core-foundation
 Version: 0.3.2
 License: Zlib OR Apache-2.0 OR MIT
 Source: https://crates.io/crates/objc2-core-foundation/0.3.2
+Repository: https://github.com/madsmtm/objc2
+Note: Its package has no license file. The text is the standard one for the license its manifest names.
+Texts: 309
+
+----------------------------------------------------------------------------------------------------
+
+Name: objc2-core-services
+Version: 0.3.2
+License: Zlib OR Apache-2.0 OR MIT
+Source: https://crates.io/crates/objc2-core-services/0.3.2
 Repository: https://github.com/madsmtm/objc2
 Note: Its package has no license file. The text is the standard one for the license its manifest names.
 Texts: 309
@@ -6941,6 +6951,15 @@ Texts: 83 82
 
 ----------------------------------------------------------------------------------------------------
 
+Name: windows-link
+Version: 0.101.0
+License: MIT OR Apache-2.0
+Source: https://crates.io/crates/windows-link/0.101.0
+Repository: https://github.com/microsoft/windows-rs
+Texts: 83 82
+
+----------------------------------------------------------------------------------------------------
+
 Name: windows-numerics
 Version: 0.2.0
 License: MIT OR Apache-2.0
@@ -7035,6 +7054,15 @@ Name: windows-sys
 Version: 0.61.2
 License: MIT OR Apache-2.0
 Source: https://crates.io/crates/windows-sys/0.61.2
+Repository: https://github.com/microsoft/windows-rs
+Texts: 83 82
+
+----------------------------------------------------------------------------------------------------
+
+Name: windows-sys
+Version: 0.101.0
+License: MIT OR Apache-2.0
+Source: https://crates.io/crates/windows-sys/0.101.0
 Repository: https://github.com/microsoft/windows-rs
 Texts: 83 82
 
@@ -7328,6 +7356,15 @@ License: MIT
 Source: https://crates.io/crates/xmlwriter/0.1.0
 Repository: https://github.com/RazrFalcon/xmlwriter
 Texts: 472
+
+----------------------------------------------------------------------------------------------------
+
+Name: xxhash-rust
+Version: 0.8.21
+License: BSL-1.0
+Source: https://crates.io/crates/xxhash-rust/0.8.21
+Repository: https://github.com/DoumanAsh/xxhash-rust
+Texts: 72
 
 ----------------------------------------------------------------------------------------------------
 

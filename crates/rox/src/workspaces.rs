@@ -1983,8 +1983,8 @@ fn touched_by(
 }
 
 /// The data folder for the look and the settings file, and the saved workspaces under it, on one
-/// debouncer: each one wakes on its own tick forever. Folders are watched rather than files: an
-/// editor that saves by rename replaces the file a direct watch holds.
+/// debouncer. Folders are watched rather than files: an editor that saves by rename replaces the
+/// file a direct watch holds.
 pub(crate) fn watch(cx: &mut App) {
     use notify_debouncer_full::notify::RecursiveMode;
     use notify_debouncer_full::{DebounceEventResult, new_debouncer};

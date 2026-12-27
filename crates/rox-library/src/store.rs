@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 
 use crate::TrackRow;
 
@@ -814,6 +814,14 @@ pub fn paths_for(conn: &Connection, ids: &[i64]) -> rusqlite::Result<Vec<String>
         }
     }
     Ok(out)
+}
+
+/// A local track's file with the mtime and size the library last read it at. None for a track
+/// from a server or a plugin.
+pub fn local_file(conn: &Connection, id: i64) -> rusqlite::Result<Option<(String, i64, i64)>> {
+    conn.prepare_cached("SELECT path, mtime, size FROM tracks WHERE id = ?1 AND source = 'local'")?
+        .query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .optional()
 }
 
 /// One statement over the whole set: a query per id took 22 ms on 5,000. The ids go in as one

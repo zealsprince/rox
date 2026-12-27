@@ -16,12 +16,33 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     conn.pragma_update(None, "synchronous", "NORMAL")?;
     init_schema(&conn)?;
 
-    conn.execute(
-        "DELETE FROM images WHERE hash NOT IN
-             (SELECT art_hash FROM thumbs WHERE art_hash <> 0)",
-        [],
-    )?;
+    drop_orphans(&conn)?;
     Ok(conn)
+}
+
+/// A DELETE with the same condition walks the images themselves, a page read apart for each:
+/// 8,500 reads and 1.3 s on 8,000 covers with a cold cache, before the window is up. The names
+/// alone come off the index.
+const ORPHANS: &str = "SELECT hash FROM images WHERE hash NOT IN
+     (SELECT art_hash FROM thumbs WHERE art_hash <> 0)";
+
+fn drop_orphans(conn: &Connection) -> rusqlite::Result<()> {
+    let orphans: Vec<i64> = conn
+        .prepare(ORPHANS)?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    if orphans.is_empty() {
+        return Ok(());
+    }
+
+    let tx = conn.unchecked_transaction()?;
+    {
+        let mut delete = tx.prepare("DELETE FROM images WHERE hash = ?1")?;
+        for hash in orphans {
+            delete.execute([hash])?;
+        }
+    }
+    tx.commit()
 }
 
 /// Where 1.36.5, the last 1.x release, leaves thumbs.db.
@@ -44,6 +65,11 @@ const MIGRATIONS: &[crate::migrate::Migration] = &[
                      OR art_path LIKE '%.webp' OR art_path LIKE '%.png');",
             )
         },
+        rescan: false,
+    },
+    crate::migrate::Migration {
+        name: "images-by-name",
+        up: |conn| conn.execute_batch("CREATE INDEX images_hash ON images(hash);"),
         rescan: false,
     },
 ];
@@ -96,6 +122,17 @@ fn content_hash(bytes: &[u8]) -> i64 {
         0 => 1,
         hash => hash as i64,
     }
+}
+
+/// Whether a file as the library last read it has its answer stored, a cover or none. Looks at
+/// nothing outside the database, so a cover beside the file that changed since isn't noticed:
+/// `thumbnail` checks that when the cover is shown.
+pub fn is_stored(conn: &Mutex<Connection>, path: &str, mtime: i64, size: i64) -> bool {
+    let conn = conn.lock().unwrap();
+
+    conn.prepare_cached("SELECT 1 FROM thumbs WHERE path = ?1 AND mtime = ?2 AND size = ?3")
+        .and_then(|mut stmt| stmt.exists(rusqlite::params![path, mtime, size]))
+        .unwrap_or(false)
 }
 
 pub fn thumbnail(conn: &Mutex<Connection>, path: &Path) -> Option<Vec<u8>> {
@@ -484,29 +521,31 @@ mod tests {
         let old = left_by_1_36_4(&tmp.path().join("old.db"));
 
         let fresh = Connection::open(tmp.path().join("fresh.db")).unwrap();
-        init_schema(&fresh).unwrap();
+        crate::migrate::run_from_with_rescan(&fresh, LAST_V1_VERSION, &MIGRATIONS[..1], |_| Ok(()))
+            .unwrap();
 
         assert_eq!(version(&old), 2);
-        assert_eq!(schema_of(&fresh)[1..], schema_of(&old)[1..]);
+        assert_eq!(schema_of(&fresh), schema_of(&old));
     }
 
     #[test]
-    fn a_cache_1_36_4_left_keeps_its_rows_and_columns() {
+    fn a_cache_1_36_4_left_gains_the_later_steps_and_keeps_its_rows() {
         let tmp = tempfile::tempdir().unwrap();
         let db = tmp.path().join("thumbs.db");
-        let before = {
+        let reference = Connection::open_in_memory().unwrap();
+        init_schema(&reference).unwrap();
+        {
             let conn = left_by_1_36_4(&db);
             conn.execute_batch(
                 "INSERT INTO images (hash, image) VALUES (7, x'0102');
                  INSERT INTO thumbs (path, mtime, size, art_hash) VALUES ('sg-1', 0, 0, 7);",
             )
             .unwrap();
-            schema_of(&conn)
-        };
+        }
 
         let conn = Mutex::new(open(&db).unwrap());
 
-        assert_eq!(schema_of(&conn.lock().unwrap())[1..], before[1..]);
+        assert_eq!(schema_of(&conn.lock().unwrap()), schema_of(&reference));
         assert_eq!(thumbnail(&conn, Path::new("sg-1")), Some(vec![1, 2]));
     }
 
@@ -582,7 +621,7 @@ mod tests {
             init_schema(&conn).unwrap();
             conn.execute_batch(
                 "ALTER TABLE thumbs ADD COLUMN later TEXT NOT NULL DEFAULT '';
-                 PRAGMA user_version = 4;
+                 PRAGMA user_version = 5;
                  INSERT INTO images (hash, image) VALUES (7, x'0102');
                  INSERT INTO thumbs (path, mtime, size, art_hash) VALUES ('sg-1', 0, 0, 7);",
             )
@@ -594,6 +633,42 @@ mod tests {
 
         assert_eq!(schema_of(&conn.lock().unwrap()), before);
         assert_eq!(thumbnail(&conn, Path::new("sg-1")), Some(vec![1, 2]));
+    }
+
+    #[test]
+    fn the_orphan_check_reads_no_images() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+
+        let plan: Vec<String> = conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {ORPHANS}"))
+            .unwrap()
+            .query_map([], |row| row.get(3))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        let on_images: Vec<&String> = plan.iter().filter(|line| line.contains("images")).collect();
+
+        assert_eq!(on_images, ["SCAN images USING COVERING INDEX images_hash"]);
+    }
+
+    #[test]
+    fn a_stored_answer_stands_until_the_library_reads_the_file_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let track = tmp.path().join("1.mp3");
+        std::fs::write(&track, b"not audio").unwrap();
+        let key = track.to_string_lossy();
+        let meta = std::fs::metadata(&track).unwrap();
+        let mtime = meta.modified().unwrap().duration_since(UNIX_EPOCH);
+        let (mtime, size) = (mtime.unwrap().as_secs() as i64, meta.len() as i64);
+
+        let conn = Mutex::new(open(&tmp.path().join("thumbs.db")).unwrap());
+        assert!(!is_stored(&conn, &key, mtime, size));
+
+        assert!(thumbnail(&conn, &track).is_none());
+        assert!(is_stored(&conn, &key, mtime, size), "no art is an answer");
+        assert!(!is_stored(&conn, &key, mtime + 1, size));
+        assert!(!is_stored(&conn, &key, mtime, size + 1));
     }
 
     #[test]

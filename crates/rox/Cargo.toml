@@ -97,7 +97,7 @@ anyhow = "1"
 # Media-key events from the OS transport's thread to the UI, no poll.
 async-channel = "2"
 # The workspaces folder watch.
-notify-debouncer-full = "0.7"
+notify-debouncer-full = "0.8"
 # The duplicates window's delete goes to the OS trash, never unlink.
 # coinit_multithreaded: the delete runs on the WinRT thread pool, already in
 # the MTA, where the default CoInitializeEx(STA) fails and the crate panics.

@@ -4697,6 +4697,7 @@ quick-play-syntax-stale = Pas écouté dans les 200 derniers jours, ou jamais
     .example = -lastplayed:<200d
 quick-play-tag-album = Album
 quick-play-tag-artist = Artiste
+quick-play-tag-genre = Genre
 
 ## Drawer panel
 drawer-add-tooltip = Ajouter un panneau tiroir

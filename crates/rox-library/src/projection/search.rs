@@ -380,6 +380,55 @@ impl Projection {
         }
     }
 
+    /// The genres `query` names, each one that's exactly it first, then by how many tracks they
+    /// have.
+    pub fn search_genres(&self, query: &str) -> Vec<GenreHit> {
+        let terms = parse_query(query);
+        if terms.is_empty() {
+            return Vec::new();
+        }
+
+        let names = self.genre_terms();
+        let matches = |lower: &str| {
+            terms.iter().all(|t| {
+                if matches!(t.mode, TermMode::Absent | TermMode::Present) {
+                    return false;
+                }
+                let hit = match t.field {
+                    None | Some(QueryField::Genre) => lower.contains(&t.needle),
+                    _ => return false,
+                };
+                hit != t.negated()
+            })
+        };
+        let asked = terms
+            .iter()
+            .filter(|t| !t.negated())
+            .map(|t| t.needle.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let pinned = terms.iter().all(|t| t.field.is_some());
+
+        let mut hits: Vec<GenreHit> = self
+            .distinct_genres()
+            .iter()
+            .filter(|h| matches(&names.lower[h.genre as usize]))
+            .map(|h| GenreHit {
+                leads: pinned || names.lower[h.genre as usize] == asked,
+                ..*h
+            })
+            .collect();
+        hits.sort_by(|a, b| {
+            let (a_at, b_at) = (a.genre as usize, b.genre as usize);
+
+            (names.lower[b_at] == asked)
+                .cmp(&(names.lower[a_at] == asked))
+                .then_with(|| b.tracks.cmp(&a.tracks))
+                .then_with(|| names.strings[a_at].cmp(&names.strings[b_at]))
+        });
+        hits
+    }
+
     pub fn search_artists(&self, query: &str) -> Vec<ArtistHit> {
         let terms = parse_query(query);
         if terms.is_empty() {

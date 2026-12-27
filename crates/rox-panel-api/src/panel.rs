@@ -22,7 +22,7 @@ use crate::actions::{FocusSearch, SeekBackward, SeekForward, TogglePlayback};
 use crate::pin::Pin;
 use crate::query::shared_query::SharedQuery;
 use crate::toast::{self, Toast};
-use rox_core::settings;
+use rox_core::{QUEUE_CAP, settings};
 use rox_design::assets::icons;
 use rox_design::palette::PanelTheme;
 use rox_design::{palette, tokens};
@@ -40,6 +40,7 @@ use rox_services::portraits::Portraits;
 use rox_services::radio::Radio;
 use rox_services::selection::Selection;
 use rox_services::thumbs::Thumbs;
+use rox_services::whole_pick;
 
 pub mod arrange;
 pub use arrange::*;
@@ -980,6 +981,22 @@ pub fn copy_ids_submenu(
                 .collect()
         }),
     )
+}
+
+/// The tracks to play all of `rows` with, which are in the order they play in. More than a queue
+/// holds is cut to the first ones, or with shuffle on to a pick from all of them.
+pub fn whole_ids(state: &AppState, rows: &[u32], cx: &App) -> Vec<i64> {
+    let library = state.library.read(cx);
+    let Some(projection) = library.projection() else {
+        return Vec::new();
+    };
+    let player = state.player.read(cx);
+    let shuffle = player.shuffle().then(|| player.shuffle_mode());
+
+    whole_pick::pick(projection, rows, shuffle, QUEUE_CAP)
+        .into_iter()
+        .map(|row| projection.db_id[row as usize])
+        .collect()
 }
 
 pub fn queue_tracks(state: &AppState, ids: &[i64], next: bool, cx: &mut App) {

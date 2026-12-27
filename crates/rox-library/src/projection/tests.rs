@@ -2021,6 +2021,138 @@ fn search_surfaces_albums_and_artists() {
     assert!(p.search_albums("-year").is_empty());
 }
 
+/// A projection of one track per genre tag.
+fn tagged(genres: &[&str], fold: bool) -> Projection {
+    let rows: Vec<TrackRow> = genres
+        .iter()
+        .enumerate()
+        .map(|(ix, genre)| {
+            let mut row = track(&format!("/m/{ix}.mp3"), "Rock Song", "Rock Band", 2000);
+            row.genre = (*genre).into();
+            row
+        })
+        .collect();
+    let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+    store::init_schema(&conn).unwrap();
+    store::insert_batch(&mut conn, &rows).unwrap();
+
+    Projection::load_serial(&conn, fold).unwrap()
+}
+
+fn found_genres(p: &Projection, query: &str) -> Vec<(String, u32)> {
+    p.search_genres(query)
+        .iter()
+        .map(|hit| {
+            let name = p.genre_terms().strings[hit.genre as usize].clone();
+            (name, hit.tracks)
+        })
+        .collect()
+}
+
+fn genre_names(p: &Projection, query: &str) -> Vec<String> {
+    let found = found_genres(p, query);
+    found.into_iter().map(|(name, _)| name).collect()
+}
+
+#[test]
+fn search_puts_the_exact_genre_first_then_the_biggest() {
+    let p = tagged(
+        &[
+            "Punk Rock",
+            "Punk Rock; Indie Rock",
+            "Punk Rock",
+            "Indie Rock; Rock",
+            "Drum & Bass",
+            "Bass; Drum & Bass; Drum & Bass",
+            "",
+        ],
+        false,
+    );
+
+    assert_eq!(
+        found_genres(&p, "rock"),
+        [
+            ("Rock".to_string(), 1),
+            ("Punk Rock".to_string(), 3),
+            ("Indie Rock".to_string(), 2),
+        ]
+    );
+    assert_eq!(genre_names(&p, "ROCK ind"), ["Indie Rock"]);
+    assert_eq!(genre_names(&p, "bass"), ["Bass", "Drum & Bass"]);
+    assert_eq!(
+        found_genres(&p, "drum & bass"),
+        [("Drum & Bass".to_string(), 2)],
+        "a tag naming a genre twice counts its track once"
+    );
+
+    assert!(p.search_genres("").is_empty());
+    assert!(p.search_genres("song").is_empty(), "a title isn't a genre");
+    for hit in p.search_genres("rock") {
+        let name = &p.genre_terms().strings[hit.genre as usize];
+        assert_eq!(p.filter_genre(name).len(), hit.tracks as usize, "{name}");
+    }
+}
+
+#[test]
+fn search_genres_reads_terms_as_the_artists_do() {
+    let p = tagged(&["Rock", "Punk Rock", "Jazz"], false);
+
+    assert_eq!(genre_names(&p, "genre:rock"), ["Rock", "Punk Rock"]);
+    assert_eq!(genre_names(&p, "genre:\"punk rock\""), ["Punk Rock"]);
+    assert_eq!(genre_names(&p, "-genre:rock"), ["Jazz"]);
+    assert_eq!(genre_names(&p, "rock -genre:punk"), ["Rock"]);
+
+    assert!(p.search_genres("artist:rock").is_empty());
+    assert!(p.search_genres("rock artist:rock").is_empty());
+    assert!(p.search_genres("-artist:rock").is_empty());
+    assert!(p.search_genres("-genre").is_empty());
+    assert!(p.search_genres("rock has:lyrics").is_empty());
+}
+
+#[test]
+fn a_genre_leads_when_the_query_is_its_name_or_asks_for_genres_alone() {
+    let p = tagged(&["Metal", "Heavy Metal", "Drum & Bass"], false);
+    let leading = |query: &str| -> Vec<String> {
+        p.search_genres(query)
+            .iter()
+            .filter(|hit| hit.leads)
+            .map(|hit| p.genre_terms().strings[hit.genre as usize].clone())
+            .collect()
+    };
+
+    assert_eq!(leading("METAL"), ["Metal"]);
+    assert!(leading("met").is_empty());
+    assert!(leading("heavy").is_empty());
+    assert_eq!(leading("drum & bass"), ["Drum & Bass"]);
+    assert!(leading("bass & drum").is_empty(), "its words, not its name");
+
+    assert_eq!(leading("genre:met"), ["Heavy Metal", "Metal"]);
+    assert_eq!(leading("-genre:drum"), ["Heavy Metal", "Metal"]);
+    assert!(leading("heavy genre:met").is_empty());
+}
+
+#[test]
+fn search_genres_follows_the_case_setting_and_the_library() {
+    let tags = ["Rock", "rock", "rock", "rock; Pop"];
+
+    assert_eq!(
+        found_genres(&tagged(&tags, false), "rock"),
+        [("rock".to_string(), 3), ("Rock".to_string(), 1)]
+    );
+
+    let mut p = tagged(&tags, true);
+    assert_eq!(found_genres(&p, "ROCK"), [("rock".to_string(), 4)]);
+
+    let index: HashMap<i64, u32> = (0..p.len() as u32)
+        .map(|row| (p.db_id[row as usize], row))
+        .collect();
+    let popped = p.filter_genre("Pop")[0];
+    p.remove_ids(&[p.db_id[popped as usize]], &index);
+
+    assert_eq!(found_genres(&p, "rock"), [("rock".to_string(), 3)]);
+    assert!(p.search_genres("pop").is_empty());
+}
+
 #[test]
 fn filter_mask_matches_exact_values() {
     let mut conn = rusqlite::Connection::open_in_memory().unwrap();

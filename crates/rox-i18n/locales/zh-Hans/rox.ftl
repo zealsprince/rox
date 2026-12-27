@@ -4449,6 +4449,7 @@ quick-play-syntax-stale = 最近 200 天内没播放过，或从未播放
     .example = -lastplayed:<200d
 quick-play-tag-album = 专辑
 quick-play-tag-artist = 艺术家
+quick-play-tag-genre = 流派
 
 ## Drawer panel
 drawer-add-tooltip = 添加抽屉面板

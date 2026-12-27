@@ -4720,6 +4720,7 @@ quick-play-syntax-stale = Не відтворено за останні 200 дн
     .example = -lastplayed:<200d
 quick-play-tag-album = Альбом
 quick-play-tag-artist = Виконавець
+quick-play-tag-genre = Жанр
 
 ## Drawer panel
 drawer-add-tooltip = Додати панель-шухляду

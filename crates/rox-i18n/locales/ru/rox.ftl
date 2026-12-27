@@ -4710,6 +4710,7 @@ quick-play-syntax-stale = Не играло за последние 200 дней
     .example = -lastplayed:<200d
 quick-play-tag-album = Альбом
 quick-play-tag-artist = Исполнитель
+quick-play-tag-genre = Жанр
 
 ## Drawer panel
 drawer-add-tooltip = Добавить выдвижную панель

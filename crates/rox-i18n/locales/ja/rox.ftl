@@ -4450,6 +4450,7 @@ quick-play-syntax-stale = 過去 200 日以内に再生なし、または一度�
     .example = -lastplayed:<200d
 quick-play-tag-album = アルバム
 quick-play-tag-artist = アーティスト
+quick-play-tag-genre = ジャンル
 
 ## Drawer panel
 drawer-add-tooltip = ドロワーパネルを追加

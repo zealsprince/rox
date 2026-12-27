@@ -4679,6 +4679,7 @@ quick-play-syntax-stale = Not played in the last 200 days, or never
     .example = -lastplayed:<200d
 quick-play-tag-album = Album
 quick-play-tag-artist = Artist
+quick-play-tag-genre = Genre
 
 ## Drawer panel
 

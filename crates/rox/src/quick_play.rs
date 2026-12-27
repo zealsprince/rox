@@ -14,13 +14,14 @@ use gpui_component::tooltip::Tooltip;
 use rox_core::QUEUE_CAP;
 use rox_core::fmt::fmt_ms;
 use rox_library::cue::{Origin, TrackKey};
-use rox_library::projection::{Projection, QUERY_FIELDS, QueryField};
+use rox_library::projection::{GenreHit, Projection, QUERY_FIELDS, QueryField};
 use rox_playback::engine::shuffle_slice;
 
 use rox_core::settings::declared::{self, Shard};
 use rox_core::settings::{SearchTrack, SearchWhole};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
+use rox_panel_api::group_head::{self, ArtSide, TileFace};
 use rox_panel_api::library_wait::{self, Face, LibraryWait};
 use rox_panel_api::openers;
 use rox_panel_api::panel::{self, AppState};
@@ -53,6 +54,7 @@ const MODAL_GAP: f32 = 8.;
 /// The smallest window a page in the modal has room in.
 const PAGE_MIN: (f32, f32) = (360., 300.);
 
+const MAX_GENRE_HITS: usize = 4;
 const MAX_ARTIST_HITS: usize = 6;
 const MAX_ALBUM_HITS: usize = 8;
 
@@ -81,6 +83,11 @@ const ABSENCE_FIELDS: &[&str] = &[
 
 #[derive(Clone, Copy)]
 enum Head {
+    /// A genre by its place in the projection's `genre_terms`.
+    Genre {
+        genre: u32,
+        tracks: u32,
+    },
     Artist {
         album_artist: u32,
         row: u32,
@@ -99,28 +106,91 @@ struct RowInfo {
     sub: SharedString,
     trailing: SharedString,
     path: Option<PathBuf>,
+    is_genre: bool,
     is_head: bool,
     is_station: bool,
 }
 
 impl Head {
-    fn row(&self) -> u32 {
+    /// The track whose cover the row shows. A genre draws its own tile.
+    fn row(&self) -> Option<u32> {
         match *self {
-            Head::Artist { row, .. } | Head::Album { row, .. } => row,
+            Head::Genre { .. } => None,
+            Head::Artist { row, .. } | Head::Album { row, .. } => Some(row),
         }
     }
 
-    fn contains(&self, projection: &Projection, row: u32) -> bool {
-        let i = row as usize;
+    /// Its tracks, in the library's `order`.
+    fn rows(&self, projection: &Projection, order: &[u32]) -> Vec<u32> {
+        let among = |held: &dyn Fn(usize) -> bool| -> Vec<u32> {
+            order
+                .iter()
+                .copied()
+                .filter(|&row| held(row as usize))
+                .collect()
+        };
+
         match *self {
-            Head::Artist { album_artist, .. } => projection.album_artist[i] == album_artist,
+            Head::Genre { genre, .. } => {
+                let name = &projection.genre_terms().strings[genre as usize];
+                let tags = projection.tags_holding(name);
+
+                among(&|i| tags[projection.genre[i] as usize])
+            }
+
+            Head::Artist { album_artist, .. } => {
+                among(&|i| projection.album_artist[i] == album_artist)
+            }
+
             Head::Album {
                 album_artist,
                 album,
                 ..
-            } => projection.album_artist[i] == album_artist && projection.album[i] == album,
+            } => among(&|i| {
+                projection.album_artist[i] == album_artist && projection.album[i] == album
+            }),
         }
     }
+}
+
+/// The genres, artists and albums `query` finds, in the order of their rows. Enter takes the first
+/// row, so a genre goes above the artists only when it's what was asked for.
+fn found_heads(projection: &Projection, query: &str) -> Vec<Head> {
+    let (leading, others): (Vec<GenreHit>, Vec<GenreHit>) = projection
+        .search_genres(query)
+        .into_iter()
+        .take(MAX_GENRE_HITS)
+        .partition(|hit| hit.leads);
+    let genre = |hit: GenreHit| Head::Genre {
+        genre: hit.genre,
+        tracks: hit.tracks,
+    };
+
+    let artists = projection
+        .search_artists(query)
+        .into_iter()
+        .take(MAX_ARTIST_HITS)
+        .map(|hit| Head::Artist {
+            album_artist: hit.album_artist,
+            row: hit.row,
+        });
+    let albums = projection
+        .search_albums(query)
+        .into_iter()
+        .take(MAX_ALBUM_HITS)
+        .map(|hit| Head::Album {
+            album_artist: hit.album_artist,
+            album: hit.album,
+            row: hit.row,
+        });
+
+    leading
+        .into_iter()
+        .map(genre)
+        .chain(artists)
+        .chain(albums)
+        .chain(others.into_iter().map(genre))
+        .collect()
 }
 
 /// Whether a window has room for the modal with a page in it.
@@ -158,6 +228,25 @@ fn station_cell() -> Div {
                 .size(px(14.))
                 .text_color(palette::text_muted()),
         )
+}
+
+/// The genre's own colors and pattern, in a cover's place.
+fn genre_cell(name: &str) -> Div {
+    let side = palette::scaled_px(track_columns::ROW_HEIGHT_STOCK - 6.);
+    div()
+        .flex_none()
+        .relative()
+        .size(side)
+        .child(group_head::genre_tile(
+            TileFace::Gradient,
+            &[],
+            name,
+            side,
+            3.,
+            px(0.),
+            ArtSide::Left,
+            px(0.),
+        ))
 }
 
 struct Page {
@@ -293,28 +382,7 @@ impl QuickPlay {
             match library.projection() {
                 Some(projection) => {
                     if !self.query.is_empty() {
-                        let mut heads = Vec::new();
-                        for hit in projection
-                            .search_artists(&self.query)
-                            .into_iter()
-                            .take(MAX_ARTIST_HITS)
-                        {
-                            heads.push(Head::Artist {
-                                album_artist: hit.album_artist,
-                                row: hit.row,
-                            });
-                        }
-                        for hit in projection
-                            .search_albums(&self.query)
-                            .into_iter()
-                            .take(MAX_ALBUM_HITS)
-                        {
-                            heads.push(Head::Album {
-                                album_artist: hit.album_artist,
-                                album: hit.album,
-                                row: hit.row,
-                            });
-                        }
+                        let heads = found_heads(projection, &self.query);
 
                         (heads, Arc::new(projection.search_all(&self.query)))
                     } else {
@@ -390,49 +458,62 @@ impl QuickPlay {
         cx.notify();
     }
 
+    /// What playing the row takes: from an artist's, album's or genre's tracks, or from a track on.
     fn play_ids(&self, ix: usize, cx: &App) -> Vec<i64> {
-        if ix >= self.len() {
-            return Vec::new();
+        match self.head_rows(ix, cx) {
+            Some(rows) => panel::whole_ids(&self.state, &rows, cx),
+            None => self.hit_ids(ix, QUEUE_CAP, cx),
         }
-        let library = self.state.library.read(cx);
-        let Some(projection) = library.projection() else {
+    }
+
+    /// The row alone: an artist's, album's or genre's tracks, or the one track.
+    fn row_ids(&self, ix: usize, cx: &App) -> Vec<i64> {
+        let Some(rows) = self.head_rows(ix, cx) else {
+            return self.hit_ids(ix, 1, cx);
+        };
+        let Some(projection) = self.state.library.read(cx).projection() else {
             return Vec::new();
         };
-        if ix < self.heads.len() {
-            let head = self.heads[ix];
-            library
-                .order()
-                .iter()
-                .copied()
-                .filter(|&row| head.contains(projection, row))
-                .take(QUEUE_CAP)
-                .map(|row| projection.db_id[row as usize])
-                .collect()
-        } else {
-            let track_ix = ix - self.heads.len();
-            self.hits[track_ix..]
-                .iter()
-                .take(QUEUE_CAP)
-                .map(|&row| projection.db_id[row as usize])
-                .collect()
-        }
+
+        rows.iter()
+            .take(QUEUE_CAP)
+            .map(|&row| projection.db_id[row as usize])
+            .collect()
     }
 
-    /// The row alone: an artist's or album's tracks, or the one track.
-    fn row_ids(&self, ix: usize, cx: &App) -> Vec<i64> {
-        let mut ids = self.play_ids(ix, cx);
-        if ix >= self.heads.len() {
-            ids.truncate(1);
-        }
+    /// All the tracks of the genre, artist or album at `ix`, None for a track.
+    fn head_rows(&self, ix: usize, cx: &App) -> Option<Vec<u32>> {
+        let library = self.state.library.read(cx);
+        let projection = library.projection()?;
 
-        ids
+        Some(self.heads.get(ix)?.rows(projection, &library.order()))
     }
 
-    /// The name of the artist or album at `ix`, None for a track.
+    /// Up to `count` found tracks from the one at `ix` on.
+    fn hit_ids(&self, ix: usize, count: usize, cx: &App) -> Vec<i64> {
+        let Some(projection) = self.state.library.read(cx).projection() else {
+            return Vec::new();
+        };
+        let Some(hits) = ix
+            .checked_sub(self.heads.len())
+            .and_then(|at| self.hits.get(at..))
+        else {
+            return Vec::new();
+        };
+
+        hits.iter()
+            .take(count)
+            .map(|&row| projection.db_id[row as usize])
+            .collect()
+    }
+
+    /// The name of the genre, artist or album at `ix`, None for a track.
     fn head_name(&self, ix: usize, cx: &App) -> Option<String> {
         let library = self.state.library.read(cx);
         let projection = library.projection()?;
         let name = match *self.heads.get(ix)? {
+            Head::Genre { genre, .. } => &projection.genre_terms().strings[genre as usize],
+
             Head::Artist { album_artist, .. } => {
                 &projection.album_artists.strings[album_artist as usize]
             }
@@ -443,7 +524,7 @@ impl QuickPlay {
         Some(name.clone())
     }
 
-    /// Plays all of `ids` by the `name` of the artist or album they are, or as a selection.
+    /// Plays all of `ids` by the `name` of the genre, artist or album they are, or as a selection.
     fn play_whole(&mut self, ids: Vec<i64>, name: Option<String>, cx: &mut Context<Self>) {
         self.play_with(ids, cx, |player, keys, cx| {
             player.play_whole(keys, cx);
@@ -519,6 +600,8 @@ impl QuickPlay {
         let artist = |id: u32| projection.album_artists.strings[id as usize].clone();
 
         Some(match *self.heads.get(ix)? {
+            Head::Genre { .. } => return None,
+
             Head::Artist { album_artist, .. } => Subject::Artist(artist(album_artist)),
 
             Head::Album {
@@ -539,12 +622,13 @@ impl QuickPlay {
         }
     }
 
-    /// What a click or Enter on a row does, which the settings choose.
+    /// What a click or Enter on a row does, which the settings choose. A genre has no page to
+    /// show, so it always plays.
     fn activate(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if ix < self.heads.len() {
-            match declared::SEARCH_WHOLE.now() {
-                SearchWhole::Play => self.play(ix, cx),
-                SearchWhole::Show => self.show(ix, window, cx),
+        if let Some(head) = self.heads.get(ix) {
+            match (head, declared::SEARCH_WHOLE.now()) {
+                (Head::Genre { .. }, _) | (_, SearchWhole::Play) => self.play(ix, cx),
+                (_, SearchWhole::Show) => self.show(ix, window, cx),
             }
             return;
         }
@@ -638,6 +722,12 @@ impl QuickPlay {
                     if ix < head_count {
                         let head = *heads.get(ix)?;
                         let (title, reading, sub, tag) = match head {
+                            Head::Genre { genre, tracks } => (
+                                projection.genre_terms().strings[genre as usize].clone(),
+                                String::new(),
+                                rox_i18n::t!("quick-play-tag-genre").to_string(),
+                                rox_i18n::t!("status-count-tracks", count = tracks as u64),
+                            ),
                             Head::Artist { album_artist, .. } => (
                                 projection.album_artists.strings[album_artist as usize].clone(),
                                 projection
@@ -664,7 +754,8 @@ impl QuickPlay {
                             title_reading: SharedString::from(reading),
                             sub: SharedString::from(sub),
                             trailing: tag,
-                            path: cover_path(head.row()),
+                            path: head.row().and_then(&mut cover_path),
+                            is_genre: matches!(head, Head::Genre { .. }),
                             is_head: true,
                             is_station: false,
                         });
@@ -696,6 +787,7 @@ impl QuickPlay {
                             true => None,
                             false => cover_path(row),
                         },
+                        is_genre: false,
                         is_head: false,
                         is_station,
                     })
@@ -720,6 +812,7 @@ impl QuickPlay {
                     sub,
                     trailing,
                     path: _,
+                    is_genre,
                     is_head,
                     is_station,
                 } = info;
@@ -750,7 +843,8 @@ impl QuickPlay {
                         }),
                     )
                     .when(is_station, |d| d.child(station_cell()))
-                    .when(show_cover && !is_station, |d| {
+                    .when(show_cover && is_genre, |d| d.child(genre_cell(&title)))
+                    .when(show_cover && !is_station && !is_genre, |d| {
                         d.child(track_columns::cover_cell(
                             &cover,
                             track_columns::ROW_HEIGHT_STOCK,
@@ -1138,6 +1232,7 @@ impl Render for QuickPlay {
                     let view = this.read(cx);
                     let ids = view.row_ids(ix, cx);
                     let label = match view.heads.get(ix) {
+                        Some(Head::Genre { .. }) => rox_i18n::t!("library-play"),
                         Some(Head::Album { .. }) => rox_i18n::t!("library-play-album"),
                         Some(Head::Artist { .. }) => rox_i18n::t!("library-play-group"),
                         None => rox_i18n::t!("library-play"),
@@ -1239,5 +1334,72 @@ impl Render for QuickPlay {
                         .child(error),
                 )
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rox_library::rusqlite::Connection;
+    use rox_library::{TrackRow, store};
+
+    use super::*;
+
+    fn library() -> Projection {
+        let rows: Vec<TrackRow> = [
+            ("Metallica", "Metal Militia", "Metal"),
+            ("Iron Maiden", "Killers", "Heavy Metal"),
+            ("Iron Maiden", "Killers", "Heavy Metal"),
+        ]
+        .iter()
+        .enumerate()
+        .map(|(ix, (artist, album, genre))| TrackRow {
+            path: format!("/m/{ix}.mp3"),
+            album_artist: (*artist).into(),
+            album: (*album).into(),
+            genre: (*genre).into(),
+            ..Default::default()
+        })
+        .collect();
+        let mut conn = Connection::open_in_memory().unwrap();
+        store::init_schema(&conn).unwrap();
+        store::insert_batch(&mut conn, &rows).unwrap();
+
+        Projection::load_serial(&conn, false).unwrap()
+    }
+
+    fn names(query: &str) -> Vec<String> {
+        let p = library();
+
+        found_heads(&p, query)
+            .iter()
+            .map(|head| match *head {
+                Head::Genre { genre, .. } => {
+                    format!("genre {}", p.genre_terms().strings[genre as usize])
+                }
+                Head::Artist { album_artist, .. } => {
+                    format!("artist {}", p.album_artists.strings[album_artist as usize])
+                }
+                Head::Album { album, .. } => format!("album {}", p.albums.strings[album as usize]),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn only_the_genre_asked_for_goes_above_the_artists() {
+        assert_eq!(
+            names("metal"),
+            [
+                "genre Metal",
+                "artist Metallica",
+                "album Metal Militia",
+                "genre Heavy Metal"
+            ]
+        );
+
+        let half = names("meta");
+        assert_eq!(half[..2], ["artist Metallica", "album Metal Militia"]);
+        assert_eq!(half[2..], ["genre Heavy Metal", "genre Metal"]);
+
+        assert_eq!(names("genre:meta"), ["genre Heavy Metal", "genre Metal"]);
     }
 }

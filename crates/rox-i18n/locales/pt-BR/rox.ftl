@@ -4635,6 +4635,7 @@ quick-play-syntax-stale = Não reproduzido nos últimos 200 dias, ou nunca
     .example = -lastplayed:<200d
 quick-play-tag-album = Álbum
 quick-play-tag-artist = Artista
+quick-play-tag-genre = Gênero
 
 ## Drawer panel
 drawer-add-tooltip = Adicionar painel gaveta

@@ -105,6 +105,7 @@ pub struct Projection {
     distinct_artists: OnceLock<Vec<ArtistHit>>,
     distinct_albums: OnceLock<Vec<AlbumHit>>,
     genre_terms: OnceLock<Box<SymTable>>,
+    distinct_genres: OnceLock<Vec<GenreHit>>,
     dead: Vec<bool>,
     dead_rows: usize,
     browsable: Vec<bool>,
@@ -236,6 +237,16 @@ pub struct AlbumHit {
     pub album_artist: u32,
     pub album: u32,
     pub row: u32,
+}
+
+#[derive(Clone, Copy)]
+pub struct GenreHit {
+    /// The genre's place in [`Projection::genre_terms`].
+    pub genre: u32,
+    pub tracks: u32,
+    /// Whether a search asked for this very genre, or for genres and nothing else, rather than
+    /// for words its name happens to hold.
+    pub leads: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -736,6 +747,7 @@ impl Projection {
             distinct_artists: OnceLock::new(),
             distinct_albums: OnceLock::new(),
             genre_terms: OnceLock::new(),
+            distinct_genres: OnceLock::new(),
             dead: vec![false; rows],
             dead_rows: 0,
             browsable,
@@ -1174,6 +1186,7 @@ impl Projection {
         self.distinct_artists = OnceLock::new();
         self.distinct_albums = OnceLock::new();
         self.genre_terms = OnceLock::new();
+        self.distinct_genres = OnceLock::new();
         self.file_name_ranks = OnceLock::new();
         if symbols_moved {
             self.artist_ranks = OnceLock::new();

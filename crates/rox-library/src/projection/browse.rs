@@ -252,13 +252,17 @@ impl Projection {
         )
     }
 
-    pub fn filter_genre(&self, genre: &str) -> Vec<u32> {
-        let ok: Vec<bool> = self
-            .genres
+    /// Whether each genre tag, by its symbol, holds `genre`.
+    pub fn tags_holding(&self, genre: &str) -> Vec<bool> {
+        self.genres
             .strings
             .iter()
             .map(|s| crate::genre::has(s, genre, self.fold))
-            .collect();
+            .collect()
+    }
+
+    pub fn filter_genre(&self, genre: &str) -> Vec<u32> {
+        let ok = self.tags_holding(genre);
         if !ok.contains(&true) {
             return Vec::new();
         }
@@ -325,14 +329,56 @@ impl Projection {
         })
     }
 
-    pub fn genre_terms(&self) -> &SymTable {
-        self.genre_terms.get_or_init(|| {
-            let mut rows = vec![0u32; self.genres.strings.len()];
-            for (row, &sym) in self.genre.iter().enumerate() {
-                if self.is_browsable(row as u32) {
-                    rows[sym as usize] += 1;
+    /// How many browsable rows wear each genre tag, by its symbol.
+    fn genre_rows(&self) -> Vec<u32> {
+        let mut rows = vec![0u32; self.genres.strings.len()];
+        for (row, &sym) in self.genre.iter().enumerate() {
+            if self.is_browsable(row as u32) {
+                rows[sym as usize] += 1;
+            }
+        }
+        rows
+    }
+
+    /// Every genre in [`Self::genre_terms`] with its tracks. A track counts once for a genre its
+    /// tag names twice.
+    pub(super) fn distinct_genres(&self) -> &[GenreHit] {
+        self.distinct_genres.get_or_init(|| {
+            let spelled = |part: &str| match self.fold {
+                true => part.to_lowercase(),
+                false => part.to_string(),
+            };
+
+            let mut hits: Vec<GenreHit> = Vec::new();
+            let mut at: HashMap<String, usize> = HashMap::new();
+            for (genre, name) in self.genre_terms().strings.iter().enumerate() {
+                at.insert(spelled(name), genre);
+                hits.push(GenreHit {
+                    genre: genre as u32,
+                    tracks: 0,
+                    leads: false,
+                });
+            }
+
+            for (tag, rows) in self.genres.strings.iter().zip(self.genre_rows()) {
+                if rows == 0 {
+                    continue;
+                }
+
+                let held: HashSet<usize> = crate::genre::split(tag)
+                    .filter_map(|part| at.get(&spelled(&crate::genre::resolve(part))).copied())
+                    .collect();
+                for genre in held {
+                    hits[genre].tracks += rows;
                 }
             }
+            hits
+        })
+    }
+
+    pub fn genre_terms(&self) -> &SymTable {
+        self.genre_terms.get_or_init(|| {
+            let rows = self.genre_rows();
             if !self.fold {
                 let mut seen: HashSet<String> = HashSet::new();
                 let mut strings: Vec<String> = Vec::new();

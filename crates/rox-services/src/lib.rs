@@ -53,3 +53,4 @@ pub mod trends;
 pub mod undo;
 pub mod unknown;
 pub mod unknown_resolver;
+pub mod whole_pick;

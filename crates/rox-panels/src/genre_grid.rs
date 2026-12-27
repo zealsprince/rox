@@ -814,11 +814,13 @@ impl GenreGridPanel {
     }
 
     fn play_many(&mut self, ixs: Vec<usize>, cx: &mut Context<Self>) {
-        let ids: Vec<i64> = ixs
+        let rows: Vec<u32> = ixs
             .iter()
-            .flat_map(|&ix| self.ids_for(ix, cx))
-            .take(QUEUE_CAP)
+            .filter_map(|&ix| self.cells.get(ix))
+            .flat_map(|cell| self.rows(cell))
+            .copied()
             .collect();
+        let ids = panel::whole_ids(&self.state, &rows, cx);
         let name = match ixs[..] {
             [ix] => self.cells.get(ix).map(|cell| cell.name.clone()),
             _ => None,

@@ -2002,6 +2002,55 @@
         "palette_dark/text_muted": "4021c845a4bd6ef4e70f16bf6f25e9165fa4576e9723fdc44d239a77ac6670b5",
         "palette_dark/text_secondary": "603d12e6230e9c846a3994f799051f6ec7fe9fef167983b8436ead10d081209a"
       }
+    },
+    {
+      "print": "f87936e882946914b0578171258cbe63ad3c4b6ba720af3d9b1731d28059776f",
+      "layouts": [
+        [
+          "Llama",
+          "382d40cf105b571b48b45438a6d34399ee1d002e10419809f4382ef4df4d7ed6"
+        ],
+        [
+          "Llama Shade",
+          "2cd74fd55f415d51e81b32f2f41a15c584ccd9b4bb4c984a9e1863f0ec34418d"
+        ],
+        [
+          "Llama Player",
+          "99e8dac9a56a82c846803b318c55c6101699a798d585e0f1f04d20090a6be8cf"
+        ]
+      ],
+      "parts": {
+        "appearance/app_font": "842601b9dbae4ac8585740a3ca6982b16d282c91caafeaa5766de543b631ca8c",
+        "assets/llama-digits": "948374099ee5a97cfdd3d6a91cd2223557db8e1738df90a012a3c72b131acbcd",
+        "assets/llama-text": "367359e77f7ac8616478a1fb2fbb1dd29a99d28ae8b759b2c7e1925d141b7977",
+        "assets/lyrics": "a965224b52628b119e538bfe8c59283c8183c6f78f35640b5531bbfed8533975",
+        "assets/lyrics-down": "c513ca6c027974022edc08be15ae17a545f83462c76799bfe89a9314906d1997",
+        "assets/lyrics-down-light": "1f8823752c1adc5ec9ec16047e765b220bd09e91a4a40f6534b2f48a6f49295c",
+        "assets/lyrics-light": "28faf6d60d6b84a0912a7e10492f056b6cc64ba94503439ac7820ef49a906571",
+        "assets/lyrics-on": "a124af1491371ca393b66e47bd1c04680a6a9f9c596eabc4e9aaa4db5e7cf813",
+        "assets/lyrics-on-down": "1e3f00cb98cd0d8f738d8a410268c059a347919d19b50c21346ab2109184e52a",
+        "assets/lyrics-on-down-light": "dec203b0b730a25f5a2aec2ec2f3d4d145d2371984c0518b627d30344f9d6e4d",
+        "assets/lyrics-on-light": "2d0eec6b033569b7e25045e63660e1382a4b0b3f1e17090618a892f8f9658938",
+        "assets/queue": "9d70f41149eeee2abf9bb348a89902752c33839b1314043a937159eeffbeb4b5",
+        "assets/queue-down": "8f225cca1850102a8f2da863a64a366daec506be3f0015b81259e1fa792232f7",
+        "assets/queue-down-light": "7b7bf00070d960802d51f742307d38dcecaed3d529c0ed0c9bbe568bab8c911c",
+        "assets/queue-light": "76767cda506363826b4809b19e7c80469f9879e162147a812a9cac9a56495263",
+        "assets/queue-on": "ea536c1a5838fc1d36c42e33e6b6310d650054ac10f9735604bb5cbe2c8ebfe9",
+        "assets/queue-on-down": "f96654bca141e80f228fc4eab8786a36c81d3a647338d37a3aafc7428a7e1da2",
+        "assets/queue-on-down-light": "a07cbfd30707e4416114039511e891f42ca8d9a3a0b8c7456f7dd74b979e6bba",
+        "assets/queue-on-light": "e05994083aa6df8568841fb9b96c12dd293336d13e7e5fe67705a590376d6cba",
+        "assets/word-library": "8229ed4a76104da275c320df936ce4ad27857e6b48ba9aad05318f64c90ffb6d",
+        "assets/word-library-light": "8c5e51097ad17b430cdfb72979b67ad19782912881ec318ae7b528cf35a23f56",
+        "assets/word-lyrics": "9aaf05bfc6c311514ca6fec378dc88e96fcfc4981959df3835634c7f2d50dc28",
+        "assets/word-lyrics-light": "f386bd92f2ff0c50ffd998ebe153ee5447367521abf7c19aea2fec8097512691",
+        "assets/word-playlist": "",
+        "assets/word-playlist-light": "",
+        "assets/word-queue": "31882920c063ab67c3c99c7ba112501b3fabf8a60af9b8ba026ae3266cb700c8",
+        "assets/word-queue-light": "6858555de94e8f4ce290a7bdc457a254034e2adb8ff84bc529798615270b4016",
+        "assets/word-visuals": "cd293f545612a228cbc5f74c48764e77b22805dd9fc47dea420d144a4e975226",
+        "assets/word-visuals-light": "b4ab3fbc6ad189cfe4aeacda0e0063575ccbae412d11fa33927c7a71ab4d4fe9",
+        "shaders/Crunch": "95e455c3d57a4119121597f7ee048b74ba54797b5c43ad2e045c8cd564f68bd9"
+      }
     }
   ],
   "Metro": [

@@ -525,7 +525,7 @@
                                   "anchor": "top_left",
                                   "position": [
                                     20.0,
-                                    48.0,
+                                    45.0,
                                     0.0
                                   ],
                                   "size": [
@@ -579,7 +579,7 @@
                                   "anchor": "top_left",
                                   "position": [
                                     20.0,
-                                    67.0,
+                                    65.0,
                                     0.0
                                   ],
                                   "size": [
@@ -633,7 +633,7 @@
                                   "anchor": "top_left",
                                   "position": [
                                     20.0,
-                                    86.0,
+                                    85.0,
                                     0.0
                                   ],
                                   "size": [
@@ -740,16 +740,16 @@
                                 "place": {
                                   "anchor": "top_left",
                                   "position": [
-                                    54.0,
                                     48.0,
+                                    46.0,
                                     0.0
                                   ],
                                   "size": [
                                     {
-                                      "units": 148.0
+                                      "units": 154.0
                                     },
                                     {
-                                      "units": 36.0
+                                      "units": 38.0
                                     }
                                   ],
                                   "rotation": [
@@ -804,7 +804,7 @@
                                                     },
                                                     "surface_opacity": 0.0,
                                                     "font": "Llama Digits",
-                                                    "font_scale": 2.0
+                                                    "font_scale": 1.4285714285714286
                                                   },
                                                   "locked": true,
                                                   "show_total": false,
@@ -1077,7 +1077,7 @@
                                                     },
                                                     "surface_opacity": 0.0,
                                                     "font": "Llama LCD",
-                                                    "font_scale": 1.25
+                                                    "font_scale": 1.4285714285714286
                                                   },
                                                   "locked": true,
                                                   "align": "left",
@@ -3880,8 +3880,8 @@
                                 }
                               },
                               {
-                                "id": "pl-word",
-                                "name": "Title",
+                                "id": "pl-word-queue",
+                                "name": "Title, Queue",
                                 "place": {
                                   "anchor": "top",
                                   "position": [
@@ -3891,7 +3891,7 @@
                                   ],
                                   "size": [
                                     {
-                                      "units": 108.0
+                                      "units": 76.0
                                     },
                                     {
                                       "units": 16.0
@@ -3907,19 +3907,230 @@
                                 "visible": true,
                                 "locked": false,
                                 "opacity": 1.0,
-                                "state": "app.theme",
+                                "hit": false,
+                                "ease": 0,
+                                "action": "show_view:Queue",
+                                "state": "app.view",
+                                "also": [
+                                  "app.theme"
+                                ],
                                 "cases": [
                                   {
-                                    "when": "light",
+                                    "when": "inactive",
+                                    "visible": false,
+                                    "opacity": 1.0
+                                  },
+                                  {
+                                    "when": "active",
+                                    "also": {
+                                      "app.theme": "light"
+                                    },
                                     "visible": true,
                                     "opacity": 1.0,
-                                    "asset": "word-playlist-light"
+                                    "asset": "word-queue-light"
+                                  },
+                                  {
+                                    "when": "active",
+                                    "visible": true,
+                                    "opacity": 1.0,
+                                    "asset": "word-queue"
                                   }
                                 ],
-                                "hit": false,
                                 "content": {
                                   "kind": "image",
-                                  "asset": "word-playlist",
+                                  "asset": "word-queue",
+                                  "fit": "contain",
+                                  "pixelated": true
+                                }
+                              },
+                              {
+                                "id": "pl-word-library",
+                                "name": "Title, Library",
+                                "place": {
+                                  "anchor": "top",
+                                  "position": [
+                                    0.0,
+                                    6.0,
+                                    0.0
+                                  ],
+                                  "size": [
+                                    {
+                                      "units": 96.0
+                                    },
+                                    {
+                                      "units": 16.0
+                                    }
+                                  ],
+                                  "rotation": [
+                                    0.0,
+                                    0.0,
+                                    0.0
+                                  ],
+                                  "scale": 1.0
+                                },
+                                "visible": true,
+                                "locked": false,
+                                "opacity": 1.0,
+                                "hit": false,
+                                "ease": 0,
+                                "action": "show_view:Library",
+                                "state": "app.view",
+                                "also": [
+                                  "app.theme"
+                                ],
+                                "cases": [
+                                  {
+                                    "when": "inactive",
+                                    "visible": false,
+                                    "opacity": 1.0
+                                  },
+                                  {
+                                    "when": "active",
+                                    "also": {
+                                      "app.theme": "light"
+                                    },
+                                    "visible": true,
+                                    "opacity": 1.0,
+                                    "asset": "word-library-light"
+                                  },
+                                  {
+                                    "when": "active",
+                                    "visible": true,
+                                    "opacity": 1.0,
+                                    "asset": "word-library"
+                                  }
+                                ],
+                                "content": {
+                                  "kind": "image",
+                                  "asset": "word-library",
+                                  "fit": "contain",
+                                  "pixelated": true
+                                }
+                              },
+                              {
+                                "id": "pl-word-visuals",
+                                "name": "Title, Visuals",
+                                "place": {
+                                  "anchor": "top",
+                                  "position": [
+                                    0.0,
+                                    6.0,
+                                    0.0
+                                  ],
+                                  "size": [
+                                    {
+                                      "units": 96.0
+                                    },
+                                    {
+                                      "units": 16.0
+                                    }
+                                  ],
+                                  "rotation": [
+                                    0.0,
+                                    0.0,
+                                    0.0
+                                  ],
+                                  "scale": 1.0
+                                },
+                                "visible": true,
+                                "locked": false,
+                                "opacity": 1.0,
+                                "hit": false,
+                                "ease": 0,
+                                "action": "show_view:Visuals",
+                                "state": "app.view",
+                                "also": [
+                                  "app.theme"
+                                ],
+                                "cases": [
+                                  {
+                                    "when": "inactive",
+                                    "visible": false,
+                                    "opacity": 1.0
+                                  },
+                                  {
+                                    "when": "active",
+                                    "also": {
+                                      "app.theme": "light"
+                                    },
+                                    "visible": true,
+                                    "opacity": 1.0,
+                                    "asset": "word-visuals-light"
+                                  },
+                                  {
+                                    "when": "active",
+                                    "visible": true,
+                                    "opacity": 1.0,
+                                    "asset": "word-visuals"
+                                  }
+                                ],
+                                "content": {
+                                  "kind": "image",
+                                  "asset": "word-visuals",
+                                  "fit": "contain",
+                                  "pixelated": true
+                                }
+                              },
+                              {
+                                "id": "pl-word-lyrics",
+                                "name": "Title, Lyrics",
+                                "place": {
+                                  "anchor": "top",
+                                  "position": [
+                                    0.0,
+                                    6.0,
+                                    0.0
+                                  ],
+                                  "size": [
+                                    {
+                                      "units": 84.0
+                                    },
+                                    {
+                                      "units": 16.0
+                                    }
+                                  ],
+                                  "rotation": [
+                                    0.0,
+                                    0.0,
+                                    0.0
+                                  ],
+                                  "scale": 1.0
+                                },
+                                "visible": true,
+                                "locked": false,
+                                "opacity": 1.0,
+                                "hit": false,
+                                "ease": 0,
+                                "action": "show_view:Lyrics",
+                                "state": "app.view",
+                                "also": [
+                                  "app.theme"
+                                ],
+                                "cases": [
+                                  {
+                                    "when": "inactive",
+                                    "visible": false,
+                                    "opacity": 1.0
+                                  },
+                                  {
+                                    "when": "active",
+                                    "also": {
+                                      "app.theme": "light"
+                                    },
+                                    "visible": true,
+                                    "opacity": 1.0,
+                                    "asset": "word-lyrics-light"
+                                  },
+                                  {
+                                    "when": "active",
+                                    "visible": true,
+                                    "opacity": 1.0,
+                                    "asset": "word-lyrics"
+                                  }
+                                ],
+                                "content": {
+                                  "kind": "image",
+                                  "asset": "word-lyrics",
                                   "fit": "contain",
                                   "pixelated": true
                                 }
@@ -4099,7 +4310,9 @@
                                                     "panel": {
                                                       "theme": {
                                                         "surface_opacity": 1.0,
-                                                        "font_scale": 0.875
+                                                        "font": "Llama Text",
+                                                        "font_scale": 1.0,
+                                                        "rounding": 0.0
                                                       },
                                                       "headers": "off",
                                                       "columns": [
@@ -4109,7 +4322,7 @@
                                                         "duration"
                                                       ],
                                                       "search": false,
-                                                      "query_source": "global",
+                                                      "query_source": "local",
                                                       "query": ""
                                                     }
                                                   }
@@ -4120,7 +4333,7 @@
                                                   "info": {
                                                     "panel": {
                                                       "query": "",
-                                                      "search": false,
+                                                      "search": true,
                                                       "query_source": "global",
                                                       "density": "compact",
                                                       "headers": "compact",
@@ -4136,15 +4349,15 @@
                                                         },
                                                         {
                                                           "key": "artist",
-                                                          "width": 150.0
+                                                          "width": 146.0
                                                         },
                                                         {
                                                           "key": "duration",
-                                                          "width": 76.0
+                                                          "width": 80.0
                                                         },
                                                         {
                                                           "key": "album",
-                                                          "width": 220.0
+                                                          "width": 240.0
                                                         },
                                                         {
                                                           "key": "year",
@@ -4161,11 +4374,13 @@
                                                       "header_art": false,
                                                       "header_year": true,
                                                       "header_details": false,
-                                                      "row_height": 24.0,
-                                                      "head_text": 14.0,
+                                                      "row_height": 22.285714285714285,
+                                                      "head_text": 12.0,
                                                       "theme": {
                                                         "surface_opacity": 1.0,
-                                                        "font_scale": 0.875
+                                                        "font": "Llama Text",
+                                                        "font_scale": 1.1666666666666667,
+                                                        "rounding": 0.0
                                                       },
                                                       "sort_button": false,
                                                       "stripes": false,
@@ -4204,6 +4419,24 @@
                                                           "gridline": "#0c3a10"
                                                         }
                                                       },
+                                                      "shader": {
+                                                        "enabled": true,
+                                                        "source": "",
+                                                        "name": "Crunch",
+                                                        "routes": [],
+                                                        "manual": [
+                                                          [
+                                                            0,
+                                                            0.6
+                                                          ],
+                                                          [
+                                                            1,
+                                                            0.0
+                                                          ]
+                                                        ],
+                                                        "run_when_idle": false
+                                                      },
+                                                      "scale": 0.5,
                                                       "show_preset_name": true,
                                                       "show_controls": true,
                                                       "colors": "preset",
@@ -4218,7 +4451,9 @@
                                                     "panel": {
                                                       "theme": {
                                                         "surface_opacity": 1.0,
-                                                        "font_scale": 0.875
+                                                        "font": "Llama Text",
+                                                        "font_scale": 1.1666666666666667,
+                                                        "rounding": 0.0
                                                       },
                                                       "source": "playing",
                                                       "align": "center",
@@ -4291,7 +4526,7 @@
                                   ],
                                   "size": [
                                     {
-                                      "units": 88.0
+                                      "units": 84.0
                                     },
                                     {
                                       "units": 30.0
@@ -4368,7 +4603,7 @@
                                 "place": {
                                   "anchor": "bottom_left",
                                   "position": [
-                                    102.0,
+                                    98.0,
                                     -10.0,
                                     0.0
                                   ],
@@ -4451,7 +4686,7 @@
                                 "place": {
                                   "anchor": "bottom_left",
                                   "position": [
-                                    212.0,
+                                    208.0,
                                     -10.0,
                                     0.0
                                   ],
@@ -4534,13 +4769,13 @@
                                 "place": {
                                   "anchor": "bottom_left",
                                   "position": [
-                                    322.0,
+                                    318.0,
                                     -10.0,
                                     0.0
                                   ],
                                   "size": [
                                     {
-                                      "units": 100.0
+                                      "units": 96.0
                                     },
                                     {
                                       "units": 30.0
@@ -4617,14 +4852,14 @@
                                 "place": {
                                   "anchor": "bottom_left",
                                   "position": [
-                                    428.0,
+                                    418.0,
                                     -10.0,
                                     0.0
                                   ],
                                   "size": [
                                     {
                                       "stage": 1.0,
-                                      "units": -440.0
+                                      "units": -430.0
                                     },
                                     {
                                       "units": 30.0
@@ -4669,14 +4904,14 @@
                                 "place": {
                                   "anchor": "bottom_left",
                                   "position": [
-                                    430.0,
+                                    416.0,
                                     -12.0,
                                     0.0
                                   ],
                                   "size": [
                                     {
                                       "stage": 1.0,
-                                      "units": -444.0
+                                      "units": -422.0
                                     },
                                     {
                                       "units": 26.0
@@ -4733,7 +4968,8 @@
                                                       "gridline": "#0c3a10"
                                                     },
                                                     "surface_opacity": 0.0,
-                                                    "font_scale": 0.875
+                                                    "font": "Llama Text",
+                                                    "font_scale": 1.1666666666666667
                                                   },
                                                   "locked": true,
                                                   "align": "center",
@@ -4765,6 +5001,65 @@
                                 }
                               }
                             ]
+                          }
+                        },
+                        {
+                          "id": "crunch-art",
+                          "name": "Crunch, Cover",
+                          "place": {
+                            "anchor": "top_left",
+                            "position": [
+                              14.0,
+                              366.0,
+                              0.0
+                            ],
+                            "size": [
+                              {
+                                "units": 522.0
+                              },
+                              {
+                                "stage": 1.0,
+                                "units": -380.0
+                              }
+                            ],
+                            "rotation": [
+                              0.0,
+                              0.0,
+                              0.0
+                            ],
+                            "scale": 1.0
+                          },
+                          "visible": true,
+                          "locked": false,
+                          "opacity": 1.0,
+                          "hit": false,
+                          "state": "canvas.shape",
+                          "cases": [
+                            {
+                              "when": "tall",
+                              "visible": false,
+                              "opacity": 1.0
+                            }
+                          ],
+                          "content": {
+                            "kind": "shader",
+                            "shader": {
+                              "enabled": true,
+                              "source": "",
+                              "name": "Crunch",
+                              "routes": [],
+                              "manual": [
+                                [
+                                  0,
+                                  0.6
+                                ],
+                                [
+                                  1,
+                                  0.261
+                                ]
+                              ],
+                              "run_when_idle": false
+                            }
                           }
                         }
                       ]
@@ -5134,7 +5429,7 @@
                                               },
                                               "surface_opacity": 0.0,
                                               "font": "Llama LCD",
-                                              "font_scale": 1.25
+                                              "font_scale": 1.4285714285714286
                                             },
                                             "locked": true,
                                             "show_total": false,
@@ -5355,7 +5650,7 @@
                                               },
                                               "surface_opacity": 0.0,
                                               "font": "Llama LCD",
-                                              "font_scale": 1.25
+                                              "font_scale": 1.4285714285714286
                                             },
                                             "locked": true,
                                             "align": "left",
@@ -6107,7 +6402,7 @@
                                   "anchor": "top_left",
                                   "position": [
                                     20.0,
-                                    48.0,
+                                    45.0,
                                     0.0
                                   ],
                                   "size": [
@@ -6161,7 +6456,7 @@
                                   "anchor": "top_left",
                                   "position": [
                                     20.0,
-                                    67.0,
+                                    65.0,
                                     0.0
                                   ],
                                   "size": [
@@ -6215,7 +6510,7 @@
                                   "anchor": "top_left",
                                   "position": [
                                     20.0,
-                                    86.0,
+                                    85.0,
                                     0.0
                                   ],
                                   "size": [
@@ -6322,16 +6617,16 @@
                                 "place": {
                                   "anchor": "top_left",
                                   "position": [
-                                    54.0,
                                     48.0,
+                                    46.0,
                                     0.0
                                   ],
                                   "size": [
                                     {
-                                      "units": 148.0
+                                      "units": 154.0
                                     },
                                     {
-                                      "units": 36.0
+                                      "units": 38.0
                                     }
                                   ],
                                   "rotation": [
@@ -6386,7 +6681,7 @@
                                                     },
                                                     "surface_opacity": 0.0,
                                                     "font": "Llama Digits",
-                                                    "font_scale": 2.0
+                                                    "font_scale": 1.4285714285714286
                                                   },
                                                   "locked": true,
                                                   "show_total": false,
@@ -6659,7 +6954,7 @@
                                                     },
                                                     "surface_opacity": 0.0,
                                                     "font": "Llama LCD",
-                                                    "font_scale": 1.25
+                                                    "font_scale": 1.4285714285714286
                                                   },
                                                   "locked": true,
                                                   "align": "left",
@@ -8963,7 +9258,7 @@
     },
     "keep_theme": true,
     "art_theming": false,
-    "app_font": "Tahoma",
+    "app_font": "Llama Text",
     "app_font_size": 16.0,
     "rating_style": "stars",
     "quick_play": {
@@ -9074,8 +9369,15 @@
       "id": "llama-digits",
       "file": "llama-digits.ttf",
       "kind": "font",
-      "sha256": "4b330329a03c470853512f75622b57023c708e8faa22068fcc85cfd7dfd0ed4a",
+      "sha256": "53df073fdc2af5ee756b3918c9f74cfee7981868c88684bb3a6a5827821c12f3",
       "bytes": 3352
+    },
+    {
+      "id": "llama-text",
+      "file": "llama-text.ttf",
+      "kind": "font",
+      "sha256": "113e6aefe6762d3db6bab130fc5b190f4058cfdbbef6c143a4918950748b8716",
+      "bytes": 48048
     },
     {
       "id": "body",
@@ -9473,57 +9775,57 @@
       "id": "lyrics",
       "file": "lyrics.png",
       "kind": "image",
-      "sha256": "02b4d9be325f60162867ae82ce4a57a4a8682e3958c9cb39b18f56f453da7530",
+      "sha256": "ea2c4f5e953205944ab3e232727cc14d9d4be4969f36337913b2837ca020b617",
       "bytes": 363
     },
     {
       "id": "lyrics-down",
       "file": "lyrics-down.png",
       "kind": "image",
-      "sha256": "a2d36e7910c8cbc9ecc67871198c95c8e5d36035e974ec8989dec074ea9554fa",
-      "bytes": 315
+      "sha256": "f2bef9115f995109ea0e245ed46a646c3fe841f502c46844fdef4d19374fe6f8",
+      "bytes": 318
     },
     {
       "id": "lyrics-down-light",
       "file": "lyrics-down-light.png",
       "kind": "image",
-      "sha256": "6895bef869cc00c508f96f6e53a829fd63f09cbcb2879d846fb97d26fccd0607",
-      "bytes": 312
+      "sha256": "c94569431ea4e57b1bf38a2226ecb2f4523a5b7a654c0ad3e3d53d44da06353b",
+      "bytes": 314
     },
     {
       "id": "lyrics-light",
       "file": "lyrics-light.png",
       "kind": "image",
-      "sha256": "bf8b8dfcb6a137564b80b21b0920574a6c0e168827c630ed8bcb2465424cb6c9",
-      "bytes": 358
+      "sha256": "c0fc2c0a60e73644d5495113e8ff6868fc4f540ac12ec8fbe4b64a6ea5561615",
+      "bytes": 360
     },
     {
       "id": "lyrics-on",
       "file": "lyrics-on.png",
       "kind": "image",
-      "sha256": "8139e95f510f3b285b68ba9e4399e4e897ed43f68f11229d5322d443c6b90674",
+      "sha256": "c3b83bf5100179ac7c79360abb7eadb0592833c847c87d021d302fcc5a45b8e5",
       "bytes": 361
     },
     {
       "id": "lyrics-on-down",
       "file": "lyrics-on-down.png",
       "kind": "image",
-      "sha256": "436cf75454d4db7167e7c3960c413355830170afdd0be602dd4edb27861f6bce",
-      "bytes": 316
+      "sha256": "3e69620eb4d0871e39cd26f737d59e808c77fed3ce98c6d6793058f05e0a5f19",
+      "bytes": 319
     },
     {
       "id": "lyrics-on-down-light",
       "file": "lyrics-on-down-light.png",
       "kind": "image",
-      "sha256": "1c46ac30f98402b22fc70fbc24d1e10066d84a603acc4ece69a4b2e2c52a32be",
-      "bytes": 314
+      "sha256": "7e580bdf684a5c8eaa4cabe73dd21fce624092d8fc653caf50346f0fd574962e",
+      "bytes": 316
     },
     {
       "id": "lyrics-on-light",
       "file": "lyrics-on-light.png",
       "kind": "image",
-      "sha256": "4aebc85571282093e0d8e8cc7feea8d4bfb8c6aa675bcaaa6c45fa853aa20b0e",
-      "bytes": 357
+      "sha256": "137c063c1bc4961a5ee77501d7995b6f624bf6dcb90cab61f696e02f243402c0",
+      "bytes": 359
     },
     {
       "id": "next",
@@ -9823,57 +10125,57 @@
       "id": "queue",
       "file": "queue.png",
       "kind": "image",
-      "sha256": "aa2d6319d446256e0cd39b3d040f3bb7c110de52a5373ba79065d68ac6727bf0",
-      "bytes": 332
+      "sha256": "7bf893e27650a4566467438e5604e996a25bc1089a952cac899900612f5eeb08",
+      "bytes": 327
     },
     {
       "id": "queue-down",
       "file": "queue-down.png",
       "kind": "image",
-      "sha256": "9d24aff02efcf8a1f44c5c2ee4b8e907f77d10266e5fa8dfa2781c53569d647e",
-      "bytes": 294
+      "sha256": "2d7443dde940829d9f522f7564a3755235b98f9061786acc9dffa603038a14b6",
+      "bytes": 291
     },
     {
       "id": "queue-down-light",
       "file": "queue-down-light.png",
       "kind": "image",
-      "sha256": "462bf43e15bae94c9e5fb1c9fa005c7abf65c6d56764504c30f449029f3f3c6b",
-      "bytes": 291
+      "sha256": "41fe14686ca1fd7e2c1e5f24a58c1c3027b087781ceb2cdd5f186f2464586b0b",
+      "bytes": 290
     },
     {
       "id": "queue-light",
       "file": "queue-light.png",
       "kind": "image",
-      "sha256": "c399ef2a73a48a7b377fcfa0231d22d668d56225ee34bd120f077d5309e016c6",
-      "bytes": 333
+      "sha256": "90f7ae0d1fb8d4ced9ce4ccf4b9d3bdfbeaccf084be8a65d8082c605bc4973b3",
+      "bytes": 325
     },
     {
       "id": "queue-on",
       "file": "queue-on.png",
       "kind": "image",
-      "sha256": "d460627159ba7c521ff23940362833bac54b66291aee55a80557b66fdfe3c11d",
-      "bytes": 332
+      "sha256": "28fbc618e40357653bf2b533bd493ce1a80f74641d219532f7b2f493faeb44ca",
+      "bytes": 327
     },
     {
       "id": "queue-on-down",
       "file": "queue-on-down.png",
       "kind": "image",
-      "sha256": "f735dc79d476a492f070f0b4333e87d2fa1100181817d5f1a93478ffa2f7c48d",
-      "bytes": 295
+      "sha256": "cc35ed5daa9a9bc1dd5b900897c77ddfc2dbe3c9f0ddb608da0aecdf5d9e5a7e",
+      "bytes": 291
     },
     {
       "id": "queue-on-down-light",
       "file": "queue-on-down-light.png",
       "kind": "image",
-      "sha256": "5b6548b1b58f5815701284619a56ee21fee1337d98d21f4bf0c997a7bb92fd77",
-      "bytes": 293
+      "sha256": "bed14e2b5d94b1aa0bc24d39f44ba7e1bfba127f2a0a9f071cb1395a017b78d9",
+      "bytes": 291
     },
     {
       "id": "queue-on-light",
       "file": "queue-on-light.png",
       "kind": "image",
-      "sha256": "3b8820a820903ce512043aac860dd46e843b713559a120aa484494ceb1433409",
-      "bytes": 331
+      "sha256": "d2dfd6ecc30145957b1d14beddf9c126fa0692ede5b72f43addfbf4d58da82a2",
+      "bytes": 325
     },
     {
       "id": "repeat",
@@ -10128,6 +10430,20 @@
       "bytes": 261
     },
     {
+      "id": "word-library",
+      "file": "word-library.png",
+      "kind": "image",
+      "sha256": "cceb48f37273b542f63c99bf755c5b2bdb64d3b0885b8f5ec853ac05dea7c80b",
+      "bytes": 230
+    },
+    {
+      "id": "word-library-light",
+      "file": "word-library-light.png",
+      "kind": "image",
+      "sha256": "c6d84667e550428131ea9ddf52d29532b291606689ae65d716c62f4a74229fee",
+      "bytes": 229
+    },
+    {
       "id": "word-llama",
       "file": "word-llama.png",
       "kind": "image",
@@ -10142,18 +10458,46 @@
       "bytes": 195
     },
     {
-      "id": "word-playlist",
-      "file": "word-playlist.png",
+      "id": "word-lyrics",
+      "file": "word-lyrics.png",
       "kind": "image",
-      "sha256": "9ef8d51c2bc4d6e193e8afe63d30136b05077b433cc579f923e5d0ffb07f1ab0",
-      "bytes": 232
+      "sha256": "bab73ebabf160ec6e6c7bcc122fcd04443967abd0c0387faf7fbe9abfce48692",
+      "bytes": 213
     },
     {
-      "id": "word-playlist-light",
-      "file": "word-playlist-light.png",
+      "id": "word-lyrics-light",
+      "file": "word-lyrics-light.png",
       "kind": "image",
-      "sha256": "f0f794d6458b6aa20f56e7a840ce357a35e8088cabdefd689f736558a0c252dd",
-      "bytes": 231
+      "sha256": "ba59a48c0e51167c6c19c2ae64b7663b43d19b7ee35d380a6e1496338411b8ba",
+      "bytes": 212
+    },
+    {
+      "id": "word-queue",
+      "file": "word-queue.png",
+      "kind": "image",
+      "sha256": "40e60d08c521d6888ef39c5f79ce8994f5592e50d62c58b80d9b3abcb735f5aa",
+      "bytes": 188
+    },
+    {
+      "id": "word-queue-light",
+      "file": "word-queue-light.png",
+      "kind": "image",
+      "sha256": "c3edc70d7f7aa6359d805dc81bac782c4dc46ee20f63a5f2c8fe9e7e57ee5ee8",
+      "bytes": 188
+    },
+    {
+      "id": "word-visuals",
+      "file": "word-visuals.png",
+      "kind": "image",
+      "sha256": "e0c119ba9886abbab618e6a31fd62894a6b3d0d992fcbe869adbdfa596224cb2",
+      "bytes": 226
+    },
+    {
+      "id": "word-visuals-light",
+      "file": "word-visuals-light.png",
+      "kind": "image",
+      "sha256": "28f3226846cc93e69b8d5e3c49baea8268d9391a4af8e823b5c68d874b092bf7",
+      "bytes": 225
     },
     {
       "id": "xfade",
@@ -10210,6 +10554,12 @@
       "kind": "image",
       "sha256": "3188f281680d3187df78e6535f2b7551f11059151c3e0646b6b6f619797a5845",
       "bytes": 354
+    }
+  ],
+  "shaders": [
+    {
+      "name": "Crunch",
+      "source": "// Llama's Crunch: puts whatever is under it on the skin's pixel grid.\n//\n// The skin is drawn at two units to the pixel. This reads the frame back one\n// sample to each of those pixels, so the clock, the title and the meters\n// step the way the skin does. The dither slot cuts the colours down through\n// an ordered dither, for the cover and the visuals.\n//\n// `cells` is how many skin pixels lie across the item, in thousands. At zero\n// a cell is two screen pixels.\n//\n// @overlay\n// @slot 0: dither\n// @slot 1: cells\n\nfn crunch_bayer(cell: vec2<f32>) -> f32 {\n    let p = vec2<u32>(u32(max(cell.x, 0.0)), u32(max(cell.y, 0.0)));\n    let x = (p.x ^ p.y) & 3u;\n    let y = p.y & 3u;\n    let v = ((x & 1u) * 2u + (y & 1u)) * 4u + ((x >> 1u) * 2u + (y >> 1u));\n    return (f32(v) + 0.5) / 16.0;\n}\n\nfn fs_user(uv: vec2<f32>) -> vec4<f32> {\n    let res = max(params.resolution, vec2<f32>(1.0));\n    let across = round(params.signals[0].y * 1000.0);\n    var size = 2.0;\n    if (across > 0.5) {\n        size = max(res.x / across, 1.0);\n    }\n\n    let cell = floor(uv * res / size);\n    // The middle of one screen pixel, so nothing off the grid blends with its\n    // neighbour.\n    let spot = floor((cell + 0.5) * size) + 0.5;\n    let at = clamp(spot / res, vec2<f32>(0.0), vec2<f32>(1.0));\n    let color = textureSampleLevel(screen, samp, at, 0.0);\n\n    let dither = clamp(params.signals[0].x, 0.0, 1.0);\n    if (dither <= 0.0) {\n        return vec4<f32>(color.rgb, 1.0);\n    }\n\n    let steps = mix(31.0, 5.0, dither);\n    let rgb = floor(color.rgb * steps + crunch_bayer(cell)) / steps;\n    return vec4<f32>(clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);\n}\n"
     }
   ]
 }

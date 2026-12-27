@@ -5838,6 +5838,7 @@ group-panel-show-titles = Show Titles
 group-panel-title-action = What a click on this heading does
 group-panel-split-side-by-side = Split Side by Side
 group-panel-split-stacked = Split Stacked
+group-panel-titles-note = Only panels with a name of their own are listed here. To add one, open its Panel Settings and fill in Name under Appearance.
 group-panel-swap-panels = Swap Panels
 group-panel-title = Group
 navigation-active-mark = Active Mark

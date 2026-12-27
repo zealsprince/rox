@@ -5539,6 +5539,7 @@ group-panel-show-titles = タイトルを表示
 group-panel-title-action = この見出しをクリックしたときの動作
 group-panel-split-side-by-side = 左右に分割
 group-panel-split-stacked = 上下に分割
+group-panel-titles-note = ここには、独自の名前を付けたパネルだけが表示されます。追加するには、そのパネルの設定を開き、「外観」の「名前」を入力してください。
 group-panel-swap-panels = パネルを入れ替え
 group-panel-title = グループ
 navigation-active-mark = 選択中の目印

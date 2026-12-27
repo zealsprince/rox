@@ -1,8 +1,9 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui::{
     AnyWindowHandle, App, Axis, Context, Div, EntityId, EventEmitter, FocusHandle, Focusable,
-    SharedString, WeakEntity, Window, canvas, div, prelude::*, px, relative,
+    MouseButton, SharedString, WeakEntity, Window, canvas, div, prelude::*, px, relative, svg,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
@@ -109,6 +110,8 @@ pub struct GroupPanel {
     introduced: bool,
     /// The window the panel draws in, since its settings draw in one of their own.
     window: Option<AnyWindowHandle>,
+    /// Headings folded or unfolded by hand in the settings, by the panel under them.
+    unfolded: HashMap<EntityId, bool>,
 }
 
 impl GroupPanel {
@@ -143,6 +146,7 @@ impl GroupPanel {
             tab_panel: None,
             introduced: false,
             window: None,
+            unfolded: HashMap::new(),
         }
     }
 
@@ -636,22 +640,42 @@ fn titled(ix: usize, title: gpui::SharedString, press: Option<PiecePress>, slot:
         .child(div().flex_1().min_h_0().child(slot))
 }
 
-/// A heading in the settings: its name, the panel it's on, and a way to that panel's settings.
-fn heading_line(
+/// One heading's fold in the settings.
+struct HeadingFold {
     ix: usize,
     title: SharedString,
-    name: &'static str,
     child: Arc<dyn PanelView>,
-) -> Div {
+    open: bool,
+    /// What a click on the heading runs, shown while the fold is shut.
+    runs: Option<SharedString>,
+}
+
+/// The line a heading folds under: its name, the panel it's on, and a way to that panel's
+/// settings.
+fn heading_line(fold: HeadingFold, cx: &mut Context<GroupPanel>) -> Div {
+    let HeadingFold {
+        ix,
+        title,
+        child,
+        open,
+        runs,
+    } = fold;
+    let name = child.panel_name(cx);
+    let id = child.view().entity_id();
+
+    let chevron = match open {
+        true => icons::CHEVRON_DOWN,
+        false => icons::CHEVRON_RIGHT,
+    };
     let icon = crate::panel_catalog::def_for(name).map_or(icons::APP_WINDOW, |def| def.icon);
     let kind = div()
+        .text_xs()
+        .text_color(palette::text_muted())
         .flex()
         .flex_row()
         .flex_none()
         .items_center()
         .gap(tokens::SPACE_XS)
-        .text_xs()
-        .text_color(palette::text_muted())
         .child(Icon::default().path(icon).xsmall())
         .child(panel::display_name(name));
 
@@ -662,18 +686,51 @@ fn heading_line(
         .flex()
         .flex_row()
         .items_center()
-        .child(div().min_w_0().mr(tokens::SPACE_SM).truncate().child(title))
-        .child(kind.mr(tokens::SPACE_SM));
-
-    div().flex().flex_row().items_center().child(named).child(
-        small_button(
-            rox_i18n::t!("panel-settings"),
-            icons::SETTINGS,
-            false,
-            move |_, _, cx| crate::panel_settings::open_for_view(&child, cx),
+        .cursor_pointer()
+        .child(
+            svg()
+                .path(chevron)
+                .size(px(12.))
+                .flex_none()
+                .mr(tokens::SPACE_XS)
+                .text_color(palette::text_muted()),
         )
-        .keyed(("group-heading-settings", ix)),
+        .child(div().min_w_0().mr(tokens::SPACE_SM).truncate().child(title))
+        .child(kind)
+        .when_some(runs.filter(|_| !open), |line, runs| {
+            line.child(
+                muted_line(runs)
+                    .flex_1()
+                    .min_w_0()
+                    .ml(tokens::SPACE_SM)
+                    .text_right()
+                    .truncate(),
+            )
+        })
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, _, _, cx| {
+                this.unfolded.insert(id, !open);
+                cx.notify();
+            }),
+        );
+
+    let settings = small_button(
+        rox_i18n::t!("panel-settings"),
+        icons::SETTINGS,
+        false,
+        move |_, _, cx| crate::panel_settings::open_for_view(&child, cx),
     )
+    .keyed(("group-heading-settings", ix));
+
+    rox_panel_kit::ui::block_header(named, settings)
+}
+
+fn muted_line(text: SharedString) -> Div {
+    div()
+        .text_xs()
+        .text_color(palette::text_muted())
+        .child(text)
 }
 
 impl PanelSettings for GroupPanel {
@@ -706,6 +763,14 @@ impl PanelSettings for GroupPanel {
                 Some((ix, *HEADINGS.get(ix)?, name, child))
             })
             .collect();
+        let only_one = headings.len() == 1;
+        let unnamed = self.config.titles
+            && self
+                .slots
+                .iter()
+                .flatten()
+                .any(|child| child.tab_name(cx).is_none());
+
         let panel = cx.entity().downgrade();
         let slots = ActionSlots {
             slot: |ix: usize| HEADINGS.get(ix).copied(),
@@ -754,34 +819,57 @@ impl PanelSettings for GroupPanel {
                     ),
                 );
 
-            headings
+            let rows = headings
                 .into_iter()
                 .fold(rows, |rows, (ix, heading, title, child)| {
-                    let fields = ActionFields {
-                        slots,
-                        panel: panel.clone(),
-                        piece: heading,
-                    };
-                    let name = child.panel_name(cx);
-                    let kind = panel::display_name(name);
+                    let kind = panel::display_name(child.panel_name(cx));
+                    let id = child.view().entity_id();
+                    // A search shows the fields it may have matched.
+                    let open = q.active() || self.unfolded.get(&id).copied().unwrap_or(only_one);
 
                     rows.labelled(&title.clone(), &["heading", "click", &kind], || {
+                        let action = self.config.title_actions.action(heading);
+                        let fold = HeadingFold {
+                            ix,
+                            title,
+                            child,
+                            open,
+                            runs: rox_panel_api::openers::command_label(action),
+                        };
+                        let block = div()
+                            .flex()
+                            .flex_col()
+                            .gap(tokens::SPACE_SM)
+                            .child(heading_line(fold, cx));
+                        if !open {
+                            return block.into_any_element();
+                        }
+
+                        let fields = ActionFields {
+                            slots,
+                            panel: panel.clone(),
+                            piece: heading,
+                        };
                         let body = div()
                             .flex()
                             .flex_col()
                             .gap(tokens::SPACE_XS)
-                            .child(heading_line(ix, title, name, child))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(palette::text_muted())
-                                    .child(rox_i18n::t!("group-panel-title-action")),
-                            )
+                            .child(muted_line(rox_i18n::t!("group-panel-title-action")))
                             .child(div().id(("group-heading-action", ix)).child(fields));
 
-                        rox_panel_kit::ui::nested(body).into_any_element()
+                        block
+                            .child(rox_panel_kit::ui::nested(body))
+                            .into_any_element()
                     })
-                })
+                });
+            if !unnamed {
+                return rows;
+            }
+
+            let note = rox_i18n::t!("group-panel-titles-note");
+            rows.labelled(&note.clone(), &["heading", "name"], || {
+                muted_line(note).into_any_element()
+            })
         })]
     }
 

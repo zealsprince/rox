@@ -5726,6 +5726,7 @@ group-panel-show-titles = Titel zeigen
 group-panel-title-action = Was ein Klick auf diese Überschrift macht
 group-panel-split-side-by-side = Nebeneinander teilen
 group-panel-split-stacked = Übereinander teilen
+group-panel-titles-note = Hier stehen nur Panels mit eigenem Namen. Um eins hinzuzufügen, öffne seine Panel-Einstellungen und trage unter Aussehen einen Namen ein.
 group-panel-swap-panels = Panels tauschen
 group-panel-title = Gruppe
 navigation-active-mark = Aktiv-Markierung

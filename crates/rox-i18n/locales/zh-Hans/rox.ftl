@@ -5538,6 +5538,7 @@ group-panel-show-titles = 显示标题
 group-panel-title-action = 点击此标题时执行的操作
 group-panel-split-side-by-side = 左右分隔
 group-panel-split-stacked = 上下分隔
+group-panel-titles-note = 这里只列出有自己名称的面板。要添加面板，请打开它的面板设置，在“外观”下填写“名称”。
 group-panel-swap-panels = 交换面板
 group-panel-title = 分组
 navigation-active-mark = 当前标记

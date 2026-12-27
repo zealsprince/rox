@@ -5847,6 +5847,7 @@ group-panel-show-titles = Показывать заголовки
 group-panel-title-action = Что делает щелчок по этому заголовку
 group-panel-split-side-by-side = Разделить бок о бок
 group-panel-split-stacked = Разделить друг над другом
+group-panel-titles-note = Здесь показаны только панели с собственным названием. Чтобы добавить панель, откройте её настройки и заполните поле «Название» в разделе «Внешний вид».
 group-panel-swap-panels = Поменять панели местами
 group-panel-title = Группа
 navigation-active-mark = Отметка активного

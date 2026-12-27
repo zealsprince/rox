@@ -5754,6 +5754,7 @@ group-panel-show-titles = Mostrar títulos
 group-panel-title-action = O que um clique neste título faz
 group-panel-split-side-by-side = Dividir lado a lado
 group-panel-split-stacked = Dividir empilhado
+group-panel-titles-note = Só os painéis com nome próprio aparecem aqui. Para adicionar um, abra as configurações dele e preencha Nome em Aparência.
 group-panel-swap-panels = Trocar os painéis
 group-panel-title = Grupo
 navigation-active-mark = Marca ativa

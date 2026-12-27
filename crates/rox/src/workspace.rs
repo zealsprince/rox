@@ -1277,11 +1277,25 @@ pub(crate) fn denoise_f32(value: &mut serde_json::Value) {
     }
 }
 
+/// gpui-component's `SHADOW_SIZE`, the inset its window border pads by.
+const WINDOW_SHADOW: Pixels = px(12.);
+
+/// What the platform calls a layout's size, the shadow rox draws round its own frame included.
+pub(crate) fn outer_size(size: LayoutSize) -> gpui::Size<Pixels> {
+    // The window can still be on its way to these decorations, so it isn't asked which it has.
+    let own_frame =
+        cfg!(any(target_os = "linux", target_os = "freebsd")) && !settings::os_decorations();
+    let shadow = match size.without_shadow && own_frame {
+        true => WINDOW_SHADOW * 2.,
+        false => px(0.),
+    };
+
+    gpui::size(px(size.width) + shadow, px(size.height) + shadow)
+        .max(&rox_core::settings::MIN_WINDOW_SIZE)
+}
+
 fn resize_clamped(window: &mut Window, size: LayoutSize, cx: &App) -> gpui::Size<Pixels> {
-    let size = gpui::size(
-        px(size.width).max(rox_core::settings::MIN_WINDOW_SIZE.width),
-        px(size.height).max(rox_core::settings::MIN_WINDOW_SIZE.height),
-    );
+    let size = outer_size(size);
     let size = rox_panel_api::windows::fit_to_displays(size, cx);
 
     window.resize(size);
@@ -1303,6 +1317,7 @@ fn window_size(window: &Window) -> LayoutSize {
     LayoutSize {
         width: size.width.into(),
         height: size.height.into(),
+        ..Default::default()
     }
 }
 
@@ -1707,12 +1722,33 @@ impl Render for Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::denoise_f32;
+    use super::{LayoutSize, denoise_f32, outer_size};
     use serde_json::json;
 
+    use gpui::{px, size};
     use rox_library::cue::TrackKey;
     use rox_library::store::TrackMeta;
     use std::path::PathBuf;
+
+    fn sized(width: f32, height: f32) -> LayoutSize {
+        LayoutSize {
+            width,
+            height,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_layout_size_counts_the_shadow_unless_it_says_otherwise() {
+        assert_eq!(outer_size(sized(560., 28.)), size(px(560.), px(28.)));
+
+        // No window of ours has a shadow with the OS's frame round it.
+        let bare = LayoutSize {
+            without_shadow: true,
+            ..sized(560., 28.)
+        };
+        assert_eq!(outer_size(bare), size(px(560.), px(28.)));
+    }
 
     fn tags(title: &str, artist: &str, album: &str) -> TrackMeta {
         TrackMeta {

@@ -443,6 +443,7 @@ impl SettingsWindow {
                 LayoutSize {
                     width: s.width.into(),
                     height: s.height.into(),
+                    ..Default::default()
                 }
             })
             .ok()

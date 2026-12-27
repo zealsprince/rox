@@ -760,6 +760,7 @@ impl TasksWindow {
                 s.windows.tasks = Some(LayoutSize {
                     width: frame.size.width.into(),
                     height: frame.size.height.into(),
+                    ..Default::default()
                 });
             });
             true

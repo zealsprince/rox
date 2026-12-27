@@ -1612,6 +1612,7 @@ impl PanelSettingsWindow {
                 s.windows.panel_settings = Some(settings::LayoutSize {
                     width: frame.size.width.into(),
                     height: frame.size.height.into(),
+                    ..Default::default()
                 });
             });
             true

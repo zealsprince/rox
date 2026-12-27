@@ -44,6 +44,10 @@ impl PanelPreset {
 pub struct LayoutSize {
     pub width: f32,
     pub height: f32,
+    /// The size is what shows inside the window's edge. Otherwise it counts the shadow rox draws
+    /// round its own frame on Linux, 12 px a side, which leaves a very small layout nothing.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub without_shadow: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -765,6 +769,7 @@ impl WorkspaceBundle {
             let size = s.windows.main.as_ref().map(|w| LayoutSize {
                 width: w.width,
                 height: w.height,
+                ..Default::default()
             });
             if let Some(existing) = bundle.layouts.iter_mut().find(|l| l.name == active) {
                 existing.dump = dump;

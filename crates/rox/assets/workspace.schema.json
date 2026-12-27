@@ -223,6 +223,10 @@
           "type": "number",
           "format": "float",
           "default": 0.0
+        },
+        "without_shadow": {
+          "description": "The size is what shows inside the window's edge. Otherwise it counts the shadow rox draws\nround its own frame on Linux, 12 px a side, which leaves a very small layout nothing.",
+          "type": "boolean"
         }
       }
     },

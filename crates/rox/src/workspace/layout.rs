@@ -305,6 +305,7 @@ impl Workspace {
             Some(size) => LayoutSize {
                 width: size.width.into(),
                 height: size.height.into(),
+                ..Default::default()
             },
 
             None => window_size(window),

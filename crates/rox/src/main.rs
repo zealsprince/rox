@@ -165,10 +165,7 @@ fn open_workspace_window(
     {
         window_bounds = WindowBounds::Windowed(Bounds {
             origin: window_bounds.get_bounds().origin,
-            size: size(
-                px(s.width).max(MIN_WINDOW_SIZE.width),
-                px(s.height).max(MIN_WINDOW_SIZE.height),
-            ),
+            size: workspace::outer_size(s),
         });
     }
     if let Some(s) = window_size_override() {

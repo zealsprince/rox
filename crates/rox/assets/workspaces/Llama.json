@@ -5087,7 +5087,8 @@
       },
       "size": {
         "width": 550.0,
-        "height": 820.0
+        "height": 820.0,
+        "without_shadow": true
       }
     },
     {
@@ -5900,7 +5901,8 @@
       },
       "size": {
         "width": 560.0,
-        "height": 28.0
+        "height": 28.0,
+        "without_shadow": true
       }
     },
     {
@@ -9181,7 +9183,8 @@
       },
       "size": {
         "width": 550.0,
-        "height": 332.0
+        "height": 332.0,
+        "without_shadow": true
       }
     }
   ],

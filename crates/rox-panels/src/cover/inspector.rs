@@ -242,6 +242,7 @@ impl CoverInspector {
                 s.windows.cover_inspector = Some(LayoutSize {
                     width: frame.size.width.into(),
                     height: frame.size.height.into(),
+                    ..Default::default()
                 });
             });
             true

@@ -423,10 +423,12 @@ fn a_visit_to_cinema_leaves_it_without_a_size() {
     let left_default = LayoutSize {
         width: 1700.0,
         height: 1000.0,
+        ..Default::default()
     };
     let in_cinema = LayoutSize {
         width: 2400.0,
         height: 1300.0,
+        ..Default::default()
     };
 
     // Default to Cinema: Default keeps where it was left, and Cinema leaves the window alone.

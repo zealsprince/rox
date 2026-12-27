@@ -633,10 +633,12 @@ fn a_refreshed_layout_keeps_its_window_size_and_place() {
     let own = LayoutSize {
         width: 1402.0,
         height: 1011.0,
+        ..Default::default()
     };
     let left = LayoutSize {
         width: 1333.0,
         height: 777.0,
+        ..Default::default()
     };
     s.look.bundle.layouts[0].size = Some(own);
     s.look.bundle.layouts[1].size = None;

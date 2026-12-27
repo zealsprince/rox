@@ -14,6 +14,7 @@ mod bookmark_dialog;
 mod canvas;
 mod check;
 mod cjk_fonts;
+mod command_palette;
 mod composite;
 mod composition_window;
 mod console_window;

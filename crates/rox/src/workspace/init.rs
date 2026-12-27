@@ -14,6 +14,7 @@ actions!(
         OpenHealth,
         OpenPowerSearch,
         OpenQuickPlay,
+        OpenCommandPalette,
         IncreaseFontSize,
         DecreaseFontSize,
         ResetFontSize,
@@ -193,6 +194,10 @@ pub fn init(cx: &mut App) {
 
     cx.on_action(|_: &OpenQuickPlay, cx| {
         with_front_workspace(cx, |ws, window, cx| ws.toggle_quick_play(window, cx));
+    });
+
+    cx.on_action(|_: &OpenCommandPalette, cx| {
+        with_front_workspace(cx, |ws, window, cx| ws.toggle_palette(window, cx));
     });
 
     cx.on_action(|_: &FocusSearch, cx| {

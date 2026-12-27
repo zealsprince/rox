@@ -343,6 +343,13 @@ pub struct WindowsState {
     #[serde(deserialize_with = "lenient::option")]
     pub recap: Option<RecapWindowState>,
     pub queue_view: Option<serde_json::Value>,
+    /// The commands last run from the command palette, the latest first, each as the keymap
+    /// spells it with its argument.
+    #[serde(
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "lenient::vec"
+    )]
+    pub recent_commands: Vec<String>,
     #[serde(
         skip_serializing_if = "BTreeMap::is_empty",
         deserialize_with = "lenient::map"

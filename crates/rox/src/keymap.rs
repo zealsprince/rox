@@ -32,9 +32,9 @@ use crate::workspace::{
     CueClear, CueNext, CuePrev, CycleLoop, CycleReplayGainMode, CycleShuffleMode, DecreaseFontSize,
     EditTags, ExportListens, FillSortNames, FindDuplicates, FlattenEq, HideApp, ImportWorkspace,
     IncreaseFontSize, MeasureReplayGain, NewEmptyWindow, NewWindow, NextBookmark, NextTrack,
-    OpenAbout, OpenAddons, OpenChat, OpenComposition, OpenConsole, OpenDiscord, OpenEqualizer,
-    OpenGoTo, OpenHealth, OpenPowerSearch, OpenPresetPicker, OpenQuickPlay, OpenRecap,
-    OpenSettings, OpenSignals, OpenStats, OpenTasks, OpenWelcome, PlayNext, PlayRandom,
+    OpenAbout, OpenAddons, OpenChat, OpenCommandPalette, OpenComposition, OpenConsole, OpenDiscord,
+    OpenEqualizer, OpenGoTo, OpenHealth, OpenPowerSearch, OpenPresetPicker, OpenQuickPlay,
+    OpenRecap, OpenSettings, OpenSignals, OpenStats, OpenTasks, OpenWelcome, PlayNext, PlayRandom,
     PlaySimilar, PrevBookmark, PreviousTrack, Quit, RandomMilkdropPreset, RenameTrack,
     ReopenClosedPanel, ReportIssue, RescanLibrary, ResetFontSize, RomanizeLibrary, RunPluginAction,
     SaveLayout, SaveWorkspace, SetSpeed, SleepOff, SpeedDown, SpeedUp, StepBackward, StepForward,
@@ -139,6 +139,8 @@ pub struct Command {
     bare: bool,
     /// Whether a button held on it runs it over and over.
     repeats: bool,
+    /// Whether its default keys give way to one a keymap file has on another command.
+    yields: bool,
 }
 
 /// The kind of thing a command's argument names, which decides how an editor picks it.
@@ -225,6 +227,17 @@ impl Command {
             repeats: true,
             ..self
         }
+    }
+
+    fn yielding(self) -> Self {
+        Command {
+            yields: true,
+            ..self
+        }
+    }
+
+    pub fn runs_bare(&self) -> bool {
+        self.bare
     }
 
     /// Lets a command that runs on its own carry an argument too.
@@ -410,6 +423,7 @@ macro_rules! command {
             carry: None,
             bare: true,
             repeats: false,
+            yields: false,
         }
     };
 
@@ -434,7 +448,8 @@ mod defaults {
     pub const STATS: &[&str] = &["cmd-shift-s"];
     pub const HEALTH: &[&str] = &["cmd-shift-h"];
     pub const POWER_SEARCH: &[&str] = &["cmd-shift-f"];
-    pub const QUICK_PLAY: &[&str] = &["cmd-f", "cmd-p"];
+    pub const QUICK_PLAY: &[&str] = &["cmd-f"];
+    pub const COMMAND_PALETTE: &[&str] = &["cmd-p"];
     pub const FOCUS_SEARCH: &[&str] = &["cmd-l"];
     pub const ZOOM_IN: &[&str] = &["cmd-=", "cmd-+"];
     pub const ZOOM_OUT: &[&str] = &["cmd--"];
@@ -479,7 +494,8 @@ mod defaults {
     pub const STATS: &[&str] = &["ctrl-shift-s"];
     pub const HEALTH: &[&str] = &["ctrl-shift-h"];
     pub const POWER_SEARCH: &[&str] = &["ctrl-shift-f"];
-    pub const QUICK_PLAY: &[&str] = &["ctrl-f", "ctrl-p"];
+    pub const QUICK_PLAY: &[&str] = &["ctrl-f"];
+    pub const COMMAND_PALETTE: &[&str] = &["ctrl-p"];
     pub const FOCUS_SEARCH: &[&str] = &["ctrl-l"];
     pub const ZOOM_IN: &[&str] = &["ctrl-=", "ctrl-+"];
     pub const ZOOM_OUT: &[&str] = &["ctrl--"];
@@ -877,6 +893,7 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             }),
             bare: false,
             repeats: false,
+            yields: false,
         },
         command!(
             "toggle_keep_pitch",
@@ -1369,6 +1386,16 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             "keymap-open-quick-play.description"
         ),
         command!(
+            "open_command_palette",
+            "keymap-open-command-palette",
+            Group::Library,
+            WORKSPACE,
+            defaults::COMMAND_PALETTE,
+            OpenCommandPalette,
+            "keymap-open-command-palette.description"
+        )
+        .yielding(),
+        command!(
             "open_signals",
             "keymap-open-signals",
             Group::Windows,
@@ -1675,6 +1702,7 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             }),
             bare: false,
             repeats: false,
+            yields: false,
         },
         command!(
             "view_back",
@@ -1738,6 +1766,7 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             }),
             bare: false,
             repeats: false,
+            yields: false,
         },
         Command {
             id: "run_plugin_action",
@@ -1756,6 +1785,7 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             }),
             bare: false,
             repeats: false,
+            yields: false,
         },
         command!(
             "stamp_line",
@@ -2015,8 +2045,36 @@ pub fn parses(chord: &str) -> bool {
 pub fn chords(command: &Command, overrides: &BTreeMap<String, Vec<String>>) -> Vec<String> {
     match overrides.get(command.id) {
         Some(chords) => chords.clone(),
-        None => command.defaults.iter().map(|s| s.to_string()).collect(),
+
+        None => command
+            .defaults
+            .iter()
+            .filter(|chord| !command.yields || !taken(command, chord, overrides))
+            .map(|s| s.to_string())
+            .collect(),
     }
+}
+
+/// Whether a keymap file has `chord` on a command other than `command`, where both would hear it.
+fn taken(command: &Command, chord: &str, overrides: &BTreeMap<String, Vec<String>>) -> bool {
+    let strokes = |chord: &str| -> Vec<Keystroke> {
+        chord
+            .split_whitespace()
+            .filter_map(|key| Keystroke::parse(key).ok())
+            .collect()
+    };
+    let wanted = strokes(chord);
+    let scope = command.scope(chord);
+
+    overrides.iter().any(|(action, held)| {
+        let Some(other) = self::command(split(action).0).filter(|other| other.id != command.id)
+        else {
+            return false;
+        };
+
+        held.iter()
+            .any(|held| strokes(held) == wanted && overlaps(other.scope(held), scope))
+    })
 }
 
 pub fn is_default(command: &Command, overrides: &BTreeMap<String, Vec<String>>) -> bool {
@@ -2117,7 +2175,7 @@ fn seed(cx: &mut App) {
     });
 }
 
-static SHORTCUTS: RwLock<BTreeMap<&'static str, String>> = RwLock::new(BTreeMap::new());
+static SHORTCUTS: RwLock<BTreeMap<String, String>> = RwLock::new(BTreeMap::new());
 
 pub fn shortcut(id: &str) -> Option<String> {
     SHORTCUTS
@@ -2158,16 +2216,26 @@ fn rebuild(overrides: &BTreeMap<String, Vec<String>>, cx: &mut App) {
     cx.bind_keys(bindings);
 }
 
-/// The first key of each command that has one, as a menu row shows it.
-fn shown(overrides: &BTreeMap<String, Vec<String>>) -> BTreeMap<&'static str, String> {
-    let plain = COMMANDS.iter().filter(|command| command.bare);
+/// The first key of each command that has one, as a menu row shows it. One bound with its
+/// argument is there as the keymap file writes it.
+fn shown(overrides: &BTreeMap<String, Vec<String>>) -> BTreeMap<String, String> {
+    let carried = overrides
+        .iter()
+        .filter(|(action, _)| split(action).1.is_some() && dispatches(action))
+        .filter_map(|(action, chords)| {
+            let chord = chords.iter().find(|chord| parses(chord))?;
+            Some((action.clone(), display(chord)))
+        });
 
-    plain
+    COMMANDS
+        .iter()
+        .filter(|command| command.bare)
         .chain(SPEED_PRESETS.iter())
         .filter_map(|command| {
             let chords = chords(command, overrides);
-            Some((command.id, display(chords.first()?)))
+            Some((command.id.to_string(), display(chords.first()?)))
         })
+        .chain(carried)
         .collect()
 }
 
@@ -2251,10 +2319,10 @@ pub fn restore(map: BTreeMap<String, Vec<String>>, cx: &mut App) {
 }
 
 fn edit(id: &str, cx: &mut App, change: impl FnOnce(&mut Vec<String>) + Send + 'static) {
-    let id = id.to_string();
-    let defaults: Vec<String> = command(&id)
-        .map(|command| command.defaults.iter().map(|s| s.to_string()).collect())
+    let defaults: Vec<String> = command(id)
+        .map(|command| chords(command, &Settings::load().keymap))
         .unwrap_or_default();
+    let id = id.to_string();
     Settings::update(move |settings| {
         let chords = settings.keymap.entry(id).or_insert(defaults);
         change(chords);
@@ -3054,6 +3122,92 @@ mod tests {
                 "the Keymap page names the clash"
             );
         });
+    }
+
+    /// The palette's key was the search's second one. A keymap file that has it on any command
+    /// keeps it there, and the palette goes without until someone gives it a key.
+    #[test]
+    fn a_key_someone_uses_is_not_taken_by_the_palette() {
+        let palette = command("open_command_palette").unwrap();
+        let search = command("open_quick_play").unwrap();
+        let key = defaults::COMMAND_PALETTE[0];
+        let find = defaults::QUICK_PLAY[0];
+
+        let saved = |id: &str, keys: &[&str]| {
+            BTreeMap::from([(id.to_string(), keys.iter().map(|k| k.to_string()).collect())])
+        };
+
+        let untouched = BTreeMap::new();
+        assert_eq!(chords(palette, &untouched), [key]);
+        assert_eq!(chords(search, &untouched), [find]);
+
+        let kept = [
+            saved("open_quick_play", &[find, key, "f3"]),
+            saved("seek_backward", &[key]),
+            saved("switch_layout:Cinema", &[key]),
+        ];
+        for overrides in &kept {
+            assert!(chords(palette, overrides).is_empty(), "{overrides:?}");
+        }
+        assert_eq!(chords(search, &kept[0]), [find, key, "f3"]);
+
+        for overrides in [
+            saved("open_quick_play", &["f3"]),
+            saved("open_quick_play", &[]),
+            saved("gone_command", &[key]),
+        ] {
+            assert_eq!(chords(palette, &overrides), [key], "{overrides:?}");
+        }
+
+        let mut asked = saved("open_quick_play", &[find, key]);
+        asked.insert(palette.id.to_string(), vec![key.to_string()]);
+        assert_eq!(chords(palette, &asked), [key], "a key set by hand stays");
+    }
+
+    #[gpui::test]
+    fn a_kept_search_key_still_opens_the_search(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            seed(cx);
+            let key = defaults::COMMAND_PALETTE[0];
+            let workspace = [KeyContext::parse("Workspace").unwrap()];
+            let bound = |cx: &App| -> Vec<Box<dyn Action>> {
+                let stroke = Keystroke::parse(key).unwrap();
+                cx.key_bindings()
+                    .borrow()
+                    .bindings_for_input(std::slice::from_ref(&stroke), &workspace)
+                    .0
+                    .iter()
+                    .map(|binding| binding.action().boxed_clone())
+                    .collect()
+            };
+
+            rebuild(&BTreeMap::new(), cx);
+            assert!(bound(cx).iter().all(|a| a.partial_eq(&OpenCommandPalette)));
+            assert!(!bound(cx).is_empty());
+
+            let saved = BTreeMap::from([(
+                "open_quick_play".to_string(),
+                vec![defaults::QUICK_PLAY[0].to_string(), key.to_string()],
+            )]);
+            rebuild(&saved, cx);
+            assert!(bound(cx).iter().all(|a| a.partial_eq(&OpenQuickPlay)));
+            assert!(!bound(cx).is_empty());
+        });
+    }
+
+    #[test]
+    fn a_layout_switch_shows_its_own_key() {
+        let overrides = BTreeMap::from([(
+            "switch_layout:Cinema".to_string(),
+            vec!["ctrl-alt-c".to_string()],
+        )]);
+
+        let shown = shown(&overrides);
+        assert_eq!(
+            shown.get("switch_layout:Cinema"),
+            Some(&display("ctrl-alt-c"))
+        );
+        assert!(!shown.contains_key("switch_layout"));
     }
 
     #[test]

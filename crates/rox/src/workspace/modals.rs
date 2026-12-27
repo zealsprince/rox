@@ -1,5 +1,7 @@
 use super::*;
 use crate::album_page::Subject;
+use crate::command_palette::{CommandPalette, PaletteEvent};
+use rox_panel_api::actions::PickOrder;
 
 impl Workspace {
     pub(super) fn toggle_quick_play(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -9,6 +11,9 @@ impl Workspace {
             cx.notify();
             return;
         }
+        self.note_focus(window, cx);
+        self.drop_palette();
+
         let modal = cx.new(|cx| QuickPlay::new(self.state.clone(), window, cx));
         self._quick_play_dismissed =
             Some(
@@ -69,6 +74,124 @@ impl Workspace {
         if let Some(modal) = self.quick_play.clone() {
             modal.update(cx, |modal, cx| modal.show_page(subject, window, cx));
         }
+    }
+
+    // ── The command palette ──
+
+    pub(super) fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.palette.is_some() {
+            true => self.close_palette(window, cx),
+            false => self.show_palette("", window, cx),
+        }
+    }
+
+    pub(crate) fn show_palette(
+        &mut self,
+        query: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.note_focus(window, cx);
+        self.quick_play = None;
+        self._quick_play_dismissed = None;
+
+        self.return_focus(window, cx);
+        let can_order = window.is_action_available(&PickOrder, cx);
+
+        let palette = CommandPalette::new(self.state.clone(), query, can_order, window, cx);
+        self._palette_events = Some(cx.subscribe_in(&palette, window, Self::on_palette_event));
+        window.focus(&palette.read(cx).focus_handle(cx));
+        self.palette = Some(palette);
+        cx.notify();
+    }
+
+    pub(super) fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.drop_palette();
+        self.return_focus(window, cx);
+        cx.notify();
+    }
+
+    fn drop_palette(&mut self) {
+        self.palette = None;
+        self._palette_events = None;
+    }
+
+    /// Keeps what has the focus as the search or the palette is about to take it. One opened over
+    /// the other keeps what the first one found.
+    fn note_focus(&mut self, window: &Window, cx: &App) {
+        if self.quick_play.is_none() && self.palette.is_none() {
+            self.focus_before = window.focused(cx);
+        }
+    }
+
+    fn return_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(self.focus_before.as_ref().unwrap_or(&self.focus));
+
+        // A panel gone since leaves the focus on nothing, where no shortcut reaches the window.
+        if !window.is_action_available(&OpenCommandPalette, cx) {
+            window.focus(&self.focus);
+        }
+    }
+
+    fn on_palette_event(
+        &mut self,
+        palette: &Entity<CommandPalette>,
+        event: &PaletteEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            PaletteEvent::Dismissed => self.close_palette(window, cx),
+
+            // The dispatch goes to what has the focus at the call, so a palette that stays takes
+            // it back right after.
+            PaletteEvent::Run { action, stays } => {
+                match stays {
+                    true => self.return_focus(window, cx),
+                    false => self.close_palette(window, cx),
+                }
+                crate::keymap::dispatch(action, window, cx);
+                if *stays {
+                    window.focus(&palette.read(cx).focus_handle(cx));
+                }
+            }
+
+            PaletteEvent::Rebind(search) => {
+                self.close_palette(window, cx);
+                rox_panel_api::panel_settings::open_app_search(
+                    "settings-page-keymap",
+                    search.clone(),
+                    window,
+                    cx,
+                );
+            }
+        }
+    }
+
+    /// Whether a command that needs something of this window has it.
+    pub(crate) fn can_run(&self, id: &str, cx: &App) -> bool {
+        match id {
+            "focus_search" => self
+                .docks(cx)
+                .iter()
+                .any(|dock| dock.read(cx).holds_panel_named("search", cx)),
+
+            "toggle_mini" => self.mini_assigned(),
+
+            "convert_layout_to_canvas" => !self.dock_is_empty(cx) && !self.dock_is_one_canvas(cx),
+
+            _ => true,
+        }
+    }
+
+    /// Whether switching to a layout goes anywhere. From the one showing it goes back to the
+    /// primary, unless that's the primary itself.
+    pub(crate) fn can_switch_to(&self, name: &str) -> bool {
+        self.active_layout.as_deref() != Some(name)
+            || self
+                .primary_layout
+                .as_deref()
+                .is_some_and(|primary| primary != name)
     }
 
     pub(super) fn toggle_goto(&mut self, window: &mut Window, cx: &mut Context<Self>) {

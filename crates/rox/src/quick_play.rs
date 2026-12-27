@@ -346,6 +346,10 @@ impl QuickPlay {
         match event {
             SearchEvent::Changed => {
                 self.query = search.read(cx).query().to_string();
+                if let Some(command) = self.query.strip_prefix('>') {
+                    crate::workspace::open_command_palette(command.to_string(), window, cx);
+                    return;
+                }
                 self.page = None;
                 self.refresh(cx);
             }

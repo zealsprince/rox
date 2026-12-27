@@ -102,6 +102,7 @@ impl Workspace {
             MenuAction::OpenHealth => crate::health_window::open(self.state.clone(), cx),
             MenuAction::OpenPowerSearch => crate::search_window::open(self.state.clone(), cx),
             MenuAction::OpenQuickPlay => self.toggle_quick_play(window, cx),
+            MenuAction::OpenCommandPalette => self.toggle_palette(window, cx),
             MenuAction::OpenConsole => crate::console_window::open(cx),
             MenuAction::OpenTasks => crate::tasks_window::open(cx),
             MenuAction::OpenAddons => crate::addons_window::open(cx),

@@ -144,6 +144,11 @@ pub(crate) const MENUS: &[Menu] = &[
                 action: MenuAction::OpenQuickPlay,
             }),
             MenuEntry::Item(MenuItem {
+                label: "menu-command-palette",
+                icon: icons::SQUARE_TERMINAL,
+                action: MenuAction::OpenCommandPalette,
+            }),
+            MenuEntry::Item(MenuItem {
                 label: "menu-rescan-library",
                 icon: icons::REFRESH_CW,
                 action: MenuAction::RescanLibrary,
@@ -690,6 +695,7 @@ pub(super) fn keymap_command(action: MenuAction) -> Option<&'static str> {
         MenuAction::OpenHealth => "open_health",
         MenuAction::OpenPowerSearch => "open_power_search",
         MenuAction::OpenQuickPlay => "open_quick_play",
+        MenuAction::OpenCommandPalette => "open_command_palette",
         MenuAction::OpenTasks => "open_tasks",
         MenuAction::OpenAddons => "open_addons",
         MenuAction::BrowseWorkspaces => "browse_workspaces",

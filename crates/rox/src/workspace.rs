@@ -23,6 +23,7 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::PopupMenu;
 use gpui_component::scroll::Scrollbar;
 
+use crate::command_palette::CommandPalette;
 use crate::composite;
 use crate::goto_dialog::GoTo;
 use crate::integrations::media_controls::MediaSession;
@@ -516,6 +517,17 @@ pub(crate) fn open_quick_play(query: String, window: &mut Window, cx: &mut App) 
     });
 }
 
+/// Raises the command palette with `query` in it, in place of the search when that's up.
+pub(crate) fn open_command_palette(query: String, window: &mut Window, cx: &mut App) {
+    // Deferred: the search it replaces is the one asking.
+    window.defer(cx, move |window, cx| {
+        let Some(ws) = workspace_for_window(window, cx).and_then(|ws| ws.upgrade()) else {
+            return;
+        };
+        ws.update(cx, |ws, cx| ws.show_palette(&query, window, cx));
+    });
+}
+
 /// Bump on incompatible panel or schema changes; a dump from another version is ignored.
 pub(crate) const LAYOUT_VERSION: usize = 1;
 
@@ -582,6 +594,10 @@ pub struct Workspace {
     pass_focus: FocusHandle,
     value_edit: panel::ValueEdit,
     quick_play: Option<Entity<QuickPlay>>,
+    palette: Option<Entity<CommandPalette>>,
+    _palette_events: Option<Subscription>,
+    /// What had the focus before the search or the command palette took it.
+    focus_before: Option<FocusHandle>,
     drop_reveal: Option<DropReveal>,
     _quick_play_dismissed: Option<Subscription>,
     goto: Option<Entity<GoTo>>,
@@ -1030,6 +1046,9 @@ impl Workspace {
             pass_focus: cx.focus_handle(),
             value_edit: panel::ValueEdit::default(),
             quick_play: None,
+            palette: None,
+            _palette_events: None,
+            focus_before: None,
             drop_reveal: None,
             _quick_play_dismissed: None,
             goto: None,
@@ -1520,6 +1539,9 @@ impl Render for Workspace {
                 .on_action(cx.listener(|this, _: &OpenQuickPlay, window, cx| {
                     this.toggle_quick_play(window, cx);
                 }))
+                .on_action(cx.listener(|this, _: &OpenCommandPalette, window, cx| {
+                    this.toggle_palette(window, cx);
+                }))
                 .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
                     for dock in this.docks(cx) {
                         if dock.update(cx, |dock, cx| dock.focus_panel_named("search", window, cx))
@@ -1645,6 +1667,14 @@ impl Render for Workspace {
                         .when(declared::SEARCH_DIM.now(), |d| dimmed(d, window))
                         .on_any_mouse_down(
                             cx.listener(|this, _, window, cx| this.toggle_quick_play(window, cx)),
+                        );
+                    d.child(overlay_phase(float))
+                })
+                .when_some(self.palette.clone(), |d, modal| {
+                    let float = float_modal(modal, window)
+                        .when(declared::SEARCH_DIM.now(), |d| dimmed(d, window))
+                        .on_any_mouse_down(
+                            cx.listener(|this, _, window, cx| this.close_palette(window, cx)),
                         );
                     d.child(overlay_phase(float))
                 })
@@ -1781,7 +1811,7 @@ mod tests {
             );
             rows += 1;
         }
-        assert_eq!(rows, 11, "the menu grew or shrank without this test");
+        assert_eq!(rows, 12, "the menu grew or shrank without this test");
     }
 
     #[test]

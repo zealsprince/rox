@@ -280,7 +280,6 @@ fn tell(window: AnyWindowHandle, moved: Moved, name: &str, cx: &mut App) {
     moved_toast(moved, name).post(window, cx);
 }
 
-#[cfg(test)]
 pub(crate) fn len(cx: &App) -> usize {
     cx.try_global::<History>()
         .map_or(0, |history| history.0.len())

@@ -1,0 +1,48 @@
+A Wayland resize declares its geometry with the surface it belongs to.
+
+`resize` sent the new window geometry at once and resized the surface in a
+task. A frame drawn in between committed the new geometry over the old buffer.
+The compositor clipped it, answered with a configure for the old size, and
+that undid the resize: a window going from a small layout to a large one stayed
+small. `set_size_and_scale` already declares the geometry with the new size.
+
+Not droppable on a gpui bump unless upstream drops the early declaration.
+
+--- a/src/platform/linux/wayland/window.rs
++++ b/src/platform/linux/wayland/window.rs
+@@ -907,31 +907,10 @@
+         let state = self.borrow();
+         let state_ptr = self.0.clone();
+ 
+-        // rox patch: window geometry is surface-local logical coordinates,
+-        // but this passed the screen-space origin kept from creation-time
+-        // bounds, plus a device-pixel size. Compositors clip geometry to the
+-        // surface, so with a restored window position the effective geometry
+-        // came out empty and KWin collapsed the window to zero size on the
+-        // next interactive move. Declare it the way the configure ack path
+-        // does: zeroed origin, tiling insets, logical pixels.
+-        let geometry = inset_by_tiling(
+-            Bounds {
+-                origin: Point::default(),
+-                size,
+-            },
+-            state.inset(),
+-            state.tiling,
+-        )
+-        .map(|v| v.0 as i32)
+-        .map_size(|v| if v <= 0 { 1 } else { v });
+-
+-        state.xdg_surface.set_window_geometry(
+-            geometry.origin.x,
+-            geometry.origin.y,
+-            geometry.size.width,
+-            geometry.size.height,
+-        );
+-
++        // rox patch: no window geometry from here. `set_size_and_scale` declares it together with
++        // the surface's new size. Declared ahead of that, a frame drawn before the task below ran
++        // committed it over the old buffer, and the compositor answered with a configure for the
++        // old size that undid the resize.
+         state
+             .globals
+             .executor

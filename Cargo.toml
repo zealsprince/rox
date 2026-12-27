@@ -126,3 +126,5 @@ gpui-component = { path = "vendor/gpui-component" }
 # process as an opaque fd. gpui 0.2.2 asks for ^0.7.0 and the lock holds
 # 0.7.1, so a gpui bump re-checks this copy too.
 blade-graphics = { path = "vendor/blade-graphics" }
+# The Windows media popup kept the last track's cover when the next had none.
+souvlaki = { path = "vendor/souvlaki" }

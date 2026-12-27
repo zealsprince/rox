@@ -126,8 +126,14 @@ impl MediaKeys {
     }
 
     pub fn set_track(&mut self, track: Option<(TrackKey, NowPlayingMeta)>) {
-        (self.track, self.meta) = track.unzip();
-        self.cover = None;
+        let (key, meta) = track.unzip();
+
+        // A station's next song, or a track that finished opening, comes in under the same key,
+        // and its cover isn't read again.
+        if key != self.track {
+            self.cover = None;
+        }
+        (self.track, self.meta) = (key, meta);
         self.emit();
         self.force = true;
     }
@@ -384,6 +390,9 @@ impl MediaSession {
                 if this.track.as_ref() != Some(&track) {
                     return;
                 }
+                if let Some(cover) = &cover {
+                    prune_now_playing_art(cover);
+                }
                 this.keys.set_cover(cover.clone());
 
                 this.notice_cover = Some(cover.clone());
@@ -437,7 +446,7 @@ impl MediaSession {
     }
 }
 
-pub fn cache_now_playing_art(track: &Path, bytes: &[u8], mime: &str) -> Option<String> {
+fn cache_now_playing_art(track: &Path, bytes: &[u8], mime: &str) -> Option<String> {
     let dir = rox_core::settings::data_dir().join("nowplaying");
     std::fs::create_dir_all(&dir).ok()?;
     let name = format!(
@@ -447,12 +456,30 @@ pub fn cache_now_playing_art(track: &Path, bytes: &[u8], mime: &str) -> Option<S
     );
     let file = dir.join(&name);
     std::fs::write(&file, bytes).ok()?;
-    for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+    url::Url::from_file_path(&file).ok().map(|u| u.to_string())
+}
+
+/// Only for the cover of the track that's playing. Skipping quickly has several covers being
+/// written at once, and the last to finish can be an earlier track's.
+fn prune_now_playing_art(cover: &str) {
+    let Some(file) = url::Url::parse(cover)
+        .ok()
+        .and_then(|url| url.to_file_path().ok())
+    else {
+        return;
+    };
+
+    for entry in file
+        .parent()
+        .and_then(|dir| std::fs::read_dir(dir).ok())
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
         if entry.path() != file {
             let _ = std::fs::remove_file(entry.path());
         }
     }
-    url::Url::from_file_path(&file).ok().map(|u| u.to_string())
 }
 
 fn mime_ext(mime: &str) -> &'static str {

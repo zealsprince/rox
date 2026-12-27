@@ -5453,6 +5453,7 @@ Version: 0.8.3
 License: MIT
 Source: https://crates.io/crates/souvlaki/0.8.3
 Repository: https://github.com/Sinono3/souvlaki
+Changed: rox changes it. The patches are in patches/souvlaki in rox's source, https://github.com/zealsprince/rox
 Texts: 388
 
 ----------------------------------------------------------------------------------------------------

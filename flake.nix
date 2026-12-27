@@ -76,6 +76,10 @@
           version = "0.7.1";
           sha256 = "e71cfb73b98eb9f58ee84048aa1bdf4e7497fd20c141b57523499fa066b48fed";
         };
+        souvlaki = {
+          version = "0.8.3";
+          sha256 = "5855c8f31521af07d896b852eaa9eca974ddd3211fc2ae292e58dda8eb129bc8";
+        };
       };
 
       crateTarball =
@@ -161,6 +165,7 @@
           gpui = vendoredCrate pkgs "gpui";
           gpuiComponent = vendoredCrate pkgs "gpui-component";
           bladeGraphics = vendoredCrate pkgs "blade-graphics";
+          souvlaki = vendoredCrate pkgs "souvlaki";
           projectm = projectmSrc pkgs;
         in
         lib.makeOverridable (
@@ -198,6 +203,7 @@
               cp -r ${gpui} vendor/gpui
               cp -r ${gpuiComponent} vendor/gpui-component
               cp -r ${bladeGraphics} vendor/blade-graphics
+              cp -r ${souvlaki} vendor/souvlaki
               cp -r ${projectm} vendor/projectm
               chmod -R u+w vendor/projectm
             '';

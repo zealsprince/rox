@@ -1,11 +1,11 @@
 use std::ops::Range;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, Axis, Bounds, Context, Div, EventEmitter, FocusHandle, Focusable, FontWeight,
     MouseButton, Pixels, Rgba, ScrollDelta, ScrollHandle, ScrollWheelEvent, SharedString, Size,
-    Subscription, WeakEntity, Window, canvas, div, prelude::*, px,
+    Subscription, Task, WeakEntity, Window, canvas, div, prelude::*, px,
 };
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_component::{Icon, Side, Sizable};
@@ -45,12 +45,22 @@ const FADE_FLOOR: f32 = 0.15;
 
 const WORD_RISE_SECS: f32 = 0.25;
 
+/// How long an accented word takes to settle into the text color once it has risen.
+const WORD_SETTLE_SECS: f32 = 0.7;
+
 const WORD_RISE: f32 = 0.35;
 
 const OVERSCAN: f32 = 0.5;
 
 /// A wheel notch arrives as three lines.
 const SCROLL_STEP_LINES: f32 = 3.0;
+
+/// How long after the last scroll a browsed sheet goes back to the line being sung.
+const BROWSE_HOLD: Duration = Duration::from_secs(5);
+
+/// A seek reaches the clock a moment after the click. Following again before then would glide
+/// back to the line the song is leaving.
+const SEEK_SETTLE: Duration = Duration::from_millis(500);
 
 const GAP_MIN: f32 = 1.0;
 const GAP_MAX: f32 = 20.0;
@@ -174,6 +184,22 @@ impl FollowWords {
     }
 }
 
+/// What the wheel does over a synced sheet that follows playback.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WheelAction {
+    #[default]
+    Browse,
+    Seek,
+}
+
+impl WheelAction {
+    /// A saved panel without the key seeks, while a new panel browses.
+    fn unsaved() -> Self {
+        WheelAction::Seek
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LyricsConfig {
@@ -188,10 +214,18 @@ pub struct LyricsConfig {
     pub font_size: f32,
     pub line_spacing: f32,
     pub follow: bool,
+    #[serde(default = "WheelAction::unsaved")]
+    pub wheel: WheelAction,
     pub pre_scroll: bool,
     pub fade_lines: bool,
     pub word_by_word: FollowWords,
     pub word_style: WordStyle,
+    /// The line being sung takes the accent color.
+    #[serde(skip_serializing_if = "is_false")]
+    pub line_accent: bool,
+    /// Build brings each word up in the accent color.
+    #[serde(skip_serializing_if = "is_false")]
+    pub word_accent: bool,
     pub word_dim: f32,
     pub hide_upcoming: bool,
     pub one_line: bool,
@@ -230,10 +264,13 @@ impl Default for LyricsConfig {
             font_size: 18.0,
             line_spacing: 1.9,
             follow: true,
+            wheel: WheelAction::default(),
             pre_scroll: true,
             fade_lines: false,
             word_by_word: FollowWords::default(),
             word_style: WordStyle::default(),
+            line_accent: false,
+            word_accent: false,
             word_dim: 0.6,
             hide_upcoming: false,
             one_line: false,
@@ -360,6 +397,8 @@ pub struct LyricsPanel {
     glide_to: Option<usize>,
     last_tick: Instant,
     scroll_accum: f32,
+    /// Set while the view is where the user scrolled it, and follows again when it runs out.
+    browsing: Option<Task<()>>,
     text_scroll: ScrollHandle,
     size_scrub: ScrubState,
     spacing_scrub: ScrubState,
@@ -438,6 +477,7 @@ impl LyricsPanel {
             glide_to: None,
             last_tick: Instant::now(),
             scroll_accum: 0.0,
+            browsing: None,
             text_scroll: ScrollHandle::new(),
             size_scrub: ScrubState::default(),
             spacing_scrub: ScrubState::default(),
@@ -557,6 +597,7 @@ impl LyricsPanel {
         self.wrap_scroll.set_offset(Default::default());
         self.text_scroll.set_offset(Default::default());
         self.glide_to = None;
+        self.browsing = None;
     }
 
     fn lyrics_for(&self, subject: &Subject) -> Option<&Arc<Lyrics>> {
@@ -651,6 +692,30 @@ impl LyricsPanel {
             return;
         };
         rox_panel_api::openers::lyrics_edit(self.state.clone(), target, cx);
+    }
+
+    /// A strip too short for two lines has nothing to read ahead in.
+    fn browsable(&self) -> bool {
+        let line_h = line_height(self.config.font_size, self.config.line_spacing);
+        let rows = fitting_rows(self.wrap_scroll.bounds().size.height, line_h);
+
+        !self.config.one_line && rows.is_some_and(|rows| rows > 1)
+    }
+
+    fn browse(&mut self, hold: Duration, cx: &mut Context<Self>) {
+        self.browsing = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(hold).await;
+            this.update(cx, |this, cx| this.stop_browsing(cx)).ok();
+        }));
+        cx.notify();
+    }
+
+    fn stop_browsing(&mut self, cx: &mut Context<Self>) {
+        self.browsing = None;
+        if self.config.follow {
+            self.glide_to = Some(self.active_line.unwrap_or(0));
+        }
+        cx.notify();
     }
 
     fn walk_lines(&self, steps: i32) -> Option<f64> {
@@ -875,6 +940,7 @@ impl PanelSettings for LyricsPanel {
         cx: &mut Context<Self>,
     ) -> PageBody {
         let rest_on = self.config.intro_rest || self.config.gap_rest;
+        let follow = self.config.follow;
         let (one_line, valign) = (self.config.one_line, self.config.valign);
         PageBody::new().section(Section::bare(q, |rows| {
             let rows = source::source_rows(
@@ -907,6 +973,24 @@ impl PanelSettings for LyricsPanel {
                     cx,
                 ),
             )
+            .when(follow, |rows| {
+                rows.keyed(
+                    "lyrics-wheel",
+                    &["scroll", "mouse", "seek", "browse", "read ahead"],
+                    panel::choices_shared(
+                        &[
+                            (rox_i18n::t!("lyrics-wheel-browse"), WheelAction::Browse),
+                            (rox_i18n::t!("lyrics-wheel-seek"), WheelAction::Seek),
+                        ],
+                        self.config.wheel,
+                        |this: &mut Self, wheel, cx| {
+                            this.config.wheel = wheel;
+                            cx.notify();
+                        },
+                        cx,
+                    ),
+                )
+            })
             .keyed(
                 "lyrics-always-centered",
                 &["scroll", "pad", "middle"],
@@ -965,6 +1049,30 @@ impl PanelSettings for LyricsPanel {
                     self.config.word_style,
                     |this: &mut Self, style, cx| {
                         this.config.word_style = style;
+                        cx.notify();
+                    },
+                    cx,
+                ),
+            )
+            .keyed(
+                "lyrics-line-accent",
+                &["color", "highlight", "active"],
+                panel::toggle(
+                    self.config.line_accent,
+                    |this: &mut Self, on, cx| {
+                        this.config.line_accent = on;
+                        cx.notify();
+                    },
+                    cx,
+                ),
+            )
+            .keyed(
+                "lyrics-word-accent",
+                &["build", "color", "highlight", "karaoke"],
+                panel::toggle(
+                    self.config.word_accent,
+                    |this: &mut Self, on, cx| {
+                        this.config.word_accent = on;
                         cx.notify();
                     },
                     cx,
@@ -1793,6 +1901,7 @@ impl LyricsPanel {
         if one_line {
             self.glide_to = None;
         } else if self.config.follow
+            && self.browsing.is_none()
             && let Some(active) = active
         {
             self.glide_to = Some(active);
@@ -1836,6 +1945,10 @@ impl LyricsPanel {
 
         let only = one_line.then(|| self.turn.shown.map_or(0..0, |ix| ix..ix + 1));
         let rows = self.line_rows(only, false, cx);
+        let wheel_rests = self.config.follow
+            && self.positioned
+            && self.config.wheel == WheelAction::Browse
+            && !self.browsable();
         let lines = if one_line {
             // A new line rises into place and fades in while the last one rises out, by the
             // distance and on the curve the scrolling list moves a line.
@@ -1877,6 +1990,7 @@ impl LyricsPanel {
                 .id("lyrics-lines")
                 .size_full()
                 .overflow_y_scroll()
+                .when(wheel_rests, |d| d.overflow_hidden())
                 .track_scroll(&self.wrap_scroll)
                 .flex()
                 .flex_col()
@@ -1897,6 +2011,15 @@ impl LyricsPanel {
                     ScrollDelta::Pixels(pixels) => f32::from(pixels.y) / 20.0,
                 };
                 if lines == 0.0 {
+                    return;
+                }
+
+                // The list scrolls itself ahead of this handler, so a glide in progress lets go of it.
+                if this.config.wheel == WheelAction::Browse {
+                    if this.browsable() {
+                        this.glide_to = None;
+                        this.browse(BROWSE_HOLD, cx);
+                    }
                     return;
                 }
 
@@ -1935,7 +2058,12 @@ impl LyricsPanel {
             self.risen = vec![None; pieces.len()];
         }
 
-        stamp_rise(&mut self.risen, &pieces, head, Instant::now()) && !still
+        let lasting = match self.config.word_accent {
+            true => WORD_RISE_SECS + WORD_SETTLE_SECS,
+            false => WORD_RISE_SECS,
+        };
+
+        stamp_rise(&mut self.risen, &pieces, head, Instant::now(), lasting) && !still
     }
 
     /// The handle records bounds during prepaint, before the scroll offset applies. Don't
@@ -2096,7 +2224,18 @@ impl LyricsPanel {
             false => Vec::new(),
         };
 
-        let falloff_from = active.or_else(|| {
+        // Read from the middle of the view, a line scrolled to isn't dimmed for its distance from
+        // the one being sung.
+        let browsed = self.browsing.as_ref().and_then(|_| {
+            let view = self.wrap_scroll.bounds().size.height;
+            middle_line(
+                &self.heights,
+                self.pad,
+                view / 2.0 - self.wrap_scroll.offset().y,
+            )
+        });
+        let browsing = self.browsing.is_some();
+        let falloff_from = browsed.or(active).or_else(|| {
             positioned.then(|| {
                 lyrics
                     .lines
@@ -2109,6 +2248,10 @@ impl LyricsPanel {
         let now = Instant::now();
         let still = rox_core::settings::reduce_motion();
         let lifts: Vec<f32> = self.risen.iter().map(|at| lift(*at, now, still)).collect();
+        let glows: Vec<f32> = match self.config.word_accent && !still {
+            true => self.risen.iter().map(|at| glow(*at, now)).collect(),
+            false => Vec::new(),
+        };
 
         let heights = std::mem::take(&mut self.heights);
         let rows = range
@@ -2128,11 +2271,11 @@ impl LyricsPanel {
                 let tint = voice_tint(&voices, line.voice.as_deref());
                 let tinted =
                     |color: Rgba| tint.map_or(color, |hue| palette::mix(color, hue, VOICE_TINT));
-                let unsung = palette::mix(
-                    tinted(palette::text_bright()),
-                    palette::text_muted_opaque(),
-                    word_dim,
-                );
+                let sung = tinted(match self.config.line_accent {
+                    true => palette::accent(),
+                    false => palette::text_bright(),
+                });
+                let unsung = palette::mix(sung, palette::text_muted_opaque(), word_dim);
                 let with_ruby = ruby_on && !line.ruby.is_empty();
                 let translation = lang
                     .and_then(|lang| line.translation(lang))
@@ -2144,10 +2287,12 @@ impl LyricsPanel {
                         head,
                         style,
                         &lifts,
+                        &glows,
                         &RubyLook {
                             font,
                             wrap,
                             align,
+                            sung,
                             unsung,
                         },
                     ),
@@ -2170,7 +2315,7 @@ impl LyricsPanel {
                         // The words are flex items, so text_align can't reach them. Justify aligns each line.
                         justify(div().max_w_full().flex().flex_row().flex_wrap(), align)
                             .children({
-                                let lifts = &lifts;
+                                let (lifts, glows) = (&lifts, &glows);
                                 let mut p = 0;
                                 let words = word_pieces(text, &line.words);
                                 let final_word = words.len().saturating_sub(1);
@@ -2181,6 +2326,7 @@ impl LyricsPanel {
                                         .enumerate()
                                         .map(|(ix, piece)| {
                                             let opacity = lifts.get(p).copied().unwrap_or(1.0);
+                                            let color = word_color(glows, p, sung);
                                             p += 1;
 
                                             let gap = if ix == last && w != final_word {
@@ -2192,6 +2338,7 @@ impl LyricsPanel {
                                                 .relative()
                                                 .top(px((1.0 - opacity) * rise))
                                                 .opacity(opacity)
+                                                .when_some(color, |d, color| d.text_color(color))
                                                 .child(SharedString::from(format!(
                                                     "{}{gap}",
                                                     &text[piece]
@@ -2224,7 +2371,9 @@ impl LyricsPanel {
                 };
                 let fixed_h = row_height(font, line_h, with_ruby, translation.is_some());
 
+                // Browsing shows the lines ahead: they're what it's for.
                 let upcoming = self.config.hide_upcoming
+                    && !browsing
                     && positioned
                     && active.is_none_or(|active| ix > active);
 
@@ -2262,11 +2411,11 @@ impl LyricsPanel {
                     d.text_ellipsis()
                 })
                 .opacity(opacity)
-                .text_color(tinted(if is_active {
-                    palette::text_bright()
+                .text_color(if is_active {
+                    sung
                 } else {
-                    palette::text_muted()
-                }))
+                    tinted(palette::text_muted())
+                })
                 .child(content);
 
                 let row = row.when_some(at.filter(|_| !is_active), |d, at| {
@@ -2282,9 +2431,19 @@ impl LyricsPanel {
                             MouseButton::Left,
                             cx.listener(move |this, _, _, cx| {
                                 this.state.player.read(cx).seek_to(at);
+                                if this.browsing.is_some() {
+                                    this.glide_to = Some(ix);
+                                    this.browse(SEEK_SETTLE, cx);
+                                }
                                 cx.notify();
                             }),
                         )
+                });
+                let row = row.when(is_active && browsing, |d| {
+                    d.on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| this.stop_browsing(cx)),
+                    )
                 });
                 row.into_any_element()
             })
@@ -2388,6 +2547,18 @@ fn falloff(dim: f32, edge: DimEdge, active: Option<usize>, ix: usize) -> f32 {
         return 1.0;
     }
     curve::falloff(dim, ix.abs_diff(active) as u32)
+}
+
+/// The line `at` falls on, down a sheet of these row heights under `pad`.
+fn middle_line(heights: &[Pixels], pad: Pixels, at: Pixels) -> Option<usize> {
+    let mut bottom = pad;
+    heights
+        .iter()
+        .position(|height| {
+            bottom += *height;
+            bottom > at
+        })
+        .or(heights.len().checked_sub(1))
 }
 
 // A line wrapped taller than the panel ends in an ellipsis rather than in cut glyphs.
@@ -2556,6 +2727,7 @@ struct RubyLook {
     font: f32,
     wrap: bool,
     align: Align,
+    sung: Rgba,
     unsung: Rgba,
 }
 
@@ -2566,6 +2738,7 @@ fn ruby_line(
     head: Option<usize>,
     style: WordStyle,
     lifts: &[f32],
+    glows: &[f32],
     look: &RubyLook,
 ) -> AnyElement {
     let reading_h = look.font * RUBY_ROW;
@@ -2585,11 +2758,11 @@ fn ruby_line(
 
             // Fill dims what the head hasn't reached; Build hides it until it rises.
             let filling = style == WordStyle::Fill && head.is_some();
-            let sung = head.map_or(range.len(), |head| {
+            let reached = head.map_or(range.len(), |head| {
                 head.saturating_sub(range.start).min(range.len())
             });
-            let base = if filling && sung > 0 && sung < range.len() {
-                let cut = shown(&text[range.start..range.start + sung]).len();
+            let base = if filling && reached > 0 && reached < range.len() {
+                let cut = shown(&text[range.start..range.start + reached]).len();
                 let len = piece.len();
                 gpui::StyledText::new(piece)
                     .with_highlights([(
@@ -2608,7 +2781,7 @@ fn ruby_line(
                 .flex()
                 .flex_col()
                 .items_center()
-                .when(filling && sung == 0, |d| d.text_color(look.unsung))
+                .when(filling && reached == 0, |d| d.text_color(look.unsung))
                 .child(
                     div()
                         .h(px(reading_h))
@@ -2631,6 +2804,9 @@ fn ruby_line(
                         .relative()
                         .top(px((1.0 - opacity) * rise))
                         .opacity(opacity)
+                        .when_some(word_color(glows, ix, look.sung), |d, color| {
+                            d.text_color(color)
+                        })
                 }
                 _ => column,
             }
@@ -2803,6 +2979,7 @@ fn stamp_rise(
     spans: &[Range<usize>],
     head: usize,
     now: Instant,
+    lasting: f32,
 ) -> bool {
     let mut moving = false;
     for (span, at) in spans.iter().zip(risen.iter_mut()) {
@@ -2812,7 +2989,7 @@ fn stamp_rise(
         }
 
         let since = *at.get_or_insert(now);
-        moving |= rise(now.duration_since(since).as_secs_f32()) < 1.0;
+        moving |= now.duration_since(since).as_secs_f32() < lasting;
     }
     moving
 }
@@ -2828,6 +3005,24 @@ fn lift(at: Option<Instant>, now: Instant, still: bool) -> f32 {
 fn rise(elapsed: f32) -> f32 {
     let t = (elapsed / WORD_RISE_SECS).clamp(0.0, 1.0);
     1.0 - (1.0 - t).powi(3)
+}
+
+/// How much of the accent a word still shows: all of it while it rises, then easing away.
+fn glow(at: Option<Instant>, now: Instant) -> f32 {
+    let Some(at) = at else {
+        return 1.0;
+    };
+
+    let settling = now.duration_since(at).as_secs_f32() - WORD_RISE_SECS;
+    let t = (settling / WORD_SETTLE_SECS).clamp(0.0, 1.0);
+    1.0 - t * t * (3.0 - 2.0 * t)
+}
+
+/// None where a word has settled, which leaves it the line's color.
+fn word_color(glows: &[f32], ix: usize, settled: Rgba) -> Option<Rgba> {
+    let glow = glows.get(ix).copied().filter(|glow| *glow > 0.0)?;
+
+    Some(palette::mix(settled, palette::accent(), glow))
 }
 
 fn sheet(text: String) -> Lyrics {
@@ -2968,6 +3163,38 @@ mod tests {
     }
 
     #[test]
+    fn a_new_panel_browses_and_one_saved_without_the_wheel_seeks() {
+        assert_eq!(LyricsConfig::default().wheel, WheelAction::Browse);
+
+        let saved: LyricsConfig =
+            serde_json::from_value(serde_json::json!({ "follow": true })).unwrap();
+        assert_eq!(saved.wheel, WheelAction::Seek);
+
+        for wheel in [WheelAction::Browse, WheelAction::Seek] {
+            let dump = serde_json::to_value(LyricsConfig {
+                wheel,
+                ..LyricsConfig::default()
+            })
+            .unwrap();
+            let read: LyricsConfig = serde_json::from_value(dump).unwrap();
+            assert_eq!(read.wheel, wheel);
+        }
+    }
+
+    #[test]
+    fn the_middle_line_is_the_one_under_the_point() {
+        let heights = [px(20.), px(40.), px(20.)];
+        let at = |y: f32| middle_line(&heights, px(100.), px(y));
+
+        assert_eq!(at(0.), Some(0));
+        assert_eq!(at(119.), Some(0));
+        assert_eq!(at(120.), Some(1));
+        assert_eq!(at(165.), Some(2));
+        assert_eq!(at(500.), Some(2));
+        assert_eq!(middle_line(&[], px(100.), px(0.)), None);
+    }
+
+    #[test]
     fn the_search_button_starts_off_and_a_saved_choice_survives() {
         assert!(!LyricsConfig::default().search_button);
 
@@ -3034,7 +3261,7 @@ mod tests {
         let spans = word_spans("slow sung line");
         let mut risen = vec![None; spans.len()];
         assert!(
-            stamp_rise(&mut risen, &spans, 1, now),
+            stamp_rise(&mut risen, &spans, 1, now, WORD_RISE_SECS),
             "still moving with motion on"
         );
     }
@@ -3143,17 +3370,17 @@ mod tests {
         let mut risen = vec![None; spans.len()];
         let start = Instant::now();
 
-        assert!(stamp_rise(&mut risen, &spans, 1, start));
+        assert!(stamp_rise(&mut risen, &spans, 1, start, WORD_RISE_SECS));
         assert_eq!(risen[0], Some(start));
         assert!(risen[1..].iter().all(Option::is_none));
 
         let later = start + std::time::Duration::from_secs_f32(WORD_RISE_SECS * 2.0);
-        assert!(!stamp_rise(&mut risen, &spans, 1, later));
+        assert!(!stamp_rise(&mut risen, &spans, 1, later, WORD_RISE_SECS));
         assert_eq!(risen[0], Some(start));
 
-        assert!(stamp_rise(&mut risen, &spans, 6, later));
+        assert!(stamp_rise(&mut risen, &spans, 6, later, WORD_RISE_SECS));
         assert_eq!(risen[1], Some(later));
-        assert!(!stamp_rise(&mut risen, &spans, 0, later));
+        assert!(!stamp_rise(&mut risen, &spans, 0, later, WORD_RISE_SECS));
         assert!(risen.iter().all(Option::is_none));
     }
 
@@ -3186,7 +3413,13 @@ mod tests {
             .flatten()
             .collect();
         let mut risen = vec![None; flat.len()];
-        assert!(stamp_rise(&mut risen, &flat, 3, Instant::now()));
+        assert!(stamp_rise(
+            &mut risen,
+            &flat,
+            3,
+            Instant::now(),
+            WORD_RISE_SECS
+        ));
         assert!(risen[0].is_some());
         assert!(risen[1..].iter().all(Option::is_none));
     }
@@ -3349,5 +3582,26 @@ mod tests {
         let line_h = line_height(20.0, 2.0);
         let ruby_only = row_height(20.0, line_h, true, false);
         assert_eq!(extras_fit(ruby_only, 20.0, 2.0), (true, false));
+    }
+
+    #[test]
+    fn a_new_word_holds_the_accent_while_it_rises_and_then_settles() {
+        let start = Instant::now();
+        let after = |secs: f32| {
+            glow(
+                Some(start),
+                start + std::time::Duration::from_secs_f32(secs),
+            )
+        };
+
+        assert_eq!(after(0.0), 1.0);
+        assert_eq!(after(WORD_RISE_SECS * 0.9), 1.0);
+
+        let halfway = after(WORD_RISE_SECS + WORD_SETTLE_SECS / 2.0);
+        assert!((halfway - 0.5).abs() < 0.01);
+
+        assert_eq!(after(WORD_RISE_SECS + WORD_SETTLE_SECS * 1.1), 0.0);
+        assert!(word_color(&[0.0], 0, palette::text_bright()).is_none());
+        assert!(word_color(&[], 0, palette::text_bright()).is_none());
     }
 }

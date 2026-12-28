@@ -5952,6 +5952,7 @@ track-info-preset-rotating = A rotazione
 player-stream-refused = Traccia saltata: { $reason }
 player-stream-refused-by = Traccia di { $source } saltata: { $reason }
 player-refusal-short = { $source }: { $reason }
+player-source-off = { $source } non è in esecuzione
 player-failed-skipped = Traccia saltata: { $track }
 player-failed-run = { $count ->
     [one] Impossibile aprire { $count } traccia

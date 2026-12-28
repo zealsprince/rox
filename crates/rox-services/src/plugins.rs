@@ -40,7 +40,7 @@ mod sorting;
 pub use rox_plugins::wire::{MAX_SORT, SortBy, SortLevel, SortName};
 pub use sorting::{Place, Sortable};
 
-const NO_HOST: &str = "no plugin host";
+pub(crate) const NO_HOST: &str = "no plugin host";
 
 const PREOPEN_KEEP: Duration = Duration::from_secs(60);
 
@@ -313,6 +313,10 @@ impl Global for Wiring {}
 
 pub(crate) fn running(source: &str) -> Option<Arc<Running>> {
     HOSTS.read().ok()?.get(source).cloned()
+}
+
+pub(crate) fn is_up(source: &str) -> bool {
+    running(source).is_some()
 }
 
 pub(crate) fn host_for(source: &str) -> Result<Host, String> {

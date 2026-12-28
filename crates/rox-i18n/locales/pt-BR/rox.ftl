@@ -5921,6 +5921,7 @@ track-info-preset-rotating = Rotativo
 player-stream-refused = Faixa ignorada: { $reason }
 player-stream-refused-by = Faixa de { $source } ignorada: { $reason }
 player-refusal-short = { $source }: { $reason }
+player-source-off = { $source } não está em execução
 player-failed-skipped = Faixa ignorada: { $track }
 player-failed-run = { $count ->
     [one] Não deu para abrir { $count } faixa

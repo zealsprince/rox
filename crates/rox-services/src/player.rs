@@ -5106,16 +5106,20 @@ impl Player {
         cx.notify();
     }
 
-    /// Drops a refusal once a track after the refused one plays, so it isn't what the queue ends on.
+    /// Drops a refusal once a track after the refused one plays, so it isn't what the queue ends
+    /// on, and one about a plugin that wasn't running once it runs.
     fn pass_refusal(&mut self, cx: &mut Context<Self>) {
         let playing = self
             .session
             .as_ref()
             .and_then(|session| session.shared.position(session.device_rate))
             .map(|(idx, _)| idx);
-        let refused = self.error.as_ref().is_some_and(|e| e.refusal.is_some());
+        let Some(refusal) = self.error.as_ref().and_then(|e| e.refusal.as_ref()) else {
+            return;
+        };
 
-        if refused && passed(self.refused_at, playing) {
+        let back = refusal.off && crate::plugins::is_up(&refusal.source);
+        if back || passed(self.refused_at, playing) {
             self.error = None;
             cx.notify();
         }

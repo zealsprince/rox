@@ -5,7 +5,7 @@ use gpui::SharedString;
 use rox_library::cue::{self, Origin};
 use rox_playback::failure::Refused;
 
-use crate::plugins::NoticeLink;
+use crate::plugins::{NO_HOST, NoticeLink};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlayError {
@@ -21,6 +21,8 @@ pub struct Refusal {
     pub name: SharedString,
     pub message: SharedString,
     pub link: Option<NoticeLink>,
+    /// The plugin wasn't running, so nobody was asked.
+    pub off: bool,
 }
 
 impl PlayError {
@@ -33,6 +35,21 @@ impl PlayError {
         };
 
         let name = cue::source_label(source);
+        if refused.message == NO_HOST {
+            let line = rox_i18n::t!("player-source-off", source = name.clone());
+
+            return PlayError {
+                line: line.clone(),
+                refusal: Some(Refusal {
+                    source: source.to_string(),
+                    name: name.into(),
+                    message: line,
+                    link: None,
+                    off: true,
+                }),
+            };
+        }
+
         PlayError {
             line: rox_i18n::t!(
                 "player-stream-refused-by",
@@ -47,6 +64,7 @@ impl PlayError {
                     url: link.url,
                     label: link.label,
                 }),
+                off: false,
             }),
         }
     }
@@ -110,6 +128,18 @@ mod tests {
     }
 
     #[test]
+    fn a_plugin_that_is_not_running_is_told_apart() {
+        let off = PlayError::refused(Some("plugin:demo"), NO_HOST.into())
+            .refusal
+            .unwrap();
+        assert!(off.off);
+        assert_eq!(off.short(), off.message);
+
+        let asked = PlayError::refused(Some("plugin:demo"), sign_in());
+        assert!(!asked.refusal.unwrap().off);
+    }
+
+    #[test]
     fn a_station_and_a_local_file_keep_the_one_line() {
         for source in [Some("radio"), Some("local"), None] {
             let error = PlayError::refused(source, "server returned 404".into());
@@ -129,6 +159,7 @@ mod tests {
             name: "Demo".into(),
             message: message.to_string().into(),
             link: None,
+            off: false,
         };
 
         assert_eq!(refusal("Sign in to demo").short(), "Sign in to demo");

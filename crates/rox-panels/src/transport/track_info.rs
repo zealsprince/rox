@@ -34,7 +34,7 @@ use crate::panel::{
 use crate::panel_settings;
 use crate::player::{fmt_time, observe_view};
 use crate::settings::ui::{self as settings_ui, SmallButton};
-use crate::source_browser::open_link_button;
+use crate::source_browser::{open_link_button, open_plugins_button};
 use crate::track_ui::track_columns::SourceMark;
 
 use super::transport_panel;
@@ -509,6 +509,10 @@ fn cut_to_lines(
 fn refusal_button(refusal: &Refusal) -> SmallButton {
     if let Some(link) = refusal.link.clone() {
         return open_link_button(link);
+    }
+
+    if refusal.off {
+        return open_plugins_button();
     }
 
     if Origin::of(&refusal.source) != Origin::Plugin {

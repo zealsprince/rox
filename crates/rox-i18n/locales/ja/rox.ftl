@@ -5702,6 +5702,7 @@ track-info-preset-rotating = 切り替え
 player-stream-refused = トラックをスキップしました: { $reason }
 player-stream-refused-by = { $source } のトラックをスキップしました: { $reason }
 player-refusal-short = { $source }: { $reason }
+player-source-off = { $source } は動作していません
 player-failed-skipped = { $track } をスキップしました
 player-failed-run = 連続 { $count } 曲を開けませんでした
 player-failed-run-last = { $track } で停止しました。{ $reason }

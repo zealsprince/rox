@@ -2549,7 +2549,7 @@ fn fmt_count(n: f64) -> String {
     }
 }
 
-fn open_plugins_button() -> SmallButton {
+pub(crate) fn open_plugins_button() -> SmallButton {
     crate::settings::ui::small_button(
         rox_i18n::t!("source-browser-open-plugins"),
         icons::PLUG,

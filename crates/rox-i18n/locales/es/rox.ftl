@@ -5992,6 +5992,7 @@ track-info-preset-rotating = Rotativo
 player-stream-refused = Pista omitida: { $reason }
 player-stream-refused-by = Pista de { $source } omitida: { $reason }
 player-refusal-short = { $source }: { $reason }
+player-source-off = { $source } no está en marcha
 player-failed-skipped = Pista omitida: { $track }
 player-failed-run = { $count ->
     [one] No se pudo abrir { $count } pista

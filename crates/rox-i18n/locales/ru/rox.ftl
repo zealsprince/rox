@@ -6022,6 +6022,7 @@ track-info-preset-rotating = Чередование
 player-stream-refused = Трек пропущен: { $reason }
 player-stream-refused-by = Трек пропущен ({ $source }): { $reason }
 player-refusal-short = { $source }: { $reason }
+player-source-off = { $source } не запущен
 player-failed-skipped = Пропущен: { $track }
 player-failed-run = Не открылось треков подряд: { $count }
 player-failed-run-last = Остановлено на { $track }. { $reason }

@@ -880,6 +880,7 @@ fn a_refusals_button_stays_inside_the_panel(cx: &mut TestAppContext) {
                     name: "A Service With a Long Name".into(),
                     message: "Sign in with the code ABCDE. ".repeat(6).into(),
                     link: link.clone(),
+                    off: false,
                 };
                 let (_, cx) = cx.add_window_view(|_, _| RefusalBar {
                     refusal,

@@ -5893,6 +5893,7 @@ track-info-preset-rotating = Wechselnd
 player-stream-refused = Titel übersprungen: { $reason }
 player-stream-refused-by = Titel von { $source } übersprungen: { $reason }
 player-refusal-short = { $source }: { $reason }
+player-source-off = { $source } läuft nicht
 player-failed-skipped = { $track } übersprungen
 player-failed-run = { $count ->
     [one] { $count } Titel ließ sich nicht öffnen

@@ -5995,6 +5995,7 @@ track-info-preset-rotating = Rotating
 player-stream-refused = Skipped a track: { $reason }
 player-stream-refused-by = Skipped a track from { $source }: { $reason }
 player-refusal-short = { $source }: { $reason }
+player-source-off = { $source } isn't running
 
 # A local track that wouldn't play, toasted by the workspace. The headline names
 # the track or the folder and the line under it says why, so a long file name

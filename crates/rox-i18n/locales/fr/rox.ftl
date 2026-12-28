@@ -5985,6 +5985,7 @@ track-info-preset-rotating = Alterné
 player-stream-refused = Piste ignorée : { $reason }
 player-stream-refused-by = Piste de { $source } ignorée : { $reason }
 player-refusal-short = { $source } : { $reason }
+player-source-off = { $source } n'est pas lancé
 player-failed-skipped = Piste ignorée : { $track }
 player-failed-run = { $count ->
     [one] Impossible d'ouvrir { $count } piste

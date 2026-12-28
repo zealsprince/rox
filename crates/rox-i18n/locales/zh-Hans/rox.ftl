@@ -5701,6 +5701,7 @@ track-info-preset-rotating = 轮播
 player-stream-refused = 已跳过曲目：{ $reason }
 player-stream-refused-by = 已跳过 { $source } 的曲目：{ $reason }
 player-refusal-short = { $source }：{ $reason }
+player-source-off = { $source } 未在运行
 player-failed-skipped = 已跳过 { $track }
 player-failed-run = 连续 { $count } 首曲目无法打开
 player-failed-run-last = 已停在 { $track }。{ $reason }

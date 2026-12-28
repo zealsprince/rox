@@ -2764,8 +2764,8 @@ workspace-apply-shader-count = { $count ->
     [one] Includes { $count } shader: { $names }
    *[other] Includes { $count } shaders: { $names }
 }
-workspace-apply-shaders-approve-body = Approving lets them run on this machine. Applying without them leaves the look bare, with the shaders still in its pool.
-workspace-apply-shaders-plain-body = Applying without them leaves the look bare, with the shaders still in its pool.
+workspace-apply-shaders-approve-body = Approving lets them run on this machine. Without them it looks plainer. They stay saved in the workspace either way.
+workspace-apply-shaders-plain-body = This workspace uses shaders for part of its look. Without them it looks plainer. They stay saved in the workspace either way.
 workspace-byline-author = by { $author }
 workspace-byline-version = version { $version }
 workspace-context-add-panel = Add Panel

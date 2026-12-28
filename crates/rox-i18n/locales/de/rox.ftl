@@ -2692,8 +2692,8 @@ workspace-apply-icons = { $count ->
 workspace-apply-shader-count = { $count ->
    *[other] Enthält { $count } Shader: { $names }
 }
-workspace-apply-shaders-approve-body = Sie freizugeben lässt sie auf diesem Rechner laufen. Ohne sie bleibt das Erscheinungsbild kahl, die Shader liegen aber weiter in seinem Pool.
-workspace-apply-shaders-plain-body = Ohne sie bleibt das Erscheinungsbild kahl, die Shader liegen aber weiter in seinem Pool.
+workspace-apply-shaders-approve-body = Sie freizugeben lässt sie auf diesem Rechner laufen. Ohne sie sieht es schlichter aus. Gespeichert bleiben sie in jedem Fall.
+workspace-apply-shaders-plain-body = Ein Teil des Erscheinungsbilds entsteht durch Shader. Ohne sie sieht es schlichter aus. Gespeichert bleiben sie in jedem Fall.
 workspace-byline-author = von { $author }
 workspace-byline-version = Version { $version }
 workspace-context-add-panel = Panel hinzufügen

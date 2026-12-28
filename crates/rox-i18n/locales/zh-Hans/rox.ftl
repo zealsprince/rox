@@ -2643,8 +2643,8 @@ workspace-apply-icons = { $count ->
 workspace-apply-shader-count = { $count ->
    *[other] 包含 { $count } 个着色器：{ $names }
 }
-workspace-apply-shaders-approve-body = 批准之后它们就能在这台机器上运行。不带它们应用，这套外观会是光秃秃的，着色器仍留在它的池子里。
-workspace-apply-shaders-plain-body = 不带它们应用，这套外观会是光秃秃的，着色器仍留在它的池子里。
+workspace-apply-shaders-approve-body = 批准之后它们就能在这台机器上运行。不用着色器时外观会更朴素。无论怎样，它们都会保存在工作区里。
+workspace-apply-shaders-plain-body = 这个工作区的部分外观由着色器绘制。不用着色器时外观会更朴素。无论怎样，它们都会保存在工作区里。
 workspace-byline-author = 作者 { $author }
 workspace-byline-version = 版本 { $version }
 workspace-context-add-panel = 添加面板

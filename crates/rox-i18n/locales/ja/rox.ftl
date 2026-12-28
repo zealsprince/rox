@@ -2643,8 +2643,8 @@ workspace-apply-icons = { $count ->
 workspace-apply-shader-count = { $count ->
    *[other] シェーダー { $count } 個を含みます: { $names }
 }
-workspace-apply-shaders-approve-body = 承認するとこのマシンで動くようになります。承認せずに適用すると見た目は素のままで、シェーダーはプールに残ります。
-workspace-apply-shaders-plain-body = 承認せずに適用すると見た目は素のままで、シェーダーはプールに残ります。
+workspace-apply-shaders-approve-body = 承認するとこのマシンで動くようになります。シェーダーなしではより簡素な見た目になります。どちらの場合もワークスペースに保存されたままです。
+workspace-apply-shaders-plain-body = このワークスペースの見た目の一部はシェーダーで描かれています。シェーダーなしではより簡素な見た目になります。どちらの場合もワークスペースに保存されたままです。
 workspace-byline-author = 作者 { $author }
 workspace-byline-version = バージョン { $version }
 workspace-context-add-panel = パネルを追加

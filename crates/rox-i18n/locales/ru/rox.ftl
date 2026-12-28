@@ -2741,8 +2741,8 @@ workspace-apply-shader-count = { $count ->
     [many] Включает { $count } шейдеров: { $names }
    *[other] Включает { $count } шейдера: { $names }
 }
-workspace-apply-shaders-approve-body = Подтверждение позволит им работать на этой машине. Если применить без них, внешний вид останется голым, а шейдеры останутся в его пуле.
-workspace-apply-shaders-plain-body = Если применить без них, внешний вид останется голым, а шейдеры останутся в его пуле.
+workspace-apply-shaders-approve-body = Подтверждение позволит им работать на этой машине. Без них он будет проще. В любом случае они останутся сохранены в рабочем пространстве.
+workspace-apply-shaders-plain-body = Часть внешнего вида создаётся шейдерами. Без них он будет проще. В любом случае они останутся сохранены в рабочем пространстве.
 workspace-byline-author = автор { $author }
 workspace-byline-version = версия { $version }
 workspace-context-add-panel = Добавить панель

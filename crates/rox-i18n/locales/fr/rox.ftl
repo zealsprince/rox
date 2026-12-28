@@ -2737,8 +2737,8 @@ workspace-apply-shader-count = { $count ->
     [one] Contient { $count } shader : { $names }
    *[other] Contient { $count } shaders : { $names }
 }
-workspace-apply-shaders-approve-body = Les approuver les laisse tourner sur cette machine. L'appliquer sans eux laisse l'habillage nu, avec les shaders toujours dans l'espace de travail.
-workspace-apply-shaders-plain-body = L'appliquer sans eux laisse l'habillage nu, avec les shaders toujours dans l'espace de travail.
+workspace-apply-shaders-approve-body = Les approuver les laisse tourner sur cette machine. Sans eux, il est plus sobre. Ils restent enregistrés dans l'espace de travail dans les deux cas.
+workspace-apply-shaders-plain-body = Une partie de l'habillage utilise des shaders. Sans eux, il est plus sobre. Ils restent enregistrés dans l'espace de travail dans les deux cas.
 workspace-byline-author = par { $author }
 workspace-byline-version = version { $version }
 workspace-context-add-panel = Ajouter un panneau

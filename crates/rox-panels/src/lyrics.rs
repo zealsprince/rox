@@ -2327,10 +2327,11 @@ impl LyricsPanel {
                 let tint = voice_tint(&voices, line.voice.as_deref());
                 let tinted =
                     |color: Rgba| tint.map_or(color, |hue| palette::mix(color, hue, VOICE_TINT));
-                let sung = tinted(match self.config.line_accent {
-                    true => palette::accent(),
-                    false => palette::text_bright(),
-                });
+                let highlight = tint.unwrap_or_else(palette::accent);
+                let sung = match self.config.line_accent {
+                    true => highlight,
+                    false => tinted(palette::text_bright()),
+                };
                 let unsung = palette::mix(sung, palette::text_muted_opaque(), word_dim);
                 let with_ruby = ruby_on && !line.ruby.is_empty();
                 let translation = lang
@@ -2344,6 +2345,7 @@ impl LyricsPanel {
                     style: word_style,
                     sung,
                     unsung,
+                    highlight,
                 };
 
                 let backing: &[Line] = match rich && extras.backing {
@@ -2842,6 +2844,9 @@ struct LineLook {
     style: WordStyle,
     sung: Rgba,
     unsung: Rgba,
+
+    /// What a word lights up in as it's sung: the voice's own hue, or the accent.
+    highlight: Rgba,
 }
 
 /// A row's words, with the head running through them when it follows the row.
@@ -2887,7 +2892,7 @@ fn line_text(
                             .enumerate()
                             .map(|(ix, piece)| {
                                 let opacity = lifts.get(p).copied().unwrap_or(1.0);
-                                let color = word_color(glows, p, look.sung);
+                                let color = word_color(glows, p, look);
                                 p += 1;
 
                                 let gap = if ix == last && w != final_word {
@@ -3023,7 +3028,7 @@ fn ruby_line(line: &Line, words: &WordsLook, look: &LineLook) -> AnyElement {
                         .relative()
                         .top(px((1.0 - opacity) * rise))
                         .opacity(opacity)
-                        .when_some(word_color(&words.glows, ix, look.sung), |d, color| {
+                        .when_some(word_color(&words.glows, ix, look), |d, color| {
                             d.text_color(color)
                         })
                 }
@@ -3261,10 +3266,10 @@ fn glow(at: Option<Instant>, now: Instant) -> f32 {
 }
 
 /// None where a word has settled, which leaves it the line's color.
-fn word_color(glows: &[f32], ix: usize, settled: Rgba) -> Option<Rgba> {
+fn word_color(glows: &[f32], ix: usize, look: &LineLook) -> Option<Rgba> {
     let glow = glows.get(ix).copied().filter(|glow| *glow > 0.0)?;
 
-    Some(palette::mix(settled, palette::accent(), glow))
+    Some(palette::mix(look.sung, look.highlight, glow))
 }
 
 fn sheet(text: String) -> Lyrics {
@@ -3877,7 +3882,21 @@ mod tests {
         assert!((halfway - 0.5).abs() < 0.01);
 
         assert_eq!(after(WORD_RISE_SECS + WORD_SETTLE_SECS * 1.1), 0.0);
-        assert!(word_color(&[0.0], 0, palette::text_bright()).is_none());
-        assert!(word_color(&[], 0, palette::text_bright()).is_none());
+
+        // A word lights up in its own voice's hue and settles into the line's color.
+        let second = voice_tint(&["A", "B"], Some("B")).unwrap();
+        let look = LineLook {
+            font: 14.0,
+            wrap: true,
+            align: Align::Center,
+            style: WordStyle::Build,
+            sung: palette::text_bright(),
+            unsung: palette::text_muted(),
+            highlight: second,
+        };
+        assert_eq!(word_color(&[1.0], 0, &look), Some(second));
+        assert_ne!(second, palette::accent());
+        assert!(word_color(&[0.0], 0, &look).is_none());
+        assert!(word_color(&[], 0, &look).is_none());
     }
 }

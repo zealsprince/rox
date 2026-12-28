@@ -323,6 +323,35 @@ fn coverage_counts_an_album_only_tagging() {
     assert_eq!((split.covered(), split.total()), (1, 1));
 }
 
+#[test]
+fn replaygain_coverage_counts_only_what_the_pass_measures() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    init_schema(&conn).unwrap();
+    insert_batch(
+        &mut conn,
+        &[
+            row("/m/a/1.mp3", "X", "Album", 100),
+            cue_row("/m/Album/disc.flac", 1, 0, Some(180_000)),
+            cue_row("/m/Album/disc.flac", 2, 180_000, None),
+        ],
+    )
+    .unwrap();
+    let mut stream = row("https://host/jazz", "A", "Album", 0);
+    stream.remote_url = "https://host/jazz".into();
+    stream.remote_live = true;
+    upsert_source_rows(&mut conn, "radio", &[stream]).unwrap();
+
+    assert_eq!(
+        replaygain_breakdown(&conn).unwrap(),
+        GainCoverage {
+            tagged: 0,
+            measured: 0,
+            missing: 1
+        },
+        "only the local whole file is one the pass can fill; cue subsongs and streams are not"
+    );
+}
+
 fn gain_source(conn: &Connection, path: &str) -> crate::replaygain::Source {
     let code: Option<i64> = conn
         .query_row(

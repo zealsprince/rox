@@ -74,13 +74,15 @@ impl GainCoverage {
     }
 }
 
+/// A cue track without gain isn't missing it: the pass only measures whole files.
 pub fn replaygain_breakdown(conn: &Connection) -> rusqlite::Result<GainCoverage> {
     conn.query_row(
         "SELECT COUNT(CASE WHEN (rg_track_gain IS NOT NULL OR rg_album_gain IS NOT NULL)
                     AND COALESCE(rg_source, 0) <> 1 THEN 1 END),
                 COUNT(CASE WHEN (rg_track_gain IS NOT NULL OR rg_album_gain IS NOT NULL)
                     AND COALESCE(rg_source, 0) = 1 THEN 1 END),
-                COUNT(CASE WHEN rg_track_gain IS NULL AND rg_album_gain IS NULL THEN 1 END)
+                COUNT(CASE WHEN rg_track_gain IS NULL AND rg_album_gain IS NULL
+                    AND sub = 0 THEN 1 END)
          FROM tracks WHERE source = 'local'",
         [],
         |row| {

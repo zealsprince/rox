@@ -6990,7 +6990,7 @@ dependencies = [
 
 [[package]]
 name = "rox"
-version = "2.5.0"
+version = "2.5.1"
 dependencies = [
  "anyhow",
  "async-channel 2.5.0",
@@ -7056,7 +7056,7 @@ dependencies = [
 
 [[package]]
 name = "rox-acoustic"
-version = "2.5.0"
+version = "2.5.1"
 dependencies = [
  "candle-core",
  "candle-nn",
@@ -7075,11 +7075,11 @@ dependencies = [
 
 [[package]]
 name = "rox-ape"
-version = "2.5.0"
+version = "2.5.1"
 
 [[package]]
 name = "rox-canvas"
-version = "2.5.0"
+version = "2.5.1"
 dependencies = [
  "log",
  "serde",
@@ -7088,7 +7088,7 @@ dependencies = [
 
 [[package]]
 name = "rox-cli"
-version = "2.5.0"
+version = "2.5.1"
 dependencies = [
  "base64 0.22.1",
  "dirs 5.0.1",
@@ -7099,7 +7099,7 @@ dependencies = [
 
 [[package]]
 name = "rox-core"
-version = "2.5.0"
+version = "2.5.1"
 dependencies = [
  "async-task",
  "base64 0.22.1",
@@ -7127,7 +7127,7 @@ dependencies = [
 
 [[package]]
 name = "rox-design"
-version = "2.5.0"
+version = "2.5.1"
 dependencies = [
  "gpui",
  "gpui-component",
@@ -7141,7 +7141,7 @@ dependencies = [
 
 [[package]]
 name = "rox-dock"
-version = "2.5.0"
+version = "2.5.1"
 dependencies = [
  "anyhow",
  "gpui",
@@ -7156,7 +7156,7 @@ dependencies = [
 
 [[package]]
 name = "rox-frames"
-version = "2.5.0"
+version = "2.5.1"
 dependencies = [
  "libc",
  "tempfile",
@@ -7165,11 +7165,11 @@ dependencies = [
 
 [[package]]
 name = "rox-genre"
-version = "2.5.0"
+version = "2.5.1"
 
 [[package]]
 name = "rox-i18n"
-version = "2.5.0"
+version = "2.5.1"
 dependencies = [
  "fixed_decimal",
  "fluent-bundle",
@@ -7193,7 +7193,7 @@ dependencies = [
 
 [[package]]
 name = "rox-ipc"
-version = "2.5.0"
+version = "2.5.1"
 dependencies = [
  "async-channel 2.5.0",
  "dirs 5.0.1",
@@ -7204,7 +7204,7 @@ dependencies = [
 
 [[package]]
 name = "rox-library"
-version = "2.5.0"
+version = "2.5.1"
 dependencies = [
  "async-channel 2.5.0",
  "base64 0.22.1",
@@ -7234,7 +7234,7 @@ dependencies = [
 
 [[package]]
 name = "rox-mcp"
-version = "2.5.0"
+version = "2.5.1"
 dependencies = [
  "dirs 5.0.1",
  "rox-ipc",
@@ -7243,7 +7243,7 @@ dependencies = [
 
 [[package]]
 name = "rox-milkdrop"
-version = "2.5.0"
+version = "2.5.1"
 dependencies = [
  "crossbeam-channel",
  "glutin",
@@ -7260,14 +7260,14 @@ dependencies = [
 
 [[package]]
 name = "rox-milkdrop-sys"
-version = "2.5.0"
+version = "2.5.1"
 dependencies = [
  "cmake",
 ]
 
 [[package]]
 name = "rox-net"
-version = "2.5.0"
+version = "2.5.1"
 dependencies = [
  "dotenvy",
  "md5",
@@ -7283,7 +7283,7 @@ dependencies = [
 
 [[package]]
 name = "rox-package"
-version = "2.5.0"
+version = "2.5.1"
 dependencies = [
  "flate2",
  "image",
@@ -7299,7 +7299,7 @@ dependencies = [
 
 [[package]]
 name = "rox-panel-api"
-version = "2.5.0"
+version = "2.5.1"
 dependencies = [
  "anyhow",
  "getrandom 0.3.4",
@@ -7327,7 +7327,7 @@ dependencies = [
 
 [[package]]
 name = "rox-panel-kit"
-version = "2.5.0"
+version = "2.5.1"
 dependencies = [
  "gpui",
  "gpui-component",
@@ -7338,7 +7338,7 @@ dependencies = [
 
 [[package]]
 name = "rox-panels"
-version = "2.5.0"
+version = "2.5.1"
 dependencies = [
  "async-channel 2.5.0",
  "dirs 5.0.1",
@@ -7367,7 +7367,7 @@ dependencies = [
 
 [[package]]
 name = "rox-playback"
-version = "2.5.0"
+version = "2.5.1"
 dependencies = [
  "alsa",
  "async-io 2.6.0",
@@ -7401,7 +7401,7 @@ dependencies = [
 
 [[package]]
 name = "rox-plugins"
-version = "2.5.0"
+version = "2.5.1"
 dependencies = [
  "base64 0.22.1",
  "libc",
@@ -7418,7 +7418,7 @@ dependencies = [
 
 [[package]]
 name = "rox-romanize"
-version = "2.5.0"
+version = "2.5.1"
 dependencies = [
  "lindera",
  "log",
@@ -7433,7 +7433,7 @@ dependencies = [
 
 [[package]]
 name = "rox-services"
-version = "2.5.0"
+version = "2.5.1"
 dependencies = [
  "async-channel 2.5.0",
  "chrono",
@@ -7463,7 +7463,7 @@ dependencies = [
 
 [[package]]
 name = "rox-share"
-version = "2.5.0"
+version = "2.5.1"
 dependencies = [
  "log",
  "objc2",
@@ -7472,7 +7472,7 @@ dependencies = [
 
 [[package]]
 name = "rox-tagging"
-version = "2.5.0"
+version = "2.5.1"
 dependencies = [
  "async-channel 2.5.0",
  "gpui",
@@ -7494,7 +7494,7 @@ dependencies = [
 
 [[package]]
 name = "rox-viz"
-version = "2.5.0"
+version = "2.5.1"
 dependencies = [
  "libm",
  "schemars",

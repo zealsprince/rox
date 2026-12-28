@@ -743,9 +743,16 @@ mod tests {
         std::thread::spawn(move || {
             for mut stream in server.incoming().flatten() {
                 let mut buf = [0u8; 1024];
-                let n = stream.read(&mut buf).unwrap_or(0);
+                let mut got = stream.read(&mut buf).unwrap_or(0);
+
+                // The bytes behind a CONNECT can arrive in more than one piece.
+                let _ = stream.set_read_timeout(Some(Duration::from_millis(50)));
+                while let Ok(n @ 1..) = stream.read(&mut buf[got..]) {
+                    got += n;
+                }
+
                 let _ = stream.write_all(b"echo ");
-                let _ = stream.write_all(&buf[..n]);
+                let _ = stream.write_all(&buf[..got]);
             }
         });
         addr

@@ -1903,6 +1903,7 @@ pub fn icon_button(
             .rounded(tokens::RADIUS)
             .when(inert, |d| d.opacity(0.5)),
         icon,
+        size: px(14.),
         inert,
         filled: false,
         on_click: Rc::new(on_click),
@@ -1914,12 +1915,18 @@ pub struct IconButton {
     id: ElementId,
     base: Div,
     icon: &'static str,
+    size: Pixels,
     inert: bool,
     filled: bool,
     on_click: OnPress,
 }
 
 impl IconButton {
+    pub fn icon_size(mut self, size: Pixels) -> Self {
+        self.size = size;
+        self
+    }
+
     pub fn keyed(mut self, id: impl Into<ElementId>) -> Self {
         self.id = id.into();
         self
@@ -1971,7 +1978,7 @@ impl RenderOnce for IconButton {
             .child(
                 svg()
                     .path(self.icon)
-                    .size(px(14.))
+                    .size(self.size)
                     .flex_none()
                     .text_color(palette::text()),
             )

@@ -2253,7 +2253,7 @@ fn themed_root(
     .into_any_element()
 }
 
-fn own_text_scale(theme: &palette::PanelTheme) -> Option<f32> {
+pub fn own_text_scale(theme: &palette::PanelTheme) -> Option<f32> {
     theme
         .font_scale
         .map(|s| s.clamp(palette::PANEL_FONT_SCALE_MIN, palette::PANEL_FONT_SCALE_MAX))
@@ -2364,15 +2364,22 @@ impl Element for Themed {
                     panel_env(scope, rem_scale, || child.paint(window, cx));
                 });
             });
-        } else {
+            // Post-order: the body is in the scene before the shader records, so a screen pass
+            // samples it.
+            if let Some(surface) = &self.surface {
+                surface.paint(bounds, window, cx);
+            }
+            return;
+        }
+
+        let mut body = |window: &mut Window, cx: &mut App| {
             window.with_rem_size(rem, |window| {
                 panel_env(scope, rem_scale, || child.paint(window, cx));
             });
-        }
-        // Post-order: the body is in the scene before the shader records, so a screen pass samples
-        // it.
-        if let Some(surface) = &self.surface {
-            surface.paint(bounds, window, cx);
+        };
+        match self.surface.take() {
+            Some(surface) => shader::paint_with_surface(surface, bounds, window, cx, body),
+            None => body(window, cx),
         }
     }
 }

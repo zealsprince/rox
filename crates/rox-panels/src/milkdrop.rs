@@ -2532,6 +2532,7 @@ impl MilkdropPanel {
                         .size_full(),
                     )
                 })
+                .child(surface::surface_here())
                 // Blade and DirectX both run the frame's shader region at its paint order, so
                 // a later plain child already draws over it. Deferred, these would paint after the
                 // whole window, over a drawer or overlay slid across the panel.
@@ -2611,6 +2612,9 @@ impl MilkdropPanel {
 
     fn controls(&self, starred: bool, cx: &mut Context<Self>) -> Div {
         use crate::settings::ui::icon_button;
+
+        // The buttons follow the panel's Text Size, like the preset name beside them.
+        let size = px(14.) * panel::own_text_scale(&self.config.chrome.theme).unwrap_or(1.);
         div()
             .absolute()
             .right(tokens::SPACE_MD)
@@ -2623,23 +2627,36 @@ impl MilkdropPanel {
             .rounded(tokens::RADIUS)
             .bg(palette::bg_control())
             .opacity(if self.hovered { 1. } else { 0. })
-            .child(icon_button(
-                icons::SKIP_BACK,
-                false,
-                cx.listener(|this, _, _, cx| {
-                    this.step(Command::PreviousPreset { smooth: true }, cx)
-                }),
-            ))
-            .child(icon_button(
-                icons::SKIP_FORWARD,
-                false,
-                cx.listener(|this, _, _, cx| this.step(Command::NextPreset { smooth: true }, cx)),
-            ))
-            .child(icon_button(
-                icons::SHUFFLE,
-                false,
-                cx.listener(|this, _, _, cx| this.step(Command::NextPreset { smooth: false }, cx)),
-            ))
+            .child(
+                icon_button(
+                    icons::SKIP_BACK,
+                    false,
+                    cx.listener(|this, _, _, cx| {
+                        this.step(Command::PreviousPreset { smooth: true }, cx)
+                    }),
+                )
+                .icon_size(size),
+            )
+            .child(
+                icon_button(
+                    icons::SKIP_FORWARD,
+                    false,
+                    cx.listener(|this, _, _, cx| {
+                        this.step(Command::NextPreset { smooth: true }, cx)
+                    }),
+                )
+                .icon_size(size),
+            )
+            .child(
+                icon_button(
+                    icons::SHUFFLE,
+                    false,
+                    cx.listener(|this, _, _, cx| {
+                        this.step(Command::NextPreset { smooth: false }, cx)
+                    }),
+                )
+                .icon_size(size),
+            )
             .child(
                 icon_button(
                     if starred {
@@ -2654,6 +2671,7 @@ impl MilkdropPanel {
                         }
                     }),
                 )
+                .icon_size(size)
                 .when(starred, |star| star.text_color(palette::accent())),
             )
     }

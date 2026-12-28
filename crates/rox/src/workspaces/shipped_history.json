@@ -2121,6 +2121,23 @@
       "parts": {
         "appearance/default_ui_scale": "f823f52dcf4e93eef598c356c46c25b241187b78ac28b6e85a8de461944c19b1"
       }
+    },
+    {
+      "print": "8f4ec42b2192b9df90ef7158d6eee810d31f12b3b8671d128968954e3dccb583",
+      "layouts": [
+        [
+          "Llama",
+          "bbc7458971d397fe7e1b4a112b241b42640e46f48974f3f68c755d90b52f96cb"
+        ],
+        [
+          "Llama Shade",
+          "2cd74fd55f415d51e81b32f2f41a15c584ccd9b4bb4c984a9e1863f0ec34418d"
+        ],
+        [
+          "Llama Player",
+          "fe1e47ee21e1d7b2870ca82dc2e073c5a4b1cdaa2448b82f87d32225058020e1"
+        ]
+      ]
     }
   ],
   "Metro": [

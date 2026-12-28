@@ -4446,7 +4446,8 @@
                                                           "border": "#1c2233",
                                                           "border_light": "#2a3350",
                                                           "gridline": "#0c3a10"
-                                                        }
+                                                        },
+                                                        "font_scale": 1.5
                                                       },
                                                       "shader": {
                                                         "enabled": true,

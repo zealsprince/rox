@@ -1,22 +1,7 @@
-# The Flathub build of rox. Assembles rox offline from pinned sources the
-# same way flake.nix and the vendor scripts do for the other channels, then
-# bundles a static ffmpeg so Convert works out of the box.
+# The versions, checksums and commits of the vendored sources are duplicated in flake.nix,
+# scripts/vendor-gpui.sh and scripts/vendor-projectm.sh. Bump them together.
 #
-# What it mirrors and where the pins are duplicated from:
-# - gpui, gpui-component and blade-graphics are the crates.io tarballs with patches/<crate>
-#   applied, the table in scripts/vendor-gpui.sh and flake.nix (vendoredCrates).
-# - libprojectM is the commit scripts/vendor-projectm.sh and flake.nix pin,
-#   submodule included, with patches/projectm on top.
-# Bump all three places together.
-#
-# One file beside this one is generated, never committed (see .gitignore):
-# cargo-sources.json, the crate list flatpak-cargo-generator derives from
-# Cargo.lock. scripts/flatpak/prepare.sh writes it for one version, plus a
-# copy of this file with the rox source below pinned to that version's tag
-# and commit. As committed the source points at the newest published tag, so
-# the file builds as is. The metainfo comes from the rox source itself, with
-# its release list committed at each version bump (scripts/bump-version.sh):
-# Flathub requires it to come from upstream, not from beside the manifest.
+# scripts/flatpak/prepare.sh generates cargo-sources.json and pins the rox source to a release.
 
 app-id: com.zealsprince.rox
 runtime: org.freedesktop.Platform
@@ -26,52 +11,36 @@ command: rox
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
 
-# The tree keeps the bare names (rox.desktop, rox.svg, rox.metainfo.xml) so
-# the deb, the AUR package, nix and the tarball stay on what they install
-# today. flatpak-builder renames these to the app id at cleanup and rewrites
-# Icon=, <id> and <launchable> to match.
 rename-desktop-file: rox.desktop
 rename-icon: rox
 rename-appdata-file: rox.metainfo.xml
 
 finish-args:
-  # Wayland first, X11 as the fallback; ipc is what the X11 side needs.
   - --share=ipc
   - --socket=wayland
   - --socket=fallback-x11
-  # /dev/snd for exclusive output. Strawberry and Picard ship on Flathub with
-  # the same grant.
+  # /dev/snd, for exclusive output.
   - --device=all
   - --socket=pulseaudio
-  # Real-time priority for the output threads goes through RTKit.
+  # Real-time priority for the output threads.
   - --system-talk-name=org.freedesktop.RealtimeKit1
-  # Scrobbling, lyrics, MusicBrainz, AcoustID, the update check.
   - --share=network
-  # The Strawberry set: the music folder and mounted drives. A library
-  # anywhere else comes back through the portal, and the Library page then
-  # shows the override command that widens this. No --filesystem=host: the
-  # linter rejects it without an exception PR.
+  # Flathub's linter rejects --filesystem=host without an exception.
   - --filesystem=xdg-music
   - --filesystem=/mnt
   - --filesystem=/media
   - --filesystem=/run/media
-  # MPRIS registers as org.mpris.MediaPlayer2.rox.instance<pid>
-  # (media_controls.rs), and the default grant only covers
-  # org.mpris.MediaPlayer2.$FLATPAK_ID, so the wildcard is required.
+  # The default grant only covers org.mpris.MediaPlayer2.$FLATPAK_ID.
   - --own-name=org.mpris.MediaPlayer2.rox.*
-  # The tray icon is ksni, which registers with the StatusNotifierWatcher.
+  # Tray icon.
   - --talk-name=org.kde.StatusNotifierWatcher
-  # Discord rich presence over its IPC socket: the bare one, plus the paths
-  # the Flatpak Discord and Vesktop expose. Best-effort, as it is for every
-  # Discord RPC Flatpak: a socket that isn't there at launch stays invisible
-  # for that run.
+  # Discord rich presence: the native client, then the Discord and Vesktop Flatpaks.
   - --filesystem=xdg-run/discord-ipc-0
   - --filesystem=xdg-run/app/com.discordapp.Discord:create
   - --filesystem=xdg-run/app/dev.vencord.Vesktop:create
 
 modules:
-  # ffmpeg's mp3 encoder. The runtime carries ogg, vorbis and opus (they
-  # come in with GStreamer) but nothing encodes mp3, so lame is built here.
+  # The runtime has no mp3 encoder.
   - name: lame
     buildsystem: autotools
     config-opts:
@@ -90,8 +59,7 @@ modules:
         url: https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz
         sha256: ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e
 
-  # Plays AV1 video covers. ffmpeg's own av1 decoder only drives a graphics card's, and hardware
-  # decoding is off below. Linked into ffmpeg, so nothing of it is left to install.
+  # Software AV1 decoding for video covers. ffmpeg's own av1 decoder needs a GPU.
   - name: dav1d
     buildsystem: meson
     config-opts:
@@ -103,19 +71,15 @@ modules:
       - /lib/pkgconfig
       - /lib/*.a
     post-install:
-      - install -Dm644 -t /app/share/licenses/com.zealsprince.rox/dav1d COPYING
+      # Meson modules run this in the build folder, one below the source.
+      - install -Dm644 -t /app/share/licenses/com.zealsprince.rox/dav1d ../COPYING
     sources:
       - type: archive
         url: https://downloads.videolan.org/pub/videolan/dav1d/1.6.0/dav1d-1.6.0.tar.xz
         sha256: bf6e056c1260cd0de03bacc41a49c738809750c7c3544ec2629070dc512562b7
 
-  # Encoders are cut down to what Convert offers, plus rawvideo and
-  # wrapped_avframe, which hand a video cover's frames to rox. Decoders, demuxers and
-  # muxers stay at their defaults: the library holds every format
-  # rox_library::scanner::EXTENSIONS lists and ffmpeg has to read them all.
-  # ffprobe is only used by tests. If configure ever fails to find opus or
-  # vorbis, the fallback is to build them as modules ahead of this one
-  # (libogg first); the pins for that are in the packaging contract.
+  # The encoders are the ones Convert offers, plus rawvideo and wrapped_avframe for video covers.
+  # Decoders and demuxers stay at their defaults, since the library can hold any format rox scans.
   - name: ffmpeg
     buildsystem: autotools
     config-opts:
@@ -152,24 +116,16 @@ modules:
     build-options:
       append-path: /usr/lib/sdk/rust-stable/bin
       env:
-        # Where cargo-sources.json unpacks the crates; the module name is
-        # part of the path, so renaming this module means changing it too.
+        # The path contains the module name.
         CARGO_HOME: /run/build/rox/cargo
-        # Service identities crates/rox-net/build.rs bakes in (see
-        # .env.template). Already public: the binary carries them. The
-        # Last.fm pair and the AcoustID key are minted for the Flatpak
-        # channel so they revoke independently of nix and the release
-        # workflow; the Discord app id is shared across channels and public
-        # by design.
+        # Public: the binary contains them. The Last.fm and AcoustID keys are only used by the
+        # Flatpak, which lets them be revoked on their own.
         LASTFM_API_KEY: 'b9f5cc5f6c69e70419ba5f25ab010ede'
         LASTFM_API_SECRET: '7e64edfa196c138979377e3033ccc248'
         DISCORD_APPLICATION_ID: '1531533372051030036'
         ACOUSTID_CLIENT_KEY: 'TqRkflO8Ev'
     build-commands:
-      # The patch sets come from the tarball's own patches/ tree and go on
-      # in byte order (LC_ALL=C), later ones diffing against earlier ones'
-      # output, no fuzz: the rules scripts/vendor-gpui.sh spells out. The
-      # sources below have already put the pristine trees under vendor/.
+      # Each patch diffs against the previous one's output. LC_ALL=C keeps them in byte order.
       - |
         export LC_ALL=C
         for name in gpui gpui-component blade-graphics souvlaki projectm; do
@@ -187,17 +143,11 @@ modules:
       - install -Dm644 crates/rox/assets/app/com.zealsprince.rox.xml /app/share/mime/packages/com.zealsprince.rox.xml
       - install -Dm644 -t /app/share/licenses/com.zealsprince.rox/rox LICENSE licenses/THIRD-PARTY.txt
     sources:
-      # The release as its tag and the commit the tag points at; Flathub
-      # wants both. scripts/flatpak/prepare.sh rewrites the two lines for the
-      # version it prepares, and drops the tag from the copy it builds,
-      # since on a release run the tag comes after the bundle.
+      # prepare.sh matches on this block: keep url, tag and commit in this order.
       - type: git
         url: https://github.com/zealsprince/rox.git
         tag: v1.27.0
         commit: 62bdd0ba6cabaea392a2fc58934deb0a8062608e
-      # Every registry crate in Cargo.lock. gpui, gpui-component,
-      # blade-graphics and souvlaki aren't in it: the lock carries them as path
-      # deps with no source, which is why their tarballs below are fetched here.
       - cargo-sources.json
       - type: archive
         url: https://static.crates.io/crates/gpui/gpui-0.2.2.crate
@@ -223,9 +173,7 @@ modules:
         archive-type: tar-gzip
         strip-components: 1
         dest: vendor/souvlaki
-      # Submodules on: vendor/projectm-eval is what the build links when
-      # ENABLE_SYSTEM_PROJECTM_EVAL is off, and an empty directory there is a
-      # link error a long way downstream.
+      # Needs its submodules: the build links vendor/projectm-eval.
       - type: git
         url: https://github.com/projectM-visualizer/projectm.git
         commit: 88f23c76743a38c6d8456a8c354c62186270f661

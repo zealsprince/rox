@@ -12,12 +12,13 @@ pub fn key(artist: &str, title: &str) -> String {
 
 pub fn row(conn: &Connection, artist: &str, title: &str, album: &str) -> rusqlite::Result<i64> {
     let path = key(artist, title);
+    let now = now_secs();
 
     conn.prepare_cached(
         "INSERT INTO tracks
             (source, path, sub, title, artist, album_artist, album, genre, year,
-             track_no, duration_ms, size, mtime, added)
-         VALUES (?1, ?2, 0, ?3, ?4, ?4, ?5, '', 0, 0, 0, 0, 0, ?6)
+             track_no, duration_ms, size, mtime, added, intake)
+         VALUES (?1, ?2, 0, ?3, ?4, ?4, ?5, '', 0, 0, 0, 0, 0, ?6, ?7)
          ON CONFLICT DO NOTHING",
     )?
     .execute(params![
@@ -26,7 +27,8 @@ pub fn row(conn: &Connection, artist: &str, title: &str, album: &str) -> rusqlit
         title.trim(),
         artist.trim(),
         album.trim(),
-        now_secs()
+        now,
+        crate::intake::of_no_file(now)
     ])?;
 
     conn.prepare_cached("SELECT id FROM tracks WHERE source = ?1 AND path = ?2 AND sub = 0")?

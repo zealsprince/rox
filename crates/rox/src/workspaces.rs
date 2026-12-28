@@ -1192,6 +1192,7 @@ fn show_look(bundle: &WorkspaceBundle, was: Option<&WorkspaceBundle>, cx: &mut A
     crate::workspace::apply_decorations(cx);
     crate::workspace::apply_resize_border(cx);
     crate::workspace::apply_window_background(cx);
+    crate::workspace::apply_ui_scale(cx);
 }
 
 /// What to show of a part made of several values: the running one with only the edit's changes
@@ -1983,8 +1984,8 @@ fn touched_by(
 }
 
 /// The data folder for the look and the settings file, and the saved workspaces under it, on one
-/// debouncer: each one wakes on its own tick forever. Folders are watched rather than files: an
-/// editor that saves by rename replaces the file a direct watch holds.
+/// debouncer. Folders are watched rather than files: an editor that saves by rename replaces the
+/// file a direct watch holds.
 pub(crate) fn watch(cx: &mut App) {
     use notify_debouncer_full::notify::RecursiveMode;
     use notify_debouncer_full::{DebounceEventResult, new_debouncer};
@@ -2177,13 +2178,14 @@ enum Playback {
     CrossfadeAlbums,
     Speed,
     KeepPitch,
+    Pitch,
     Step,
     StepPreview,
     LiveBuffer,
 }
 
 impl Playback {
-    const ALL: [Playback; 12] = [
+    const ALL: [Playback; 13] = [
         Playback::GainMode,
         Playback::GainPreamp,
         Playback::GainFallback,
@@ -2193,6 +2195,7 @@ impl Playback {
         Playback::CrossfadeAlbums,
         Playback::Speed,
         Playback::KeepPitch,
+        Playback::Pitch,
         Playback::Step,
         Playback::StepPreview,
         Playback::LiveBuffer,
@@ -2209,6 +2212,7 @@ impl Playback {
             Playback::CrossfadeAlbums => "crossfade_albums",
             Playback::Speed => "speed",
             Playback::KeepPitch => "speed_keep_pitch",
+            Playback::Pitch => "pitch",
             Playback::Step => "step_ms",
             Playback::StepPreview => "step_preview_ms",
             Playback::LiveBuffer => "live_buffer_secs",
@@ -2228,6 +2232,7 @@ impl Playback {
             Playback::CrossfadeAlbums => before.crossfade_albums != edited.crossfade_albums,
             Playback::Speed => before.speed != edited.speed,
             Playback::KeepPitch => before.speed_keep_pitch != edited.speed_keep_pitch,
+            Playback::Pitch => before.pitch != edited.pitch,
             Playback::Step => before.step_ms != edited.step_ms,
             Playback::StepPreview => before.step_preview_ms != edited.step_preview_ms,
             Playback::LiveBuffer => before.live_buffer_secs != edited.live_buffer_secs,
@@ -2265,6 +2270,9 @@ impl Playback {
             }),
             Playback::KeepPitch => moved(player, cx, Player::keep_pitch, |p, cx| {
                 p.set_keep_pitch(edited.speed_keep_pitch, cx)
+            }),
+            Playback::Pitch => moved(player, cx, Player::pitch, |p, cx| {
+                p.set_pitch(edited.pitch, cx)
             }),
             Playback::Step => moved(player, cx, Player::step_ms, |p, cx| {
                 p.set_step_ms(edited.step_ms, cx)

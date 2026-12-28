@@ -258,13 +258,17 @@ impl Thumbs {
                         if cancel.load(Ordering::Relaxed) {
                             return;
                         }
-                        let Ok(paths) = rox_library::store::paths_for(&lib, &[id]) else {
+                        let Ok(Some((path, mtime, size))) =
+                            rox_library::store::local_file(&lib, id)
+                        else {
                             continue;
                         };
-                        let Some(path) = paths.first() else {
-                            continue;
-                        };
-                        rox_library::thumbs::thumbnail(&conn, Path::new(path));
+
+                        // The sweep runs after every load, so an album it has covered costs no
+                        // look at the disk.
+                        if !rox_library::thumbs::is_stored(&conn, &path, mtime, size) {
+                            rox_library::thumbs::thumbnail(&conn, Path::new(&path));
+                        }
                     }
                 })
                 .detach();

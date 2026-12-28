@@ -30,8 +30,6 @@ use rox_panel_kit::PlaceholderKey as _;
 
 const NAME_W: f32 = 140.0;
 
-const SAME_CURVE: f32 = 0.01;
-
 const PLOT_DB: f32 = 18.0;
 
 const CURVE_POINTS: usize = 192;
@@ -371,13 +369,7 @@ impl EqWindow {
 
     fn picked_name(&self) -> Option<SharedString> {
         let (name, applied) = self.picked.as_ref()?;
-        let live = eq_presets::live_bands();
-        let same = applied.len() == live.len()
-            && applied.iter().zip(&live).all(|(a, b)| {
-                (a.hz - b.hz).abs() < SAME_CURVE
-                    && (a.gain_db - b.gain_db).abs() < SAME_CURVE
-                    && (a.q - b.q).abs() < SAME_CURVE
-            });
+        let same = eq_presets::same_curve(applied, &eq_presets::live_bands());
         same.then(|| SharedString::from(name.clone()))
     }
 
@@ -423,18 +415,12 @@ impl EqWindow {
         if name.is_empty() {
             return;
         }
-        let Some(bands) = eq_presets::load(&name) else {
+        if !eq_presets::apply(&name, cx) {
             self.presets = eq_presets::list();
             cx.notify();
             return;
-        };
+        }
 
-        let curve: Vec<(f32, f32, f32)> = bands
-            .iter()
-            .map(|band| (band.hz, band.gain_db, band.q))
-            .collect();
-        player::apply_eq_bands(&curve, cx);
-        player::set_eq_enabled(true, cx);
         self.picked = Some((name, eq_presets::live_bands()));
         cx.notify();
     }

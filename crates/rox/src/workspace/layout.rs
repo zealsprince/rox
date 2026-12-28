@@ -256,6 +256,30 @@ impl Workspace {
             .is_some()
     }
 
+    /// Keeps what the window shows and lets its size on the display follow the UI scale.
+    pub(super) fn rescale(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let scale = settings::ui_scale();
+        if window.scale_boost() == scale {
+            return;
+        }
+
+        let asked = CutSize::restored(self.cut_size.take(), window_size(window));
+        window.set_scale_boost(scale);
+        if window.is_maximized() || window.is_fullscreen() {
+            return;
+        }
+
+        let got = resize_clamped(window, asked, cx);
+        let got = LayoutSize {
+            width: got.width.into(),
+            height: got.height.into(),
+            ..Default::default()
+        };
+        if (got.width, got.height) != (asked.width, asked.height) {
+            self.cut_size = Some(CutSize { asked, got });
+        }
+    }
+
     /// `mini` is the mini toggle's path. It leaves fullscreen and unmaximises before it gets
     /// here, so it holds the resize only for a macOS fullscreen Space.
     pub(super) fn apply_named_layout_sized(
@@ -305,6 +329,7 @@ impl Workspace {
             Some(size) => LayoutSize {
                 width: size.width.into(),
                 height: size.height.into(),
+                ..Default::default()
             },
 
             None => window_size(window),
@@ -445,6 +470,9 @@ impl Workspace {
             .then(|| post_shader_source(&prior).ok().flatten())
             .flatten();
         crate::workspaces::apply_look(&bundle, cx);
+        // Ahead of the layout, whose own size is measured at the new scale. A layout without one
+        // keeps the window as large as it is.
+        window.set_scale_boost(settings::ui_scale());
 
         self.state.signals.set_pool(bundle.signals.clone());
         rox_panel_api::signal_ui::pool_changed(cx);
@@ -630,6 +658,7 @@ impl Workspace {
             height: frame.size.height.into(),
             maximized: matches!(bounds, WindowBounds::Maximized(_)),
             pinned: self.pinned(window, cx),
+            display: rox_panel_api::windows::display_key(window, cx),
         };
 
         // A restore still on its way, or one the library couldn't read, keeps the saved session.

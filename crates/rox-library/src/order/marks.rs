@@ -62,7 +62,7 @@ impl Units {
                 (at > 0).then(|| local(at))
             })),
 
-            SortKey::LastPlayed | SortKey::Modified => {
+            SortKey::LastPlayed | SortKey::Modified | SortKey::Intake => {
                 let Some(latest) = self.column(p, key) else {
                     return Vec::new();
                 };
@@ -85,6 +85,11 @@ impl Units {
                     (mean != UNKNOWN).then(|| (mean as f32 / RATING_SCALE as f32).round() as u8)
                 }))
             }
+
+            SortKey::Extra(tag) => letters(units.map(|unit| {
+                self.tagged(p, tag, unit)
+                    .map_or("", |row| p.extra(tag, row))
+            })),
 
             _ => Vec::new(),
         }

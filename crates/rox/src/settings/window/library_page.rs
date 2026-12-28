@@ -1,10 +1,20 @@
 use super::*;
 use gpui_component::tooltip::Tooltip;
+use rox_library::intake::{Rule, Source};
+use rox_panel_api::panel::{ArrangeEntry, Captions, arrange_editor_captioned};
 
 /// Dots fill empty stars, so 0-10 has nothing for them to mark. The row hides there and
 /// its stored value stays for a switch back.
 fn dots_apply(style: RatingStyle) -> bool {
     style != RatingStyle::Numeric
+}
+
+fn intake_source_key(source: Source) -> &'static str {
+    match source {
+        Source::Modified => "settings-library-intake-modified",
+        Source::Scanned => "settings-library-intake-scanned",
+        Source::Created => "settings-library-intake-created",
+    }
 }
 
 impl SettingsWindow {
@@ -191,7 +201,7 @@ impl SettingsWindow {
         &self,
         root: &Path,
         stats: Stats,
-        scanning: bool,
+        locked: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let path: SharedString = root.to_string_lossy().into_owned().into();
@@ -211,7 +221,7 @@ impl SettingsWindow {
                 })
         });
 
-        let remove = icon_button(icons::CLOSE, scanning, {
+        let remove = icon_button(icons::CLOSE, locked, {
             let root = root.to_path_buf();
             cx.listener(move |this, _, _, cx| {
                 this.pending = Some(Pending::RemoveFolder(root.clone()));
@@ -252,6 +262,10 @@ impl SettingsWindow {
     ) -> PageBody {
         let busy = self.library.read(cx).busy();
         let scanning = busy.is_some();
+        let scan = self.library.read(cx).scan_status();
+
+        // A folder can go during a scan, and not during any other job.
+        let locked = scanning && scan.is_none();
 
         let dirs = self.root_stats.iter().map(|(_, s)| s.dirs).sum::<u64>();
         let over_limit = rox_services::catalog::watch_limit_dirs().filter(|limit| dirs > *limit);
@@ -318,7 +332,7 @@ impl SettingsWindow {
             );
         }
         for (root, stats) in &self.root_stats {
-            table = table.child(self.folder_row(root, *stats, scanning, cx));
+            table = table.child(self.folder_row(root, *stats, locked, cx));
 
             if rox_core::install::is_portal_path(root) {
                 table = table.child(portal_banner(root));
@@ -326,11 +340,40 @@ impl SettingsWindow {
         }
         table = table.children(servers).children(plugins);
         let this = cx.entity().downgrade();
+        let note: Option<SharedString> = busy.or_else(|| {
+            let status = self.library.read(cx).status();
+            (!status.is_empty()).then_some(status)
+        });
+        let note = note.map(|note| {
+            let line = div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_xs()
+                .text_color(palette::text_muted());
+
+            match scanning {
+                true => line.child(rox_panel_api::spin::working(note)),
+                false => line.child(note),
+            }
+        });
+        let stop = scan.map(|scan| {
+            small_button(
+                rox_i18n::t!("tasks-stop"),
+                icons::STOP,
+                scan.stopping,
+                cx.listener(|this, _, _, cx| {
+                    this.library
+                        .update(cx, |library, cx| library.abort_scan(cx));
+                }),
+            )
+        });
         table = table.child(
             div()
                 .flex()
                 .flex_row()
                 .items_center()
+                .gap(tokens::SPACE_MD)
                 .pt(tokens::SPACE_XS)
                 .child(
                     settings_ui::menu_button(
@@ -339,32 +382,10 @@ impl SettingsWindow {
                         icons::PLUS,
                     )
                     .dropdown_menu(move |menu, _, _| add_source_menu(menu, &this, scanning)),
-                ),
+                )
+                .children(note)
+                .children(stop),
         );
-        let note: Option<SharedString> = busy.or_else(|| {
-            let status = self.library.read(cx).status();
-            (!status.is_empty()).then_some(status)
-        });
-        let table = div()
-            .flex()
-            .flex_col()
-            .gap(tokens::SPACE_SM)
-            .child(table)
-            .when_some(note, |d, note| {
-                // w_full: truncate with no definite width collapses to a bare ellipsis.
-                let line = div()
-                    .w_full()
-                    .min_w_0()
-                    .truncate()
-                    .text_xs()
-                    .text_color(palette::text_muted());
-
-                d.child(match scanning {
-                    true => line.child(rox_panel_api::spin::working(note)),
-                    false => line.child(note),
-                })
-            });
-
         let this = cx.entity().downgrade();
         let controls = div()
             .flex()
@@ -439,7 +460,7 @@ impl SettingsWindow {
                         );
 
                     match over_limit {
-                        Some(limit) => rows.row_dyn(
+                        Some(limit) => rows.noted(
                             &["monitor", "auto", "rescan", "folder"],
                             rox_i18n::t!("settings-library-watch-folders"),
                             Some(rox_i18n::t!(
@@ -502,12 +523,134 @@ impl SettingsWindow {
                     })
                 },
             ))
+            .section(self.intake_section(q, scanning, cx))
             .section(self.ratings_section(q, cx))
             .section(self.saved_orders_section(q, window, cx))
             .section(self.acoustic_section(q, cx))
             .section(self.tempo_section(q, cx))
             .section(self.dictionary_section(q, cx))
             .section(self.embed_section(q, cx))
+    }
+
+    fn set_intake_rule(&mut self, rule: Rule, cx: &mut Context<Self>) {
+        self.intake.rule = rule;
+        self.write_intake(cx);
+    }
+
+    fn set_intake_sources(&mut self, sources: Vec<Source>, cx: &mut Context<Self>) {
+        self.intake.sources = sources;
+        self.write_intake(cx);
+    }
+
+    fn write_intake(&self, cx: &mut Context<Self>) {
+        let chain = self.intake.clone();
+        rox_library::intake::set_chain(chain.clone());
+        Settings::update(move |s| s.intake = chain);
+        cx.notify();
+    }
+
+    fn intake_section(&self, q: &Query, busy: bool, cx: &mut Context<Self>) -> Section {
+        let again = small_button(
+            rox_i18n::t!("settings-library-intake-again"),
+            icons::REFRESH_CW,
+            busy || self.intake.sources.is_empty(),
+            cx.listener(|this, _, _, cx| {
+                this.pending = Some(Pending::SetIntakeAgain);
+                cx.notify();
+            }),
+        )
+        .into_any_element();
+
+        Section::new(
+            q,
+            icons::CALENDAR,
+            rox_i18n::t!("order-key-intake"),
+            Some(again),
+            |rows| {
+                let rows = rows.keyed(
+                    "settings-library-intake-rule",
+                    &["date", "oldest", "first", "added", "download", "order"],
+                    panel::choices_shared(
+                        &[
+                            (rox_i18n::t!("settings-library-intake-oldest"), Rule::Oldest),
+                            (rox_i18n::t!("settings-library-intake-first"), Rule::First),
+                        ],
+                        self.intake.rule,
+                        Self::set_intake_rule,
+                        cx,
+                    ),
+                );
+
+                // The oldest date is the same in any order, so there is none to arrange.
+                match self.intake.rule {
+                    Rule::Oldest => Source::ALL.into_iter().fold(rows, |rows, source| {
+                        let on = self.intake.uses(source);
+
+                        rows.keyed(
+                            intake_source_key(source),
+                            &["date", "intake"],
+                            panel::toggle(
+                                on,
+                                move |this: &mut Self, on, cx| {
+                                    let mut sources = this.intake.sources.clone();
+                                    sources.retain(|kept| *kept != source);
+                                    if on {
+                                        sources.push(source);
+                                    }
+                                    this.set_intake_sources(sources, cx);
+                                },
+                                cx,
+                            ),
+                        )
+                    }),
+
+                    Rule::First => rows.custom(
+                        &["date", "intake", "modified", "scanned", "created", "order"],
+                        || self.intake_order(cx).into_any_element(),
+                    ),
+                }
+            },
+        )
+    }
+
+    fn intake_order(&self, cx: &mut Context<Self>) -> Div {
+        let entries: Vec<ArrangeEntry<Source>> = Source::ALL
+            .into_iter()
+            .map(|source| {
+                let key = intake_source_key(source);
+
+                ArrangeEntry {
+                    id: SharedString::new_static(key),
+                    label: rox_i18n::t!(key),
+                    icon: None,
+                    value: source,
+                    repeats: false,
+                    variants: Vec::new(),
+                }
+            })
+            .collect();
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(tokens::SPACE_SM)
+            .child(arrange_editor_captioned(
+                "intake-sources",
+                entries,
+                &self.intake.sources,
+                Captions {
+                    placed: rox_i18n::t!("settings-library-intake-order"),
+                    tray: rox_i18n::t!("order-unused"),
+                },
+                Self::set_intake_sources,
+                cx,
+            ))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(palette::text_muted())
+                    .child(rox_i18n::t!("settings-library-intake-created-note")),
+            )
     }
 
     fn ratings_section(&self, q: &Query, cx: &mut Context<Self>) -> Section {
@@ -687,7 +830,7 @@ impl SettingsWindow {
                         size = human_size(dictionary.bytes)
                     ));
                 }
-                let rows = rows.row_dyn(
+                let rows = rows.noted(
                     &["dictionary", "japanese", "romanize", "kanji", "download"],
                     dictionary.label,
                     Some(description.into()),

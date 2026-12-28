@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use super::number;
 use crate::canvas::target;
-use crate::canvas::target_settings::{self, fit_choices, named, scale_choices};
+use crate::canvas::target_settings::{self, SettingControl, fit_choices, named, scale_choices};
 use crate::panels::canvas::{self, CanvasPanel};
 
 fn edit(
@@ -212,10 +212,14 @@ pub(super) fn settings(
         return None;
     }
 
-    let body = div().flex().flex_col().gap(tokens::SPACE_SM).children(
-        rows.into_iter()
-            .map(|row| setting_block(row.title, None, None, row.control)),
-    );
+    let body = div()
+        .flex()
+        .flex_col()
+        .gap(tokens::SPACE_SM)
+        .children(rows.into_iter().map(|row| match row.control {
+            SettingControl::Switch(toggle) => setting_row(row.title, None, toggle),
+            SettingControl::Other(control) => setting_block(row.title, None, None, control),
+        }));
     Some(
         setting_block(
             rox_i18n::t!("canvas-target-settings"),

@@ -4,16 +4,19 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     App, Context, FocusHandle, IntoElement, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
-    Render, TestAppContext, Window, div, point, prelude::*, px,
+    Render, SharedString, TestAppContext, Window, div, point, prelude::*, px,
 };
 
 use rox_panel_api::piece_actions::{PieceClick, PieceSlot};
 
 use super::{
     CountText, DividerStyle, GapLength, InfoPiece, MarqueeScroll, Motion, PiecePress, PieceTexts,
-    Presses, RowBit, RowCycle, ScrobbleStyle, Segment, TrackInfoConfig, editor_rows, heart, icons,
-    opening_alpha, reveal_alphas, row_bits, run_line,
+    Presses, RowBit, RowCycle, ScrobbleStyle, Segment, TrackInfoConfig, cut_to_lines, editor_rows,
+    heart, opening_alpha, refusal_face, refusal_lines, reveal_alphas, row_bits, run_line,
 };
+use rox_services::play_error::Refusal;
+use rox_services::plugins::NoticeLink;
+
 use crate::marks::Marks;
 use crate::panel::Align;
 
@@ -376,14 +379,24 @@ fn fixed_pieces_cut_runs_and_empty_fields_drop() {
 }
 
 #[test]
+fn a_placed_source_icon_shows_only_for_a_track_with_one() {
+    let pieces = [InfoPiece::Artist, InfoPiece::Source, InfoPiece::Album];
+
+    let bits = row_bits(&pieces, &texts(), Some(InfoPiece::Source));
+    assert!(matches!(
+        &bits[..],
+        [RowBit::Run(_), RowBit::Glyph, RowBit::Run(_)]
+    ));
+
+    let bits = row_bits(&pieces, &texts(), None);
+    assert!(matches!(&bits[..], [RowBit::Run(_)]));
+}
+
+#[test]
 fn the_source_mark_trails_the_row_it_marks() {
     let pieces = [InfoPiece::Title, InfoPiece::Artist, InfoPiece::Album];
 
-    let bits = row_bits(
-        &pieces,
-        &texts(),
-        Some((InfoPiece::Album, icons::RADIO.into())),
-    );
+    let bits = row_bits(&pieces, &texts(), Some(InfoPiece::Album));
     assert!(bits.len() == 2);
     let RowBit::Run(run) = &bits[0] else {
         panic!("expected a run");
@@ -395,15 +408,11 @@ fn the_source_mark_trails_the_row_it_marks() {
                 ("USAO - REVOLUTION BEATZ".to_string(), true),
             ]
     );
-    assert!(matches!(&bits[1], RowBit::Glyph(path) if path == icons::RADIO));
+    assert!(matches!(&bits[1], RowBit::Glyph));
 
     let trailing = [InfoPiece::Title, InfoPiece::Album, InfoPiece::Output];
-    let bits = row_bits(
-        &trailing,
-        &texts(),
-        Some((InfoPiece::Album, icons::RADIO.into())),
-    );
-    assert!(matches!(&bits[1], RowBit::Glyph(path) if path == icons::RADIO));
+    let bits = row_bits(&trailing, &texts(), Some(InfoPiece::Album));
+    assert!(matches!(&bits[1], RowBit::Glyph));
     assert!(matches!(&bits[2], RowBit::Fixed(InfoPiece::Output)));
 
     let mut known = texts();
@@ -414,27 +423,19 @@ fn the_source_mark_trails_the_row_it_marks() {
         InfoPiece::Output,
         ARTIST_TEXT,
     ];
-    let bits = row_bits(
-        &split,
-        &known,
-        Some((InfoPiece::Album, icons::RADIO.into())),
-    );
+    let bits = row_bits(&split, &known, Some(InfoPiece::Album));
     assert!(matches!(
         &bits[..],
         [
             RowBit::Run(_),
-            RowBit::Glyph(_),
+            RowBit::Glyph,
             RowBit::Fixed(InfoPiece::Output),
             RowBit::Run(_)
         ]
     ));
 
     let elsewhere = [InfoPiece::Title, InfoPiece::Artist];
-    let bits = row_bits(
-        &elsewhere,
-        &texts(),
-        Some((InfoPiece::Album, icons::RADIO.into())),
-    );
+    let bits = row_bits(&elsewhere, &texts(), Some(InfoPiece::Album));
     assert!(bits.len() == 1);
 
     let bits = row_bits(&pieces, &texts(), None);
@@ -826,4 +827,100 @@ fn each_piece_of_one_text_runs_only_its_own_action(cx: &mut TestAppContext) {
     assert!(last < 74, "nor has the album after it");
     assert!(ran[first..=last].iter().all(|ran| *ran));
     assert_eq!(zooms.get(), 75 - (last - first + 1));
+}
+
+#[test]
+fn a_refusal_stacks_only_where_a_line_and_the_button_fit() {
+    let at = |height: f32| refusal_lines(gpui::size(px(200.), px(height)), 1.);
+
+    assert_eq!(at(0.), None, "not drawn yet");
+    assert_eq!(at(36.), None);
+    assert_eq!(at(60.), Some(1));
+    assert_eq!(at(80.), Some(2));
+    assert_eq!(at(900.), Some(5));
+
+    let scaled = refusal_lines(gpui::size(px(200.), px(60.)), 2.);
+    assert_eq!(scaled, None, "larger text needs more height");
+}
+
+struct RefusalBar {
+    refusal: Refusal,
+    lines: Option<usize>,
+    width: f32,
+}
+
+impl Render for RefusalBar {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .w(px(self.width))
+            .h(px(100.))
+            .flex()
+            .child(refusal_face(
+                &self.refusal,
+                self.refusal.short(),
+                "The whole message".into(),
+                self.lines,
+                Align::Left,
+            ))
+    }
+}
+
+#[gpui::test]
+fn a_refusals_button_stays_inside_the_panel(cx: &mut TestAppContext) {
+    let link = NoticeLink {
+        url: "https://example.com/device".into(),
+        label: "Sign In".into(),
+    };
+
+    for link in [Some(link), None] {
+        for lines in [None, Some(2)] {
+            for width in [60., 120., 320.] {
+                let refusal = Refusal {
+                    source: "plugin:demo".into(),
+                    name: "A Service With a Long Name".into(),
+                    message: "Sign in with the code ABCDE. ".repeat(6).into(),
+                    link: link.clone(),
+                    off: false,
+                };
+                let (_, cx) = cx.add_window_view(|_, _| RefusalBar {
+                    refusal,
+                    lines,
+                    width,
+                });
+
+                let text = cx.debug_bounds("refusal-text").unwrap();
+                let button = cx.debug_bounds("refusal-button").unwrap();
+                let case = format!("{width} wide, {lines:?} lines, link {}", link.is_some());
+
+                assert!(button.right() <= px(width + 0.5), "{case}: {button:?}");
+                assert!(button.size.width > px(20.), "{case}: {button:?}");
+                match lines {
+                    Some(_) => assert!(button.top() >= text.bottom(), "{case}"),
+                    None => assert!(button.left() >= text.right(), "{case}"),
+                }
+            }
+        }
+    }
+}
+
+#[gpui::test]
+fn a_cut_message_ends_in_an_ellipsis_and_keeps_to_its_lines(cx: &mut TestAppContext) {
+    let cx = cx.add_empty_window();
+
+    cx.update(|window, _| {
+        let font = window.text_style().font();
+        let cut = |text: &str, lines| {
+            let text = SharedString::from(text.to_string());
+            cut_to_lines(text, lines, px(120.), font.clone(), px(16.), window)
+        };
+        let long = "Sign in with the code ABCDE at https://example.com/device. ".repeat(6);
+
+        assert_eq!(cut("Short", 2), "Short");
+        for lines in 1..=4 {
+            let kept = cut(&long, lines);
+            assert!(kept.ends_with('…'), "{lines}: {kept}");
+            assert_eq!(cut(&kept, lines), kept, "{lines}: it fits once cut");
+        }
+        assert!(cut(&long, 3).len() > cut(&long, 2).len());
+    });
 }

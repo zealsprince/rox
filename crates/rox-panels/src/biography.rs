@@ -652,19 +652,20 @@ impl BiographyPanel {
     }
 
     fn play(&mut self, id: i64, queue: bool, cx: &mut Context<Self>) {
+        if queue {
+            panel::queue_tracks(&self.state, &[id], false, cx);
+            return;
+        }
+
         let Ok(keys) = self.state.library.read(cx).keys_for(&[id]) else {
             return;
         };
         if keys.is_empty() {
             return;
         }
-        self.state.player.update(cx, |player, cx| {
-            if queue {
-                player.enqueue(keys, cx);
-            } else {
-                player.play_now(keys, cx);
-            }
-        });
+        self.state
+            .player
+            .update(cx, |player, cx| player.play_now(keys, cx));
     }
 
     fn play_unheld(

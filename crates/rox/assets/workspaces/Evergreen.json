@@ -196,6 +196,7 @@
                                   "gap": 16.0,
                                   "labels": true,
                                   "label_artist": true,
+                                  "source_icon": true,
                                   "follow_playing": false,
                                   "select_playing": true
                                 }
@@ -218,6 +219,7 @@
                                   "max_width": 440.0,
                                   "query_source": "selection",
                                   "headers": "expanded",
+                                  "source_icon": true,
                                   "group_by": "album",
                                   "header_lines": [
                                     [
@@ -308,6 +310,7 @@
                                   "max_width": 440.0,
                                   "query_source": "selection",
                                   "headers": "expanded",
+                                  "source_icon": true,
                                   "group_by": "album",
                                   "header_lines": [
                                     [
@@ -377,6 +380,7 @@
                               ],
                               "row_height": 30.0,
                               "art_rounding": 4.0,
+                              "source_icon": true,
                               "stripes": false,
                               "row_borders": false,
                               "header_gap_above": 8.0
@@ -390,6 +394,7 @@
                             "panel": {
                               "query_source": "global",
                               "headers": "off",
+                              "source_icon": true,
                               "group_by": "track",
                               "sort_button": false,
                               "column_layout": [
@@ -486,6 +491,7 @@
                                   "gap": 16.0,
                                   "labels": true,
                                   "label_artist": true,
+                                  "source_icon": true,
                                   "max_height": 248.0,
                                   "order": [
                                     {
@@ -520,6 +526,7 @@
                                   "gap": 16.0,
                                   "labels": true,
                                   "label_artist": true,
+                                  "source_icon": true,
                                   "order": [
                                     {
                                       "key": "Added",
@@ -676,7 +683,8 @@
                                     "title",
                                     "favourite",
                                     "break",
-                                    "artist"
+                                    "artist",
+                                    "source"
                                   ],
                                   "scales": [
                                     1.25,
@@ -735,6 +743,7 @@
                                     "name",
                                     "artist"
                                   ],
+                                  "source_icon": true,
                                   "playing_row": false
                                 }
                               }
@@ -848,7 +857,8 @@
                                 "name",
                                 "artist",
                                 "duration"
-                              ]
+                              ],
+                              "source_icon": true
                             }
                           }
                         }
@@ -945,7 +955,8 @@
                             "title",
                             "favourite",
                             "break",
-                            "artist"
+                            "artist",
+                            "source"
                           ],
                           "piece_actions": {
                             "title": {
@@ -1030,78 +1041,218 @@
                   "panel_name": "TabPanel",
                   "children": [
                     {
-                      "panel_name": "custom controls",
-                      "children": [],
+                      "panel_name": "group",
+                      "children": [
+                        {
+                          "panel_name": "popover",
+                          "children": [
+                            {
+                              "panel_name": "custom controls",
+                              "children": [],
+                              "info": {
+                                "panel": {
+                                  "align": "center",
+                                  "buttons": [
+                                    {
+                                      "id": 1,
+                                      "action": "daycore",
+                                      "state": "player.daycore",
+                                      "cases": [
+                                        {
+                                          "when": "inactive",
+                                          "icon": "icons/sun.svg",
+                                          "color": "text_muted",
+                                          "tip": ""
+                                        },
+                                        {
+                                          "when": "active",
+                                          "icon": "icons/sun.svg",
+                                          "color": "accent",
+                                          "tip": ""
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "id": 2,
+                                      "action": "normal_speed",
+                                      "state": "player.normal_speed",
+                                      "cases": [
+                                        {
+                                          "when": "inactive",
+                                          "icon": "icons/gauge.svg",
+                                          "color": "text_muted",
+                                          "tip": ""
+                                        },
+                                        {
+                                          "when": "active",
+                                          "icon": "icons/gauge.svg",
+                                          "color": "accent",
+                                          "tip": ""
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "id": 3,
+                                      "action": "nightcore",
+                                      "state": "player.nightcore",
+                                      "cases": [
+                                        {
+                                          "when": "inactive",
+                                          "icon": "icons/moon.svg",
+                                          "color": "text_muted",
+                                          "tip": ""
+                                        },
+                                        {
+                                          "when": "active",
+                                          "icon": "icons/moon.svg",
+                                          "color": "accent",
+                                          "tip": ""
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "id": 4,
+                                      "action": "toggle_keep_pitch",
+                                      "state": "player.keep_pitch",
+                                      "cases": [
+                                        {
+                                          "when": "off",
+                                          "icon": "icons/music.svg",
+                                          "color": "text_muted",
+                                          "tip": ""
+                                        },
+                                        {
+                                          "when": "on",
+                                          "icon": "icons/music.svg",
+                                          "color": "accent",
+                                          "tip": ""
+                                        }
+                                      ]
+                                    }
+                                  ],
+                                  "items": [
+                                    1,
+                                    2,
+                                    3,
+                                    "speed",
+                                    4
+                                  ]
+                                }
+                              }
+                            }
+                          ],
+                          "info": {
+                            "panel": {
+                              "title": "Speed",
+                              "theme": {
+                                "margin": {
+                                  "top": 0.0,
+                                  "right": 0.0,
+                                  "bottom": 0.0,
+                                  "left": 0.0
+                                }
+                              },
+                              "icon": "icons/gauge.svg",
+                              "color": "text_muted",
+                              "align": "right",
+                              "width": 336.0,
+                              "height": 56.0
+                            }
+                          }
+                        },
+                        {
+                          "panel_name": "custom controls",
+                          "children": [],
+                          "info": {
+                            "panel": {
+                              "theme": {
+                                "margin": {
+                                  "top": 0.0,
+                                  "right": 0.0,
+                                  "bottom": 0.0,
+                                  "left": 0.0
+                                }
+                              },
+                              "max_width": 108.0,
+                              "min_width": 108.0,
+                              "align": "right",
+                              "buttons": [
+                                {
+                                  "id": 1,
+                                  "action": "show_view:Now Playing",
+                                  "state": "app.view",
+                                  "cases": [
+                                    {
+                                      "when": "inactive",
+                                      "icon": "icons/disc-3.svg",
+                                      "color": "text_muted",
+                                      "tip": "Now Playing"
+                                    },
+                                    {
+                                      "when": "active",
+                                      "icon": "icons/disc-3.svg",
+                                      "color": "accent",
+                                      "tip": "Now Playing"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "id": 2,
+                                  "action": "show_view:Lyrics",
+                                  "state": "app.view",
+                                  "cases": [
+                                    {
+                                      "when": "inactive",
+                                      "icon": "icons/mic.svg",
+                                      "color": "text_muted",
+                                      "tip": "Lyrics"
+                                    },
+                                    {
+                                      "when": "active",
+                                      "icon": "icons/mic.svg",
+                                      "color": "accent",
+                                      "tip": "Lyrics"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "id": 3,
+                                  "action": "show_view:Queue",
+                                  "state": "app.view",
+                                  "cases": [
+                                    {
+                                      "when": "inactive",
+                                      "icon": "icons/list-ordered.svg",
+                                      "color": "text_muted",
+                                      "tip": "Queue"
+                                    },
+                                    {
+                                      "when": "active",
+                                      "icon": "icons/list-ordered.svg",
+                                      "color": "accent",
+                                      "tip": "Queue"
+                                    }
+                                  ]
+                                }
+                              ],
+                              "items": [
+                                1,
+                                2,
+                                3
+                              ]
+                            }
+                          }
+                        }
+                      ],
                       "info": {
                         "panel": {
                           "locked": true,
                           "max_width": 248.0,
                           "min_width": 248.0,
-                          "align": "right",
-                          "buttons": [
-                            {
-                              "id": 1,
-                              "action": "show_view:Now Playing",
-                              "state": "app.view",
-                              "cases": [
-                                {
-                                  "when": "inactive",
-                                  "icon": "icons/disc-3.svg",
-                                  "color": "text_muted",
-                                  "tip": "Now Playing"
-                                },
-                                {
-                                  "when": "active",
-                                  "icon": "icons/disc-3.svg",
-                                  "color": "accent",
-                                  "tip": "Now Playing"
-                                }
-                              ]
-                            },
-                            {
-                              "id": 2,
-                              "action": "show_view:Lyrics",
-                              "state": "app.view",
-                              "cases": [
-                                {
-                                  "when": "inactive",
-                                  "icon": "icons/mic.svg",
-                                  "color": "text_muted",
-                                  "tip": "Lyrics"
-                                },
-                                {
-                                  "when": "active",
-                                  "icon": "icons/mic.svg",
-                                  "color": "accent",
-                                  "tip": "Lyrics"
-                                }
-                              ]
-                            },
-                            {
-                              "id": 3,
-                              "action": "show_view:Queue",
-                              "state": "app.view",
-                              "cases": [
-                                {
-                                  "when": "inactive",
-                                  "icon": "icons/list-ordered.svg",
-                                  "color": "text_muted",
-                                  "tip": "Queue"
-                                },
-                                {
-                                  "when": "active",
-                                  "icon": "icons/list-ordered.svg",
-                                  "color": "accent",
-                                  "tip": "Queue"
-                                }
-                              ]
-                            }
+                          "dividers": [
+                            0.542
                           ],
-                          "items": [
-                            1,
-                            2,
-                            3
-                          ]
+                          "ratio": 0.542
                         }
                       }
                     }
@@ -1455,7 +1606,7 @@
     "author": "zealsprince",
     "description": "A rail of views on the left, the playing track along the bottom, and a column on the right for the cover, the lyrics or the queue. Deep green, with each cover tinting the surfaces and the accent toward its own colour.",
     "created": "2026-12-14",
-    "updated": "2026-12-14"
+    "updated": "2026-12-27"
   },
   "appearance": {
     "surface_opacity": 1.0,

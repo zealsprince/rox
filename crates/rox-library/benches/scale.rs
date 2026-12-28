@@ -205,6 +205,10 @@ fn benches(c: &mut Criterion) {
         group.bench_function(needle, |b| {
             b.iter(|| black_box(projection.search(black_box(needle))))
         });
+        projection.search_genres(needle);
+        group.bench_function(format!("genres {needle}"), |b| {
+            b.iter(|| black_box(projection.search_genres(black_box(needle))))
+        });
     }
     group.finish();
 

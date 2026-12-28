@@ -59,10 +59,14 @@ impl Logger {
 }
 
 /// blade-graphics logs every buffer, texture and swapchain change at info. Its Vulkan backend is
-/// `hal`.
+/// `hal`. naga and gpui add about 30 lines more for each window that opens.
 const QUIET_INFO: &[&str] = &[
+    "blade_graphics::hal::descriptor",
     "blade_graphics::hal::resource",
     "blade_graphics::hal::surface",
+    "gpui::platform::blade::blade_renderer",
+    "gpui::platform::linux::x11::window",
+    "naga::back",
     "symphonia_format_isomp4",
 ];
 
@@ -203,12 +207,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_resize_writes_nothing_and_a_gpu_warning_still_does() {
-        let resize = [
+    fn a_window_or_a_resize_writes_nothing_and_a_gpu_warning_still_does() {
+        let quiet = [
+            "blade_graphics::hal::descriptor",
             "blade_graphics::hal::resource",
             "blade_graphics::hal::surface",
+            "gpui::platform::blade::blade_renderer",
+            "gpui::platform::linux::x11::window",
+            "naga::back::spv::writer",
         ];
-        for target in resize {
+        for target in quiet {
             assert!(!passes(Level::Info, target), "{target}");
             assert!(passes(Level::Warn, target), "{target}");
         }

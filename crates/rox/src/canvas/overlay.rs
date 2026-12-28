@@ -834,7 +834,7 @@ fn command_row(
     window: &Window,
     cx: &mut Context<CanvasPanel>,
 ) -> AnyElement {
-    let (id_part, arg) = keymap::split(&item.action);
+    let (id_part, _) = keymap::split(&item.action);
     let command = keymap::global_commands().find(|command| command.id == id_part);
     let label = command.map_or_else(
         || rox_i18n::t!("canvas-item-on-click-none"),
@@ -883,11 +883,11 @@ fn command_row(
 
     let id = item.id.clone();
     let command = id_part.to_string();
-    let named = rox_panel_kit::picker(
+    crate::commands::prepare(&item.action, cx);
+    let named = controls::argument_picker(
         "canvas-item-argument",
-        arg.unwrap_or_default().to_string(),
+        &item.action,
         argument.options,
-        false,
         move |this: &mut CanvasPanel, name: String, cx| {
             let id = id.clone();
             let action = match name.is_empty() {

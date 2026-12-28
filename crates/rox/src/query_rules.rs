@@ -46,6 +46,7 @@ const COMMON: &[&[QueryField]] = &[
         QueryField::LastPlayed,
         QueryField::Added,
         QueryField::Modified,
+        QueryField::Intake,
         QueryField::Lyrics,
     ],
 ];

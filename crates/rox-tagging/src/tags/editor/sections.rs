@@ -487,7 +487,7 @@ impl TagEditor {
                         .w(label_w)
                         .flex_none()
                         .text_color(palette::text_muted())
-                        .child(field_title(label)),
+                        .child(noted_title(("tag-field-note", i), label)),
                 )
                 .child(div().flex_1().min_w_0().child(field))
                 .when(clearable, |d| {

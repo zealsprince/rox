@@ -178,7 +178,7 @@ pub fn milkdrop_dir() -> PathBuf {
 }
 
 pub fn package_dir(kind: Kind) -> PathBuf {
-    data_dir().join(kind.folder())
+    data_dir_unmade().join(kind.folder())
 }
 
 /// Outside the plugin's folder: a write inside it would change the folder hash.
@@ -195,7 +195,7 @@ pub fn plugin_home_dir(id: &str) -> PathBuf {
 }
 
 pub fn plugin_cache_dir() -> PathBuf {
-    data_dir().join("plugin-cache")
+    data_dir_unmade().join("plugin-cache")
 }
 
 pub fn addons_dir() -> PathBuf {

@@ -22,7 +22,7 @@ sha2 = "0.10"
 base64 = "0.22"
 log = "0.4"
 # Follows the plugins folder, the same line as the library's watch.
-notify-debouncer-full = "0.7"
+notify-debouncer-full = "0.8"
 
 # Signals the plugin's process group at shutdown.
 [target.'cfg(unix)'.dependencies]

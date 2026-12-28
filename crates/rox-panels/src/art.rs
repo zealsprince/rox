@@ -37,6 +37,7 @@ use crate::panel::{
     toggle,
 };
 use crate::panel_settings;
+use crate::preview::{self, Preview};
 use crate::query::search::{SearchBox, SearchEvent};
 use crate::query::shared_query::{
     QueryFields, QueryFieldsMut, QueryFilter, QuerySource, SharedQueryEvent,
@@ -167,6 +168,9 @@ pub struct ArtConfig {
     #[serde(default)]
     pub label: LabelPos,
 
+    #[serde(default, skip_serializing_if = "Moves::is_always")]
+    pub moves: Moves,
+
     #[serde(default, skip_serializing_if = "is_zero")]
     pub center: usize,
 }
@@ -199,6 +203,22 @@ pub enum LabelPos {
     Center,
     Bottom,
     Hidden,
+}
+
+/// When an animated cover plays.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Moves {
+    Off,
+    Hover,
+    #[default]
+    Always,
+}
+
+impl Moves {
+    fn is_always(&self) -> bool {
+        *self == Moves::Always
+    }
 }
 
 impl Default for ArtConfig {
@@ -234,6 +254,7 @@ impl Default for ArtConfig {
             letters_compact: false,
             letters_side: LetterSide::default(),
             label: LabelPos::default(),
+            moves: Moves::default(),
             center: 0,
         }
     }
@@ -358,6 +379,23 @@ fn square_source(data: &RenderImage) -> Bounds<f32> {
     }
 }
 
+/// The cover whose clip plays: the one pointed at, or with Always the one in front. While the
+/// shelf moves nothing starts, and only the one it's heading for plays on.
+fn meant(
+    moves: Moves,
+    moving: bool,
+    pointed: Option<usize>,
+    aimed: Option<usize>,
+    front: usize,
+) -> Option<usize> {
+    match (moves, moving) {
+        (Moves::Off, _) | (Moves::Hover, true) => None,
+        (Moves::Hover, false) => pointed,
+        (Moves::Always, true) => aimed.filter(|&ix| ix == front),
+        (Moves::Always, false) => pointed.or(Some(front)),
+    }
+}
+
 struct Placement {
     left: f32,
     top: f32,
@@ -379,6 +417,12 @@ pub struct ArtPanel {
     search: Entity<SearchBox>,
     selected: HashSet<usize>,
     hovered: Option<usize>,
+    /// The cover the pointer last moved onto. Unlike `hovered` it's let go of when the shelf
+    /// moves, which carries that cover out from under the pointer.
+    pointed: Option<usize>,
+    preview: Entity<Preview>,
+    /// The cover `preview` is aimed at.
+    aimed: Option<usize>,
     pos: f32,
     goal: f32,
     coasting: bool,
@@ -412,6 +456,7 @@ pub struct ArtPanel {
     tab_panel: Option<WeakEntity<TabPanel>>,
     wait: Entity<LibraryWait>,
     order_control: Entity<OrderControl>,
+    _preview_changed: Subscription,
     _library_changed: Subscription,
     _thumbs_changed: Subscription,
     _search_events: Subscription,
@@ -490,6 +535,12 @@ impl ArtPanel {
             .new(|cx| OrderControl::new(Kind::Album, Some(Cut::Album), state.library.clone(), cx));
         rox_panel_api::order::enlist(cx);
 
+        let panel_id = cx.entity_id();
+        let library = state.library.clone();
+        let preview = cx.new(|cx| Preview::new(panel_id, library, cx));
+        // The covers lie over each other, so a frame redraws the shelf rather than one of them.
+        let _preview_changed = cx.observe(&preview, |_, _, cx| cx.notify());
+
         let mut this = ArtPanel {
             state,
             config,
@@ -501,6 +552,9 @@ impl ArtPanel {
             search,
             selected: HashSet::new(),
             hovered: None,
+            pointed: None,
+            preview,
+            aimed: None,
             pos: start,
             goal: start,
             coasting: false,
@@ -533,6 +587,7 @@ impl ArtPanel {
             tab_panel: None,
             wait,
             order_control,
+            _preview_changed,
             _library_changed,
             _thumbs_changed,
             _search_events,
@@ -799,6 +854,7 @@ impl ArtPanel {
 
         self.centered = None;
         self.hovered = None;
+        self.pointed = None;
         self.view = Arc::new(Vec::new());
 
         let query = self.effective_query(cx);
@@ -907,24 +963,26 @@ impl ArtPanel {
         Some(library.projection()?.resolve(row).album.to_string())
     }
 
+    /// The track an album's cover comes from. None for tracks that only share a missing album.
+    fn art_id(&self, ix: usize, cx: &App) -> Option<i64> {
+        let cell = self.cells.get(ix)?;
+        let row = *self.view.get(cell.start)?;
+        let projection = self.state.library.read(cx).projection()?;
+
+        projection
+            .resolve(row)
+            .wears_art(cell.len as usize)
+            .then(|| projection.db_id[row as usize])
+    }
+
     fn art_path(&mut self, ix: usize, cx: &Context<Self>) -> Option<PathBuf> {
         if let Some(art) = self.cells.get(ix).and_then(|cell| cell.art.clone()) {
             return art;
         }
-        let path = {
+        let path = self.art_id(ix, cx).and_then(|id| {
             let library = self.state.library.read(cx);
-            let id = self.cells.get(ix).and_then(|cell| {
-                let projection = library.projection()?;
-                let row = *self.view.get(cell.start)?;
-
-                if !projection.resolve(row).wears_art(cell.len as usize) {
-                    return None;
-                }
-                Some(projection.db_id[row as usize])
-            });
-            id.and_then(|id| library.paths_for(&[id]).ok())
-                .and_then(|mut paths| paths.pop())
-        };
+            library.paths_for(&[id]).ok()?.pop()
+        });
         if let Some(cell) = self.cells.get_mut(ix) {
             cell.art = Some(path.clone());
         }
@@ -1304,6 +1362,7 @@ impl ArtPanel {
             self.publish_pending = false;
         }
 
+        self.aim(moving, window, cx);
         self.warm_discs(cx);
 
         let dim_step = if still {
@@ -1511,6 +1570,10 @@ impl ArtPanel {
                 )
                 .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
                     let target = this.hit(event.position);
+                    if this.pointed != target {
+                        this.pointed = target;
+                        cx.notify();
+                    }
                     if this.hovered != target {
                         this.hovered = target;
                         cx.notify();
@@ -1519,6 +1582,7 @@ impl ArtPanel {
                 .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                     if !*hovered && this.hovered.is_some() {
                         this.hovered = None;
+                        this.pointed = None;
                         cx.notify();
                     }
                 }))
@@ -1571,6 +1635,16 @@ impl ArtPanel {
                             let flick = self.flick.clone();
                             let weak = cx.entity().downgrade();
                             move |_, _, window, _| {
+                                preview::watch_pointer(
+                                    weak.clone(),
+                                    window,
+                                    |this: &mut Self, here, cx| {
+                                        if !here && this.pointed.take().is_some() {
+                                            cx.notify();
+                                        }
+                                    },
+                                );
+
                                 let weak = weak.clone();
                                 panel::flick_on_paint_axis(&flick, axis, window, move |dx, cx| {
                                     if let Some(this) = weak.upgrade() {
@@ -1674,6 +1748,56 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_carousel_saved_without_the_animated_setting_always_plays() {
+        let load = |value: serde_json::Value| -> ArtConfig {
+            panel::config_from_info(&rox_dock::PanelInfo::panel(value))
+        };
+        assert_eq!(
+            load(serde_json::json!({ "fill": true })).moves,
+            Moves::Always
+        );
+
+        let saved = serde_json::to_value(ArtConfig::default()).unwrap();
+        assert!(saved.get("moves").is_none(), "a saved one reads as it was");
+
+        for moves in [Moves::Off, Moves::Hover] {
+            let config = ArtConfig {
+                moves,
+                ..ArtConfig::default()
+            };
+            assert_eq!(load(serde_json::to_value(&config).unwrap()).moves, moves);
+        }
+    }
+
+    #[test]
+    fn what_plays_is_the_cover_pointed_at_or_the_one_in_front() {
+        let always = Moves::Always;
+        assert_eq!(meant(always, false, None, Some(7), 4), Some(4));
+        assert_eq!(meant(always, false, Some(2), Some(4), 4), Some(2));
+
+        assert_eq!(
+            meant(always, true, None, Some(4), 5),
+            None,
+            "nothing starts mid-move"
+        );
+        assert_eq!(
+            meant(always, true, None, Some(4), 4),
+            Some(4),
+            "one on its way to the front plays on"
+        );
+    }
+
+    #[test]
+    fn on_hover_only_the_cover_pointed_at_plays() {
+        let hover = Moves::Hover;
+        assert_eq!(meant(hover, false, Some(2), None, 4), Some(2));
+        assert_eq!(meant(hover, false, None, Some(4), 4), None);
+        assert_eq!(meant(hover, true, None, Some(4), 4), None);
+
+        assert_eq!(meant(Moves::Off, false, Some(2), Some(2), 2), None);
+    }
+
+    #[test]
     fn builtin_presets_round_trip_through_the_dump() {
         let presets = builtin_presets();
         let keys: HashSet<_> = presets.iter().map(|(key, _)| *key).collect();
@@ -1693,6 +1817,7 @@ mod tests {
             assert_eq!(back.rounding, config.rounding, "{key}");
             assert_eq!(back.reflection, config.reflection, "{key}");
             assert_eq!(back.shadow, config.shadow, "{key}");
+            assert_eq!(back.moves, config.moves, "{key}");
             assert_eq!(back.glow, config.glow, "{key}");
             assert!(back.disc_style == config.disc_style, "{key}");
             assert_eq!(back.perspective, config.perspective, "{key}");

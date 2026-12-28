@@ -197,6 +197,7 @@ impl BakeDialog {
             s.windows.bake_dialog = Some(LayoutSize {
                 width: frame.size.width.into(),
                 height: frame.size.height.into(),
+                ..Default::default()
             });
         });
     }

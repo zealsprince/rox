@@ -144,12 +144,16 @@ pub fn text_cell(
             } else {
                 SharedString::from(fmt_ago(now - v.added))
             }),
-        "modified" => cell
-            .text_color(palette::text_muted())
-            .child(match v.modified {
+        "modified" | "intake" => cell.text_color(palette::text_muted()).child(
+            match if key == "modified" {
+                v.modified
+            } else {
+                v.intake
+            } {
                 0 => SharedString::default(),
                 at => rox_core::fmt::fmt_date(at).into(),
-            }),
+            },
+        ),
         "lyrics" => cell
             .text_color(palette::text_muted())
             .child(match v.lyrics {

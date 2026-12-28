@@ -14,6 +14,7 @@ actions!(
         OpenHealth,
         OpenPowerSearch,
         OpenQuickPlay,
+        OpenCommandPalette,
         IncreaseFontSize,
         DecreaseFontSize,
         ResetFontSize,
@@ -29,6 +30,7 @@ actions!(
         BuildAcoustic,
         FillSortNames,
         RomanizeLibrary,
+        DownloadLyrics,
         FindDuplicates,
         TagGenres,
         OpenWelcome,
@@ -74,6 +76,7 @@ actions!(
         ToggleContinuation,
         ToggleCrossfade,
         ToggleCrossfadeAlbums,
+        ToggleKeepGroupings,
         ToggleKeepPitch,
         ToggleSpeed,
         SpeedUp,
@@ -95,6 +98,7 @@ actions!(
         AddToQueue,
         AbortScan,
         ToggleSeams,
+        ToggleDoubleSize,
         ToggleReadings,
         ToggleScrobbling,
         ToggleDiscord,
@@ -142,6 +146,7 @@ pub fn init(cx: &mut App) {
     rox_dock::on_panel_dropped(cx, launcher::panel_dropped);
     crate::composite::init(cx);
     crate::panels::navigation::steer::init(cx);
+    crate::commands::init(cx);
     cx.on_action(|_: &HideApp, cx| cx.hide());
     cx.on_action(|_: &Quit, cx| cx.quit());
 
@@ -193,6 +198,10 @@ pub fn init(cx: &mut App) {
 
     cx.on_action(|_: &OpenQuickPlay, cx| {
         with_front_workspace(cx, |ws, window, cx| ws.toggle_quick_play(window, cx));
+    });
+
+    cx.on_action(|_: &OpenCommandPalette, cx| {
+        with_front_workspace(cx, |ws, window, cx| ws.toggle_palette(window, cx));
     });
 
     cx.on_action(|_: &FocusSearch, cx| {
@@ -275,6 +284,11 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &RomanizeLibrary, cx| {
         with_front_workspace(cx, |ws, _, cx| {
             ws.start_pass_prompt(pass_prompt::Pass::Romanize, cx);
+        });
+    });
+    cx.on_action(|_: &DownloadLyrics, cx| {
+        with_front_workspace(cx, |ws, _, cx| {
+            ws.start_pass_prompt(pass_prompt::Pass::Lyrics, cx);
         });
     });
     cx.on_action(|_: &FindDuplicates, cx| {
@@ -491,6 +505,15 @@ pub fn init(cx: &mut App) {
         });
     });
 
+    cx.on_action(|_: &ToggleKeepGroupings, cx| {
+        with_front_workspace(cx, |ws, _, cx| {
+            ws.state.player.update(cx, |player, cx| {
+                let on = !player.keep_groupings();
+                player.set_keep_groupings(on, cx);
+            });
+        });
+    });
+
     cx.on_action(|_: &ToggleCrossfade, cx| {
         with_front_workspace(cx, |ws, _, cx| {
             ws.state
@@ -667,6 +690,10 @@ pub fn init(cx: &mut App) {
 
     cx.on_action(|_: &ToggleResizeLock, cx| {
         declared::RESIZE_LOCK.set(!settings::resize_lock(), cx);
+    });
+
+    cx.on_action(|_: &ToggleDoubleSize, cx| {
+        declared::UI_SCALE.set(settings::double_size_flipped(), cx);
     });
 
     cx.on_action(|_: &ToggleSeams, cx| {

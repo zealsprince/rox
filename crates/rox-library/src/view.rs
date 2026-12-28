@@ -81,7 +81,7 @@ pub fn group_name(kind: Kind, projection: &Projection, key: u64) -> GroupName {
             GroupName::Name(names.get(key as usize).cloned().unwrap_or_default())
         }
 
-        Kind::Track => GroupName::Name(String::new()),
+        Kind::Track | Kind::Extra(_) => GroupName::Name(String::new()),
     }
 }
 
@@ -184,7 +184,7 @@ impl CollapseState {
         };
         let mut except = HashSet::new();
         match kind {
-            Kind::Track => {}
+            Kind::Track | Kind::Extra(_) => {}
 
             Kind::Album => {
                 let pairs: Vec<(String, String)> = self

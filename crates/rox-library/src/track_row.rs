@@ -33,6 +33,8 @@ pub struct StoredTrack {
     pub added: i64,
     /// Unix seconds of the file's modified date, 0 off a local file.
     pub modified: i64,
+    /// Unix seconds, 0 for a track with none.
+    pub intake: i64,
     pub size: u64,
     pub comment: String,
     pub composer: String,
@@ -73,7 +75,7 @@ const COLUMNS: &str = "t.id, t.source, t.path, t.sub, t.title, t.artist, t.album
      t.album_sort, t.remote_url, t.remote_live,
      t.rg_track_gain, t.rg_track_peak, t.rg_album_gain, t.rg_album_peak, t.rg_source,
      t.bpm, t.bpm_source, c.start_ms, c.end_ms, t.month, t.day, t.composer,
-     CASE t.source WHEN 'local' THEN abs(t.mtime) ELSE 0 END";
+     CASE t.source WHEN 'local' THEN abs(t.mtime) ELSE 0 END, t.intake";
 
 fn stored(row: &Row) -> rusqlite::Result<StoredTrack> {
     let start_ms: Option<i64> = row.get(36)?;
@@ -103,6 +105,7 @@ fn stored(row: &Row) -> rusqlite::Result<StoredTrack> {
         last_played: row.get(19)?,
         added: row.get(20)?,
         modified: row.get(41)?,
+        intake: row.get(42)?,
         size: row.get::<_, i64>(21)?.max(0) as u64,
         comment: row.get(22)?,
         composer: row.get(40)?,

@@ -12,8 +12,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::{
-    AppearanceBundle, ChromeSide, ChromeStyle, RatingStyle, ReduceMotion, SearchTrack, SearchWhole,
-    Settings, ShowIn, Theme, ToastPlace,
+    AppearanceBundle, ChromeSide, ChromeStyle, GroupingAdd, RatingStyle, ReduceMotion, SearchTrack,
+    SearchWhole, Settings, ShowIn, Theme, ToastPlace, UiScale,
 };
 
 /// The part of the settings a declared field lives in: the settings file, or the look a workspace
@@ -278,6 +278,15 @@ impl Pick for SearchTrack {
     ];
 }
 
+impl Pick for GroupingAdd {
+    const NAMES: &'static [(Self, &'static str)] = &[
+        (GroupingAdd::Ask, "ask"),
+        (GroupingAdd::Whole, "whole"),
+        (GroupingAdd::Onward, "onward"),
+        (GroupingAdd::Picked, "picked"),
+    ];
+}
+
 impl Pick for ChromeStyle {
     const NAMES: &'static [(Self, &'static str)] = &[
         (ChromeStyle::Icons, "icons"),
@@ -308,6 +317,26 @@ impl Pick for ToastPlace {
         (ToastPlace::BottomLeft, "bottom_left"),
         (ToastPlace::BottomCenter, "bottom_center"),
         (ToastPlace::BottomRight, "bottom_right"),
+    ];
+}
+
+impl Pick for UiScale {
+    const NAMES: &'static [(Self, &'static str)] = &[
+        (UiScale::Half, "50%"),
+        (UiScale::Full, "100%"),
+        (UiScale::OneAndHalf, "150%"),
+        (UiScale::Double, "200%"),
+    ];
+}
+
+/// None goes by the workspace.
+impl Pick for Option<UiScale> {
+    const NAMES: &'static [(Self, &'static str)] = &[
+        (None, "workspace"),
+        (Some(UiScale::Half), "50%"),
+        (Some(UiScale::Full), "100%"),
+        (Some(UiScale::OneAndHalf), "150%"),
+        (Some(UiScale::Double), "200%"),
     ];
 }
 

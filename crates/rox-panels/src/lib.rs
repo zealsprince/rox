@@ -40,6 +40,8 @@ pub mod vu;
 pub mod waveform;
 
 mod playing_bars;
+mod preview;
+mod reel;
 mod settings;
 mod unknown_play;
 

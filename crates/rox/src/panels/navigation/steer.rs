@@ -129,6 +129,15 @@ fn on_target(
     });
 }
 
+/// Whether the Navigation a key reaches has a view to go back to, and one to go forward to. None
+/// where the window has no Navigation.
+pub(crate) fn steps(window: &Window, cx: &App) -> Option<(bool, bool)> {
+    let nav = keyboard_target(window, cx)?;
+    let history = &nav.read(cx).deck.history;
+
+    Some((history.can_back(), history.can_forward()))
+}
+
 /// Shows `name` in the window's Navigations, the last used first, or brings up the tab that goes
 /// by it. False when the window has neither.
 pub(crate) fn show_view_named(name: &str, window: &mut Window, cx: &mut App) -> bool {

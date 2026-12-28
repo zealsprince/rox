@@ -10,7 +10,7 @@ use gpui::{
     AnyElement, Bounds, Context, RenderImage, Task, Window, canvas, div, point, prelude::*, px,
     size,
 };
-use image::{AnimationDecoder, ImageDecoder, ImageFormat};
+use image::ImageFormat;
 use rox_canvas::{
     Anchor, CanvasItem, Content, Frame, ImageFit, Length, Live, Place, child_frame, project,
     project_points,
@@ -18,23 +18,16 @@ use rox_canvas::{
 use rox_core::settings::AssetKind;
 use rox_core::settings::assets;
 use rox_design::palette;
+use rox_services::clip::{fits, frame_delay, frames, limits};
 
 use crate::canvas::fades::{self, Coverage, Mix};
 use crate::canvas::slice::{self, Slices};
 use crate::canvas::{Placing, bbox, on_stage};
 use crate::panels::canvas::CanvasPanel;
 
-const MAX_PIXELS: u64 = 4096 * 4096;
-
-const MAX_SIDE: u32 = 8192;
-
 const MAX_FRAMES: usize = 1000;
 
 const MAX_ANIMATION_BYTES: u64 = 128 << 20;
-
-/// Browsers play a GIF frame that says 0 or 10 ms this way too.
-const SHORT_FRAME: Duration = Duration::from_millis(20);
-const SHORT_FRAME_AS: Duration = Duration::from_millis(100);
 
 enum Slot {
     Loading(u64),
@@ -97,15 +90,6 @@ impl Clock {
         }
 
         Some(self.since + delays[self.frame])
-    }
-}
-
-fn frame_delay(delay: image::Delay) -> Duration {
-    let delay = Duration::from(delay);
-    if delay < SHORT_FRAME {
-        SHORT_FRAME_AS
-    } else {
-        delay
     }
 }
 
@@ -287,12 +271,7 @@ fn head(bytes: &[u8]) -> Result<(Option<ImageFormat>, u32, u32, image::Limits), 
     let (width, height) = head.into_dimensions().map_err(|e| e.to_string())?;
     fits(width, height)?;
 
-    // The header could lie, so the decoder is held to the same sides.
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(MAX_SIDE);
-    limits.max_image_height = Some(MAX_SIDE);
-
-    Ok((format, width, height, limits))
+    Ok((format, width, height, limits()))
 }
 
 fn still(bytes: &[u8], limits: image::Limits) -> Result<Arc<RenderImage>, String> {
@@ -315,37 +294,8 @@ fn animation(
     width: u32,
     height: u32,
 ) -> Result<Option<Vec<image::Frame>>, String> {
-    let fail = |e: image::ImageError| e.to_string();
-
-    let frames = match format {
-        Some(ImageFormat::Gif) => {
-            let mut decoder =
-                image::codecs::gif::GifDecoder::new(Cursor::new(bytes)).map_err(fail)?;
-            decoder.set_limits(limits).map_err(fail)?;
-            decoder.into_frames()
-        }
-
-        Some(ImageFormat::Png) => {
-            let mut decoder =
-                image::codecs::png::PngDecoder::new(Cursor::new(bytes)).map_err(fail)?;
-            decoder.set_limits(limits).map_err(fail)?;
-            if !decoder.is_apng().map_err(fail)? {
-                return Ok(None);
-            }
-            decoder.apng().map_err(fail)?.into_frames()
-        }
-
-        Some(ImageFormat::WebP) => {
-            let mut decoder =
-                image::codecs::webp::WebPDecoder::new(Cursor::new(bytes)).map_err(fail)?;
-            if !decoder.has_animation() {
-                return Ok(None);
-            }
-            decoder.set_limits(limits).map_err(fail)?;
-            decoder.into_frames()
-        }
-
-        _ => return Ok(None),
+    let Some(frames) = frames(Cursor::new(bytes), format, limits)? else {
+        return Ok(None);
     };
 
     let frames = keep_frames(frames, width, height)?;
@@ -387,18 +337,6 @@ fn keep_frames(
     }
 
     Ok(kept)
-}
-
-fn fits(width: u32, height: u32) -> Result<(), String> {
-    if width == 0 || height == 0 {
-        return Err("it has no pixels".into());
-    }
-
-    if width > MAX_SIDE || height > MAX_SIDE || width as u64 * height as u64 > MAX_PIXELS {
-        return Err(format!("{width} by {height} is past the image cap"));
-    }
-
-    Ok(())
 }
 
 pub(crate) fn fit(how: ImageFit, item: [f32; 2], image: [f32; 2]) -> (Bounds<f32>, [f32; 2]) {
@@ -910,15 +848,6 @@ mod tests {
         assert!(refused.contains("past the image cap"), "{refused}");
     }
 
-    #[test]
-    fn the_cap_counts_pixels_and_sides() {
-        assert!(fits(4096, 4096).is_ok());
-        assert!(fits(4097, 4096).is_err());
-        assert!(fits(MAX_SIDE, 2).is_ok());
-        assert!(fits(MAX_SIDE + 1, 1).is_err());
-        assert!(fits(0, 10).is_err());
-    }
-
     fn gif(frames: usize, side: u32, delay_ms: u32) -> Vec<u8> {
         let mut out = Vec::new();
         {
@@ -1003,22 +932,6 @@ mod tests {
         let now = Instant::now();
         images.frame("a", &image, now);
         assert_eq!(images.due, Some(now + ms(70)));
-    }
-
-    #[test]
-    fn a_zero_delay_plays_like_a_browser_plays_it() {
-        assert_eq!(
-            frame_delay(image::Delay::from_numer_denom_ms(0, 1)),
-            SHORT_FRAME_AS
-        );
-        assert_eq!(
-            frame_delay(image::Delay::from_numer_denom_ms(10, 1)),
-            SHORT_FRAME_AS
-        );
-        assert_eq!(
-            frame_delay(image::Delay::from_numer_denom_ms(40, 1)),
-            ms(40)
-        );
     }
 
     fn lazy_frames(

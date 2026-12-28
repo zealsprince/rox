@@ -1,6 +1,6 @@
 //! The view commands on a window without a Navigation: `show_view` and a jump also take the name
-//! of a panel held in a tab, a drawer or a slide, and bring it up. A renamed panel goes by its
-//! name and any other by its kind, so a command keeps working in every language.
+//! of a panel held in a tab, a drawer, a popover or a slide, and bring it up. A renamed panel goes
+//! by its name and any other by its kind, so a command keeps working in every language.
 //!
 //! Pickers and lit buttons are drawn from inside a panel, where walking the window would read
 //! that panel mid-update and panic. They read a list kept here, taken again after each change to
@@ -208,15 +208,38 @@ pub(super) fn raise(name: &str, window: &mut Window, cx: &mut App) -> Option<Rai
         .min_by_key(|(fit, _)| *fit)
         .map(|(_, found)| found)?;
 
-    for step in &found.steps {
-        step.bring_up(window, cx);
-    }
-    refresh(cx);
+    bring_up(&found, window, cx);
 
     Some(Raised {
         opening: !found.tab.up,
         panel: found.panel,
     })
+}
+
+/// Brings up the first panel `wanted` takes, one on screen before one behind something. False when
+/// the window has none.
+pub(crate) fn raise_where(
+    wanted: impl Fn(&Arc<dyn PanelView>, &App) -> bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let found = found(window.window_handle(), cx)
+        .into_iter()
+        .filter(|found| wanted(&found.panel, cx))
+        .min_by_key(|found| !found.tab.up);
+    let Some(found) = found else {
+        return false;
+    };
+
+    bring_up(&found, window, cx);
+    true
+}
+
+fn bring_up(found: &Found, window: &mut Window, cx: &mut App) {
+    for step in &found.steps {
+        step.bring_up(window, cx);
+    }
+    refresh(cx);
 }
 
 /// A name a view command can take.

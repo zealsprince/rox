@@ -171,7 +171,8 @@ pub(super) fn hugged_row(axis: usize) -> AnyElement {
         rox_i18n::t!("canvas-item-height")
     };
 
-    setting_row(label, Some(rox_i18n::t!("canvas-stack-hug-held")), div()).into_any_element()
+    panel::setting_row_noted(label, Some(rox_i18n::t!("canvas-stack-hug-held")), div())
+        .into_any_element()
 }
 
 pub(super) fn hug_fraction_note() -> AnyElement {

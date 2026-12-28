@@ -1629,6 +1629,9 @@ impl CanvasPanel {
         if states::needs_views(&self.config.canvas) {
             shell.views = steer::showing(window.window_handle(), cx, Some(&self.here(cx)));
         }
+        if states::needs_saved(&self.config.canvas) {
+            crate::commands::read_saved(&mut shell);
+        }
         let live = buttons::Live {
             player: self.state.player.read(cx),
             library: self.state.library.read(cx),

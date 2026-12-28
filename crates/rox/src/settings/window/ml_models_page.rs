@@ -20,23 +20,27 @@ fn model_kinds() -> Vec<(SharedString, ModelKind)> {
 }
 
 impl SettingsWindow {
-    pub(super) fn ml_models_page(&self, q: &Query, cx: &mut Context<Self>) -> PageBody {
-        PageBody::new().section(self.acoustic_models_section(q, cx))
-    }
-
-    fn acoustic_models_section(&self, q: &Query, cx: &mut Context<Self>) -> Section {
-        let kind = self.models_kind;
-        let picker = panel::choices_shared(
+    /// The picker between the two kinds of model, for the head of the AI section.
+    pub(super) fn model_kind_picker(&self, cx: &mut Context<Self>) -> AnyElement {
+        panel::choices_shared(
             &model_kinds(),
-            kind,
+            self.models_kind,
             |this: &mut Self, kind, cx| {
                 this.models_kind = kind;
                 cx.notify();
             },
             cx,
         )
-        .into_any_element();
+        .into_any_element()
+    }
 
+    pub(super) fn model_rows<'a>(
+        &self,
+        mut rows: Rows<'a>,
+        searching: bool,
+        cx: &mut Context<Self>,
+    ) -> Rows<'a> {
+        let kind = self.models_kind;
         let note = match kind {
             ModelKind::Custom => self
                 .acoustic_local_error
@@ -47,27 +51,18 @@ impl SettingsWindow {
         let working = self.model_job.is_some()
             && (kind == ModelKind::Recommended || self.acoustic_local_error.is_none());
 
-        let searching = q.active();
-        Section::new(
-            q,
-            icons::AUDIO_WAVEFORM,
-            rox_i18n::t!("settings-acoustic-analysis-heading"),
-            Some(picker),
-            move |mut rows| {
-                if searching || kind == ModelKind::Recommended {
-                    rows = self.recommended_model_rows(rows, cx);
-                }
-                if searching || kind == ModelKind::Custom {
-                    rows = self.custom_model_row(rows, cx);
-                }
-                match note {
-                    Some(note) => rows.custom(&["download", "progress", "model"], || {
-                        note_for(note, working).into_any_element()
-                    }),
-                    None => rows,
-                }
-            },
-        )
+        if searching || kind == ModelKind::Recommended {
+            rows = self.recommended_model_rows(rows, cx);
+        }
+        if searching || kind == ModelKind::Custom {
+            rows = self.custom_model_row(rows, cx);
+        }
+        match note {
+            Some(note) => rows.custom(&["download", "progress", "model"], || {
+                note_for(note, working).into_any_element()
+            }),
+            None => rows,
+        }
     }
 
     fn recommended_model_rows<'a>(&self, mut rows: Rows<'a>, cx: &mut Context<Self>) -> Rows<'a> {
@@ -98,7 +93,7 @@ impl SettingsWindow {
                     size = human_size(weights.bytes)
                 ));
             }
-            rows = rows.row_dyn(
+            rows = rows.noted(
                 &["model", "acoustic", "download", "embeddings", "similar"],
                 model.label,
                 Some(description.into()),
@@ -155,7 +150,7 @@ impl SettingsWindow {
             )
             .into_any_element()
         });
-        rows.row_dyn(
+        rows.noted(
             &["custom", "model", "local", "weights", "checkpoint", "file"],
             rox_i18n::t!("settings-mlmodels-weights-file"),
             Some(description.into()),
@@ -283,7 +278,7 @@ impl SettingsWindow {
 
     /// Remeasures as the page opens and when a download starts or ends, wherever it was started.
     pub(super) fn sync_model_sizes(&mut self, cx: &App) {
-        if self.page != Page::MlModels {
+        if self.page != Page::Application || !self.ai_enabled {
             return;
         }
 

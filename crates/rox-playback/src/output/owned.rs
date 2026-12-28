@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use rtrb::{Consumer, Producer};
 
-use super::{Negotiated, OpenOutput, Request, open};
+use super::{Negotiated, OpenOutput, Request, open, rest};
 use crate::shared::Shared;
 
 /// An open output, minus the stream, which stays with its owner thread.
@@ -25,7 +25,9 @@ pub struct Opened {
 
 /// Keeps a stream open. Dropping it closes the stream on its owner thread without waiting.
 pub struct Hold {
-    keep: mpsc::Sender<()>,
+    /// The only strong one, so the owner thread hears it go. [`Rest`](super::Rest) has a weak
+    /// one to wake the thread with.
+    keep: Arc<mpsc::Sender<()>>,
     closed: mpsc::Receiver<()>,
 }
 
@@ -140,11 +142,20 @@ pub fn open_owned(
     after: Option<Released>,
     woke: impl FnOnce() + Send + 'static,
 ) -> Opening {
-    owned(after, woke, move || open(&request, &shared))
+    let resting = shared.clone();
+    spawn(after, Some(resting), woke, move || open(&request, &shared))
 }
 
-/// [`open_owned`] with any opener.
+/// [`open_owned`] with any opener. Its stream never rests.
 pub fn owned<F, W>(after: Option<Released>, woke: W, opener: F) -> Opening
+where
+    F: FnOnce() -> Result<OpenOutput, String> + Send + 'static,
+    W: FnOnce() + Send + 'static,
+{
+    spawn(after, None, woke, opener)
+}
+
+fn spawn<F, W>(after: Option<Released>, shared: Option<Arc<Shared>>, woke: W, opener: F) -> Opening
 where
     F: FnOnce() -> Result<OpenOutput, String> + Send + 'static,
     W: FnOnce() + Send + 'static,
@@ -154,7 +165,7 @@ where
 
     let spawned = std::thread::Builder::new()
         .name("output-open".into())
-        .spawn(move || run(after, opener, woke, theirs));
+        .spawn(move || run(after, shared, opener, woke, theirs));
 
     if let Err(e) = spawned {
         let mut held = slot.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -164,8 +175,13 @@ where
     Opening { slot }
 }
 
-fn run<F, W>(after: Option<Released>, opener: F, woke: W, slot: Arc<(Mutex<Slot>, Condvar)>)
-where
+fn run<F, W>(
+    after: Option<Released>,
+    shared: Option<Arc<Shared>>,
+    opener: F,
+    woke: W,
+    slot: Arc<(Mutex<Slot>, Condvar)>,
+) where
     F: FnOnce() -> Result<OpenOutput, String>,
     W: FnOnce(),
 {
@@ -184,6 +200,10 @@ where
                 tap,
             } = out;
             let (keep, keep_rx) = mpsc::channel();
+            let keep = Arc::new(keep);
+            if let Some(shared) = &shared {
+                shared.rest.wake_through(&keep);
+            }
             let (closed_tx, closed) = mpsc::channel();
             let opened = Opened {
                 negotiated,
@@ -217,9 +237,13 @@ where
     drop(slot);
     woke();
 
-    // The owner's whole job from here: hold the stream until its Hold goes, then close it.
-    if let Some(keep_rx) = keep_rx {
-        let _ = keep_rx.recv();
+    // The owner's whole job from here: hold the stream until its Hold goes, resting it while
+    // there's nothing to play, then close it.
+    if let (Some(keep_rx), Some(stream)) = (keep_rx, &stream) {
+        match shared {
+            Some(shared) => rest::hold(&**stream, &shared, &keep_rx, rest::AFTER, rest::LOOK),
+            None => while keep_rx.recv().is_ok() {},
+        }
     }
     drop(stream);
     drop(closed_tx);

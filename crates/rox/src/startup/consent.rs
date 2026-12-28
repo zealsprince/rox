@@ -14,6 +14,7 @@ use gpui::{
 
 use rox_core::logging;
 use rox_core::release::LAST_V1;
+use rox_core::settings::languages;
 use rox_design::assets::{Assets, icons};
 use rox_design::{palette, tokens};
 use rox_library::open_files::LaunchArgs;
@@ -92,6 +93,7 @@ impl Question {
 /// Asks, and exits. Convert ends in a fresh launch on the stamped folder, Quit leaves the folder
 /// as 1.36.5 left it.
 pub fn ask(launch: &LaunchArgs, folder: PathBuf) -> ! {
+    languages::load_from(&folder.join(languages::DIR));
     rox_i18n::set_locale(refusal::language_in(&folder).as_deref());
     let question = Question::for_build(updates::CURRENT);
 

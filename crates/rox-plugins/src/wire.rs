@@ -67,11 +67,76 @@ pub struct RpcError {
     pub data: Option<Value>,
 }
 
+/// An error answer's message, and the page it links to when it carries a good one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Refused {
+    pub message: String,
+    pub link: Option<NoticeLink>,
+}
+
+impl From<String> for Refused {
+    fn from(message: String) -> Refused {
+        Refused {
+            message,
+            link: None,
+        }
+    }
+}
+
+impl From<&str> for Refused {
+    fn from(message: &str) -> Refused {
+        Refused::from(message.to_string())
+    }
+}
+
+impl From<Refused> for String {
+    fn from(refused: Refused) -> String {
+        refused.message
+    }
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl From<RpcError> for Refused {
+    fn from(error: RpcError) -> Refused {
+        Refused {
+            message: shown(clip(&error.message)),
+            link: error.data.and_then(error_link),
+        }
+    }
+}
+
+/// A link that fails its checks is dropped and the error stays.
+fn error_link(mut data: Value) -> Option<NoticeLink> {
+    let sent = data.get_mut("link").filter(|link| !link.is_null())?.take();
+
+    // serde's own error can quote the address, which may hold a sign-in code.
+    let checked = serde_json::from_value::<NoticeLink>(sent)
+        .map_err(|_| "it isn't a url with a label".to_string())
+        .and_then(|link| link.check("an error's link").map(|()| link));
+
+    match checked {
+        Ok(mut link) => {
+            label(&mut link.label);
+            Some(link)
+        }
+
+        Err(why) => {
+            log::warn!("dropped the link on a plugin's error: {why}");
+            None
+        }
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Inbound {
     Answer {
         id: u64,
-        result: Result<Value, String>,
+        result: Result<Value, Refused>,
     },
     /// A request from the plugin. rox answers only the typed few in [`crate::files`].
     Call {
@@ -138,7 +203,7 @@ pub fn parse_line(line: &[u8]) -> Inbound {
 
     let result = match (response.result, response.error) {
         (Some(value), None) => Ok(value),
-        (None, Some(error)) => Err(shown(clip(&error.message))),
+        (None, Some(error)) => Err(error.into()),
         (Some(_), Some(_)) => Err("the plugin answered with a result and an error".into()),
         (None, None) => Err("the plugin answered with neither a result nor an error".into()),
     };
@@ -506,6 +571,7 @@ pub const FEATURES: &[&str] = &[
     "action-options",
     "playlists",
     "track-details",
+    "error-link",
 ];
 
 pub const MAX_CHAPTERS: usize = 500;
@@ -562,6 +628,14 @@ pub struct NoticeLink {
     pub label: String,
 }
 
+impl NoticeLink {
+    fn check(&self, field: &str) -> Result<(), String> {
+        string(field, &self.url)?;
+        string(&format!("{field} label"), &self.label)?;
+        web_url(field, &self.url)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum NoticeKind {
@@ -581,9 +655,7 @@ impl Checked for Page {
             string("notice", &notice.text)?;
 
             if let Some(link) = &notice.link {
-                string("notice link", &link.url)?;
-                string("notice link label", &link.label)?;
-                web_url("a notice link", &link.url)?;
+                link.check("a notice link")?;
             }
         }
 
@@ -1645,6 +1717,7 @@ mod tests {
         else {
             panic!("an error answer");
         };
+        let why = why.message;
         assert!(plain(&why), "{why:?}");
         assert!(why.chars().count() <= rox_package::text::DESCRIPTION_MAX);
     }
@@ -1742,6 +1815,54 @@ mod tests {
                 result: Err("no such video".into())
             }
         );
+    }
+
+    fn refused(data: Value) -> Refused {
+        let line =
+            json!({ "id": 4, "error": { "code": -32000, "message": "Sign in", "data": data } });
+        match parse_line(line.to_string().as_bytes()) {
+            Inbound::Answer {
+                result: Err(refused),
+                ..
+            } => refused,
+            other => panic!("an error answer, not {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_error_answer_can_carry_a_link() {
+        let sent = refused(json!({ "link": {
+            "url": "https://example.com/device?code=ABCDE",
+            "label": hostile("Sign In"),
+        }, "other": 1 }));
+
+        assert_eq!(sent.message, "Sign in");
+        let link = sent.link.expect("the link came along");
+        assert_eq!(link.url, "https://example.com/device?code=ABCDE");
+        assert!(plain(&link.label), "{:?}", link.label);
+
+        let bare = refused(json!({ "link": { "url": "http://example.com" } }));
+        assert_eq!(bare.link.unwrap().label, "");
+    }
+
+    #[test]
+    fn a_bad_link_is_dropped_and_the_error_stays() {
+        for data in [
+            json!(null),
+            json!("https://example.com"),
+            json!([1]),
+            json!({ "link": null }),
+            json!({ "link": "https://example.com" }),
+            json!({ "link": { "label": "Sign In" } }),
+            json!({ "link": { "url": "file:///etc/passwd" } }),
+            json!({ "link": { "url": "javascript:alert(1)" } }),
+            json!({ "link": { "url": "https://example.com/a b" } }),
+            json!({ "link": { "url": "https://example.com", "run": "x" } }),
+            json!({ "link": { "url": format!("https://example.com/{}", "a".repeat(MAX_STRING)) } }),
+            json!({ "link": { "url": "https://example.com", "label": "a".repeat(MAX_STRING + 1) } }),
+        ] {
+            assert_eq!(refused(data.clone()), Refused::from("Sign in"), "{data}");
+        }
     }
 
     #[test]

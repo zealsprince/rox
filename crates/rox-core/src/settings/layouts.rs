@@ -190,6 +190,7 @@ mod tests {
             size: Some(LayoutSize {
                 width: 800.0,
                 height: 600.0,
+                ..Default::default()
             }),
         });
         s.look.bundle.layouts.push(NamedLayout {
@@ -225,6 +226,7 @@ mod tests {
     const WINDOW: LayoutSize = LayoutSize {
         width: 1500.0,
         height: 900.0,
+        without_shadow: false,
     };
 
     fn edit(size: Option<LayoutSize>) -> crate::settings::LayoutEdit {
@@ -297,6 +299,7 @@ mod tests {
         let given = LayoutSize {
             width: 800.0,
             height: 600.0,
+            ..Default::default()
         };
 
         // The window is as it was given: the primary keeps its size.

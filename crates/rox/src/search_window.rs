@@ -236,7 +236,7 @@ impl SearchWindow {
         let view = cx.new(|cx| AlbumPage::new(state, subject, false, window, cx));
         let _events = cx.subscribe_in(&view, window, |this, _, event, window, cx| match event {
             PageEvent::Left => this.leave_page(window, cx),
-            PageEvent::Picked => {}
+            PageEvent::Picked | PageEvent::Taken => {}
         });
 
         self.page = Some(Page { view, _events });

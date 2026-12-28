@@ -387,7 +387,8 @@
                                   "stride": 10.0,
                                   "recede": 20.0,
                                   "visible": 9,
-                                  "label": "bottom"
+                                  "label": "bottom",
+                                  "moves": "hover"
                                 }
                               }
                             },

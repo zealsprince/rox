@@ -87,10 +87,11 @@ impl ArtPanel {
         let fit = ObjectFit::Cover;
         let desaturated = self.desaturated(ix);
         let disc_shown = baked.is_some();
+        let art = self.art_of(ix, thumb, cx);
 
-        let has_content = disc_shown || matches!(thumb, Thumb::Ready(_));
+        let has_content = disc_shown || art.is_some();
         let quad_painted = quad.is_some() && has_content;
-        let content: AnyElement = match (quad, thumb, baked) {
+        let content: AnyElement = match (quad, art, baked) {
             (Some(quad), _, Some(bake)) => {
                 let rel = quad.map(|[x, y]| [x - left, y - top]);
                 Self::quad_canvas(
@@ -103,7 +104,7 @@ impl ArtPanel {
                     None,
                 )
             }
-            (Some(quad), Thumb::Ready(image), None) => {
+            (Some(quad), Some(image), None) => {
                 let rel = quad.map(|[x, y]| [x - left, y - top]);
                 Self::quad_canvas(
                     rel,
@@ -121,7 +122,7 @@ impl ArtPanel {
                 .object_fit(ObjectFit::Fill)
                 .grayscale(desaturated)
                 .into_any_element(),
-            (None, Thumb::Ready(image), None) => img(image)
+            (None, Some(image), None) => img(image)
                 .size_full()
                 .overflow_hidden()
                 .object_fit(fit)
@@ -184,10 +185,7 @@ impl ArtPanel {
             .state
             .thumbs
             .update(cx, |thumbs, cx| thumbs.get(&path, cx));
-        let image = match thumb {
-            Thumb::Ready(image) => Some(image),
-            _ => None,
-        };
+        let image = self.art_of(ix, thumb, cx);
         let Placement {
             left,
             top,

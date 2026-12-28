@@ -2,12 +2,13 @@ use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::sync::atomic::Ordering as Atomic;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
 use rayon::prelude::*;
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::projection::{Projection, RowView, SortKey, SymTable};
+use crate::extra_tags::ExtraTag;
+use crate::projection::{ComposerNames, Projection, RowView, SortKey, SymTable};
 use crate::sort::natural_cmp;
 use crate::text_tags::{SHOWN, TextTag};
 use crate::year::Date;
@@ -17,7 +18,7 @@ mod marks;
 pub use marks::Mark;
 
 /// What a list holds: tracks, or tracks gathered into albums, artists, genres, years,
-/// composers or the values of a shown text tag.
+/// composers or the values of a text tag.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
@@ -39,6 +40,10 @@ pub enum Kind {
     Lyricist,
     Arranger,
     Remixer,
+    /// The values of a tag with no projection column. Only a list of one tag's values has this
+    /// kind: no headings gather by it and no saved order is for it, so it's never written.
+    #[serde(skip)]
+    Extra(ExtraTag),
 }
 
 impl Kind {
@@ -230,6 +235,7 @@ const ALBUM_CHOICES: &[Choice] = &[
     choice(&[SortKey::OriginalYear]),
     choice(&[SortKey::Added]),
     choice(&[SortKey::Modified]),
+    choice(&[SortKey::Intake]),
     choice(&[SortKey::LastPlayed]),
     choice(&[SortKey::Plays]),
     choice(&[SortKey::Rating]),
@@ -242,6 +248,7 @@ const ARTIST_CHOICES: &[Choice] = &[
     choice(&[SortKey::Year]),
     choice(&[SortKey::Added]),
     choice(&[SortKey::Modified]),
+    choice(&[SortKey::Intake]),
     choice(&[SortKey::LastPlayed]),
     choice(&[SortKey::Plays]),
     choice(&[SortKey::Albums]),
@@ -253,6 +260,7 @@ const GENRE_CHOICES: &[Choice] = &[
     choice(&[SortKey::Genre]),
     choice(&[SortKey::Added]),
     choice(&[SortKey::Modified]),
+    choice(&[SortKey::Intake]),
     choice(&[SortKey::LastPlayed]),
     choice(&[SortKey::Plays]),
     choice(&[SortKey::Albums]),
@@ -264,6 +272,7 @@ const YEAR_CHOICES: &[Choice] = &[
     choice(&[SortKey::Year]),
     choice(&[SortKey::Added]),
     choice(&[SortKey::Modified]),
+    choice(&[SortKey::Intake]),
     choice(&[SortKey::LastPlayed]),
     choice(&[SortKey::Plays]),
     choice(&[SortKey::Albums]),
@@ -275,6 +284,7 @@ const ORIGINAL_YEAR_CHOICES: &[Choice] = &[
     choice(&[SortKey::OriginalYear]),
     choice(&[SortKey::Added]),
     choice(&[SortKey::Modified]),
+    choice(&[SortKey::Intake]),
     choice(&[SortKey::LastPlayed]),
     choice(&[SortKey::Plays]),
     choice(&[SortKey::Albums]),
@@ -286,6 +296,7 @@ const COMPOSER_CHOICES: &[Choice] = &[
     choice(&[SortKey::Composer]),
     choice(&[SortKey::Added]),
     choice(&[SortKey::Modified]),
+    choice(&[SortKey::Intake]),
     choice(&[SortKey::LastPlayed]),
     choice(&[SortKey::Plays]),
     choice(&[SortKey::Albums]),
@@ -303,6 +314,7 @@ const TRACK_CHOICES: &[Choice] = &[
     choice(&[SortKey::OriginalYear]),
     choice(&[SortKey::Added]),
     choice(&[SortKey::Modified]),
+    choice(&[SortKey::Intake]),
     choice(&[SortKey::LastPlayed]),
     choice(&[SortKey::Plays]),
     choice(&[SortKey::Rating]),
@@ -313,14 +325,27 @@ const TRACK_CHOICES: &[Choice] = &[
 static TEXT_LEADS: [SortKey; SHOWN] = SortKey::TEXTS;
 
 /// A text tag's values order as composers do, led by the tag itself.
-static TEXT_CHOICES: std::sync::LazyLock<[Vec<Choice>; SHOWN]> = std::sync::LazyLock::new(|| {
-    std::array::from_fn(|at| {
-        let lead = choice(std::slice::from_ref(&TEXT_LEADS[at]));
-        std::iter::once(lead)
-            .chain(COMPOSER_CHOICES[1..].iter().map(|other| choice(other.keys)))
-            .collect()
-    })
+static TEXT_CHOICES: LazyLock<[Vec<Choice>; SHOWN]> = LazyLock::new(|| {
+    std::array::from_fn(|at| value_choices(std::slice::from_ref(&TEXT_LEADS[at])))
 });
+
+fn value_choices(lead: &'static [SortKey]) -> Vec<Choice> {
+    std::iter::once(choice(lead))
+        .chain(COMPOSER_CHOICES[1..].iter().map(|other| choice(other.keys)))
+        .collect()
+}
+
+/// As a text tag's values, made once per tag asked for and kept, as the tags' names are.
+fn extra_choices(tag: ExtraTag) -> &'static [Choice] {
+    static MADE: LazyLock<Mutex<HashMap<ExtraTag, &'static [Choice]>>> =
+        LazyLock::new(Mutex::default);
+
+    MADE.lock().unwrap().entry(tag).or_insert_with(|| {
+        let lead = Box::leak(Box::new([SortKey::Extra(tag)]));
+
+        Box::leak(value_choices(lead).into_boxed_slice())
+    })
+}
 
 /// The orders a list of `kind` offers, the first being its base order.
 pub fn choices(kind: Kind) -> &'static [Choice] {
@@ -343,11 +368,23 @@ pub fn choices(kind: Kind) -> &'static [Choice] {
             Some(at) => &TEXT_CHOICES[at],
             None => &[],
         },
+
+        Kind::Extra(tag) => extra_choices(tag),
     }
+}
+
+/// Whether a list of `kind` can be sorted by the tags with no projection column. `choices`
+/// leaves them out, since which ones there are is the library's to say.
+pub fn offers_extras(kind: Kind) -> bool {
+    matches!(kind, Kind::Track | Kind::Album)
 }
 
 /// Whether units of `kind` have a value under `key`, so a list of them can be sorted by it.
 pub fn offers(kind: Kind, key: SortKey) -> bool {
+    if matches!(key, SortKey::Extra(_)) && offers_extras(kind) {
+        return true;
+    }
+
     choices(kind)
         .iter()
         .any(|choice| choice.keys.contains(&key))
@@ -373,6 +410,7 @@ pub fn descends_first(key: SortKey) -> bool {
         key,
         SortKey::Added
             | SortKey::Modified
+            | SortKey::Intake
             | SortKey::Lyrics
             | SortKey::LastPlayed
             | SortKey::Plays
@@ -474,14 +512,17 @@ pub enum Cut {
     OriginalYear,
     /// One unit for each value a shown text tag holds, split as composers are.
     Text(TextTag),
+    /// As `Text`, for a tag with no projection column.
+    Extra(ExtraTag),
 }
 
 impl Cut {
     const COUNT: usize = 9 + SHOWN;
 
-    /// The cut's place among an index's cuts.
-    fn index(self) -> usize {
-        match self {
+    /// The cut's place among an index's cuts. An index lists the extra tags' cuts apart, since
+    /// a library can have any number of those tags.
+    fn index(self) -> Result<usize, ExtraTag> {
+        Ok(match self {
             Cut::Album => 0,
             Cut::Artist => 1,
             Cut::ArtistHeading => 2,
@@ -492,7 +533,8 @@ impl Cut {
             Cut::Composer => 7,
             Cut::OriginalYear => 8,
             Cut::Text(tag) => 9 + tag.slot().unwrap_or(0),
-        }
+            Cut::Extra(tag) => return Err(tag),
+        })
     }
 
     pub fn kind(self) -> Kind {
@@ -510,6 +552,8 @@ impl Cut {
             Cut::OriginalYear => Kind::OriginalYear,
 
             Cut::Text(tag) => Kind::of_text(tag).unwrap_or(Kind::Track),
+
+            Cut::Extra(tag) => Kind::Extra(tag),
         }
     }
 
@@ -531,12 +575,17 @@ impl Cut {
             Kind::OriginalYear => Some(Cut::OriginalYear),
 
             crate::text_kinds!() => kind.text().map(Cut::Text),
+
+            Kind::Extra(tag) => Some(Cut::Extra(tag)),
         }
     }
 
     /// Whether a track can be in more than one unit.
     pub fn repeats(self) -> bool {
-        matches!(self, Cut::GenreTerm | Cut::Composer | Cut::Text(_))
+        matches!(
+            self,
+            Cut::GenreTerm | Cut::Composer | Cut::Text(_) | Cut::Extra(_)
+        )
     }
 }
 
@@ -606,6 +655,8 @@ pub fn row_values(
         .map(|key| match key {
             SortKey::FileName => named(p.file_name.get(row as usize)),
 
+            SortKey::Extra(tag) => named(p.extra(tag, row)),
+
             key => row_value(&view, last_played, key),
         })
         .collect()
@@ -646,6 +697,8 @@ fn row_value(view: &RowView<'_>, last_played: u32, key: SortKey) -> Option<Value
         SortKey::Added => (view.added > 0).then_some(Value::Time(view.added)),
 
         SortKey::Modified => (view.modified > 0).then_some(Value::Time(view.modified)),
+
+        SortKey::Intake => (view.intake > 0).then_some(Value::Time(view.intake)),
 
         SortKey::LastPlayed => (last_played > 0).then_some(Value::Time(last_played as i64)),
 
@@ -691,7 +744,7 @@ pub struct Units {
     /// Which units have no name of their own. An album's two names are ranked apart, so
     /// none is marked.
     nameless: Vec<bool>,
-    /// The names of a `GenreTerm` cut, by key.
+    /// The names of a `GenreTerm` or an `Extra` cut, by key.
     terms: Vec<String>,
     albums: Vec<u32>,
     date: Vec<u64>,
@@ -802,6 +855,27 @@ impl Units {
                     |at| placed((!names.names[at as usize].is_empty()).then_some(at), last),
                     last,
                 )
+            }
+
+            Cut::Extra(tag) => {
+                let column = p.extras().get(tag);
+                let values = column.into_iter().flat_map(|column| column.values());
+                let names = ComposerNames::of(values.chain([""]), p.fold);
+                let none = names.of.len() - 1;
+
+                let gathered = gathered(
+                    order,
+                    |row, out| {
+                        let at = column.and_then(|column| column.place(row as u32));
+                        let held = &names.of[at.unwrap_or(none)];
+                        out.extend(held.iter().map(|&at| at as u64));
+                    },
+                    |at| placed((!names.names[at as usize].is_empty()).then_some(at), last),
+                    last,
+                );
+                terms = names.names;
+
+                gathered
             }
 
             Cut::GenreTerm => {
@@ -927,7 +1001,7 @@ impl Units {
 
             Cut::Genre => &p.genres.strings[key as usize],
 
-            Cut::GenreTerm => &self.terms[key as usize],
+            Cut::GenreTerm | Cut::Extra(_) => &self.terms[key as usize],
 
             Cut::Composer => &p.composer_names().names[key as usize],
 
@@ -1146,9 +1220,12 @@ impl Units {
 
             Cut::Genre => Cow::Borrowed(&p.genres.lower[key as usize]),
 
-            Cut::GenreTerm | Cut::Composer | Cut::Text(_) | Cut::Year | Cut::OriginalYear => {
-                Cow::Owned(crate::fold::fold(self.name(p, unit)))
-            }
+            Cut::GenreTerm
+            | Cut::Composer
+            | Cut::Text(_)
+            | Cut::Extra(_)
+            | Cut::Year
+            | Cut::OriginalYear => Cow::Owned(crate::fold::fold(self.name(p, unit))),
         }
     }
 
@@ -1198,9 +1275,26 @@ impl Units {
             )
     }
 
-    /// Whether this is a text tag's cut and `key` sorts by that tag.
+    /// Whether this is a tag's cut and `key` sorts by that tag.
     fn names_by_text(&self, key: SortKey) -> bool {
-        matches!((self.cut, key.text()), (Cut::Text(own), Some(tag)) if own == tag)
+        match (self.cut, key) {
+            (Cut::Text(own), key) => key.text() == Some(own),
+
+            (Cut::Extra(own), SortKey::Extra(tag)) => own == tag,
+
+            _ => false,
+        }
+    }
+
+    /// The row a unit's value of an extra tag is read from: its first track with one, in
+    /// canonical order. An album's year and genre are read from its first track too.
+    fn tagged(&self, p: &Projection, tag: ExtraTag, unit: u32) -> Option<u32> {
+        let column = p.extras().get(tag)?;
+
+        self.rows(unit)
+            .iter()
+            .copied()
+            .find(|&row| column.place(row).is_some())
     }
 
     fn shown_name(&self, p: &Projection, unit: u32) -> Option<Value> {
@@ -1224,12 +1318,12 @@ impl Units {
     /// What every unit has under `key`, by unit number: `UNKNOWN`, or a number that orders
     /// the way the key does. `None` when the cut has no such key.
     ///
-    /// A unit's date is its earliest track's, its arrival and its modified date its latest
-    /// track's, and its last play its latest. Plays, length and the counts are sums. Its rating
-    /// is the mean of its rated tracks.
+    /// A unit's date is its earliest track's, its arrival, its modified date and its intake
+    /// its latest track's, and its last play its latest. Plays, length and the counts are sums.
+    /// Its rating is the mean of its rated tracks.
     pub fn column(&self, p: &Projection, key: SortKey) -> Option<Vec<u64>> {
         let column = match (self.cut, key) {
-            (Cut::Text(_), key) if self.names_by_text(key) => self.place_column(),
+            (_, key) if self.names_by_text(key) => self.place_column(),
 
             (Cut::Album, SortKey::AlbumArtist) => {
                 self.ranked(p.album_artist_ranks(), |key| (key >> 32) as usize)
@@ -1256,11 +1350,18 @@ impl Units {
                 .map(|&at| if at > 0 { at as u64 } else { UNKNOWN })
                 .collect(),
 
-            (_, SortKey::Modified) => self.fold(|rows| {
-                let latest = rows.iter().map(|&row| p.modified[row as usize]).max();
+            (_, SortKey::Modified | SortKey::Intake) => {
+                let dates = match key {
+                    SortKey::Modified => &p.modified,
+                    _ => &p.intake,
+                };
 
-                latest.filter(|&at| at > 0).map_or(UNKNOWN, u64::from)
-            }),
+                self.fold(|rows| {
+                    let latest = rows.iter().map(|&row| dates[row as usize]).max();
+
+                    latest.filter(|&at| at > 0).map_or(UNKNOWN, u64::from)
+                })
+            }
 
             (_, SortKey::Duration) => self.length_ms.clone(),
 
@@ -1298,6 +1399,23 @@ impl Units {
                 (sum * RATING_SCALE).checked_div(rated).unwrap_or(UNKNOWN)
             }),
 
+            (_, SortKey::Extra(tag)) => {
+                let ranks = p
+                    .extras()
+                    .get(tag)
+                    .map(|column| column.ranks(p.len(), NO_RANK));
+
+                (0..self.len() as u32)
+                    .into_par_iter()
+                    .map(|unit| {
+                        let row = self.tagged(p, tag, unit);
+
+                        row.zip(ranks.as_ref())
+                            .map_or(UNKNOWN, |(row, ranks)| ranks[row as usize] as u64)
+                    })
+                    .collect()
+            }
+
             _ => return None,
         };
 
@@ -1333,8 +1451,12 @@ impl Units {
 
     fn value(&self, p: &Projection, key: SortKey, unit: u32, raw: u64) -> Value {
         match (self.cut, key) {
-            (Cut::Text(_), key) if self.names_by_text(key) => {
-                Value::Name(self.name(p, unit).to_string())
+            (_, key) if self.names_by_text(key) => Value::Name(self.name(p, unit).to_string()),
+
+            (_, SortKey::Extra(tag)) => {
+                let row = self.tagged(p, tag, unit);
+
+                Value::Name(row.map_or("", |row| p.extra(tag, row)).to_string())
             }
 
             (Cut::Album, SortKey::AlbumArtist) => {
@@ -1360,7 +1482,7 @@ impl Units {
                 | SortKey::Composer,
             ) => Value::Name(self.name(p, unit).to_string()),
 
-            (_, SortKey::Added | SortKey::Modified | SortKey::LastPlayed) => {
+            (_, SortKey::Added | SortKey::Modified | SortKey::Intake | SortKey::LastPlayed) => {
                 Value::Time(raw as i64)
             }
 
@@ -1563,6 +1685,15 @@ impl GenreTerms {
 pub struct Index {
     order: Arc<Vec<u32>>,
     cuts: [OnceLock<Arc<Units>>; Cut::COUNT],
+    extras: OnceLock<Box<ExtraCut>>,
+}
+
+/// The cut of one extra tag, and the next tag's. A list that only grows can hand out a
+/// reference to its units without a lock.
+struct ExtraCut {
+    tag: ExtraTag,
+    units: OnceLock<Arc<Units>>,
+    next: OnceLock<Box<ExtraCut>>,
 }
 
 impl Index {
@@ -1572,6 +1703,7 @@ impl Index {
         Self {
             order,
             cuts: Default::default(),
+            extras: OnceLock::new(),
         }
     }
 
@@ -1581,12 +1713,39 @@ impl Index {
     }
 
     pub fn units(&self, p: &Projection, cut: Cut) -> &Arc<Units> {
-        self.cuts[cut.index()].get_or_init(|| Arc::new(Units::build(p, &self.order, cut)))
+        let held = match cut.index() {
+            Ok(at) => &self.cuts[at],
+            Err(tag) => self.extra(tag),
+        };
+
+        held.get_or_init(|| Arc::new(Units::build(p, &self.order, cut)))
+    }
+
+    fn extra(&self, tag: ExtraTag) -> &OnceLock<Arc<Units>> {
+        let mut slot = &self.extras;
+
+        loop {
+            let held = slot.get_or_init(|| {
+                Box::new(ExtraCut {
+                    tag,
+                    units: OnceLock::new(),
+                    next: OnceLock::new(),
+                })
+            });
+            if held.tag == tag {
+                return &held.units;
+            }
+
+            slot = &held.next;
+        }
     }
 
     pub fn heap_bytes(&self) -> usize {
+        let extras = std::iter::successors(self.extras.get(), |held| held.next.get());
+
         self.cuts
             .iter()
+            .chain(extras.map(|held| &held.units))
             .filter_map(OnceLock::get)
             .map(|units| units.heap_bytes())
             .sum()
@@ -1612,6 +1771,7 @@ mod tests {
         date: (u16, u8, u8),
         rating: u8,
         seconds: u32,
+        tags: &'static [(&'static str, &'static str)],
     }
 
     fn song(artist: &'static str, album: &'static str, no: u16) -> Song {
@@ -1622,6 +1782,7 @@ mod tests {
             date: (0, 0, 0),
             rating: 0,
             seconds: 60,
+            tags: &[],
         }
     }
 
@@ -1666,12 +1827,96 @@ mod tests {
                 bpm: None,
                 size: 0,
                 mtime: 0,
+                custom_tags: song
+                    .tags
+                    .iter()
+                    .map(|(name, value)| (name.to_string(), value.to_string()))
+                    .collect(),
                 ..Default::default()
             })
             .collect();
         store::insert_batch(&mut conn, &rows).unwrap();
 
         conn
+    }
+
+    fn custom(name: &str) -> ExtraTag {
+        ExtraTag::of_key(&format!("tag:{name}")).unwrap()
+    }
+
+    #[test]
+    fn albums_sort_by_a_custom_tag_of_their_first_track_with_one() {
+        let tagged = |album, no, tags| Song {
+            tags,
+            ..song("Alpha", album, no)
+        };
+        let conn = library(&[
+            tagged("Late", 1, &[]),
+            tagged("Late", 2, &[("Event", "Winter")]),
+            tagged("Late", 3, &[("EVENT", "Autumn")]),
+            tagged("Early", 1, &[("event", "Spring")]),
+            tagged("Bare", 1, &[("Mood", "Calm")]),
+        ]);
+        let (p, index) = indexed(&conn);
+        let albums = index.units(&p, Cut::Album);
+        let key = SortKey::Extra(custom("event"));
+
+        let sorted = |descending| {
+            let mut units: Vec<u32> = (0..albums.len() as u32).collect();
+            albums.sort_by(&p, &Order::by(key, descending), &mut units, |&unit| unit);
+            names(&p, &index, Cut::Album, &units)
+        };
+        assert_eq!(sorted(false), ["Early", "Late", "Bare"]);
+        assert_eq!(
+            sorted(true),
+            ["Late", "Early", "Bare"],
+            "an album without the tag stays last"
+        );
+
+        let shown = albums.head(&p, &Order::by(key, false), 3);
+        let values: Vec<Option<Value>> =
+            shown.iter().map(|shown| shown.values[0].clone()).collect();
+        assert_eq!(
+            values,
+            [
+                Some(Value::Name("Spring".into())),
+                Some(Value::Name("Winter".into())),
+                None
+            ]
+        );
+    }
+
+    #[test]
+    fn a_custom_tags_values_are_units_of_their_own() {
+        let tagged = |no, tags| Song {
+            tags,
+            ..song("Alpha", "One", no)
+        };
+        let conn = library(&[
+            tagged(1, &[("Mood", "calm; Warm")]),
+            tagged(2, &[("Mood", "warm")]),
+            tagged(3, &[]),
+        ]);
+        let (p, index) = indexed(&conn);
+        let mood = custom("mood");
+        let units = index.units(&p, Cut::Extra(mood));
+
+        let held: Vec<(String, usize)> = (0..units.len() as u32)
+            .map(|unit| (units.name(&p, unit).to_lowercase(), units.rows(unit).len()))
+            .collect();
+        assert_eq!(
+            held,
+            [("calm".into(), 1), ("warm".into(), 2), ("".into(), 1)]
+        );
+
+        // Each tag has a cut of its own, a tag no track has included.
+        assert_eq!(index.units(&p, Cut::Extra(custom("era"))).len(), 1);
+        assert!(Arc::ptr_eq(units, index.units(&p, Cut::Extra(mood))));
+
+        let choices = choices(Kind::Extra(mood));
+        assert_eq!(choices[0].keys, [SortKey::Extra(mood)]);
+        assert!(offers(Kind::Extra(mood), SortKey::Tracks));
+        assert!(!offers(Kind::Artist, SortKey::Extra(mood)));
     }
 
     #[test]
@@ -2450,6 +2695,7 @@ mod tests {
                 SortKey::Year,
                 SortKey::Added,
                 SortKey::Modified,
+                SortKey::Intake,
                 SortKey::LastPlayed,
                 SortKey::Plays,
                 SortKey::Albums,
@@ -2457,7 +2703,7 @@ mod tests {
                 SortKey::Duration,
             ]
         );
-        assert_eq!(keys(Kind::Album).len(), 11, "the album artist once");
+        assert_eq!(keys(Kind::Album).len(), 12, "the album artist once");
     }
 
     #[test]

@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, HashMap};
 use gpui::{AnyElement, Context, SharedString, prelude::*};
 use rox_canvas::ImageFit;
 use rox_panel_api::panel::{ScrubState, ValueEdit};
-use rox_panel_kit::ui as settings_ui;
-use rox_panel_kit::{choices_shared, picker, toggle};
+use rox_panel_kit::ui::{self as settings_ui, Rows};
+use rox_panel_kit::{Toggle, choices_shared, picker, toggle};
 use rox_plugins::renderer_settings::{self, RendererSetting, SettingKind};
 use serde_json::Value;
 
@@ -15,7 +15,25 @@ const CHIPS_MAX: usize = 4;
 
 pub(crate) struct SettingRow {
     pub(crate) title: SharedString,
-    pub(crate) control: AnyElement,
+    pub(crate) control: SettingControl,
+}
+
+/// A switch keeps its type, so the row it lands in can put it ahead of the label.
+pub(crate) enum SettingControl {
+    Switch(Toggle),
+    Other(AnyElement),
+}
+
+impl SettingRow {
+    /// Adds the row to a settings page, found by its title.
+    pub(crate) fn add_to(self, rows: Rows) -> Rows {
+        let title = self.title.clone();
+        let words = [title.as_ref()];
+        match self.control {
+            SettingControl::Switch(toggle) => rows.row_dyn(&words, self.title, None, toggle),
+            SettingControl::Other(control) => rows.row_dyn(&words, self.title, None, control),
+        }
+    }
 }
 
 thread_local! {
@@ -78,7 +96,7 @@ pub(crate) fn setting_rows<P: 'static>(
         let set = set.clone();
 
         let control = match kind {
-            SettingKind::Enum => {
+            SettingKind::Enum => SettingControl::Other({
                 let current = value.as_str().unwrap_or_default().to_string();
                 let choices = setting.choices.clone();
 
@@ -126,14 +144,13 @@ pub(crate) fn setting_rows<P: 'static>(
                     )
                     .into_any_element()
                 }
-            }
+            }),
 
-            SettingKind::Bool => toggle(
+            SettingKind::Bool => SettingControl::Switch(toggle(
                 value.as_bool().unwrap_or(false),
                 move |this: &mut P, on, cx| set(this, &key, Value::from(on), cx),
                 cx,
-            )
-            .into_any_element(),
+            )),
 
             SettingKind::Number => {
                 let (Some(min), Some(max)) = (setting.min, setting.max) else {
@@ -144,20 +161,22 @@ pub(crate) fn setting_rows<P: 'static>(
                     .hard();
                 let held = setting.clone();
 
-                settings_ui::scalar(
-                    &scrub(&setting.key),
-                    edit,
-                    value.as_f64().unwrap_or(min) as f32,
-                    span,
-                    move |this: &mut P, picked, cx| {
-                        let picked = Value::from(f64::from(picked).clamp(min, max));
-                        if let Some(value) = held.accept(&picked) {
-                            set(this, &key, value, cx);
-                        }
-                    },
-                    cx,
+                SettingControl::Other(
+                    settings_ui::scalar(
+                        &scrub(&setting.key),
+                        edit,
+                        value.as_f64().unwrap_or(min) as f32,
+                        span,
+                        move |this: &mut P, picked, cx| {
+                            let picked = Value::from(f64::from(picked).clamp(min, max));
+                            if let Some(value) = held.accept(&picked) {
+                                set(this, &key, value, cx);
+                            }
+                        },
+                        cx,
+                    )
+                    .into_any_element(),
                 )
-                .into_any_element()
             }
         };
 

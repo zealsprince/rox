@@ -4,9 +4,10 @@ use std::sync::RwLock;
 use std::time::Duration;
 
 use gpui::{
-    AnyWeakEntity, AnyWindowHandle, App, Bounds, FocusHandle, Global, KeyDownEvent, Pixels, Point,
-    SharedString, Size, Task, Window, point, px,
+    AnyWeakEntity, AnyWindowHandle, App, Bounds, DisplayId, FocusHandle, Global, KeyDownEvent,
+    Pixels, PlatformDisplay, Point, SharedString, Size, Task, Window, point, px,
 };
+use rox_core::settings::DisplayKey;
 
 use crate::panel::AppState;
 
@@ -287,6 +288,156 @@ pub fn fit_to_displays(size: Size<Pixels>, cx: &App) -> Size<Pixels> {
     )
 }
 
+/// Whether a window opens where rox says. A Wayland compositor places windows itself, and on X11
+/// gpui sees every monitor as one display and leaves the place to the window manager.
+const PLACES_WINDOWS: bool = cfg!(any(target_os = "windows", target_os = "macos"));
+
+/// The display each open window is on. A window can't be asked while it's the one handling the
+/// click, which is when most windows are opened.
+#[derive(Default)]
+struct WindowDisplays(HashMap<u64, DisplayKey>);
+
+impl Global for WindowDisplays {}
+
+/// Keeps [`WindowDisplays`]. Every rox window has a gpui-component `Root` at its base.
+pub fn follow_displays(cx: &mut App) {
+    if !PLACES_WINDOWS {
+        return;
+    }
+
+    cx.observe_new::<gpui_component::Root>(|_, window, cx| {
+        if let Some(window) = window {
+            note_display(window, cx);
+            cx.observe_window_bounds(window, |_, window, cx| note_display(window, cx))
+                .detach();
+        }
+    })
+    .detach();
+}
+
+fn note_display(window: &Window, cx: &mut App) {
+    let Some(key) = display_key(window, cx) else {
+        return;
+    };
+
+    let id = window.window_handle().window_id().as_u64();
+    let displays = &mut cx.default_global::<WindowDisplays>().0;
+    if displays.insert(id, key).is_some() {
+        return;
+    }
+
+    let open: Vec<u64> = cx
+        .windows()
+        .iter()
+        .map(|open| open.window_id().as_u64())
+        .collect();
+    cx.default_global::<WindowDisplays>()
+        .0
+        .retain(|kept, _| *kept == id || open.contains(kept));
+}
+
+/// What names the display a window is on, the next launch included. None where rox doesn't
+/// place windows.
+pub fn display_key(window: &Window, cx: &App) -> Option<DisplayKey> {
+    if !PLACES_WINDOWS {
+        return None;
+    }
+
+    window.display(cx)?.uuid().ok()
+}
+
+/// The display of the window in front, or of the front workspace when no rox window is.
+fn front_display(cx: &mut App) -> Option<Rc<dyn PlatformDisplay>> {
+    let active = cx.active_window();
+    let workspace = front_workspace(cx).map(|(handle, _)| handle);
+
+    let known = &cx.try_global::<WindowDisplays>()?.0;
+    let key = [active, workspace]
+        .into_iter()
+        .flatten()
+        .find_map(|handle| known.get(&handle.window_id().as_u64()))?;
+
+    cx.displays()
+        .into_iter()
+        .find(|display| display.uuid().is_ok_and(|uuid| uuid == *key))
+}
+
+/// Where a window opened from another goes: the middle of that window's display. The bounds
+/// come in centered on the main display, and stay so where rox doesn't place windows.
+pub fn child_place(bounds: Bounds<Pixels>, cx: &mut App) -> (Bounds<Pixels>, Option<DisplayId>) {
+    if PLACES_WINDOWS && let Some(display) = front_display(cx) {
+        return (
+            centered_in(bounds.size, display.work_area()),
+            Some(display.id()),
+        );
+    }
+
+    let size = fit_to_displays(bounds.size, cx);
+    (Bounds { size, ..bounds }, None)
+}
+
+/// Centered in `area`, and no larger than it.
+fn centered_in(size: Size<Pixels>, area: Bounds<Pixels>) -> Bounds<Pixels> {
+    Bounds::centered_at(area.center(), size.min(&area.size))
+}
+
+/// The display a saved window goes back to and where on it: the one it was saved on, or
+/// without that the one its saved place is on. None opens it on the main display.
+pub fn saved_place(
+    bounds: Bounds<Pixels>,
+    saved_on: Option<DisplayKey>,
+    cx: &App,
+) -> Option<(DisplayId, Point<Pixels>)> {
+    if !PLACES_WINDOWS {
+        return None;
+    }
+
+    let displays = cx.displays();
+    let named = saved_on.and_then(|key| {
+        displays
+            .iter()
+            .position(|display| display.uuid().is_ok_and(|uuid| uuid == key))
+    });
+
+    // A macOS origin counts from its own display's corner, so it can't say which one that is.
+    if cfg!(target_os = "macos") {
+        return named.map(|ix| (displays[ix].id(), bounds.origin));
+    }
+
+    let areas: Vec<_> = displays.iter().map(|d| d.work_area()).collect();
+    let (ix, origin) = settle(bounds, named, &areas)?;
+    Some((displays[ix].id(), origin))
+}
+
+/// Two displays at different scales can claim the same point, since each measures from the
+/// desktop's corner in its own pixels. Only `named` tells them apart for certain.
+fn settle(
+    bounds: Bounds<Pixels>,
+    named: Option<usize>,
+    areas: &[Bounds<Pixels>],
+) -> Option<(usize, Point<Pixels>)> {
+    let center = bounds.center();
+    let ix = named.or_else(|| {
+        (0..areas.len())
+            .filter(|&ix| areas[ix].contains(&center))
+            .max_by(|&a, &b| shared(&areas[a], &bounds).total_cmp(&shared(&areas[b], &bounds)))
+    })?;
+
+    // A window maximized on one display can have its unmaximized place on another.
+    let area = areas[ix];
+    if !area.contains(&center) {
+        return Some((ix, centered_in(bounds.size, area).origin));
+    }
+
+    Some((ix, inside(bounds, &[area]).unwrap_or(bounds.origin)))
+}
+
+/// How much of `bounds` is on `area`.
+fn shared(area: &Bounds<Pixels>, bounds: &Bounds<Pixels>) -> f32 {
+    let shared = area.intersect(bounds).size;
+    f32::from(shared.width.max(px(0.))) * f32::from(shared.height.max(px(0.)))
+}
+
 /// Where a window has to go for all of it to show, or None where it already does. Windows only:
 /// the other systems' window managers do this themselves.
 pub fn pulled_into_view(bounds: Bounds<Pixels>, cx: &App) -> Option<Point<Pixels>> {
@@ -299,13 +450,9 @@ pub fn pulled_into_view(bounds: Bounds<Pixels>, cx: &App) -> Option<Point<Pixels
 }
 
 fn inside(bounds: Bounds<Pixels>, areas: &[Bounds<Pixels>]) -> Option<Point<Pixels>> {
-    let overlap = |area: &Bounds<Pixels>| {
-        let shared = area.intersect(&bounds).size;
-        f32::from(shared.width.max(px(0.))) * f32::from(shared.height.max(px(0.)))
-    };
     let area = areas
         .iter()
-        .max_by(|a, b| overlap(a).total_cmp(&overlap(b)))?;
+        .max_by(|a, b| shared(a, &bounds).total_cmp(&shared(b, &bounds)))?;
 
     // The top left wins where the window is larger than the area, so the caption stays in reach.
     let origin = point(
@@ -337,7 +484,7 @@ fn cap_size(size: Size<Pixels>, displays: impl IntoIterator<Item = Size<Pixels>>
 
 #[cfg(test)]
 mod tests {
-    use super::{Escape, TITLE_BYTES, cap_size, escape, inside, titled};
+    use super::{Escape, TITLE_BYTES, cap_size, centered_in, escape, inside, settle, titled};
     use gpui::{Bounds, Pixels, point, px, size};
 
     fn area(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
@@ -375,6 +522,67 @@ mod tests {
         assert_eq!(
             inside(area(1800., 900., 1200., 700.), &monitors),
             Some(point(px(1920.), px(692.)))
+        );
+    }
+
+    #[test]
+    fn a_window_opens_in_the_middle_of_a_display_left_of_the_main_one() {
+        let left = area(-2560., 0., 2560., 1392.);
+
+        assert_eq!(
+            centered_in(size(px(960.), px(680.)), left),
+            area(-1760., 356., 960., 680.)
+        );
+    }
+
+    #[test]
+    fn a_window_larger_than_its_display_is_cut_to_it() {
+        // 1920 by 1080 at 150%, with the taskbar along the bottom, above the main display.
+        let small = area(0., -720., 1280., 680.);
+
+        assert_eq!(
+            centered_in(size(px(1280.), px(760.)), small),
+            area(0., -720., 1280., 680.)
+        );
+    }
+
+    #[test]
+    fn a_saved_window_goes_back_to_the_display_its_place_is_on() {
+        let displays = [area(0., 0., 2560., 1392.), area(-2560., 0., 2560., 1392.)];
+
+        assert_eq!(
+            settle(area(-2000., 200., 1280., 720.), None, &displays),
+            Some((1, point(px(-2000.), px(200.))))
+        );
+        assert_eq!(
+            settle(area(-900., 200., 1280., 720.), None, &displays),
+            Some((1, point(px(-1280.), px(200.)))),
+            "all of it on the one its middle was on"
+        );
+        assert_eq!(
+            settle(area(-9000., 0., 1280., 720.), None, &displays),
+            None,
+            "that display is gone"
+        );
+    }
+
+    #[test]
+    fn the_saved_display_settles_a_point_two_scales_both_claim() {
+        // The main display at 100%, and 2560 by 1440 right of it at 150%.
+        let displays = [area(0., 0., 1920., 1032.), area(1280., 0., 1707., 920.)];
+        let saved = area(1300., 100., 600., 400.);
+
+        assert_eq!(settle(saved, Some(1), &displays), Some((1, saved.origin)));
+        assert_eq!(settle(saved, Some(0), &displays), Some((0, saved.origin)));
+    }
+
+    #[test]
+    fn a_window_maximized_away_from_its_place_goes_back_to_where_it_was_maximized() {
+        let displays = [area(0., 0., 1920., 1032.), area(-1920., 0., 1920., 1080.)];
+
+        assert_eq!(
+            settle(area(300., 100., 1280., 720.), Some(1), &displays),
+            Some((1, point(px(-1600.), px(180.))))
         );
     }
 

@@ -3,6 +3,14 @@
 ### enforces. Keys are surface-prefixed kebab-case; a row's description
 ### is an attribute on the label's message.
 
+## Language
+
+# Which language this file is in. An imported file is read by these two:
+# language-code is the language's BCP 47 tag, like sv, pt-BR or zh-Hans, and
+# language-name is the language's own name for itself.
+language-code = en-CA
+language-name = English
+
 ## Shared widgets
 
 # The tracking section in every scrolling panel's panel settings window.
@@ -159,7 +167,7 @@ menubar-lowered-tip = Visuals are at { $fps } fps while rox is in the background
 settings-appearance-section-visuals = Visuals
 settings-visuals-max-fps = Maximum Frame Rate
     .description = The most frames a second Milkdrop, renderers, shaders and the built-in visualizers draw. Off follows the display. A visual's own Maximum Frame Rate can go lower than this, never higher
-settings-visuals-background = Lower in the Background
+settings-visuals-background = Lower Frame Rate in Background
     .description = Visuals drop to this rate while no rox window is active. A popped-out panel or the settings window in front counts as rox
 settings-visuals-high-dpi = High DPI
     .description = Milkdrop and renderers draw at the display's full resolution. Off, a display past 1x gets one pixel per logical pixel, scaled up to fit, with the render scale on top. Shaders always draw at full resolution
@@ -341,10 +349,47 @@ unsaved-discard = Discard
 
 settings-language = Language
     .description = The interface language. System matches against the OS's list and falls back to English when nothing matches
-    .keywords = translation locale language
+    .keywords = translation locale language import ftl
 settings-language-system = (System Language)
 settings-language-search = Search languages
+settings-language-imported = { $name } (Imported)
+settings-language-missing = { $language } (Not Available)
+settings-language-import = Import a Language...
+settings-language-get = Get Languages
+settings-language-imported-title = Imported Languages
+settings-language-count = { $done } of { $total } texts translated
+settings-language-added = Added { $name }
+settings-language-added-part = { $done } of { $total } texts are translated. The rest are in English.
+settings-language-left-out = { $count ->
+    [one] { $count } text in the file can't be used.
+   *[other] { $count } texts in the file can't be used.
+}
+settings-language-left-out-first = Line { $line }, { $key }: { $reason }
+settings-language-skipped = Couldn't load { $file }
+settings-language-remove-body = The copy rox keeps is deleted. The file you imported stays where it is.
+settings-language-remove-failed = Couldn't remove { $file }: { $reason }
+settings-language-too-large = The file is over { $mib } MB
+settings-language-not-text = The file isn't UTF-8 text
+settings-language-character = Line { $line } holds a character that can't be shown
+settings-language-syntax = Line { $line } can't be read: { $reason }
+settings-language-deep = Line { $line } has too many parts inside each other
+settings-language-no-code = The file doesn't say which language it's in. Add a language-code message to it, or name it after the language's code, like sv.ftl.
+settings-language-bad-code = "{ $code }" isn't a language code. It should look like sv or pt-BR.
+settings-language-nothing = The file has none of the texts rox uses
+settings-language-why-variable = rox has no value for { $name } in this text
+settings-language-why-reference = it refers to { $name }, which the file doesn't have
+settings-language-why-loop = it refers to itself
+settings-language-why-long = it's too long
+settings-language-why-function = it uses the function { $name }, and rox has none
+settings-language-why-character = it holds a character that can't be shown
+settings-language-why-number = it holds a number that's too long
+settings-language-why-twice = the file has it twice
 picker-no-matches = No matches
+command-palette-recent = Recent
+command-palette-unavailable = Not available right now
+command-palette-change-shortcut = Change Shortcut
+command-palette-hint = Enter to run, right-click to change the shortcut
+command-palette-hint-step = Enter to pick, Backspace to go back
 picker-icon-none = None
 picker-icon-search = Search icons
 picker-font-default = Default
@@ -519,6 +564,7 @@ panel-filter-album = Filter Album
 panel-filter-artist = Filter Artist
 panel-show-album = Show Album
 panel-show-artist = Show Artist
+panel-show-genre = Show Genre
 panel-remove-bookmarks = { $count ->
     [one] Remove Bookmark
    *[other] Remove { $count } Bookmarks
@@ -722,8 +768,8 @@ discord-unknown-track = Unknown Track
 discord-unknown-artist = Unknown Artist
 discord-button-lastfm = View on Last.fm
 discord-button-youtube = Search on YouTube
-settings-library-acoustic-extractor-installed = Built-in needs no download and describes timbre and rhythm. { $model } hears more, and is the model the ML Models page is offering. Switching re-describes the library under the new one
-settings-library-acoustic-extractor-none = Built-in needs no download and describes timbre and rhythm. No model is installed, so there's nothing to switch to yet: download { $model }, or pick a weights file of your own, on the ML Models page
+settings-library-acoustic-extractor-installed = Built-in needs no download and describes timbre and rhythm. { $model } hears more, and is the model Application > AI is offering. Switching re-describes the library under the new one
+settings-library-acoustic-extractor-none = Built-in needs no download and describes timbre and rhythm. No model is installed, so there's nothing to switch to yet: download { $model }, or pick a weights file of your own, under Application > AI
 settings-library-watch-over-limit = Off: this library spans { $dirs } folders and each needs one Linux file watch, more than the { $limit } the app will take from the system's shared budget. Rescan by hand to fold in changes
 settings-storage-vectors-known = { $model }, { $dim } values a track. Clearing gives the space back, and having the descriptions again means a whole pass over the library
 settings-storage-vectors-orphaned = { $dim } values a track, from a model rox doesn't write. Clearing them loses nothing.
@@ -744,6 +790,9 @@ button-state-shuffle = Shuffle Order
 button-state-shuffle-random = Random
 button-state-shuffle-similar = Similar
 button-state-shuffle-albums = Albums
+button-state-keep-groupings = Keep Groupings Together
+button-state-keep-groupings-off = Off
+button-state-keep-groupings-on = On
 button-state-shuffling = Shuffle
 button-state-shuffling-on = On
 button-state-shuffling-off = Off
@@ -779,6 +828,9 @@ button-state-speed-at-active = On
 button-state-keep-pitch = Keep Pitch
 button-state-keep-pitch-off = Off
 button-state-keep-pitch-on = On
+button-state-pitch = Pitch
+button-state-pitch-normal = Normal
+button-state-pitch-changed = Shifted
 button-state-sleep = Sleep Timer
 button-state-sleep-armed = Armed
 button-state-sleep-off = Off
@@ -816,6 +868,9 @@ button-state-art-theming-off = Off
 button-state-quit-to-tray = Remain in Tray
 button-state-quit-to-tray-on = On
 button-state-quit-to-tray-off = Off
+button-state-double-size = Double Size
+button-state-double-size-on = On
+button-state-double-size-off = Off
 button-state-seams = Panel Seams
 button-state-seams-on = On
 button-state-seams-off = Off
@@ -900,8 +955,15 @@ button-editor-layout-none = Choose a layout
 button-layout-leave = Back from { $name }
 button-layout-missing = This workspace has no layout named { $name }
 button-layout-unset = No layout chosen yet
+controls-show-as = Show As
+    .description = A row of icons, or a list with a name and a state on every line
+controls-show-as-list = List
+controls-show-as-row = Row
+controls-slider-speed = Speed Slider
+controls-slider-pitch = Pitch Slider
+controls-slider-volume = Volume Slider
 button-editor-view = View/Tab
-    .description = What a click shows. A Navigation's view by that name comes first, then a panel in a tab, a drawer or a slide.
+    .description = What a click shows. A Navigation's view by that name comes first, then a panel in a tab, a drawer, a popover or a slide.
 button-editor-view-none = Choose a view or tab
 button-editor-jump-view-description = The view or tab to show before the jump, so the playing track comes up there. Without one, every list in the window jumps and nothing else changes.
 button-editor-jump-view-none = Keep the current view
@@ -978,6 +1040,17 @@ library-disc = Disc { $number }
 album-page-missing = Not in the library
 album-page-no-album = No Album
 album-page-shuffle = Shuffle
+genre-page-years-all = Show All Years
+genre-page-years = { $from } to { $to }
+genre-page-through-years = Play Through the Years
+genre-page-undated = { $count ->
+    [one] { $count } track has no year
+   *[other] { $count } tracks have no year
+}
+genre-page-more = Show More
+genre-page-fewer = Show Fewer
+genre-page-related = Related Genres
+genre-page-queue-some = Add { $count } of { $total } to Queue
 library-empty-title = Open a music folder
 library-empty-note = It gets scanned into the library (flac, mp3, ogg, opus, m4a, aac, wav, aiff, wv, ape, mpc)
 library-empty-found-nothing = No music was found in the library's folders. Click to add another
@@ -1028,6 +1101,8 @@ library-group-search-results = Group Search Results
     .description = Keep the current group headers while searching; turn this off to show matching tracks as a flat list
 library-compact-plays = Compact Plays
     .description = The plays column as a small count with a dash beside it
+source-icon = Source Icon
+    .description = Show the icon of the plugin or server a track comes from after its title. Local files get none
 library-line-height = Line Height
     .description = One header line; the block and its art grow with it, independent of the track rows
 library-text-size = Text Size
@@ -1121,6 +1196,7 @@ order-key-release-date = Release date
 order-key-added = Date added
 order-key-last-played = Last played
 order-key-modified = Date modified
+order-key-intake = Intake
 order-key-plays = Plays
 order-key-rating = Rating
 order-key-length = Length
@@ -1210,10 +1286,12 @@ grid-dim-amount = Dim Amount
     .description = How far the other covers fade; 100% hides them
 grid-desaturate = Desaturate While Playing
     .description = Drain every cover but the playing album's to grayscale; hovering brings a tile's color back
+grid-animated = Play the animated cover of the album under the pointer, or of the selected one, from the album's folder, like cover.gif, cover.webp or cover.mp4
 grid-always = Always
     .description = Keep the covers pushed back even when nothing plays; only a hovered tile shows in full
 grid-show-titles = Show Titles
     .description = Print the album and artist under every cover instead of only on hover
+grid-source-icon-description = Show the icon of the plugin or server an album comes from after its title. Local albums and albums from several sources get none
 grid-title-alignment = Title Alignment
     .description = Line the captions up under their covers
 grid-tile-size = Tile Size
@@ -1238,7 +1316,6 @@ settings-page-keymap = Keymap
 settings-page-layout = Layout
 settings-page-library = Library
 settings-page-mcp = MCP
-settings-page-ml-models = ML Models
 settings-page-playback = Playback
 settings-page-plugins = Plugins
 settings-page-providers = Providers
@@ -1349,6 +1426,16 @@ settings-appearance-resize-border = Resize Border
     .description = Resizing the main windows by dragging their edges; only applies with OS Decorations off, and switching it off leaves snapping and Win+arrow as the way to resize
 settings-appearance-rounding = Rounding
     .description = Round every panel's corners off into the backdrop
+settings-group-album-art = Album Art
+settings-group-edges = Edges and Spacing
+settings-group-sliders = Sliders
+settings-group-presets = Presets
+settings-group-beat = Beat Response
+settings-group-performance = Performance
+settings-group-look = Look
+settings-group-device = Device
+settings-group-format = Format
+settings-group-updates = Updates
 settings-appearance-section-colors = Colors
 settings-appearance-section-frame = Frame
 settings-appearance-section-interface = Interface
@@ -1375,6 +1462,11 @@ settings-appearance-theme = Theme
 settings-appearance-theme-dark = Dark
 settings-appearance-theme-light = Light
 settings-appearance-theme-system = System
+settings-appearance-ui-scale = UI Scale
+    .description = How large everything in the main windows draws, text and menus included. Workspace takes the size the workspace asks for; Settings, editors and other windows stay at 100%
+settings-appearance-ui-scale-workspace = Workspace
+settings-appearance-default-ui-scale = Workspace UI Scale
+    .description = The size this workspace asks for. It's saved and exported with the workspace, and it applies while UI Scale is set to Workspace
 settings-appearance-workspace-icons = Workspace Icons
     .description = Draw the icons a workspace carries in place of the built-in ones; off keeps the built-in icons everywhere
 
@@ -1568,11 +1660,12 @@ settings-integrations-discord-status-line-app = App Name
 settings-integrations-discord-status-line-first = First Line
 settings-integrations-discord-status-line-second = Second Line
 settings-integrations-ffmpeg-binary = FFmpeg Binary
-    .description = Which ffmpeg runs conversions; leave empty to use a build in rox's data folder, then Program Folders, then PATH
-settings-integrations-ffmpeg-fail-note = Convert stays hidden until ffmpeg is set to a working binary
+    .description = Which ffmpeg runs conversions; leave empty to use a build in rox's data folder, then Program Folders, PATH, and the one rox downloaded
+settings-integrations-ffmpeg-downloaded = Downloaded by rox, { $size } on disk
+settings-integrations-ffmpeg-fail-note = Converting files and playing video covers need an ffmpeg that runs
 settings-integrations-ffmpeg-fail-title = This ffmpeg didn't run
-settings-integrations-ffmpeg-missing-note = Convert stays hidden; install ffmpeg or point the path at a binary
-settings-integrations-ffmpeg-missing-note-flatpak = Convert stays hidden. Drop a static ffmpeg build into rox's data folder; one installed on your system can't run inside the sandbox.
+settings-integrations-ffmpeg-missing-note = Converting files and playing video covers need it. Install ffmpeg, point the path at a binary, or set it up here.
+settings-integrations-ffmpeg-missing-note-flatpak = Converting files and playing video covers need it. Set it up here, or drop a static ffmpeg build into rox's data folder; one installed on your system can't run inside the sandbox.
 settings-integrations-ffmpeg-missing-title = No working ffmpeg found
 settings-integrations-ffmpeg-ok-note = ffmpeg works. Convert is available.
 settings-integrations-ffmpeg-reveal = Reveal Data Folder
@@ -1723,6 +1816,19 @@ settings-library-folder-col-size = Size
 settings-library-folder-col-tracks = Tracks
 settings-library-folders-intro = Folders and servers the library is read from; removing one drops its tracks from the catalog, and a folder's files are left alone
 settings-library-genre-separator-nudge = Separators changed: browsing follows right away. Genre lists stored by earlier scans keep their old shape until you hit Rescan up in the Sources header
+settings-library-intake-again = Set Intake Again...
+settings-library-intake-created = File creation date
+    .description = When the file was created on this drive. Copying a file creates a new one, so a copied library gets the date of the copy. Some drives don't keep this date
+settings-library-intake-created-note = Copying a file creates a new one, so a copied library gets the date of the copy as its file creation date. Some drives don't keep that date.
+settings-library-intake-first = First Available
+settings-library-intake-modified = Date modified
+    .description = When the file was last changed
+settings-library-intake-oldest = Oldest
+settings-library-intake-order = Takes the first of these that has a date
+settings-library-intake-rule = Intake date
+    .description = Each new track gets one date, and rating or tagging its file later doesn't change it. Dates before 1970 or in the future are skipped. A change here counts for tracks added from now on
+settings-library-intake-scanned = Date scanned
+    .description = When rox first saw the track
 settings-library-merge-case = Merge case variants
     .description = Rock and rock count as one genre, artist or album, shown in the casing most tracks use. Files keep their tags as written
 settings-library-nameless-last = Sort unknown artists and albums last
@@ -1817,6 +1923,10 @@ settings-playback-continuation-off = Off
     .description = Nothing refills the queue; playback stops at its end
 settings-playback-continuation-weighted = Weighted
     .description = Draw from the whole library, what you've never played first and what you heard recently last
+settings-playback-keep-groupings = Keep Groupings Together
+    .description = Tracks on an album with the same Grouping play one after another in album order, with Play Order on Random or Similar. To make a group, select the tracks, edit their tags and give them the same Grouping
+settings-playback-grouping-adds = Adding Part of a Grouping
+    .description = A grouping is the tracks on one album with the same Grouping tag. This is what goes in when you add some of them to the queue or a playlist and leave out the rest. Playing a track never adds others
 settings-playback-keep-playing = Keep Playing
     .description = What plays when the queue runs out. What it picks joins the timeline like anything else, where you can see and remove it. With Play Order on Similar it keeps finding tracks that sound like the one playing, whichever this is
     .keywords = continuation refill autoplay queue
@@ -1878,6 +1988,8 @@ settings-playback-speed = Speed
     .description = How fast the queue plays. A station always plays at normal speed
 settings-playback-keep-pitch = Keep Pitch
     .description = Play faster or slower at the pitch the track was recorded at. Turned off, the pitch follows the speed, so faster sounds higher and slower sounds lower
+settings-playback-pitch = Pitch
+    .description = Raise or lower the pitch in semitones, up to an octave either way, without changing how fast the track plays. With Keep Pitch off, it adds to the change the speed makes
 settings-playback-shuffle-random = Random
     .description = The shuffle everyone means by the word. What's coming plays in no particular order
 settings-playback-shuffle-similar = Similar
@@ -2336,7 +2448,9 @@ settings-storage-model-fallback-this = This model
 ## plural-correct without this message selecting on anything itself.
 settings-storage-music-summary = { $tracks }, { $albums }, { $size }
 settings-storage-model-weights = Model Weights
-    .description = The models downloaded for acoustic analysis (models/). The ML Models page is where they're fetched and deleted, one row a model
+    .description = The models downloaded for acoustic analysis (models/). Application > AI is where they're fetched and deleted, one row a model
+settings-storage-ffmpeg = FFmpeg
+    .description = The FFmpeg rox downloaded to convert files and play video covers (programs/)
 settings-storage-models-empty = Models
     .description = Nothing has described the library yet. Turning on acoustic analysis on the Library page fills this in, and every model that has run gets a row here
 settings-storage-music-files = Music Files
@@ -2496,6 +2610,9 @@ settings-confirm-clear-embeddings-body = The descriptions go and the space comes
 settings-confirm-clear-embeddings-title = Clear what "{ $model }" described?
 settings-confirm-clear-measured-bpm-body = Every tempo rox worked out goes back to unmeasured; numbers from your files' own tags stay. Having them again means running the tempo pass over each of those tracks.
 settings-confirm-clear-measured-bpm-title = Clear the measured tempos?
+settings-confirm-intake = Set Again
+settings-confirm-intake-body = The Intake dates your library has are replaced, and they can't be brought back. Modified dates may have changed since a track was added, so a file you rated or tagged later can get a later date.
+settings-confirm-intake-title = Set Intake again for every track?
 settings-confirm-overwrite-workspace-body = This replaces the saved workspace with the current state.
 settings-confirm-overwrite-workspace-title = Overwrite workspace "{ $name }"?
 settings-confirm-remove-subsonic-body = Its login is forgotten and its tracks leave the library. Having them back means connecting and syncing again; switching it off keeps them instead.
@@ -2506,6 +2623,7 @@ settings-confirm-delete-layout-body = This deletes the saved layout and leaves e
 settings-confirm-delete-panel-preset-body = This deletes the saved preset and leaves every panel as it is.
 settings-confirm-delete-asset-body = The file leaves the workspace, and anything that uses it loses it.
 settings-dictionary-delete-body = This deletes the { $size } download and keeps what it already romanized.
+settings-ffmpeg-delete-body = This deletes the { $size } download. Converting files and playing video covers need another FFmpeg after that.
 settings-mlmodels-delete-body = This deletes the { $size } download and keeps the vectors it already built.
 settings-sidebar-data-folder = Data Folder
 settings-sidebar-settings-file = Settings File
@@ -2531,12 +2649,14 @@ menu-fill-sort-names = Fill Sort Names...
 menu-help = Help
 menu-pick-color = Pick a Color
 menu-romanize-library = Romanize Library...
+menu-download-lyrics = Download Missing Lyrics...
 menu-find-duplicates = Find Duplicates...
 menu-go-to-time = Go to Time...
 menu-tag-genres = Tag Genres...
 menu-health = Library Health
 menu-power-search = Power Search
 menu-quick-play = Search
+menu-command-palette = Command Palette
 menu-hide-menubar = Hide Menubar
 menu-show-menubar = Show Menubar
 menu-import-workspace = Import Workspace...
@@ -2645,8 +2765,8 @@ workspace-apply-shader-count = { $count ->
     [one] Includes { $count } shader: { $names }
    *[other] Includes { $count } shaders: { $names }
 }
-workspace-apply-shaders-approve-body = Approving lets them run on this machine. Applying without them leaves the look bare, with the shaders still in its pool.
-workspace-apply-shaders-plain-body = Applying without them leaves the look bare, with the shaders still in its pool.
+workspace-apply-shaders-approve-body = Approving lets them run on this machine. Without them it looks plainer. They stay saved in the workspace either way.
+workspace-apply-shaders-plain-body = This workspace uses shaders for part of its look. Without them it looks plainer. They stay saved in the workspace either way.
 workspace-byline-author = by { $author }
 workspace-byline-version = version { $version }
 workspace-context-add-panel = Add Panel
@@ -3231,6 +3351,30 @@ about-version-available = Version { $version } is available
 about-version-ready = Version { $version } is ready
 about-window-title = rox - About
 
+## FFmpeg setup window
+
+ffmpeg-setup-open = Set Up FFmpeg...
+ffmpeg-setup-title = Set Up FFmpeg
+ffmpeg-setup-about = rox uses FFmpeg to convert files and play video covers.
+ffmpeg-setup-missing = It isn't installed on this computer.
+ffmpeg-setup-set-path = The FFmpeg set in Settings doesn't run: { $path }. Downloading one clears that setting.
+ffmpeg-setup-label-download = Download
+ffmpeg-setup-label-from = From
+ffmpeg-setup-label-license = License
+ffmpeg-setup-label-folder = Saved in
+ffmpeg-setup-download = FFmpeg { $version }, { $size } ({ $disk } on disk)
+ffmpeg-setup-from-imageio = { $host }, packaged by the imageio project
+ffmpeg-setup-from-riedl = { $host }, built by Martin Riedl
+ffmpeg-setup-license = GPL version 3 or later
+ffmpeg-setup-choose = Choose a File...
+ffmpeg-setup-testing = Checking that the file runs
+ffmpeg-setup-downloading = Downloading FFmpeg: { $done } of { $total }
+ffmpeg-setup-wrong-file = The downloaded file isn't the one rox expects, so it was deleted. Nothing was installed.
+ffmpeg-setup-wont-run = FFmpeg was downloaded but doesn't run on this system, so it was deleted.
+ffmpeg-setup-failed = FFmpeg could not be downloaded: { $reason }
+ffmpeg-setup-no-build = There's no FFmpeg download for this system. Install FFmpeg yourself, or choose its file.
+ffmpeg-setup-ready = FFmpeg is ready.
+
 ## Licenses window
 
 licenses-none-match = Nothing matches the search.
@@ -3514,6 +3658,8 @@ keymap-open-preset-picker = Backdrop Presets
     .description = Open the Milkdrop preset picker over the backdrop
 keymap-open-quick-play = Search
     .description = Raise the search-and-play prompt over the window
+keymap-open-command-palette = Command Palette
+    .description = Find a command by name and run it
 keymap-open-settings = Open Settings
     .description = Open this window
 keymap-open-panel-settings = Panel Settings
@@ -3631,6 +3777,8 @@ keymap-volume-down = Volume Down
     .description = Lower the volume one notch
 keymap-toggle-crossfade = Toggle Crossfade
     .description = Turn the crossfade off, or back on at the last length it ran at
+keymap-toggle-keep-groupings = Toggle Keep Groupings Together
+    .description = Turn keeping tracks with the same Grouping together in shuffle on or off
 keymap-toggle-crossfade-albums = Toggle Crossfade Within Albums
     .description = Flip whether the fade takes album-contiguous track boundaries too
 keymap-toggle-speed = Toggle Speed
@@ -3644,6 +3792,82 @@ keymap-set-speed = Play at Speed
 keymap-set-speed-to = Play at { $speed }
 keymap-toggle-keep-pitch = Toggle Keep Pitch
     .description = Flip whether a changed speed leaves the pitch where it was
+keymap-with-argument = { $command }: { $name }
+keymap-nightcore = Nightcore
+    .description = Play at 1.25x with Keep Pitch off and no pitch shift, so the music runs faster and higher
+keymap-daycore = Daycore
+    .description = Play at 0.85x with Keep Pitch off and no pitch shift, so the music runs slower and deeper
+keymap-normal-speed = Normal Speed
+    .description = Play at 1x with no pitch shift, with Keep Pitch left as it is
+keymap-pitch-up = Pitch Up
+    .description = Raise the pitch one semitone, up to an octave
+keymap-pitch-down = Pitch Down
+    .description = Lower the pitch one semitone, down to an octave
+keymap-reset-pitch = Reset Pitch
+    .description = Play at the pitch the speed gives, with no shift
+keymap-set-pitch = Set Pitch
+    .description = Shift the pitch by a set number of semitones
+keymap-set-volume = Set Volume
+    .description = Set the volume to a quarter, a half, three quarters, full or silent
+keymap-eq-preset = Equalizer Preset
+    .description = Put a saved preset on the equalizer and turn it on
+keymap-output-device = Output Device
+    .description = Pick what the sound plays through
+keymap-play-playlist = Play Playlist
+    .description = Play a playlist picked by name
+keymap-play-genre = Play Genre
+    .description = Play all of a genre, as Search does
+keymap-restart-track = Restart Track
+    .description = Play the current track from its beginning
+keymap-shuffle-by = Shuffle By
+    .description = Turn shuffle on in an order you pick: random, similar or albums
+keymap-sleep-timer = Sleep Timer
+    .description = Stop playback once the time you pick is up
+keymap-undo-queue = Undo Queue Change
+    .description = Take back the last change to the queue
+keymap-edit-playing-tags = Edit Playing Track's Tags
+    .description = Open the tag editor on the track that's playing
+keymap-rate-playing = Rate Playing Track
+    .description = Give the track that's playing its stars, or take them away
+keymap-add-playing-to-playlist = Add Playing Track to a Playlist
+    .description = Put the track that's playing at the end of a playlist
+keymap-copy-playing = Copy Playing Track's Artist and Title
+    .description = Copy the artist and title of the track that's playing
+keymap-reveal-playing = Show Playing Track in Folder
+    .description = Show the file of the track that's playing in the file browser
+keymap-show-playing-album = Show Playing Track's Album
+    .description = Open the page of the album that's playing
+keymap-show-playing-artist = Show Playing Track's Artist
+    .description = Open the page of the artist that's playing
+keymap-open-settings-page = Go to a Settings Page
+    .description = Open the settings on a page you pick
+keymap-open-workspace = Open a Workspace
+    .description = Apply a workspace picked by name. It asks before it replaces the one you have
+keymap-set-theme = Theme
+    .description = Switch to light, to dark, or to what the system uses
+commands-choose = Choose one
+commands-minutes = { $minutes } min
+commands-no-rating = No Rating
+commands-missing-playlist = Missing playlist
+commands-refused = { $command } can't use "{ $name }"
+commands-nothing-playing = Nothing is playing
+commands-not-in-library = The playing track isn't in the library
+commands-not-a-file = The playing track has no file on this computer
+commands-nothing-to-undo = There's no queue change to undo
+commands-similar-not-ready = Shuffling by similar needs the library described first
+commands-no-album = The playing track has no album
+commands-no-artist = The playing track has no artist
+commands-ai-off = That page is only there with AI features turned on
+commands-gone-playlist = That playlist is gone
+commands-empty-playlist = { $name } has no tracks
+commands-gone-genre = No track in the library has the genre { $name }
+commands-gone-preset = There's no equalizer preset named { $name }
+commands-gone-device = The output device { $name } isn't connected
+commands-gone-workspace = There's no workspace named { $name }
+commands-stars = { $count ->
+    [one] { $count } Star
+   *[other] { $count } Stars
+}
 keymap-cycle-replaygain-mode = Cycle ReplayGain Mode
     .description = Step the levelling rule the engine reads: off, track, album
 keymap-toggle-exclusive-output = Toggle Exclusive Output
@@ -3696,6 +3920,8 @@ keymap-toggle-art-theming = Toggle Song Theming
     .description = Flip whether the playing track's art tints the palette
 keymap-toggle-art-tint = Toggle Surface and Accent Theming
     .description = Flip whether song theming tints the surfaces and the accent or the whole palette
+keymap-toggle-double-size = Toggle Double Size
+    .description = Draws the main windows at twice the size the workspace asks for, or goes back to it
 keymap-toggle-seams = Toggle Panel Seams
     .description = Show or hide the dividers between panels
 keymap-toggle-readings = Toggle Reading Names
@@ -3748,6 +3974,8 @@ keymap-fill-sort-names = Fill Sort Names
     .description = Raise the prompt that asks MusicBrainz for the sort names the files don't carry
 keymap-romanize-library = Romanize Library
     .description = Raise the prompt that reads non-Latin titles, albums and artists into Latin letters
+keymap-download-lyrics = Download Missing Lyrics
+    .description = Raise the prompt that looks up lyrics for every track without them
 keymap-find-duplicates = Find Duplicates
     .description = Open the duplicate finder over the library
 keymap-tag-genres = Tag Genres
@@ -3789,6 +4017,7 @@ panel-catalog-queue-widget = Queue Widget
 panel-catalog-renderer = Renderer
 panel-catalog-canvas = Canvas
 panel-catalog-seek = Seek
+panel-catalog-popover = Popover
 panel-catalog-slide = Slide
 panel-catalog-spectrogram = Spectrogram
 panel-catalog-spectrum = Spectrum
@@ -3900,6 +4129,7 @@ tags-field-media = Media
 tags-field-release-country = Release country
 tags-field-work = Work
 tags-field-grouping = Grouping
+tags-field-grouping-tip = Tracks on an album with the same Grouping stay together in shuffle when Keep Groupings Together is on.
 tags-field-conductor = Conductor
 tags-field-lyricist = Lyricist
 tags-field-arranger = Arranger
@@ -4270,6 +4500,37 @@ smart-playlist-window-title = rox - { $verb }
 
 ## Playlist creation
 
+grouping-add-ask = Ask
+grouping-add-whole = Whole Grouping
+grouping-add-onward = From the Track On
+grouping-add-picked = Only What I Pick
+grouping-ask-intro = Tracks on an album with the same Grouping tag can belong together, such as songs that run into each other. You picked some of them and left out the rest.
+grouping-ask-name = Grouping: { $name } ({ $album })
+grouping-ask-reach = This tag in your library: { $reach }
+grouping-ask-more-tracks = { $count ->
+    [one] { $count } more track
+   *[other] { $count } more tracks
+}
+grouping-ask-more-groupings = { $count ->
+    [one] { $count } more grouping
+   *[other] { $count } more groupings
+}
+grouping-ask-others = Other Grouping tags in your library: { $count }
+grouping-ask-more = { $count } more
+grouping-ask-queue = What should go into the queue when you add part of a grouping?
+grouping-ask-playlist = What should go into a playlist when you add part of a grouping?
+grouping-ask-whole = Adds all of its tracks, in album order.
+grouping-ask-onward = Adds the track you picked and the ones after it.
+grouping-ask-picked = Adds the tracks you picked and nothing else. Choose this if your Grouping tags are genres or moods.
+grouping-ask-adds = This time also: { $titles }
+grouping-ask-adds-count = { $count ->
+    [one] This time that's { $count } more track.
+   *[other] This time that's { $count } more tracks.
+}
+grouping-ask-adds-none = This time that's nothing more.
+grouping-ask-queue-later = rox does this from now on when you add to the queue, and doesn't ask again. You can change it in Settings > Playback.
+grouping-ask-playlist-later = rox does this from now on when you add to a playlist, and doesn't ask again. You can change it in Settings > Playback.
+grouping-ask-add = Add
 playlist-create-not-savable = Name the playlist to save it
 playlist-create-placeholder = Playlist name
 playlist-create-rename-title = Rename Playlist
@@ -4294,6 +4555,9 @@ cover-art-disc = Disc
 cover-art-front = Front
 cover-artwork = Artwork
     .description = Which picture to show; a slot the file doesn't have falls back to the front cover
+cover-animated = Animated Cover
+    .description = Play an animated cover from the album's folder, like cover.gif, cover.webp or cover.mp4, while the music plays
+cover-animated-needs-ffmpeg = This album's animated cover is a video, and playing it needs FFmpeg.
 cover-disc-style = Disc Style
     .description = Style the artwork as a CD or as a vinyl record's label
 cover-disc-off = Off
@@ -4428,6 +4692,7 @@ lyrics-edit-warning-count = { $at } of { $count }
 lyrics-edit-warning-empty-voice = This voice has no name, so the line has none
 lyrics-edit-warning-line = Line { $line }
 lyrics-edit-warning-offset = The offset isn't a number, so it's ignored
+lyrics-edit-warning-orphan-background = This background vocal has no lyric line above it, so it doesn't show
 lyrics-edit-warning-orphan-translation = This translation has no lyric line above it, so it doesn't show
 lyrics-edit-warning-reading = A reading needs kana over kanji alone, so this one shows as text
 lyrics-edit-warning-time = This time can't be read, so the line doesn't show
@@ -4590,8 +4855,8 @@ settings-application-show-in = Album and Artist Clicks
     .description = Adaptive adds a tag to the Query box where the workspace has one and opens Search elsewhere. Search always opens Search, from the Query box too
 settings-application-show-in-search = Search
 settings-application-show-in-adaptive = Adaptive
-quick-play-whole = Albums and Artists
-    .description = What clicking an album or artist in the results does
+quick-play-whole = Albums, Artists and Genres
+    .description = What clicking an album, artist or genre in the results does
 quick-play-whole-show = Show
 quick-play-track = Tracks
     .description = What clicking a track in the results does
@@ -4671,6 +4936,7 @@ quick-play-syntax-stale = Not played in the last 200 days, or never
     .example = -lastplayed:<200d
 quick-play-tag-album = Album
 quick-play-tag-artist = Artist
+quick-play-tag-genre = Genre
 
 ## Drawer panel
 
@@ -4696,6 +4962,24 @@ drawer-scope-main = Main Panel
 drawer-title = Drawer
 drawer-trigger-hover = Hover
 drawer-trigger-selection = Selection
+
+## Popover panel
+
+popover-color = Color
+popover-empty = Empty. Turn on Design Mode to add a panel
+popover-fit = Fit Contents
+    .description = Opens as tall as the list in it, whatever the height below. A panel without a height of its own opens at the height below
+popover-height = Height
+    .description = How tall the panel opens. It shrinks in a window with less room
+popover-icon = Icon
+    .description = The icon on the button. With no icon and no label, it shows the icon of the panel it opens
+popover-label = Label
+    .description = The text on the button, beside the icon or instead of it
+popover-preset-playback-menu = Playback Menu
+popover-slot-panel = Popover panel: { $panel }
+popover-title = Popover
+popover-width = Width
+    .description = How wide the panel opens. It shrinks in a window with less room
 
 ## Mini player
 
@@ -5292,6 +5576,10 @@ folder-tree-preset-now-playing = Now Playing
 
 ## Art panel
 
+art-animated = Play an animated cover from the album's folder, like cover.gif, cover.webp or cover.mp4. On Hover plays the one under the pointer, Always also plays the one in front
+art-animated-off = Off
+art-animated-hover = On Hover
+art-animated-always = Always
 art-always = Keep the covers pushed back even when nothing plays; only a hovered cover shows in full
 art-covers-section = Covers
 art-desaturate = Drain every cover but the playing album's to grayscale; hovering brings a cover's color back
@@ -5578,6 +5866,8 @@ columns-title-sort = Title sort
 
 filter-add-column = Add Column
 filter-add-column-tooltip = Add column
+filter-add-button = Add Column Button
+    .description = Show the add button at the right of the columns; columns can also be added from the panel's menu
 filter-all = All
 filter-clear-filters = Clear Filters
 filter-clear-selection = Clear Selection
@@ -5608,6 +5898,8 @@ playback-speed-normal = Normal speed
 playback-speed-tip = Speed { $speed }
 playback-speed-value = { $speed }x
 playback-speed-keep-pitch = Keep Pitch
+playback-pitch = Pitch { $pitch }
+playback-speed-pitch-tip = Speed { $speed }, pitch { $pitch }
 playback-highlight-circle = Circle
 playback-highlight-square = Square
 playback-hold-draw = { $tip }. Hold to pick a draw
@@ -5659,6 +5951,8 @@ track-info-marquee = Marquee
     .description = What a line too long for the panel does: crawl and return, or loop without end
 track-info-next = Next: { $line }
 track-info-opening = Opening { $title }
+track-info-open-source = Open { $source }
+track-info-open-library-settings = Open Library Settings
 track-info-output-fallback = Exclusive output was refused by the device, so playback is running through the shared mixer. The device reported: { $reason }
 track-info-output-exclusive = Exclusive { $rate } kHz { $format }
 track-info-queue-finished = (queue finished)
@@ -5700,6 +5994,9 @@ track-info-preset-rotating = Rotating
 # is the far end's own words, so it arrives in the server's language rather
 # than this file's.
 player-stream-refused = Skipped a track: { $reason }
+player-stream-refused-by = Skipped a track from { $source }: { $reason }
+player-refusal-short = { $source }: { $reason }
+player-source-off = { $source } isn't running
 
 # A local track that wouldn't play, toasted by the workspace. The headline names
 # the track or the folder and the line under it says why, so a long file name
@@ -6026,6 +6323,7 @@ panel-title-metadata = Metadata
 panel-title-output = Output
 panel-title-overlay = Overlay
 panel-title-playlists = Playlists
+panel-title-popover = Popover
 panel-title-queue = Queue
 panel-title-queue-widget = Queue Widget
 panel-title-canvas = Canvas
@@ -6109,7 +6407,7 @@ workspace-shipped-critters-blurb = The whole app as a 1-bit print: an ordered di
 workspace-shipped-diffuse-blurb = Just the playing album: the cover and the playback card as one group filling the window, transparent surfaces over the backdrop, seam-free. The library, the queue, and the lyrics wait in a drawer on the right edge, sliding out over the music when the handle is hovered. Monochrome, so the color comes from the covers.
 workspace-shipped-evergreen-blurb = A rail of views on the left, the playing track along the bottom, and a column on the right for the cover, the lyrics or the queue. Deep green, with each cover tinting the surfaces and the accent toward its own colour.
 workspace-shipped-foobar-blurb = The layout this whole project is an argument with. Opaque panels, artist and album filter columns, a dense track table, and the menubar right where it always was.
-workspace-shipped-llama-winamp-blurb = Winamp the way you remember it rather than the way it was. Tahoma, dark, no chrome, a dotted spectrum across the top, and a shade mode on the mini layout.
+workspace-shipped-llama-winamp-blurb = Winamp the way it was: a beveled player deck with an equalizer strip and a playlist docked under it, in a hand-drawn pixel skin. PL puts the playlist away, a wide window docks it alongside, and the mini layout is a one-row shade.
 workspace-shipped-metro-blurb = Flat panels and comfortable rows in Segoe UI, with art theming on so the whole palette follows whatever cover is playing.
 workspace-shipped-phosphor-blurb = Monospace everything. Consolas, green on black, no cover in search: a terminal that happens to play music.
 
@@ -6980,6 +7278,26 @@ tasks-recordings-no-key = Needs AcoustID: turn it on and add an application key 
 pass-recordings-title = Files to identify: { $count }
 pass-recordings-body = Fingerprints each file and asks AcoustID which recording it is, one request a file. Only files that share a title and artist with a track on another album are asked about, and a file with no match is not asked about again. Nothing is written to your files
 pass-identify = Identify
+tasks-job-lyrics = Missing Lyrics
+tasks-start-download-missing = Download Missing
+tasks-lyrics-running = Downloading lyrics { $progress }
+tasks-lyrics-none = Nothing left to look up
+tasks-lyrics-partial = Tracks without lyrics to look up: { $missing } of { $total }
+tasks-lyrics-takes = , looking them up takes { $estimate }
+tasks-lyrics-no-match = Looked up with no sure match: { $count }. These are looked up again after { $days } days
+tasks-lyrics-found = Lyrics saved in the last run: { $count }
+tasks-lyrics-no-provider = No lyrics provider is on. Turn on LRCLIB in Settings > { settings-page-providers } first
+tasks-lyrics-provider-down = the lyrics provider isn't answering ({ $error }). The next run goes on from here
+tasks-lyrics-save-failed = the lyrics couldn't be saved ({ $error })
+pass-lyrics-title = { $count ->
+    [one] Look up lyrics for 1 track?
+   *[other] Look up lyrics for { $count } tracks?
+}
+pass-lyrics-body = Every track without lyrics is looked up online by its artist, title, album and length, about one a second, and music keeps playing. Only a match rox is sure of is saved, and lyrics a track already has are never replaced. A track with no sure match is looked up again after { $days } days at the earliest. You can stop at any time, and the next run goes on from there. { $lands }
+pass-lyrics-lands-store = The lyrics go in rox's data folder and your files are left alone.
+pass-lyrics-lands-sidecar = The lyrics go in a file next to each track.
+pass-lyrics-lands-tag = The lyrics are written into the tags of your music files.
+pass-download = Download
 metadata-field-linked = Linked recordings
 metadata-linked-original = { $album } (original)
 settings-providers-acoustid-key-kind = Takes an application key, registered at acoustid.org/new-application. The user API key on your AcoustID account page is a different key and is refused

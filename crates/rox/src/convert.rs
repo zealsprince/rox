@@ -3,15 +3,15 @@
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Child;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use gpui::{App, Global};
 
-use rox_core::settings::Settings;
 use rox_library::writer::Field;
+use rox_services::ffmpeg::{Stamp, binary, command, stamp, tail};
 
 use crate::tags::guess;
 
@@ -22,107 +22,6 @@ pub const MIRROR_PATTERN: &str = "%albumartist%/%album%/%track% - %title%";
 const MAX_WORKERS: usize = 4;
 
 const POLL: Duration = Duration::from_millis(100);
-
-const STDERR_TAIL: usize = 400;
-
-/// Without it every conversion pops a console window in front of the app.
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-fn command(binary: &str) -> Command {
-    let mut command = Command::new(binary);
-    command
-        // ffmpeg reads stdin for its keys, which would eat what's typed at the app's terminal.
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
-    command
-}
-
-pub fn binary() -> String {
-    let setting = Settings::load().convert.ffmpeg;
-    resolve(&setting, &rox_core::settings::data_dir(), |program| {
-        rox_plugins::manifest::find_program(program, None)
-    })
-}
-
-fn resolve(setting: &str, data_dir: &Path, find: impl FnOnce(&str) -> Option<PathBuf>) -> String {
-    let custom = setting.trim();
-    if !custom.is_empty() {
-        return custom.to_string();
-    }
-
-    let dropped = data_dir.join("ffmpeg");
-    if dropped.is_file() {
-        return dropped.to_string_lossy().into_owned();
-    }
-
-    match find("ffmpeg") {
-        Some(found) => found.to_string_lossy().into_owned(),
-        None => "ffmpeg".to_string(),
-    }
-}
-
-static PROBED: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
-
-pub fn available() -> bool {
-    let binary = binary();
-    let probed = PROBED.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(&known) = probed.lock().unwrap().get(&binary) {
-        return known;
-    }
-    let found = probe(&binary);
-    probed.lock().unwrap().insert(binary, found);
-    found
-}
-
-fn probe(binary: &str) -> bool {
-    version(binary).is_ok()
-}
-
-fn version(binary: &str) -> Result<String, String> {
-    let mut ask = command(binary);
-    ask.stdout(Stdio::piped());
-    match ask.arg("-version").output() {
-        Ok(out) if out.status.success() => {
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            let line = stdout
-                .lines()
-                .next()
-                .unwrap_or("")
-                .split(" Copyright")
-                .next()
-                .unwrap_or("")
-                .trim();
-            if line.is_empty() {
-                Ok(
-                    rox_i18n::t!("convert-version-answered", binary = binary.to_owned())
-                        .to_string(),
-                )
-            } else {
-                Ok(line.to_string())
-            }
-        }
-        Ok(out) => Err(tail(&String::from_utf8_lossy(&out.stderr))),
-        Err(e) => Err(e.to_string()),
-    }
-}
-
-pub fn test() -> Result<String, String> {
-    let binary = binary();
-    let answer = version(&binary);
-    PROBED
-        .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-        .unwrap()
-        .insert(binary, answer.is_ok());
-    answer
-}
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub enum Preset {
@@ -317,31 +216,42 @@ impl Format {
 
 const CHECK_SECONDS: &str = "0.1";
 
-static CHECKED: OnceLock<Mutex<HashMap<Custom, Result<(), String>>>> = OnceLock::new();
+/// What was asked for, of which ffmpeg, and that file's size and age: another build can hold
+/// other encoders.
+type Asked = (Custom, String, Option<Stamp>);
 
-fn checks() -> &'static Mutex<HashMap<Custom, Result<(), String>>> {
+static CHECKED: OnceLock<Mutex<HashMap<Asked, Result<(), String>>>> = OnceLock::new();
+
+fn checks() -> &'static Mutex<HashMap<Asked, Result<(), String>>> {
     CHECKED.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+fn asked(custom: &Custom, binary: &str) -> Asked {
+    (custom.clone(), binary.to_owned(), stamp(Path::new(binary)))
+}
+
 pub fn checked(custom: &Custom) -> Option<Result<(), String>> {
-    checks().lock().unwrap().get(custom).cloned()
+    let asked = asked(custom, &binary());
+    checks().lock().unwrap().get(&asked).cloned()
 }
 
 pub fn check(custom: &Custom) -> Result<(), String> {
-    check_with(custom, binary)
+    check_with(custom, &binary(), run_check)
 }
 
 /// The binary comes from the caller, so the tests can name ffmpeg without reading the settings.
-fn check_with(custom: &Custom, binary: impl FnOnce() -> String) -> Result<(), String> {
-    if let Some(known) = checked(custom) {
+fn check_with(
+    custom: &Custom,
+    binary: &str,
+    run: impl FnOnce(&Custom, &str) -> Result<(), String>,
+) -> Result<(), String> {
+    let asked = asked(custom, binary);
+    if let Some(known) = checks().lock().unwrap().get(&asked).cloned() {
         return known;
     }
 
-    let answer = run_check(custom, &binary());
-    checks()
-        .lock()
-        .unwrap()
-        .insert(custom.clone(), answer.clone());
+    let answer = run(custom, binary);
+    checks().lock().unwrap().insert(asked, answer.clone());
     answer
 }
 
@@ -853,20 +763,6 @@ fn wait(child: &mut Child, progress: &Progress) -> Option<std::process::ExitStat
     }
 }
 
-fn tail(stderr: &str) -> String {
-    let text = stderr.trim();
-    if text.is_empty() {
-        return rox_i18n::t!("convert-ffmpeg-silent-failure").to_string();
-    }
-    let start = text.len().saturating_sub(STDERR_TAIL);
-    let cut = text
-        .char_indices()
-        .map(|(i, _)| i)
-        .find(|i| *i >= start)
-        .unwrap_or(0);
-    text[cut..].replace('\n', "; ")
-}
-
 #[cfg(test)]
 fn fixed(preset: Preset) -> Format {
     Format::Preset(preset)
@@ -880,81 +776,6 @@ fn custom(ext: &str, args: &str) -> Format {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    struct Scratch(PathBuf);
-
-    impl Scratch {
-        fn new(name: &str) -> Self {
-            let dir =
-                std::env::temp_dir().join(format!("rox-convert-{name}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn none(_: &str) -> Option<PathBuf> {
-        None
-    }
-
-    fn unused(_: &str) -> Option<PathBuf> {
-        panic!("looked for ffmpeg past an earlier answer");
-    }
-
-    #[test]
-    fn a_set_path_wins_whatever_the_data_folder_holds() {
-        let scratch = Scratch::new("set-path");
-        std::fs::write(scratch.0.join("ffmpeg"), b"").unwrap();
-
-        assert_eq!(
-            resolve("  /opt/ffmpeg/bin/ffmpeg ", &scratch.0, unused),
-            "/opt/ffmpeg/bin/ffmpeg"
-        );
-    }
-
-    #[test]
-    fn an_empty_setting_falls_to_path_when_the_data_folder_is_bare() {
-        let scratch = Scratch::new("bare-folder");
-
-        assert_eq!(resolve("", &scratch.0, none), "ffmpeg");
-        assert_eq!(resolve("   ", &scratch.0, none), "ffmpeg");
-    }
-
-    #[test]
-    fn a_build_in_the_data_folder_beats_path() {
-        let scratch = Scratch::new("dropped-build");
-        let dropped = scratch.0.join("ffmpeg");
-        std::fs::write(&dropped, b"").unwrap();
-
-        assert_eq!(resolve("", &scratch.0, unused), dropped.to_string_lossy());
-    }
-
-    #[test]
-    fn a_folder_named_ffmpeg_is_not_a_binary() {
-        let scratch = Scratch::new("folder-not-binary");
-        std::fs::create_dir(scratch.0.join("ffmpeg")).unwrap();
-
-        assert_eq!(resolve("", &scratch.0, none), "ffmpeg");
-    }
-
-    #[test]
-    fn a_lookup_hit_is_used_by_its_full_path() {
-        let scratch = Scratch::new("lookup-hit");
-        let found = |program: &str| Some(Path::new("/opt/homebrew/bin").join(program));
-
-        assert_eq!(
-            resolve("", &scratch.0, found),
-            Path::new("/opt/homebrew/bin")
-                .join("ffmpeg")
-                .to_string_lossy()
-        );
-    }
 
     fn tags(values: &[(Field, &str)]) -> Vec<(Field, String)> {
         values
@@ -1354,29 +1175,45 @@ mod tests {
         assert_eq!(custom("ogg", "").key(), Format::CUSTOM_KEY);
         assert_eq!(Preset::from_key(Format::CUSTOM_KEY), None);
     }
+}
+
+#[cfg(test)]
+mod checks {
+    use super::*;
 
     #[test]
-    fn a_missing_binary_probes_false() {
-        assert!(!probe("rox-ffmpeg-that-does-not-exist"));
-    }
+    fn a_format_is_checked_once_for_each_ffmpeg() {
+        let tmp = tempfile::tempdir().unwrap();
+        let [one, two] = ["one", "two"].map(|name| {
+            let path = tmp.path().join(name);
+            std::fs::write(&path, name).unwrap();
+            path
+        });
+        let custom = Custom::parse("ogg", "-c:a once-for-each").unwrap();
+        let ask = |path: &Path, run: fn(&Custom, &str) -> Result<(), String>| {
+            check_with(&custom, &path.to_string_lossy(), run)
+        };
+        let lacks = |_: &Custom, _: &str| Err("unknown encoder".to_string());
+        let kept = |_: &Custom, _: &str| panic!("asked twice");
 
-    #[test]
-    fn the_stderr_tail_is_one_readable_line() {
-        assert_eq!(
-            tail("\nUnknown encoder 'libopus'\n"),
-            "Unknown encoder 'libopus'"
-        );
-        assert_eq!(tail("a\nb"), "a; b");
-        assert!(!tail("   ").is_empty());
-        let long = "x".repeat(STDERR_TAIL * 2);
-        assert_eq!(tail(&long).len(), STDERR_TAIL);
+        assert!(ask(&one, lacks).is_err());
+        assert!(ask(&one, kept).is_err());
+
+        assert_eq!(ask(&two, |_, _| Ok(())), Ok(()));
+        assert_eq!(ask(&two, kept), Ok(()));
+
+        std::fs::write(&one, "replaced, and longer").unwrap();
+        assert_eq!(ask(&one, |_, _| Ok(())), Ok(()));
     }
 }
 
 #[cfg(test)]
 mod runtime {
+    use std::process::Command;
+
     use super::*;
     use rox_library::writer::Field;
+    use rox_services::ffmpeg::probe;
 
     fn ffmpeg_here(what: &str) -> bool {
         if probe("ffmpeg") && probe("ffprobe") {
@@ -1487,15 +1324,17 @@ mod runtime {
         if !ffmpeg_here("the custom format") {
             return;
         }
-        let ffmpeg = || "ffmpeg".to_string();
         let vorbis = Custom::parse("ogg", "-c:a libvorbis -q:a 4").unwrap();
-        if let Err(reason) = check_with(&vorbis, ffmpeg) {
+        if let Err(reason) = check_with(&vorbis, "ffmpeg", run_check) {
             eprintln!("convert: skipping the custom format, this ffmpeg said: {reason}");
             return;
         }
         let nonsense = Custom::parse("ogg", "-c:a rox-not-an-encoder").unwrap();
-        assert!(check_with(&nonsense, ffmpeg).is_err());
-        assert_eq!(checked(&vorbis), Some(Ok(())));
+        assert!(check_with(&nonsense, "ffmpeg", run_check).is_err());
+        assert_eq!(
+            check_with(&vorbis, "ffmpeg", |_, _| panic!("asked twice")),
+            Ok(())
+        );
 
         let tmp = tempfile::tempdir().unwrap();
         let dir = scratch(&tmp, "custom");

@@ -28,6 +28,8 @@ pub enum QueryField {
     Added,
     /// The file's modified date, in days ago.
     Modified,
+    /// The date the track came in, in days ago.
+    Intake,
     /// Whether the track has any. Their text isn't searched.
     Lyrics,
     TrackNo,
@@ -95,6 +97,7 @@ impl QueryField {
                     | QueryField::LastPlayed
                     | QueryField::Added
                     | QueryField::Modified
+                    | QueryField::Intake
             )
     }
 
@@ -142,6 +145,7 @@ const NAMED_FIELDS: &[(&str, QueryField)] = &[
     ("lastplayed", QueryField::LastPlayed),
     ("added", QueryField::Added),
     ("modified", QueryField::Modified),
+    ("intake", QueryField::Intake),
     ("lyrics", QueryField::Lyrics),
     ("track", QueryField::TrackNo),
     ("disc", QueryField::DiscNo),

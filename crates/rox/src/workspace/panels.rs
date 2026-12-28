@@ -1,4 +1,5 @@
 use super::*;
+use crate::panels::popover;
 
 thread_local! {
     static GRID_MENU: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -22,7 +23,7 @@ impl Drop for GridMenu {
 
 pub(crate) fn add_panel_submenu(
     menu: PopupMenu,
-    _owner: EntityId,
+    owner: EntityId,
     tab_panel: Option<WeakEntity<TabPanel>>,
     window: &mut Window,
     cx: &mut App,
@@ -33,6 +34,14 @@ pub(crate) fn add_panel_submenu(
 
     // Asked through a flag, since a tab group builds its menu mid-update and can't be read here.
     if GRID_MENU.get() {
+        return menu;
+    }
+
+    // An open card has an Add Panel of its own. This one would put a tab beside the card's button.
+    let carded = rox_panel_api::floating::cards(window, cx)
+        .iter()
+        .any(|card| composite::sits_in(owner, card.owner, cx));
+    if carded {
         return menu;
     }
 
@@ -152,6 +161,7 @@ pub(crate) fn apply_panel_preset(
                 return;
             };
 
+            let carded = popover::is_open(&old, cx);
             let swapped = match &tab_slot {
                 // Insert before remove: a group emptied even for a moment leaves its stack.
                 Some((tabs, ix)) => tabs.update(cx, |tabs, cx| {
@@ -190,6 +200,9 @@ pub(crate) fn apply_panel_preset(
                 named,
                 cx,
             );
+            if carded {
+                popover::open(&new, window, cx);
+            }
             rebuilt(new, cx);
         });
     });
@@ -517,6 +530,7 @@ pub(crate) fn register_panels(state: &AppState, workspace: WeakEntity<Workspace>
     composite!("overlay", OverlayPanel);
     // "depth" was this panel's old name; saved layouts still use it.
     composite!("depth", OverlayPanel);
+    composite!("popover", PopoverPanel);
     composite!("slide", SlidePanel);
     composite!("navigation", NavigationPanel);
 

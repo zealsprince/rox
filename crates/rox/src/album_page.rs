@@ -1,12 +1,17 @@
-//! The page that shows one album or one artist without playing it. A search shows it in place of
+//! The page that shows one album, artist or genre without playing it. A search shows it in place of
 //! its results, and Back on the first page returns to them.
 //!
 //! A page holds what the grids' tiles hold: an album is cut by album artist and title, an artist
-//! by album artist, or by the tracks' own artist for a name no album is filed under.
+//! by album artist, or by the tracks' own artist for a name no album is filed under. A genre is
+//! too big to list, so its page narrows it down by years and artists.
+
+mod genre;
+mod genre_view;
 
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use crate::quick_play;
 use crate::workspace::workspace_playing;
@@ -34,9 +39,11 @@ use rox_panel_api::panel::{self, AppState};
 use rox_panel_api::pin::Pin;
 use rox_panel_api::track_ui::track_columns;
 use rox_panel_kit::ui;
-use rox_playback::engine::shuffle_slice;
 use rox_services::catalog::{Library, LibraryEvent, read_failed};
 use rox_services::thumbs::Thumb;
+
+use genre::{Genre, Narrow, Whole};
+use genre_view::GenreView;
 
 /// The header's cover and portrait, larger from `WIDE` on.
 const COVER: (Pixels, Pixels) = (px(168.), px(208.));
@@ -59,20 +66,23 @@ pub(crate) enum Subject {
     Album { artist: String, title: String },
     /// An artist by name.
     Artist(String),
+    /// A genre by name.
+    Genre(String),
 }
 
 impl Subject {
-    fn pin(&self) -> Pin {
+    fn pin(&self) -> Option<Pin> {
         match self.clone() {
-            Subject::Album { artist, title } => Pin::Album { artist, title },
-            Subject::Artist(name) => Pin::Artist(name),
+            Subject::Album { artist, title } => Some(Pin::Album { artist, title }),
+            Subject::Artist(name) => Some(Pin::Artist(name)),
+            Subject::Genre(_) => None,
         }
     }
 
     fn name(&self) -> &str {
         match self {
             Subject::Album { title, .. } => title,
-            Subject::Artist(name) => name,
+            Subject::Artist(name) | Subject::Genre(name) => name,
         }
     }
 
@@ -80,6 +90,7 @@ impl Subject {
         match self {
             Subject::Album { artist, title } => library.album_rows(artist, title),
             Subject::Artist(name) => library.artist_rows(name),
+            Subject::Genre(name) => library.genre_rows(name),
         }
     }
 
@@ -98,6 +109,12 @@ impl Subject {
                 .map(|(artist, title)| Subject::Album { artist, title }),
 
             Subject::Artist(_) => library.shared_artist(&kept).map(Subject::Artist),
+
+            // Several shared genres leave open which of them it became.
+            Subject::Genre(_) => match library.shared_genres(&kept).as_mut_slice() {
+                [name] => Some(Subject::Genre(std::mem::take(name))),
+                _ => None,
+            },
         }
     }
 }
@@ -111,6 +128,18 @@ pub(crate) fn show(state: AppState, pin: Pin, window: &mut Window, cx: &mut App)
         Pin::Artist(name) => Subject::Artist(name),
         Pin::Playlist(_) => return,
     };
+
+    open(state, subject, Some(pin), window, cx);
+}
+
+/// Shows the genre `name` on its page in Search, also where a Query box filters the workspace:
+/// the genre's tag there says nothing its page does.
+pub(crate) fn show_genre(state: AppState, name: String, window: &mut Window, cx: &mut App) {
+    open(state, Subject::Genre(name), None, window, cx);
+}
+
+/// Opens the page of `subject`, or toggles the tag `pin` instead where that filters.
+fn open(state: AppState, subject: Subject, pin: Option<Pin>, window: &mut Window, cx: &mut App) {
     let asked = window.window_handle();
 
     // The menu that asked can belong to the view that's about to change, and neither a view nor
@@ -125,9 +154,9 @@ pub(crate) fn show(state: AppState, pin: Pin, window: &mut Window, cx: &mut App)
             return;
         };
         let searching = workspace.read(cx).quick_play_open();
-        let filters = !searching && shared_query::filters(&state.query, cx);
-        if filters {
-            shared_query::toggle_pin(&state, &pin, cx);
+        let filter = pin.filter(|_| !searching && shared_query::filters(&state.query, cx));
+        if let Some(pin) = &filter {
+            shared_query::toggle_pin(&state, pin, cx);
         }
 
         handle
@@ -135,7 +164,7 @@ pub(crate) fn show(state: AppState, pin: Pin, window: &mut Window, cx: &mut App)
                 if handle != asked {
                     window.activate_window();
                 }
-                if !filters {
+                if filter.is_none() {
                     workspace.update(cx, |ws, cx| ws.show_quick_play_page(subject, window, cx));
                 }
             })
@@ -200,6 +229,18 @@ enum Body {
         name: Name,
         tiles: Vec<Tile>,
     },
+    Genre(Genre),
+}
+
+impl Body {
+    /// The albums of the wall, none for an album's own page.
+    fn tiles(&self) -> &[Tile] {
+        match self {
+            Body::Album { .. } => &[],
+            Body::Artist { tiles, .. } => tiles,
+            Body::Genre(genre) => &genre.tiles,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -211,13 +252,15 @@ struct Page {
 }
 
 impl Page {
-    /// `None` for no rows. `rows` come in canonical order, as the cuts have them.
-    fn of(projection: &Projection, subject: &Subject, rows: Vec<u32>) -> Option<Page> {
+    /// `None` for no rows. `rows` come in canonical order, as the cuts have them. `narrow` is for
+    /// a genre.
+    fn of(
+        projection: &Projection,
+        subject: &Subject,
+        narrow: &Narrow,
+        rows: Vec<u32>,
+    ) -> Option<Page> {
         let first = projection.resolve(*rows.first()?);
-        let total_ms = rows
-            .iter()
-            .map(|&row| u64::from(projection.duration_ms[row as usize]))
-            .sum();
 
         let (rows, body) = match subject {
             Subject::Album { .. } => {
@@ -253,13 +296,35 @@ impl Page {
 
                 (rows, Body::Artist { name, tiles })
             }
+
+            Subject::Genre(name) => {
+                let name = projection.genre_named(name)?;
+                let whole = Whole::of(projection, name, &rows);
+
+                return Some(Page::genre(projection, Rc::new(whole), narrow.clone()));
+            }
         };
 
-        Some(Page {
+        Some(Page::with(projection, rows, body))
+    }
+
+    fn genre(projection: &Projection, whole: Rc<Whole>, narrow: Narrow) -> Page {
+        let (rows, genre) = Genre::of(projection, whole, narrow);
+
+        Page::with(projection, rows, Body::Genre(genre))
+    }
+
+    fn with(projection: &Projection, rows: Vec<u32>, body: Body) -> Page {
+        let total_ms = rows
+            .iter()
+            .map(|&row| u64::from(projection.duration_ms[row as usize]))
+            .sum();
+
+        Page {
             rows,
             total_ms,
             body,
-        })
+        }
     }
 
     /// The page's subject as the library spells it.
@@ -274,6 +339,8 @@ impl Page {
             },
 
             Body::Artist { name, .. } => Subject::Artist(name.text.clone()),
+
+            Body::Genre(genre) => Subject::Genre(genre.name().to_string()),
         })
     }
 
@@ -292,9 +359,15 @@ impl Page {
     fn len(&self) -> usize {
         match &self.body {
             Body::Album { lines, .. } => lines.len(),
-            Body::Artist { tiles, .. } => tiles.len(),
+            body => body.tiles().len(),
         }
     }
+}
+
+fn ids_of(projection: &Projection, rows: &[u32]) -> Vec<i64> {
+    rows.iter()
+        .map(|&row| projection.db_id[row as usize])
+        .collect()
 }
 
 /// The first year a track of the album has.
@@ -326,12 +399,6 @@ fn lines(projection: &Projection, rows: &[u32]) -> Vec<Line> {
 /// An artist's albums, the newest first, those with no date after them and the tracks on no
 /// album last. The rows come back in that order.
 fn tiles(projection: &Projection, rows: &[u32]) -> (Vec<u32>, Vec<Tile>) {
-    let album = |row: u32| {
-        (
-            projection.album_artist[row as usize],
-            projection.album[row as usize],
-        )
-    };
     let released = |run: &[u32]| {
         run.iter()
             .map(|&row| row as usize)
@@ -346,13 +413,28 @@ fn tiles(projection: &Projection, rows: &[u32]) -> (Vec<u32>, Vec<Tile>) {
             .min()
     };
 
-    let mut runs: Vec<&[u32]> = rows.chunk_by(|&a, &b| album(a) == album(b)).collect();
+    let mut runs: Vec<&[u32]> = rows
+        .chunk_by(|&a, &b| album_of(projection, a) == album_of(projection, b))
+        .collect();
     runs.sort_by_cached_key(|run| {
         let loose = projection.resolve(run[0]).album.is_empty();
         (loose, std::cmp::Reverse(released(run)))
     });
 
-    let mut laid = Vec::with_capacity(rows.len());
+    laid(projection, runs)
+}
+
+/// The symbols that tell an album from another.
+fn album_of(projection: &Projection, row: u32) -> (u32, u32) {
+    (
+        projection.album_artist[row as usize],
+        projection.album[row as usize],
+    )
+}
+
+/// The rows of `runs` one after another, and a tile for each.
+fn laid(projection: &Projection, runs: Vec<&[u32]>) -> (Vec<u32>, Vec<Tile>) {
+    let mut laid = Vec::with_capacity(runs.iter().map(|run| run.len()).sum());
     let tiles = runs
         .into_iter()
         .map(|run| {
@@ -424,6 +506,16 @@ pub(crate) enum PageEvent {
     Left,
     /// Something on the page was played or queued by a click on it.
     Picked,
+    /// The page's tracks went to Power Search.
+    Taken,
+}
+
+/// A page Back returns to, as it was left.
+struct Left {
+    subject: Subject,
+    cursor: Option<usize>,
+    narrow: Narrow,
+    view: GenreView,
 }
 
 pub(crate) struct AlbumPage {
@@ -435,8 +527,10 @@ pub(crate) struct AlbumPage {
     page: Option<Page>,
     /// The tracks the page last held, to find it again when their tags change its name.
     held: Vec<i64>,
-    /// The pages Back returns to, each with where the cursor was.
-    trail: Vec<(Subject, Option<usize>)>,
+    trail: Vec<Left>,
+    /// What a genre's page is narrowed down to.
+    narrow: Narrow,
+    genre: GenreView,
     cursor: Option<usize>,
     lanes: usize,
     /// The path a cover is stored under, by track.
@@ -489,6 +583,8 @@ impl AlbumPage {
             page: None,
             held: Vec::new(),
             trail: Vec::new(),
+            narrow: Narrow::default(),
+            genre: GenreView::default(),
             cursor: None,
             lanes: 1,
             art: HashMap::new(),
@@ -513,14 +609,19 @@ impl AlbumPage {
         }
 
         let left = std::mem::replace(&mut self.subject, subject);
-        self.trail.push((left, self.cursor));
+        self.trail.push(Left {
+            subject: left,
+            cursor: self.cursor,
+            narrow: std::mem::take(&mut self.narrow),
+            view: std::mem::take(&mut self.genre),
+        });
         self.turn(None, window, cx);
     }
 
     /// What Back returns to: the page before this one, or the search it opened over.
     pub(crate) fn back_label(&self) -> SharedString {
         match self.trail.last() {
-            Some((subject, _)) if !subject.name().is_empty() => subject.name().to_string().into(),
+            Some(left) if !left.subject.name().is_empty() => left.subject.name().to_string().into(),
             Some(_) => rox_i18n::t!("album-page-no-album"),
             None if self.modal => rox_i18n::t!("menu-quick-play"),
             None => rox_i18n::t!("menu-power-search"),
@@ -536,13 +637,15 @@ impl AlbumPage {
     }
 
     pub(crate) fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((subject, cursor)) = self.trail.pop() else {
+        let Some(left) = self.trail.pop() else {
             cx.emit(PageEvent::Left);
             return;
         };
 
-        self.subject = subject;
-        self.turn(cursor, window, cx);
+        self.subject = left.subject;
+        self.narrow = left.narrow;
+        self.genre = left.view;
+        self.turn(left.cursor, window, cx);
     }
 
     fn turn(&mut self, cursor: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
@@ -552,7 +655,10 @@ impl AlbumPage {
         self.load(cx);
 
         self.cursor = cursor.filter(|&ix| ix < self.page.as_ref().map_or(0, Page::len));
-        self.scroll_to_cursor();
+        // A genre's page keeps its own place.
+        if !matches!(self.subject, Subject::Genre(_)) {
+            self.scroll_to_cursor();
+        }
 
         // The control that turned the page can be gone from the new one, and its focus with it.
         window.focus(&self.focus);
@@ -582,14 +688,13 @@ impl AlbumPage {
 
         self.page = None;
         if let Some(projection) = library.projection() {
-            self.page = Page::of(projection, &self.subject, rows);
+            self.page = Page::of(projection, &self.subject, &self.narrow, rows);
 
             if let Some(page) = &self.page {
-                self.held = page
-                    .rows
-                    .iter()
-                    .map(|&row| projection.db_id[row as usize])
-                    .collect();
+                self.held = ids_of(projection, &page.rows);
+                if let Body::Genre(genre) = &page.body {
+                    self.narrow = genre.narrow.clone();
+                }
                 if let Some(subject) = page.subject(projection) {
                     self.subject = subject;
                 }
@@ -660,16 +765,18 @@ impl AlbumPage {
     }
 
     fn play_all(&mut self, cx: &mut Context<Self>) {
-        let ids = self.all_ids();
+        let ids = match &self.page {
+            Some(page) if matches!(page.body, Body::Genre(_)) => {
+                panel::genre_ids(&self.state, &page.rows, cx)
+            }
+            _ => self.all_ids(),
+        };
         self.play_whole(&ids, self.subject.name().to_string(), cx);
     }
 
     /// Plays the page shuffled once, leaving the player's own shuffle as it is.
     fn play_shuffled(&mut self, cx: &mut Context<Self>) {
-        let mut ids = self.held.clone();
-        shuffle_slice(&mut ids);
-        ids.truncate(QUEUE_CAP);
-
+        let ids = panel::shuffled_ids(&self.state, self.held.clone(), None, cx);
         let Some(keys) = self.keys(&ids, cx) else {
             return;
         };
@@ -722,6 +829,7 @@ impl AlbumPage {
             return;
         };
         let line = match self.page.as_ref().map(|page| &page.body) {
+            Some(Body::Genre(_)) => return self.genre.show_line(cursor / self.lanes.max(1)),
             Some(Body::Artist { .. }) => cursor / self.lanes.max(1),
             _ => cursor,
         };
@@ -753,9 +861,7 @@ impl AlbumPage {
                 })
             }
 
-            Body::Artist { tiles, .. } => {
-                wall_nav(&keystroke.key, self.cursor, tiles.len(), self.lanes)
-            }
+            body => wall_nav(&keystroke.key, self.cursor, body.tiles().len(), self.lanes),
         };
         if let Some(ix) = moved {
             cx.stop_propagation();
@@ -774,17 +880,18 @@ impl AlbumPage {
                 }
             }
 
-            Some(Body::Artist { .. }) => self.open_tile(ix, window, cx),
+            Some(_) => self.open_tile(ix, window, cx),
 
             None => {}
         }
     }
 
     fn open_tile(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Body::Artist { tiles, .. }) = self.page.as_ref().map(|page| &page.body) else {
-            return;
-        };
-        let Some(tile) = tiles.get(ix) else {
+        let Some(tile) = self
+            .page
+            .as_ref()
+            .and_then(|page| page.body.tiles().get(ix))
+        else {
             return;
         };
 
@@ -824,12 +931,16 @@ impl AlbumPage {
     /// The page's picture: the album's cover, or the artist's portrait with a cover standing in
     /// while there's none.
     fn picture(&mut self, side: Pixels, cx: &mut Context<Self>) -> Div {
+        if matches!(self.subject, Subject::Genre(_)) {
+            return self.collage(side, cx);
+        }
+
         let portrait = match &self.subject {
             Subject::Artist(name) => self
                 .state
                 .portraits
                 .update(cx, |portraits, cx| portraits.get(name, cx)),
-            Subject::Album { .. } => None,
+            _ => None,
         };
         let id = {
             let library = self.state.library.read(cx);
@@ -849,7 +960,7 @@ impl AlbumPage {
 
         match self.subject {
             Subject::Album { .. } => framed(image, side, tokens::RADIUS, icons::MUSIC),
-            Subject::Artist(_) => framed(image, side, side / 2., icons::USER),
+            _ => framed(image, side, side / 2., icons::USER),
         }
     }
 
@@ -879,7 +990,7 @@ impl AlbumPage {
         let pick = |(small, large)| if room >= WIDE { large } else { small };
         let side = match self.subject {
             Subject::Album { .. } => pick(COVER),
-            Subject::Artist(_) => pick(PORTRAIT),
+            _ => pick(PORTRAIT),
         };
         let picture = self.picture(side, cx);
         let Some(page) = &self.page else {
@@ -899,17 +1010,25 @@ impl AlbumPage {
                     facts.push(year.to_string());
                 }
 
-                (title, (!artist.text.is_empty()).then_some(artist))
+                (
+                    title.clone(),
+                    (!artist.text.is_empty()).then(|| artist.clone()),
+                )
             }
 
             Body::Artist { name, tiles } => {
                 let albums = tiles.len() as u64;
                 facts.push(rox_i18n::t!("status-count-albums", count = albums).to_string());
 
-                (name, None)
+                (name.clone(), None)
             }
+
+            Body::Genre(genre) => (Name::of(genre.name(), ""), None),
         };
         facts.push(rox_i18n::t!("status-count-tracks", count = tracks).to_string());
+        if let Body::Genre(genre) = &page.body {
+            facts.extend(genre_view::facts(genre));
+        }
         if page.total_ms > 0 {
             facts.push(fmt_total(page.total_ms));
         }
@@ -918,9 +1037,11 @@ impl AlbumPage {
             true => rox_i18n::t!("album-page-no-album").into_any_element(),
             false => title.shown().into_any_element(),
         };
-        let artist = artist
-            .cloned()
-            .map(|artist| self.artist_link(artist, window, cx));
+        let narrowed = match &page.body {
+            Body::Genre(genre) => genre_view::narrowed(genre),
+            _ => None,
+        };
+        let artist = artist.map(|artist| self.artist_link(artist, window, cx));
 
         div()
             .flex_none()
@@ -948,6 +1069,11 @@ impl AlbumPage {
                             .child(heading),
                     )
                     .children(artist)
+                    .children(narrowed.map(|line| {
+                        div()
+                            .text_color(palette::accent())
+                            .child(SharedString::from(line))
+                    }))
                     .child(
                         div()
                             .text_color(palette::text_muted())
@@ -993,6 +1119,8 @@ impl AlbumPage {
     }
 
     fn actions(&self, cx: &mut Context<Self>) -> Div {
+        let (play, queue) = self.action_labels();
+
         div()
             .pt(tokens::SPACE_SM)
             .flex()
@@ -1001,7 +1129,7 @@ impl AlbumPage {
             .gap(tokens::SPACE_SM)
             .child(
                 ui::small_button(
-                    rox_i18n::t!("library-play"),
+                    play,
                     icons::PLAY,
                     false,
                     cx.listener(|this, _, _, cx| this.play_all(cx)),
@@ -1019,12 +1147,10 @@ impl AlbumPage {
             )
             .child(
                 ui::small_button(
-                    rox_i18n::t!("panel-add-to-queue"),
+                    queue,
                     icons::LIST_MUSIC,
                     false,
-                    cx.listener(|this, _, _, cx| {
-                        panel::queue_tracks(&this.state, &this.all_ids(), false, cx)
-                    }),
+                    cx.listener(|this, _, _, cx| this.queue_all(cx)),
                 )
                 .keyed("album-page-queue"),
             )
@@ -1049,7 +1175,8 @@ impl AlbumPage {
                 (list, tall)
             }
 
-            Body::Artist { tiles, .. } => {
+            body => {
+                let tiles = body.tiles();
                 let width = f32::from(self.room(window)) - 2. * WALL_PAD;
                 let (across, side) = wall(width);
                 let count = tiles.len().div_ceil(across);
@@ -1275,16 +1402,14 @@ impl AlbumPage {
     }
 
     fn tile(&mut self, ix: usize, side: Pixels, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let Some(Page {
-            body: Body::Artist { tiles, .. },
-            ..
-        }) = &self.page
-        else {
-            return None;
-        };
+        let body = &self.page.as_ref()?.body;
         let Tile {
-            title, year, rows, ..
-        } = tiles.get(ix)?.clone();
+            artist,
+            title,
+            year,
+            rows,
+        } = body.tiles().get(ix)?.clone();
+        let by = matches!(body, Body::Genre(_)) && !artist.is_empty();
 
         let loose = title.text.is_empty();
         let first = self.held.get(rows.start).copied()?;
@@ -1297,6 +1422,7 @@ impl AlbumPage {
             false => title.shown().into_any_element(),
         };
         let line = match year {
+            _ if by => artist.into(),
             0 => rox_i18n::t!("status-count-tracks", count = rows.len() as u64),
             year => year.to_string().into(),
         };
@@ -1411,9 +1537,26 @@ impl AlbumPage {
         cx: &mut Context<PopupMenu>,
         play: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> PopupMenu {
+        Self::menu_by(this, menu, (ids, None), window, cx, play)
+    }
+
+    /// [`Self::menu`] on the tracks of an artist, whose page it offers by that name.
+    fn menu_by(
+        this: &Entity<Self>,
+        menu: PopupMenu,
+        (ids, artist): (Vec<i64>, Option<String>),
+        window: &mut Window,
+        cx: &mut Context<PopupMenu>,
+        play: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> PopupMenu {
         let state = this.read(cx).state.clone();
         let extras = panel::Extras {
-            showing: Some(this.read(cx).subject.pin()),
+            showing: this.read(cx).subject.pin(),
+            showing_genre: match &this.read(cx).subject {
+                Subject::Genre(name) => Some(name.clone()),
+                _ => None,
+            },
+            artist,
             pages: true,
             ..panel::Extras::default()
         };
@@ -1441,6 +1584,10 @@ impl AlbumPage {
         let bare = div().flex_1().min_h(px(180.)).flex();
 
         match library_wait::face(phase, self.page.is_some(), false) {
+            Face::Rows if matches!(self.subject, Subject::Genre(_)) => {
+                room.flex_col().child(self.genre_body(window, cx))
+            }
+
             Face::Rows => room
                 .flex_col()
                 .child(self.header_with_menu(window, cx))
@@ -1542,11 +1689,13 @@ mod tests {
                 let unit = units.artist(&p, name);
                 (units, unit)
             }
+
+            Subject::Genre(_) => unreachable!("genre.rs has its own"),
         };
         let rows = unit
             .map(|unit| units.rows(unit).to_vec())
             .unwrap_or_default();
-        let page = Page::of(&p, subject, rows);
+        let page = Page::of(&p, subject, &Narrow::default(), rows);
 
         (p, page)
     }

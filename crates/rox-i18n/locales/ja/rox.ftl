@@ -997,6 +997,7 @@ genre-page-undated = { $count } 曲に年がありません
 genre-page-more = もっと表示
 genre-page-fewer = 表示を減らす
 genre-page-related = 関連ジャンル
+genre-page-empty = このジャンルの曲はライブラリにありません。
 genre-page-queue-some = { $total } 曲中 { $count } 曲をキューに追加
 library-empty-title = 音楽フォルダーを開く
 library-empty-note = ライブラリに読み込まれます (flac, mp3, ogg, opus, m4a, aac, wav, aiff, wv, ape, mpc)

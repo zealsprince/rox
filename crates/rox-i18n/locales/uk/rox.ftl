@@ -1052,6 +1052,7 @@ genre-page-undated = Треків без року: { $count }
 genre-page-more = Показати більше
 genre-page-fewer = Показати менше
 genre-page-related = Схожі жанри
+genre-page-empty = У медіатеці немає треків цього жанру.
 genre-page-queue-some = Додати в чергу { $count } з { $total }
 library-empty-title = Відкрийте музичну теку
 library-empty-note = Вона потрапить у медіатеку при скануванні (flac, mp3, ogg, opus, m4a, aac, wav, aiff, wv, ape, mpc)

@@ -1672,7 +1672,6 @@ impl BiographyPanel {
             );
         }
         if self.config.tags && !info.tags.is_empty() {
-            let query = self.state.query.clone();
             content = content.child(
                 div()
                     .flex()
@@ -1683,7 +1682,7 @@ impl BiographyPanel {
                         info.tags
                             .iter()
                             .enumerate()
-                            .map(|(i, tag)| tag_chip(i, tag.clone(), query.clone())),
+                            .map(|(i, tag)| tag_chip(i, tag.clone(), self.state.clone())),
                     ),
             );
         }
@@ -2310,14 +2309,14 @@ fn loading(text: impl Into<SharedString>) -> Div {
         .child(div().child(text.into()))
 }
 
-fn tag_chip(i: usize, tag: String, query: Entity<SharedQuery>) -> gpui::AnyElement {
+fn tag_chip(i: usize, tag: String, state: AppState) -> gpui::AnyElement {
     let value = tag.clone();
     chip(tag)
         .id(("biography-tag", i))
         .cursor_pointer()
         .hover(|d| d.text_color(palette::accent()))
         .on_click(move |_, window, cx| {
-            shared_query::find_pick(&query, FilterField::Genre, &value, window, cx)
+            rox_panel_api::openers::show_genre(state.clone(), value.clone(), window, cx)
         })
         .into_any_element()
 }

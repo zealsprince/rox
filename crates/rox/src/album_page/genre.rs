@@ -409,7 +409,7 @@ mod tests {
     use rox_library::{TrackRow, store};
 
     use super::*;
-    use crate::album_page::Body;
+    use crate::album_page::{Body, Subject};
 
     fn track(artist: &str, album: &str, genre: &str, year: u16) -> TrackRow {
         TrackRow {
@@ -424,6 +424,11 @@ mod tests {
     }
 
     fn library(tracks: Vec<TrackRow>) -> Projection {
+        load(tracks, true)
+    }
+
+    /// `fold` is whether casings of a name are one name.
+    fn load(tracks: Vec<TrackRow>, fold: bool) -> Projection {
         let rows: Vec<TrackRow> = tracks
             .into_iter()
             .enumerate()
@@ -437,7 +442,7 @@ mod tests {
         store::init_schema(&conn).unwrap();
         store::insert_batch(&mut conn, &rows).unwrap();
 
-        Projection::load_serial(&conn, true).unwrap()
+        Projection::load_serial(&conn, fold).unwrap()
     }
 
     fn page(p: &Projection, name: &str, narrow: Narrow) -> (Vec<u32>, Genre) {
@@ -453,6 +458,22 @@ mod tests {
             Body::Genre(genre) => (page.rows, genre),
             _ => panic!("a genre"),
         }
+    }
+
+    /// What a click on a tag `name` from outside the library opens: the genre's name and its
+    /// tracks, `None` for the empty page.
+    fn opened(p: &Projection, name: &str) -> Option<(String, usize)> {
+        let mut subject = Subject::Genre(name.into());
+        let mut rows = p.filter_genre(subject.name());
+        if rows.is_empty()
+            && let Some(cased) = subject.cased(p)
+        {
+            rows = p.filter_genre(cased.name());
+            subject = cased;
+        }
+        let page = Page::of(p, &subject, &Narrow::default(), rows)?;
+
+        Some((page.subject(p)?.name().to_string(), page.rows.len()))
     }
 
     fn years(first: u16, last: u16) -> Narrow {
@@ -510,6 +531,32 @@ mod tests {
             [("Two", 2), ("One", 1), ("Three", 1), ("", 1)]
         );
         assert_eq!((genre.artist_count, genre.album_count), (2, 3));
+    }
+
+    #[test]
+    fn a_genre_no_track_has_is_an_empty_page() {
+        assert_eq!(opened(&rock(), "Shoegaze"), None);
+        assert_eq!(opened(&rock(), "Roc"), None, "a part of a name isn't it");
+    }
+
+    #[test]
+    fn a_tag_finds_its_genre_in_any_casing() {
+        for fold in [true, false] {
+            let p = load(vec![track("Ann", "One", "Shoegaze; Pop", 2000)], fold);
+
+            assert_eq!(opened(&p, "shoegaze"), Some(("Shoegaze".into(), 1)));
+        }
+    }
+
+    #[test]
+    fn an_empty_page_fills_in_when_a_track_gets_the_genre() {
+        let tagged = |genre| load(vec![track("Ann", "One", genre, 2000)], false);
+
+        assert_eq!(opened(&tagged("Pop"), "shoegaze"), None);
+        assert_eq!(
+            opened(&tagged("Pop; Shoegaze"), "shoegaze"),
+            Some(("Shoegaze".into(), 1))
+        );
     }
 
     #[test]

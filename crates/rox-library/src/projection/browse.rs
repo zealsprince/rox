@@ -286,6 +286,19 @@ impl Projection {
         Some(&terms.strings[at as usize])
     }
 
+    /// The genre `name` spells in any casing, also where the library tells casings apart. Of
+    /// several it's the one with the most tracks.
+    pub fn genre_in_any_case(&self, name: &str) -> Option<&str> {
+        let name = crate::genre::resolve(name).to_lowercase();
+        let spelled = |hit: &GenreHit| self.genre_terms().strings[hit.genre as usize].as_str();
+
+        self.distinct_genres()
+            .iter()
+            .filter(|hit| spelled(hit).to_lowercase() == name)
+            .max_by_key(|hit| hit.tracks)
+            .map(spelled)
+    }
+
     pub fn filter_genre(&self, genre: &str) -> Vec<u32> {
         let ok = self.tags_holding(genre);
         if !ok.contains(&true) {

@@ -997,6 +997,7 @@ genre-page-undated = { $count } 首曲目没有年份
 genre-page-more = 显示更多
 genre-page-fewer = 显示更少
 genre-page-related = 相关流派
+genre-page-empty = 媒体库中没有该流派的曲目。
 genre-page-queue-some = 将 { $total } 首中的 { $count } 首加入队列
 library-empty-title = 打开音乐文件夹
 library-empty-note = 它会被扫描进媒体库（flac、mp3、ogg、opus、m4a、aac、wav、aiff、wv、ape、mpc）

@@ -1019,6 +1019,7 @@ genre-page-undated = { $count ->
 genre-page-more = Mehr anzeigen
 genre-page-fewer = Weniger anzeigen
 genre-page-related = Verwandte Genres
+genre-page-empty = Kein Titel in der Bibliothek hat dieses Genre.
 genre-page-queue-some = { $count } von { $total } zur Warteschlange hinzufügen
 library-empty-title = Musikordner öffnen
 library-empty-note = Er wird in die Bibliothek eingelesen (flac, mp3, ogg, opus, m4a, aac, wav, aiff, wv, ape, mpc)

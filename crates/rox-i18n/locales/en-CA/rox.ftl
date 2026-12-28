@@ -1050,6 +1050,7 @@ genre-page-undated = { $count ->
 genre-page-more = Show More
 genre-page-fewer = Show Fewer
 genre-page-related = Related Genres
+genre-page-empty = No tracks in the library have this genre.
 genre-page-queue-some = Add { $count } of { $total } to Queue
 library-empty-title = Open a music folder
 library-empty-note = It gets scanned into the library (flac, mp3, ogg, opus, m4a, aac, wav, aiff, wv, ape, mpc)

@@ -94,6 +94,17 @@ impl Subject {
         }
     }
 
+    /// The genre the library has by this name in another casing: tags from outside the library
+    /// come in their own.
+    fn cased(&self, projection: &Projection) -> Option<Subject> {
+        match self {
+            Subject::Genre(name) => projection
+                .genre_in_any_case(name)
+                .map(|name| Subject::Genre(name.to_string())),
+            _ => None,
+        }
+    }
+
     /// Where the tracks `ids` went when nothing goes by this name any more, after an edit of
     /// their tags.
     fn followed(&self, library: &Library, ids: &[i64]) -> Option<Subject> {
@@ -680,7 +691,10 @@ impl AlbumPage {
         let library = self.state.library.read(cx);
         let mut rows = self.subject.rows(library);
         if rows.is_empty()
-            && let Some(moved) = self.subject.followed(library, &self.held)
+            && let Some(moved) = self
+                .subject
+                .followed(library, &self.held)
+                .or_else(|| self.subject.cased(library.projection()?))
         {
             rows = moved.rows(library);
             self.subject = moved;
@@ -1597,6 +1611,10 @@ impl AlbumPage {
             Face::Wait => bare
                 .track_focus(&self.focus)
                 .child(library_wait::wait(&self.wait)),
+
+            Face::Bare if matches!(self.subject, Subject::Genre(_)) => {
+                bare.track_focus(&self.focus).child(self.genre_missing(cx))
+            }
 
             _ => bare
                 .track_focus(&self.focus)

@@ -39,7 +39,7 @@ use crate::panel::{
 };
 use crate::panel_settings;
 use crate::player::fmt_time;
-use crate::query::shared_query::{self, SharedQuery};
+use crate::query::shared_query;
 use crate::selection::SelectionEvent;
 use crate::settings::ui as settings_ui;
 use crate::source::{ResolvedTrack, TrackSource};
@@ -620,9 +620,10 @@ enum Search {
 }
 
 /// Where a click on a value goes: into the workspace's filter, or to Search where nothing filters.
+/// A genre goes to its page either way.
 #[derive(Clone)]
 struct Finds {
-    query: Entity<SharedQuery>,
+    state: AppState,
     /// Whether a click filters the workspace.
     filters: bool,
     /// The pages Search opens for the track's artist and album.
@@ -662,7 +663,7 @@ impl Finds {
         });
 
         Finds {
-            query: state.query.clone(),
+            state: state.clone(),
             filters,
             page,
         }
@@ -670,10 +671,10 @@ impl Finds {
 
     /// Marks a value as clickable, by what the click does. It lights up with the value, in the
     /// hover group `group`.
-    fn mark(&self, group: SharedString) -> Svg {
-        let icon = match self.filters {
-            true => icons::FUNNEL,
-            false => icons::SEARCH,
+    fn mark(&self, search: Search, group: SharedString) -> Svg {
+        let icon = match (search, self.filters) {
+            (Search::Pick(FilterField::Genre), _) | (_, false) => icons::SEARCH,
+            (_, true) => icons::FUNNEL,
         };
 
         svg()
@@ -695,9 +696,16 @@ impl Finds {
             return;
         }
 
+        let query = &self.state.query;
         match search {
-            Search::Pick(field) => shared_query::find_pick(&self.query, field, value, window, cx),
-            Search::Term(field) => shared_query::find_term(&self.query, field, value, window, cx),
+            Search::Pick(FilterField::Genre) => rox_panel_api::openers::show_genre(
+                self.state.clone(),
+                value.to_string(),
+                window,
+                cx,
+            ),
+            Search::Pick(field) => shared_query::find_pick(query, field, value, window, cx),
+            Search::Term(field) => shared_query::find_term(query, field, value, window, cx),
         }
     }
 }
@@ -3623,6 +3631,7 @@ impl FieldRow {
                         .child(SharedString::from(tag.clone()));
                     row = match query {
                         Some(query) => {
+                            let genre = Search::Pick(FilterField::Genre);
                             let query = query.clone();
                             let value = tag.clone();
                             let group = SharedString::from(format!("metadata-tag-{id}"));
@@ -3633,11 +3642,10 @@ impl FieldRow {
                                     .flex_row()
                                     .items_center()
                                     .gap(tokens::SPACE_XS)
-                                    .child(query.mark(group))
+                                    .child(query.mark(genre, group))
                                     .cursor_pointer()
                                     .hover(|d| d.text_color(palette::accent()))
                                     .on_click(move |_, window, cx| {
-                                        let genre = Search::Pick(FilterField::Genre);
                                         query.find(genre, &value, window, cx)
                                     }),
                             )
@@ -3728,7 +3736,7 @@ fn value_cell(
         let id = *next_id;
         *next_id += 1;
         let group = SharedString::from(format!("metadata-value-{id}"));
-        let mark = query.mark(group.clone());
+        let mark = query.mark(search, group.clone());
         let query = query.clone();
         let value = term.clone();
         row = row.child(

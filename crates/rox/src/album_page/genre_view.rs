@@ -374,6 +374,44 @@ impl AlbumPage {
             ))
     }
 
+    /// Stands in for the page of a genre no track has.
+    pub(super) fn genre_missing(&self, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex_1()
+            .min_w_0()
+            .p(px(WALL_PAD))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(tokens::SPACE_XS)
+            .text_center()
+            .child(
+                div()
+                    .max_w_full()
+                    .line_clamp(3)
+                    .child(self.subject.name().to_string()),
+            )
+            .child(
+                div()
+                    .text_color(palette::text_muted())
+                    .child(rox_i18n::t!("genre-page-empty")),
+            )
+            .child(
+                div().pt(tokens::SPACE_SM).child(
+                    ui::small_button(
+                        rox_i18n::t!("tag-genres-heading"),
+                        icons::TAG,
+                        false,
+                        cx.listener(|this, _, _, cx| {
+                            crate::genre_tagger::open(this.state.clone(), cx)
+                        }),
+                    )
+                    .keyed("genre-page-tag"),
+                ),
+            )
+    }
+
     pub(super) fn genre_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let header = self.header_with_menu(window, cx);
         let years = self.years_section(window, cx);

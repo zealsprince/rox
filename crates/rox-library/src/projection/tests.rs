@@ -2167,6 +2167,16 @@ fn a_genre_is_found_by_any_casing_only_when_they_are_one() {
 }
 
 #[test]
+fn any_casing_finds_the_spelling_most_tracks_have() {
+    for fold in [true, false] {
+        let p = tagged(&["rock", "Rock; Jazz", "Rock"], fold);
+
+        assert_eq!(p.genre_in_any_case("ROCK"), Some("Rock"));
+        assert_eq!(p.genre_in_any_case("Roc"), None);
+    }
+}
+
+#[test]
 fn a_genre_leads_when_the_query_is_its_name_or_asks_for_genres_alone() {
     let p = tagged(&["Metal", "Heavy Metal", "Drum & Bass"], false);
     let leading = |query: &str| -> Vec<String> {

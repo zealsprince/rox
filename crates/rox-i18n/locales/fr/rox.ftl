@@ -1034,6 +1034,7 @@ genre-page-undated = { $count ->
 genre-page-more = Afficher plus
 genre-page-fewer = Afficher moins
 genre-page-related = Genres proches
+genre-page-empty = Aucune piste de la bibliothèque n'a ce genre.
 genre-page-queue-some = Ajouter { $count } sur { $total } à la file
 library-empty-title = Ouvrir un dossier de musique
 library-empty-note = Il sera analysé dans la bibliothèque (flac, mp3, ogg, opus, m4a, aac, wav, aiff, wv, ape, mpc)

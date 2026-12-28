@@ -6,7 +6,7 @@ use gpui::{Context, Entity, EventEmitter, SharedString, Subscription};
 use rox_library::cue::{Origin, PLUGIN_PREFIX, TrackKey};
 use rox_library::listen_time::Context as ListenContext;
 use rox_library::store::TrackMeta;
-use rox_library::text_tags::first_name;
+use rox_library::text_tags::{first_name, scrobbled_album_artist};
 use rox_playback::IcyTitle;
 
 use rox_core::settings::{self, Lastfm, LastfmSession, PluginRecord, Settings, clamp_threshold};
@@ -234,6 +234,8 @@ pub struct Crossed {
     pub key: TrackKey,
     pub title: String,
     pub artist: String,
+    pub album_artist: String,
+    pub artist_ids: String,
     pub album: String,
     pub started: u64,
     pub duration_secs: Option<f64>,
@@ -243,6 +245,8 @@ pub struct Started {
     pub key: TrackKey,
     pub title: String,
     pub artist: String,
+    pub album_artist: String,
+    pub artist_ids: String,
     pub album: String,
     pub duration_secs: Option<f64>,
 }
@@ -250,6 +254,7 @@ pub struct Started {
 fn started_event(
     key: &TrackKey,
     meta: Option<&TrackMeta>,
+    artist_ids: &str,
     duration: Option<f64>,
 ) -> Option<Started> {
     let meta = meta?;
@@ -257,6 +262,8 @@ fn started_event(
         key: key.clone(),
         title: meta.title.clone(),
         artist: meta.artist.clone(),
+        album_artist: meta.album_artist.clone(),
+        artist_ids: artist_ids.to_string(),
         album: meta.album.clone(),
         duration_secs: duration,
     })
@@ -330,6 +337,8 @@ fn crossed_event(watch: &Watch) -> Crossed {
         key: watch.key.clone(),
         title: watch.tag(|m| &m.title),
         artist: watch.tag(|m| &m.artist),
+        album_artist: watch.tag(|m| &m.album_artist),
+        artist_ids: watch.artist_ids.clone(),
         album: watch.tag(|m| &m.album),
         started: watch.started,
         duration_secs: watch.duration,
@@ -396,6 +405,8 @@ struct Watch {
     key: TrackKey,
     id: Option<i64>,
     meta: Option<TrackMeta>,
+    /// The file's own, so blank while a stream's title stands in for the tags.
+    artist_ids: String,
     duration: Option<f64>,
     started: u64,
     played: f64,
@@ -1094,6 +1105,11 @@ impl Scrobbler {
             None => (None, None),
         };
 
+        let artist_ids = match (id, live) {
+            (Some(id), None) if self.scrobbling => self.library.read(cx).artist_ids(id),
+            _ => String::new(),
+        };
+
         let meta = match live {
             Some(title) => Some(live_tags(meta, title)),
 
@@ -1103,7 +1119,7 @@ impl Scrobbler {
 
         if self.scrobbling
             && may_scrobble
-            && let Some(event) = started_event(&key, meta.as_ref(), duration)
+            && let Some(event) = started_event(&key, meta.as_ref(), &artist_ids, duration)
         {
             cx.emit(event);
         }
@@ -1111,6 +1127,7 @@ impl Scrobbler {
             key,
             id,
             meta,
+            artist_ids,
             duration,
             started: 0,
             played: 0.0,
@@ -1217,6 +1234,9 @@ impl Scrobbler {
         params.insert("track".to_string(), meta.title.clone());
         if !meta.album.is_empty() {
             params.insert("album".to_string(), meta.album.clone());
+        }
+        if let Some(name) = scrobbled_album_artist(&meta.artist, &meta.album_artist) {
+            params.insert("albumArtist".to_string(), name.to_string());
         }
         if let Some(duration) = watch.duration {
             params.insert(
@@ -1417,6 +1437,7 @@ mod tests {
             key: TrackKey::from(std::path::PathBuf::from("/music/track.flac")),
             id: None,
             meta: None,
+            artist_ids: String::new(),
             duration: Some(duration),
             started: 0,
             played,
@@ -1610,11 +1631,12 @@ mod tests {
             bit_depth: 16,
             rating: 0,
         };
-        let event = started_event(&key, Some(&meta), Some(151.0)).expect("tags in hand");
+        let event = started_event(&key, Some(&meta), "", Some(151.0)).expect("tags in hand");
         assert_eq!(event.artist, "Boards of Canada");
+        assert_eq!(event.album_artist, "Boards of Canada");
         assert_eq!(event.title, "Roygbiv");
         assert_eq!(event.duration_secs, Some(151.0));
-        assert!(started_event(&key, None, Some(151.0)).is_none());
+        assert!(started_event(&key, None, "", Some(151.0)).is_none());
     }
 
     fn station_row(name: &str) -> TrackMeta {

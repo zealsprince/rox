@@ -2296,6 +2296,14 @@ impl Library {
         }
     }
 
+    /// The MusicBrainz artist ids in a track's tags, empty when it has none.
+    pub fn artist_ids(&self, id: i64) -> String {
+        self.conn
+            .as_ref()
+            .and_then(|conn| store::artist_ids(conn, id).ok())
+            .unwrap_or_default()
+    }
+
     pub fn meta_for_key(&self, key: &TrackKey) -> Option<store::TrackMeta> {
         self.resolve_key(key).map(|(_, meta)| meta)
     }

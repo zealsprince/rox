@@ -12,7 +12,7 @@ use rox_core::settings::{
     DEFAULT_PRESENCE_FIRST_LINE, DEFAULT_PRESENCE_HOVER, DEFAULT_PRESENCE_SECOND_LINE,
     DiscordSettings, DiscordStatusLine, Settings,
 };
-use rox_library::text_tags::first_name;
+use rox_library::text_tags::{credit_line, first_name};
 
 use crate::catalog::Library;
 use crate::player::Player;
@@ -60,6 +60,9 @@ impl PatternField for PresenceField {
 pub struct PresenceSample {
     pub title: String,
     pub artist: String,
+
+    /// The first name alone, for the links and the cover search.
+    pub lead_artist: String,
     pub album: String,
     pub album_artist: String,
     pub genre: String,
@@ -76,6 +79,7 @@ impl Default for PresenceSample {
         PresenceSample {
             title: "Xtal".into(),
             artist: "Aphex Twin".into(),
+            lead_artist: "Aphex Twin".into(),
             album: "Selected Ambient Works 85-92".into(),
             album_artist: "Aphex Twin".into(),
             genre: "Electronic".into(),
@@ -112,6 +116,7 @@ impl PresenceSample {
             return Some(PresenceSample {
                 title: file_name(),
                 artist: rox_i18n::t!("discord-unknown-artist").to_string(),
+                lead_artist: rox_i18n::t!("discord-unknown-artist").to_string(),
                 album: String::new(),
                 album_artist: String::new(),
                 genre: String::new(),
@@ -137,10 +142,14 @@ impl PresenceSample {
             artist: if meta.artist.is_empty() {
                 rox_i18n::t!("discord-unknown-artist").to_string()
             } else {
-                first_name(&meta.artist).to_string()
+                credit_line(&meta.artist)
+            },
+            lead_artist: match first_name(&meta.artist) {
+                "" => rox_i18n::t!("discord-unknown-artist").to_string(),
+                name => name.to_string(),
             },
             album: meta.album,
-            album_artist: first_name(&meta.album_artist).to_string(),
+            album_artist: credit_line(&meta.album_artist),
             genre: meta.genre,
             year: number(meta.year),
             track: number(meta.track_no),
@@ -194,7 +203,7 @@ fn line(text: &str, default: &str) -> Pattern<PresenceField> {
 }
 
 pub enum DiscordCommand {
-    UpdatePresence(Option<DiscordTrackState>),
+    UpdatePresence(Option<Box<DiscordTrackState>>),
     ClearPresence,
 }
 
@@ -205,6 +214,9 @@ pub struct DiscordTrackState {
     pub hover_line: String,
     pub title: String,
     pub artist: String,
+
+    /// The first name alone, for the links and the cover search.
+    pub lead_artist: String,
     pub album: String,
     pub codec: String,
     pub bitrate_kbps: u16,
@@ -341,6 +353,7 @@ impl DiscordPresence {
                     hover_line: presence_line(self.hover_line.render_line(&values)),
                     title: sample.title.clone(),
                     artist: sample.artist.clone(),
+                    lead_artist: sample.lead_artist.clone(),
                     album: sample.album.clone(),
                     codec: sample.codec.clone(),
                     bitrate_kbps: sample.bitrate_kbps,
@@ -393,7 +406,7 @@ impl DiscordPresence {
                 .unwrap_or(0.0);
 
             let cmd = match current_state {
-                Some(s) => DiscordCommand::UpdatePresence(Some(s)),
+                Some(s) => DiscordCommand::UpdatePresence(Some(Box::new(s))),
                 None => DiscordCommand::ClearPresence,
             };
             let _ = self.sender.try_send(cmd);
@@ -469,7 +482,7 @@ impl DiscordPresence {
                         let mut cover_url: Option<String> = None;
                         if !state.artist.is_empty() || !state.album.is_empty() {
                             let query = rox_net::providers::TrackQuery {
-                                artist: state.artist.clone(),
+                                artist: state.lead_artist.clone(),
                                 album: state.album.clone(),
                                 title: state.title.clone(),
                                 duration_secs: state.duration_secs,
@@ -539,12 +552,12 @@ impl DiscordPresence {
                         let mut buttons = Vec::new();
                         let lastfm_url = format!(
                             "https://www.Last.fm/music/{}/_/{}",
-                            url_encode(&state.artist),
+                            url_encode(&state.lead_artist),
                             url_encode(&state.title)
                         );
                         let youtube_url = format!(
                             "https://www.youtube.com/results?search_query={}+{}",
-                            url_encode(&state.artist),
+                            url_encode(&state.lead_artist),
                             url_encode(&state.title)
                         );
                         let has_meta = !state.artist.is_empty() || !state.title.is_empty();

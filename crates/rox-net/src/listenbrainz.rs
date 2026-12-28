@@ -53,6 +53,10 @@ pub struct AdditionalInfo {
     pub media_player: &'static str,
     pub submission_client: &'static str,
     pub submission_client_version: &'static str,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub artist_names: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub artist_mbids: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<u64>,
 }
@@ -63,6 +67,8 @@ impl Default for AdditionalInfo {
             media_player: CLIENT,
             submission_client: CLIENT,
             submission_client_version: env!("CARGO_PKG_VERSION"),
+            artist_names: Vec::new(),
+            artist_mbids: Vec::new(),
             duration_ms: None,
         }
     }
@@ -91,6 +97,29 @@ impl Listen {
             },
         }
     }
+}
+
+/// The MusicBrainz ids in a joined tag value. ListenBrainz turns a whole listen down over one
+/// that isn't a UUID, so a bad one drops them all.
+pub fn artist_mbids(value: &str) -> Vec<String> {
+    let ids: Vec<&str> = value
+        .split([';', '/', ','])
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .collect();
+
+    match ids.iter().all(|id| is_uuid(id)) {
+        true => ids.into_iter().map(str::to_lowercase).collect(),
+        false => Vec::new(),
+    }
+}
+
+fn is_uuid(id: &str) -> bool {
+    id.len() == 36
+        && id.char_indices().all(|(at, c)| match at {
+            8 | 13 | 18 | 23 => c == '-',
+            _ => c.is_ascii_hexdigit(),
+        })
 }
 
 pub fn api_root(url: &str) -> String {
@@ -210,6 +239,24 @@ mod tests {
             api_root("https://lb.example.tld///"),
             "https://lb.example.tld/"
         );
+    }
+
+    #[test]
+    fn only_whole_lists_of_artist_ids_are_sent() {
+        let (a, b) = (
+            "69158f97-4c07-4c4e-baf8-4e4ab1ed666e",
+            "0383DADF-2A4E-4D10-A46A-E9E041DA8EB3",
+        );
+        assert_eq!(
+            artist_mbids(&format!("{a}; {b}")),
+            [a.to_string(), b.to_lowercase()]
+        );
+        assert_eq!(artist_mbids(&format!("{a}/{b}")).len(), 2);
+        assert!(artist_mbids(&format!("{a}; not-an-id")).is_empty());
+        assert!(artist_mbids("").is_empty());
+
+        let json = serde_json::to_value(AdditionalInfo::default()).unwrap();
+        assert!(json.get("artist_mbids").is_none(), "{json}");
     }
 
     #[test]

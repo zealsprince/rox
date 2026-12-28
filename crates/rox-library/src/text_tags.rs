@@ -493,6 +493,21 @@ pub fn first_name(value: &str) -> &str {
     list_parts(value).first().copied().unwrap_or(value)
 }
 
+/// An artist value as one line of text, "A, B & C". A value that is one name comes back as it is.
+pub fn credit_line(value: &str) -> String {
+    match names_of(value).as_slice() {
+        [] => String::new(),
+        [only] => only.to_string(),
+        [first @ .., last] => format!("{} & {last}", first.join(", ")),
+    }
+}
+
+/// The album artist a scrobble gives beside its artist. None when there is none, or when it's
+/// the artist already sent.
+pub fn scrobbled_album_artist<'a>(artist: &str, album_artist: &'a str) -> Option<&'a str> {
+    Some(first_name(album_artist)).filter(|name| !name.is_empty() && *name != first_name(artist))
+}
+
 /// The names in an artist value, none for an empty one. A value that is one name is given as it
 /// is.
 pub fn names_of(value: &str) -> Vec<&str> {
@@ -689,6 +704,28 @@ mod tests {
 
         assert!(tag.insert_text(ItemKey::ComposerSortOrder, "Mapped".into()));
         assert_eq!(read(Some(&tag), &raw).get(TextTag::ComposerSort), "Mapped");
+    }
+
+    #[test]
+    fn an_artist_value_reads_as_one_credit() {
+        assert_eq!(credit_line(""), "");
+        assert_eq!(credit_line("Simon & Garfunkel"), "Simon & Garfunkel");
+        assert_eq!(
+            credit_line("Lord Huron; Allison Ponthier"),
+            "Lord Huron & Allison Ponthier"
+        );
+        assert_eq!(credit_line("A; B; C"), "A, B & C");
+    }
+
+    #[test]
+    fn a_scrobble_gives_the_album_artist_only_when_it_differs() {
+        assert_eq!(
+            scrobbled_album_artist("Air", "Various Artists"),
+            Some("Various Artists")
+        );
+        assert_eq!(scrobbled_album_artist("Air; Beck", "Air"), None);
+        assert_eq!(scrobbled_album_artist("Beck", "Air; Beck"), Some("Air"));
+        assert_eq!(scrobbled_album_artist("Air", ""), None);
     }
 
     #[test]

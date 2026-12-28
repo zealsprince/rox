@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use gpui::{Context, Entity, Subscription};
 
 use rox_core::settings::Settings;
-use rox_library::text_tags::first_name;
+use rox_library::text_tags::{first_name, scrobbled_album_artist};
 use rox_net::lastfm::AuthPhase;
 use rox_net::librefm::{self, API_KEY, AUTH_URL};
 
@@ -108,6 +108,7 @@ impl LibreFm {
         let Some(params) = track_params(
             &self.config.session_key,
             &event.artist,
+            &event.album_artist,
             &event.title,
             &event.album,
             event.duration_secs,
@@ -125,6 +126,7 @@ impl LibreFm {
         let Some(params) = track_params(
             &self.config.session_key,
             &event.artist,
+            &event.album_artist,
             &event.title,
             &event.album,
             event.duration_secs,
@@ -162,6 +164,7 @@ impl LibreFm {
 fn track_params(
     session_key: &str,
     artist: &str,
+    album_artist: &str,
     title: &str,
     album: &str,
     duration_secs: Option<f64>,
@@ -177,6 +180,9 @@ fn track_params(
     params.insert("track".to_string(), title.to_string());
     if !album.is_empty() {
         params.insert("album".to_string(), album.to_string());
+    }
+    if let Some(name) = scrobbled_album_artist(artist, album_artist) {
+        params.insert("albumArtist".to_string(), name.to_string());
     }
     if let Some(duration) = duration_secs.filter(|d| *d > 0.0) {
         params.insert(
@@ -196,14 +202,27 @@ mod tests {
 
     #[test]
     fn a_scrobble_carries_its_timestamp_and_a_now_playing_does_not() {
-        let now = track_params("sk", "Boards of Canada", "Roygbiv", "", Some(151.4), None)
-            .expect("tagged");
+        let now = track_params(
+            "sk",
+            "Boards of Canada",
+            "Various Artists",
+            "Roygbiv",
+            "",
+            Some(151.4),
+            None,
+        )
+        .expect("tagged");
         assert_eq!(now.get("timestamp"), None);
         assert_eq!(now.get("duration").map(String::as_str), Some("151"));
         assert!(!now.contains_key("album"), "a blank album stays out");
+        assert_eq!(
+            now.get("albumArtist").map(String::as_str),
+            Some("Various Artists")
+        );
 
         let scrobble = track_params(
             "sk",
+            "Boards of Canada",
             "Boards of Canada",
             "Roygbiv",
             "Music Has the Right to Children",
@@ -224,7 +243,7 @@ mod tests {
 
     #[test]
     fn a_track_without_tags_sends_nothing() {
-        assert!(track_params("sk", "", "Roygbiv", "", None, None).is_none());
-        assert!(track_params("sk", "Boards of Canada", "", "", None, None).is_none());
+        assert!(track_params("sk", "", "", "Roygbiv", "", None, None).is_none());
+        assert!(track_params("sk", "Boards of Canada", "", "", "", None, None).is_none());
     }
 }

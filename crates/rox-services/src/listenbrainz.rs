@@ -1,7 +1,7 @@
 use gpui::{Context, Entity, Subscription};
 
 use rox_core::settings::{self, Settings};
-use rox_library::text_tags::first_name;
+use rox_library::text_tags::{credit_line, names_of};
 use rox_net::listenbrainz::{self, Listen};
 
 use crate::lastfm::{Crossed, Scrobbler, Started, save_account};
@@ -161,12 +161,16 @@ impl ListenBrainz {
         if !self.connected() || event.artist.is_empty() || event.title.is_empty() {
             return;
         }
-        let listen = Listen::new(
-            first_name(&event.artist).to_string(),
-            event.title.clone(),
-            event.album.clone(),
-            event.duration_secs,
-            None,
+        let listen = credited(
+            Listen::new(
+                credit_line(&event.artist),
+                event.title.clone(),
+                event.album.clone(),
+                event.duration_secs,
+                None,
+            ),
+            &event.artist,
+            &event.artist_ids,
         );
         let root = listenbrainz::api_root(&self.config.url);
         let token = self.config.token.clone();
@@ -192,12 +196,16 @@ impl ListenBrainz {
         }
         enqueue(
             &mut self.backlog,
-            Listen::new(
-                first_name(&event.artist).to_string(),
-                event.title.clone(),
-                event.album.clone(),
-                event.duration_secs,
-                Some(event.started),
+            credited(
+                Listen::new(
+                    credit_line(&event.artist),
+                    event.title.clone(),
+                    event.album.clone(),
+                    event.duration_secs,
+                    Some(event.started),
+                ),
+                &event.artist,
+                &event.artist_ids,
             ),
         );
         self.flush(cx);
@@ -269,6 +277,15 @@ fn landed(backlog: &mut Vec<Listen>, count: usize) {
     backlog.drain(..count.min(backlog.len()));
 }
 
+/// Names every artist on the listen, and gives their MusicBrainz ids when the file has them.
+fn credited(mut listen: Listen, artist: &str, ids: &str) -> Listen {
+    let info = &mut listen.track_metadata.additional_info;
+    info.artist_names = names_of(artist).into_iter().map(str::to_string).collect();
+    info.artist_mbids = listenbrainz::artist_mbids(ids);
+
+    listen
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -297,6 +314,26 @@ mod tests {
             Some(300.0),
             Some(1_700_000_000),
         )
+    }
+
+    #[test]
+    fn a_listen_names_every_artist() {
+        let artist = "Lord Huron; Allison Ponthier";
+        let listen = Listen::new(
+            credit_line(artist),
+            "I Lied".into(),
+            String::new(),
+            None,
+            None,
+        );
+        let meta = credited(listen, artist, "").track_metadata;
+
+        assert_eq!(meta.artist_name, "Lord Huron & Allison Ponthier");
+        assert_eq!(
+            meta.additional_info.artist_names,
+            ["Lord Huron", "Allison Ponthier"]
+        );
+        assert!(meta.additional_info.artist_mbids.is_empty());
     }
 
     fn titles(backlog: &[Listen]) -> Vec<&str> {

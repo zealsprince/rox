@@ -1316,6 +1316,12 @@ pub struct TrackMeta {
     pub rating: u8,
 }
 
+/// The MusicBrainz artist ids in a track's tags, joined the way its artists are.
+pub fn artist_ids(conn: &Connection, id: i64) -> rusqlite::Result<String> {
+    conn.prepare_cached("SELECT mb_artist_id FROM tracks WHERE id = ?1")?
+        .query_row([id], |row| row.get(0))
+}
+
 /// Source-scoped, so a remote row whose id reads like a path can't answer for a file.
 pub fn meta_for_path(
     conn: &Connection,

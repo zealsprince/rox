@@ -108,7 +108,7 @@ const SIZE_COL_W: Pixels = px(72.);
 const ACTION_COL_W: Pixels = px(48.);
 
 /// Wider than the other windows' sidebars, for the section titles indented under a page.
-const NAV_W: Pixels = px(200.);
+const NAV_W: Pixels = px(220.);
 
 const RG_POLL: Duration = Duration::from_millis(250);
 

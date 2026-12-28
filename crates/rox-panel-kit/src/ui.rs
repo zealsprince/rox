@@ -268,7 +268,17 @@ pub fn tree_child<P: 'static>(
         .flex_row()
         .flex_none()
         .pl(tokens::SPACE_MD + px(7.))
-        .child(div().w(px(1.)).bg(palette::border()))
+        .child(
+            // Reaches over the gap to the row above, so the pieces read as one line.
+            div().relative().flex_none().w(px(1.)).child(
+                div()
+                    .absolute()
+                    .top(-tokens::SPACE_XS)
+                    .bottom_0()
+                    .w_full()
+                    .bg(palette::border()),
+            ),
+        )
         .child(div().flex_1().pl(px(6.)).flex().child(row))
 }
 

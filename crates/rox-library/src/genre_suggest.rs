@@ -75,6 +75,7 @@ impl Tally {
     }
 }
 
+/// The files with no genre. Anything else in the library can't be written.
 pub fn untagged(projection: &Projection) -> Vec<u32> {
     let blank: Vec<bool> = projection
         .genres
@@ -83,7 +84,7 @@ pub fn untagged(projection: &Projection) -> Vec<u32> {
         .map(|value| crate::genre::split(value).next().is_none())
         .collect();
     (0..projection.len() as u32)
-        .filter(|&row| !projection.is_dead(row) && blank[projection.genre[row as usize] as usize])
+        .filter(|&row| projection.is_file(row) && blank[projection.genre[row as usize] as usize])
         .collect()
 }
 
@@ -334,6 +335,12 @@ mod tests {
         let mut conn = Connection::open_in_memory().unwrap();
         store::init_schema(&conn).unwrap();
         store::insert_batch(&mut conn, rows).unwrap();
+        // TrackRow has no source, so these rows get theirs from the path.
+        conn.execute_batch(
+            "UPDATE tracks SET source = 'plugin:x' WHERE path LIKE 'plugin:%';
+             UPDATE tracks SET source = 'radio' WHERE path LIKE 'https:%';",
+        )
+        .unwrap();
         Projection::load_serial(&conn, false).unwrap()
     }
 
@@ -353,7 +360,9 @@ mod tests {
         let mut doomed = track("/m/a/4.mp3");
         doomed.genre = String::new();
         doomed.title = "Doomed".into();
-        let mut p = projection(&[tagged, blank, spaced, doomed]);
+        let mut streamed = track("plugin:x/5");
+        streamed.genre = String::new();
+        let mut p = projection(&[tagged, blank, spaced, doomed, streamed]);
 
         let index: HashMap<i64, u32> = p
             .db_id
@@ -365,7 +374,11 @@ mod tests {
         p.remove_ids(&[gone], &index);
 
         let blanks = untagged(&p);
-        assert_eq!(blanks, [1, 2], "the tagged row and the tombstone are out");
+        assert_eq!(
+            blanks,
+            [1, 2],
+            "the tagged row, the tombstone and the plugin's track are out"
+        );
     }
 
     #[test]

@@ -310,7 +310,7 @@ impl HealthWindow {
         let _library_changed = cx.subscribe(
             &state.library,
             |this: &mut Self, _, event: &LibraryEvent, cx| {
-                if matches!(event, LibraryEvent::Updated) {
+                if matches!(event, LibraryEvent::Updated | LibraryEvent::LinksChanged) {
                     this.refresh(cx);
                 }
             },
@@ -1295,7 +1295,7 @@ fn scan_projection(projection: &Projection) -> HealthData {
     let mut tracks = 0u64;
     let mut titles_with = 0u64;
     for row in 0..projection.len() {
-        if projection.is_dead(row as u32) {
+        if !projection.is_browsable(row as u32) {
             continue;
         }
         tracks += 1;
@@ -1386,7 +1386,7 @@ fn has_album(projection: &Projection, row: usize) -> bool {
 fn group_albums(projection: &Projection) -> HashMap<(u32, u32), (u32, u64)> {
     let mut albums: HashMap<(u32, u32), (u32, u64)> = HashMap::new();
     for row in 0..projection.len() {
-        if projection.is_dead(row as u32) || !has_album(projection, row) {
+        if !projection.is_file(row as u32) || !has_album(projection, row) {
             continue;
         }
         let entry = albums
@@ -1400,7 +1400,7 @@ fn group_albums(projection: &Projection) -> HashMap<(u32, u32), (u32, u64)> {
 fn gap_keys(projection: &Projection) -> HashSet<(u32, u32, u16)> {
     let mut discs: HashMap<(u32, u32, u16), Vec<u16>> = HashMap::new();
     for row in 0..projection.len() {
-        if projection.is_dead(row as u32) || !has_album(projection, row) {
+        if !projection.is_file(row as u32) || !has_album(projection, row) {
             continue;
         }
         discs
@@ -1450,6 +1450,15 @@ fn probe_album(cache: &mut HashMap<String, ArtVerdict>, path: &str) -> bool {
     missing
 }
 
+/// Copies linked to each other are settled. The Duplicates window leaves them out too.
+fn all_linked(ids: &[i64], linked: &HashMap<i64, i64>) -> bool {
+    let Some(group) = ids.first().and_then(|id| linked.get(id)) else {
+        return false;
+    };
+
+    ids.iter().all(|id| linked.get(id) == Some(group))
+}
+
 fn measure(projection: &Projection, db_path: &std::path::Path, cancel: &AtomicBool, out: &Pass) {
     let stopped = || cancel.load(Ordering::Relaxed);
     let albums = group_albums(projection);
@@ -1460,7 +1469,7 @@ fn measure(projection: &Projection, db_path: &std::path::Path, cancel: &AtomicBo
     }
     let mut gap_tracks = Offenders::default();
     for row in 0..projection.len() {
-        if projection.is_dead(row as u32) {
+        if !projection.is_file(row as u32) {
             continue;
         }
         if flagged.contains(&(
@@ -1488,7 +1497,16 @@ fn measure(projection: &Projection, db_path: &std::path::Path, cancel: &AtomicBo
         .ok()
         .and_then(|conn| rox_library::links::apart(conn).ok())
         .unwrap_or_default();
-    let groups = match_duplicates(projection, &apart);
+    let linked = conn
+        .as_ref()
+        .ok()
+        .and_then(|conn| rox_library::links::groups(conn).ok())
+        .unwrap_or_default();
+    let mut groups = match_duplicates(projection, &apart);
+    groups.retain(|group| {
+        let ids: Vec<i64> = group.members.iter().map(|m| m.id).collect();
+        group.same_album || !all_linked(&ids, &linked)
+    });
     let dup_groups = groups.len() as u64;
     let dup_tracks = groups.iter().map(|g| g.members.len() as u64).sum();
     out.land(move |data| {
@@ -1561,7 +1579,7 @@ fn measure(projection: &Projection, db_path: &std::path::Path, cancel: &AtomicBo
         with_art_cache(|cache| cache.retain(|path, _| current.contains(path)));
     }
     for row in 0..projection.len() {
-        if projection.is_dead(row as u32) {
+        if !projection.is_file(row as u32) {
             continue;
         }
         if without_art.contains(&(projection.folder[row], projection.album[row])) {
@@ -1688,6 +1706,12 @@ mod tests {
         let mut conn = Connection::open_in_memory().unwrap();
         store::init_schema(&conn).unwrap();
         store::insert_batch(&mut conn, rows).unwrap();
+        // TrackRow has no source, so these rows get theirs from the path.
+        conn.execute_batch(
+            "UPDATE tracks SET source = 'plugin:x' WHERE path LIKE 'plugin:%';
+             UPDATE tracks SET source = 'radio' WHERE path LIKE 'https:%';",
+        )
+        .unwrap();
         Projection::load_serial(&conn, false).unwrap()
     }
 
@@ -1715,6 +1739,37 @@ mod tests {
             track("/m/set/2-1.mp3", "Set", 2, 1),
         ]);
         assert!(gap_keys(&two_discs).is_empty());
+    }
+
+    #[test]
+    fn only_tracks_in_the_library_are_counted() {
+        let mut station = track("https://host/jazz", "", 0, 0);
+        station.artist = String::new();
+        let p = projection(&[
+            track("/m/whole/1.mp3", "Whole", 1, 1),
+            track("/m/whole/2.mp3", "Whole", 1, 2),
+            station,
+            track("plugin:x/7", "Whole", 1, 7),
+        ]);
+
+        let data = health::completeness(&p, DRILL_ALL);
+        assert_eq!(data.tracks, 3, "the station isn't a track to tag");
+        assert_eq!(data.missing(Check::Artist).count, 0);
+        assert_eq!(scan_projection(&p).rating.count, 3);
+        assert!(
+            gap_keys(&p).is_empty(),
+            "a streamed track leaves no hole in the album on disk"
+        );
+        assert_eq!(group_albums(&p).len(), 1);
+    }
+
+    #[test]
+    fn copies_linked_to_each_other_are_not_duplicates() {
+        let linked = HashMap::from([(1, 10), (2, 10), (3, 11)]);
+        assert!(all_linked(&[1, 2], &linked));
+        assert!(!all_linked(&[1, 3], &linked), "two different groups");
+        assert!(!all_linked(&[1, 4], &linked), "one copy isn't linked");
+        assert!(!all_linked(&[4, 5], &linked));
     }
 
     #[test]

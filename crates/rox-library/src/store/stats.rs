@@ -81,7 +81,7 @@ pub fn replaygain_breakdown(conn: &Connection) -> rusqlite::Result<GainCoverage>
                 COUNT(CASE WHEN (rg_track_gain IS NOT NULL OR rg_album_gain IS NOT NULL)
                     AND COALESCE(rg_source, 0) = 1 THEN 1 END),
                 COUNT(CASE WHEN rg_track_gain IS NULL AND rg_album_gain IS NULL THEN 1 END)
-         FROM tracks",
+         FROM tracks WHERE source = 'local'",
         [],
         |row| {
             Ok(GainCoverage {
@@ -117,7 +117,7 @@ pub fn bpm_breakdown(conn: &Connection) -> rusqlite::Result<BpmCoverage> {
                 COUNT(CASE WHEN bpm IS NOT NULL AND COALESCE(bpm_source, 0) = 1 THEN 1 END),
                 COUNT(CASE WHEN bpm IS NULL AND COALESCE(bpm_source, 0) = 2 THEN 1 END),
                 COUNT(CASE WHEN bpm IS NULL AND COALESCE(bpm_source, 0) <> 2 THEN 1 END)
-         FROM tracks",
+         FROM tracks WHERE source = 'local'",
         [],
         |row| {
             Ok(BpmCoverage {

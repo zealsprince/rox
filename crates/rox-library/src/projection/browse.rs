@@ -54,6 +54,11 @@ impl Projection {
         self.hidden.get(sym as usize).copied().unwrap_or(false)
     }
 
+    /// A track of the library that's a file on disk.
+    pub fn is_file(&self, row: u32) -> bool {
+        self.is_browsable(row) && self.resolve(row).source == "local"
+    }
+
     fn is_listed(&self, row: u32) -> bool {
         if self.is_dead(row) || self.held_out.get(row as usize).copied().unwrap_or(false) {
             return false;

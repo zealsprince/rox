@@ -422,8 +422,12 @@ mod tests {
         assert_eq!(stats.bytes, 1_000, "and no bytes on disk");
         assert_eq!(stats.tracks, 2, "but it does count as a track");
 
-        assert_eq!(store::replaygain_breakdown(&conn).unwrap().missing, 2);
-        assert_eq!(store::bpm_breakdown(&conn).unwrap().missing, 2);
+        assert_eq!(
+            store::replaygain_breakdown(&conn).unwrap().missing,
+            1,
+            "a station can't be measured"
+        );
+        assert_eq!(store::bpm_breakdown(&conn).unwrap().missing, 1);
     }
 
     #[test]

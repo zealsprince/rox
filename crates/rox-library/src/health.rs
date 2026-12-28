@@ -135,7 +135,8 @@ pub fn completeness(projection: &Projection, drill_cap: usize) -> Completeness {
 
     let mut out = Completeness::default();
     for row in 0..projection.len() {
-        if projection.is_dead(row as u32) {
+        // Radio stations have rows too, and so do plugin tracks that were only played.
+        if !projection.is_browsable(row as u32) {
             continue;
         }
         let mut mask = 0u8;

@@ -113,7 +113,8 @@ pub fn nav_scroll(
                 .overflow_y_scroll()
                 .track_scroll(scroll),
         ))
-        .child(more_below(scroll))
+        .child(more_rows(scroll, Side::Top))
+        .child(more_rows(scroll, Side::Bottom))
         .child(
             div()
                 .absolute()
@@ -122,19 +123,24 @@ pub fn nav_scroll(
         )
 }
 
-const MORE_BELOW_H: Pixels = px(32.);
+const MORE_ROWS_H: Pixels = px(32.);
 
-/// Fades a sidebar list into its background while rows are hidden below, and thins out over the
-/// last stretch of the scroll.
-fn more_below(scroll: &ScrollHandle) -> impl IntoElement {
+/// Fades a sidebar list into its background at its top or bottom while rows are hidden past it.
+/// The fade thins out over the last stretch of the scroll.
+fn more_rows(scroll: &ScrollHandle, side: Side) -> impl IntoElement {
     let scroll = scroll.clone();
     let ground = palette::bg_panel();
+    let top = side == Side::Top;
 
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
-            let hidden = scroll.max_offset().height + scroll.offset().y;
-            let strength = (hidden / MORE_BELOW_H).clamp(0., 1.);
+            let above = -scroll.offset().y;
+            let hidden = match top {
+                true => above,
+                false => scroll.max_offset().height - above,
+            };
+            let strength = (hidden / MORE_ROWS_H).clamp(0., 1.);
             if strength <= 0. {
                 return;
             }
@@ -142,7 +148,7 @@ fn more_below(scroll: &ScrollHandle) -> impl IntoElement {
             window.paint_quad(fill(
                 bounds,
                 linear_gradient(
-                    180.,
+                    if top { 0. } else { 180. },
                     linear_color_stop(palette::alpha(ground, 0), 0.),
                     linear_color_stop(palette::alpha(ground, (255. * strength) as u8), 1.),
                 ),
@@ -152,8 +158,8 @@ fn more_below(scroll: &ScrollHandle) -> impl IntoElement {
     .absolute()
     .left_0()
     .right_0()
-    .bottom_0()
-    .h(MORE_BELOW_H)
+    .map(|d| if top { d.top_0() } else { d.bottom_0() })
+    .h(MORE_ROWS_H)
 }
 
 pub fn nav_item<P: 'static>(

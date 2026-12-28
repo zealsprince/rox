@@ -178,7 +178,7 @@ modules:
           done
         done
       - cargo --offline fetch --manifest-path Cargo.toml
-      - cargo --offline build --release --package rox --package rox-mcp
+      - cargo --offline build --release --package rox --package rox-mcp --features rox/verified-languages
       - install -Dm755 target/release/rox /app/bin/rox
       - install -Dm755 target/release/rox-mcp /app/bin/rox-mcp
       - install -Dm644 crates/rox/assets/app/rox.desktop /app/share/applications/rox.desktop

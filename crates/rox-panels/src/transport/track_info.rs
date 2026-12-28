@@ -8,7 +8,7 @@ use gpui::{
 use gpui_component::menu::PopupMenu;
 use gpui_component::{Sizable, Size};
 use rox_dock::{Panel, PanelEvent, TabPanel};
-use rox_library::cue::{Origin, TrackKey};
+use rox_library::cue::{Origin, SourceId, TrackKey};
 use serde::{Deserialize, Serialize};
 use std::rc::Rc;
 
@@ -31,6 +31,7 @@ use crate::panel::{
 use crate::panel_settings;
 use crate::player::{fmt_time, observe_view};
 use crate::settings::ui as settings_ui;
+use crate::track_ui::track_columns::SourceMark;
 
 use super::transport_panel;
 
@@ -55,6 +56,7 @@ pub enum InfoPiece {
     Output,
     Favourite,
     Rating,
+    Source,
     Art,
     Spacer(GapLength),
     Divider(DividerStyle),
@@ -85,6 +87,7 @@ impl InfoPiece {
             InfoPiece::ArtistScrobbles(_) => Some(PieceSlot::readout("artistscrobbles")),
             InfoPiece::TrackScrobbles(_) => Some(PieceSlot::readout("trackscrobbles")),
             InfoPiece::Output => Some(PieceSlot::readout("output")),
+            InfoPiece::Source => Some(PieceSlot::readout("source")),
             InfoPiece::Art => Some(PieceSlot::readout("art")),
 
             InfoPiece::Favourite => Some(PieceSlot::button("favourite")),
@@ -230,6 +233,13 @@ const ITEMS: &[panel::ArrangeSpec<InfoPiece>] = &[
         key: "info-item-rating",
         icon: Some(icons::STAR),
         value: InfoPiece::Rating,
+        repeats: false,
+        variants: &[],
+    },
+    panel::ArrangeSpec {
+        key: "source-icon",
+        icon: Some(icons::PLUG),
+        value: InfoPiece::Source,
         repeats: false,
         variants: &[],
     },
@@ -787,15 +797,13 @@ impl Segment {
 enum RowBit {
     Run(Vec<Segment>),
     Fixed(InfoPiece),
-    Glyph(SharedString),
+    /// The icon of the track's source.
+    Glyph,
     Badge(InfoPiece, String),
 }
 
-fn row_bits(
-    pieces: &[InfoPiece],
-    texts: &PieceTexts,
-    glyph: Option<(InfoPiece, SharedString)>,
-) -> Vec<RowBit> {
+/// `glyph` is the piece the source's icon goes with, None for a track that has no icon.
+fn row_bits(pieces: &[InfoPiece], texts: &PieceTexts, glyph: Option<InfoPiece>) -> Vec<RowBit> {
     let mut bits = Vec::new();
     let mut run: Vec<Segment> = Vec::new();
 
@@ -828,6 +836,18 @@ fn row_bits(
                 continue;
             }
 
+            InfoPiece::Source => {
+                if glyph != Some(InfoPiece::Source) {
+                    continue;
+                }
+
+                if !run.is_empty() {
+                    bits.push(RowBit::Run(std::mem::take(&mut run)));
+                }
+                bits.push(RowBit::Glyph);
+                continue;
+            }
+
             InfoPiece::Break => continue,
         };
         let Some((text, muted)) = text else { continue };
@@ -844,7 +864,7 @@ fn row_bits(
             continue;
         }
 
-        if glyph.as_ref().is_some_and(|(lead, _)| lead == piece) {
+        if glyph == Some(*piece) {
             marked_at = Some(bits.len());
         }
 
@@ -861,10 +881,8 @@ fn row_bits(
         bits.push(RowBit::Run(run));
     }
 
-    if let Some((_, path)) = glyph
-        && let Some(at) = marked_at
-    {
-        bits.insert(at + 1, RowBit::Glyph(path));
+    if let Some(at) = marked_at {
+        bits.insert(at + 1, RowBit::Glyph);
     }
 
     bits
@@ -892,6 +910,8 @@ pub struct TrackInfoPanel {
     scrobbles: Option<(ScrobbleAsk, ScrobbleCounts)>,
     scrobbles_pending: Option<ScrobbleAsk>,
     marks: MarkCache,
+    /// The playing track's source, good until the plugins change or the library does.
+    source: Option<(SourceId, u64, SourceMark)>,
     marquees: Vec<MarqueeScroll>,
     cycle: RowCycle,
     marquee_key: Option<TrackKey>,
@@ -934,6 +954,7 @@ impl TrackInfoPanel {
                 }
                 this.meta = None;
                 this.queue_info = None;
+                this.source = None;
                 this.marks.clear();
                 cx.notify();
             },
@@ -946,6 +967,7 @@ impl TrackInfoPanel {
             scrobbles: None,
             scrobbles_pending: None,
             marks: MarkCache::default(),
+            source: None,
             marquees: Vec::new(),
             cycle: RowCycle::new(),
             marquee_key: None,
@@ -1373,6 +1395,20 @@ impl TrackInfoPanel {
         )
     }
 
+    fn source_mark(&mut self, source: &SourceId) -> SourceMark {
+        let generation = rox_services::plugins::generation();
+        if let Some((held, at, mark)) = &self.source
+            && held == source
+            && *at == generation
+        {
+            return mark.clone();
+        }
+
+        let mark = SourceMark::resolve(source);
+        self.source = Some((source.clone(), generation, mark.clone()));
+        mark
+    }
+
     fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let items = self.config.items.clone();
         let align = self.config.align;
@@ -1618,24 +1654,21 @@ impl TrackInfoPanel {
             .map(|ix| self.output_chip(ix, now.live, presses.get(Some(InfoPiece::Output)), cx))
             .collect();
 
-        let glyph = match now.origin {
-            Origin::Local | Origin::Unknown => None,
-            Origin::Radio => Some(icons::RADIO.into()),
-            Origin::Subsonic => Some(icons::DATABASE.into()),
-            Origin::Plugin => Some(
-                rox_services::plugins::icon(&now.key.source).unwrap_or_else(|| icons::PLUG.into()),
-            ),
-        }
-        .map(|path| match texts.album.is_some() {
-            true => (InfoPiece::Album, path),
-            false => (InfoPiece::Title, path),
-        });
+        let source = self.source_mark(&now.key.source);
+        let lead = match (items.contains(&InfoPiece::Source), texts.album.is_some()) {
+            (true, _) => InfoPiece::Source,
+
+            (false, true) => InfoPiece::Album,
+
+            (false, false) => InfoPiece::Title,
+        };
+        let glyph = source.glyph.is_some().then_some(lead);
 
         let mut plans: Vec<(usize, Vec<RowBit>)> = editor_rows(&items)
             .iter()
             .enumerate()
             .filter(|(_, row)| !row.is_empty())
-            .map(|(ix, row)| (ix, row_bits(row, &texts, glyph.clone())))
+            .map(|(ix, row)| (ix, row_bits(row, &texts, glyph)))
             .collect();
 
         if ended && let Some((_, bits)) = plans.first_mut() {
@@ -1733,7 +1766,7 @@ impl TrackInfoPanel {
                         RowBit::Fixed(InfoPiece::Rating) => {
                             star_iter.next();
                         }
-                        RowBit::Fixed(_) | RowBit::Glyph(_) | RowBit::Badge(..) => {}
+                        RowBit::Fixed(_) | RowBit::Glyph | RowBit::Badge(..) => {}
                     }
                 }
                 continue;
@@ -1828,14 +1861,13 @@ impl TrackInfoPanel {
                     RowBit::Fixed(InfoPiece::Divider(style)) => {
                         row = row.child(panel::divider(style, panel::bar_height(scale)));
                     }
-                    RowBit::Glyph(path) => {
-                        row = row.child(
-                            svg()
-                                .path(path)
-                                .size(palette::scaled_px(13.) * scale)
-                                .flex_none()
-                                .text_color(palette::text_muted()),
-                        );
+                    RowBit::Glyph => {
+                        let badge = source.badge(palette::scaled_px(13.) * scale);
+                        let press = presses.get(Some(InfoPiece::Source));
+                        row = row.children(badge.map(|badge| match press {
+                            Some(press) => press.listen(badge),
+                            None => badge,
+                        }));
                     }
                     RowBit::Badge(piece, count) => {
                         let id = match piece {

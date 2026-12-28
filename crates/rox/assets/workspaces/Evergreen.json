@@ -196,6 +196,7 @@
                                   "gap": 16.0,
                                   "labels": true,
                                   "label_artist": true,
+                                  "source_icon": true,
                                   "follow_playing": false,
                                   "select_playing": true
                                 }
@@ -218,6 +219,7 @@
                                   "max_width": 440.0,
                                   "query_source": "selection",
                                   "headers": "expanded",
+                                  "source_icon": true,
                                   "group_by": "album",
                                   "header_lines": [
                                     [
@@ -308,6 +310,7 @@
                                   "max_width": 440.0,
                                   "query_source": "selection",
                                   "headers": "expanded",
+                                  "source_icon": true,
                                   "group_by": "album",
                                   "header_lines": [
                                     [
@@ -377,6 +380,7 @@
                               ],
                               "row_height": 30.0,
                               "art_rounding": 4.0,
+                              "source_icon": true,
                               "stripes": false,
                               "row_borders": false,
                               "header_gap_above": 8.0
@@ -390,6 +394,7 @@
                             "panel": {
                               "query_source": "global",
                               "headers": "off",
+                              "source_icon": true,
                               "group_by": "track",
                               "sort_button": false,
                               "column_layout": [
@@ -486,6 +491,7 @@
                                   "gap": 16.0,
                                   "labels": true,
                                   "label_artist": true,
+                                  "source_icon": true,
                                   "max_height": 248.0,
                                   "order": [
                                     {
@@ -520,6 +526,7 @@
                                   "gap": 16.0,
                                   "labels": true,
                                   "label_artist": true,
+                                  "source_icon": true,
                                   "order": [
                                     {
                                       "key": "Added",
@@ -676,7 +683,8 @@
                                     "title",
                                     "favourite",
                                     "break",
-                                    "artist"
+                                    "artist",
+                                    "source"
                                   ],
                                   "scales": [
                                     1.25,
@@ -735,6 +743,7 @@
                                     "name",
                                     "artist"
                                   ],
+                                  "source_icon": true,
                                   "playing_row": false
                                 }
                               }
@@ -848,7 +857,8 @@
                                 "name",
                                 "artist",
                                 "duration"
-                              ]
+                              ],
+                              "source_icon": true
                             }
                           }
                         }
@@ -945,7 +955,8 @@
                             "title",
                             "favourite",
                             "break",
-                            "artist"
+                            "artist",
+                            "source"
                           ],
                           "piece_actions": {
                             "title": {

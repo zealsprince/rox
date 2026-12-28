@@ -580,6 +580,77 @@ fn an_evergreen_in_use_gains_the_titles_jump() {
     }
 }
 
+/// Works on a copy of Evergreen without the source icons, so it holds whatever else a later
+/// version changes.
+#[test]
+fn an_evergreen_in_use_gains_the_source_icons() {
+    fn strip_icons(value: &mut Value) {
+        if let Some(config) = value
+            .pointer_mut("/info/panel")
+            .and_then(Value::as_object_mut)
+        {
+            config.remove("source_icon");
+            if let Some(Value::Array(items)) = config.get_mut("items") {
+                items.retain(|item| *item != "source");
+            }
+        }
+
+        match value {
+            Value::Object(map) => map.values_mut().for_each(strip_icons),
+            Value::Array(items) => items.iter_mut().for_each(strip_icons),
+            _ => {}
+        }
+    }
+
+    let shipped = shipped_bundle("Evergreen").expect("Evergreen ships").0;
+    let mut before = shipped.clone();
+    for layout in &mut before.layouts {
+        strip_icons(&mut layout.dump);
+    }
+    let past = [revision_of(&before)];
+
+    // In use, with the Albums view's tiles and the side column's pieces changed by the user.
+    let mut live = before.layouts[0].dump.clone();
+    let grid = panel_mut(&mut live, "album grid").unwrap();
+    grid["info"]["panel"]["tile"] = json!(120.0);
+    let info = panel_mut(&mut live, "track info").unwrap();
+    info["info"]["panel"]["items"] = json!(["title"]);
+    let mut look = LookState {
+        active_layout: Some("Evergreen".into()),
+        layout: Some(live),
+        bundle: before,
+        ..LookState::default()
+    };
+
+    refresh(
+        &mut look,
+        &mut PostShaderConfig::default(),
+        &shipped,
+        &past,
+        None,
+    );
+
+    let live = look.layout.as_ref().unwrap();
+    for name in ["album grid", "library", "playlists", "queue"] {
+        let found = panels(live, name);
+        assert!(!found.is_empty(), "{name}");
+        for panel in found {
+            assert_eq!(panel["info"]["panel"]["source_icon"], true, "{name}");
+        }
+    }
+    assert_eq!(
+        panels(live, "album grid")[0]["info"]["panel"]["tile"],
+        json!(120.0)
+    );
+
+    let infos = panels(live, "track info");
+    assert_eq!(infos[0]["info"]["panel"]["items"], json!(["title"]));
+    assert_eq!(
+        infos[1]["info"]["panel"]["items"],
+        json!(["title", "favourite", "break", "artist", "source"])
+    );
+}
+
 /// Works on a copy of Evergreen without the Speed button, so it holds whatever else a later
 /// version changes.
 #[test]

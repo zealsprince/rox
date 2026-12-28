@@ -8,7 +8,7 @@ use rox_library::order::{Kind, Order, offers};
 use rox_library::projection::{Projection, SortKey};
 use rox_library::text_tags::TextTag;
 use rox_library::view::CollapseState;
-use rox_panel_kit::config::{default_true, is_true};
+use rox_panel_kit::config::{default_true, is_false, is_true};
 use serde::{Deserialize, Serialize};
 
 use crate::group_head::{self, ArtSide, HeadPiece, Headers, TileFace};
@@ -523,10 +523,6 @@ fn default_group() -> Kind {
     Kind::Album
 }
 
-fn is_false(flag: &bool) -> bool {
-    !*flag
-}
-
 /// What the table's headings gather by: `group_by` with the headings on. A list of tracks
 /// has no groups of tracks, so that kind gathers nothing.
 pub fn grouping(headers: Headers, group_by: Kind) -> Option<Kind> {
@@ -860,6 +856,8 @@ pub struct LibraryConfig {
 
     #[serde(default)]
     pub compact_plays: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub source_icon: bool,
     #[serde(default = "default_true")]
     pub stripes: bool,
     #[serde(default = "default_true")]
@@ -913,6 +911,7 @@ impl Default for LibraryConfig {
             header_year: None,
             header_details: None,
             compact_plays: false,
+            source_icon: false,
             stripes: true,
             row_borders: true,
             column_headers: true,

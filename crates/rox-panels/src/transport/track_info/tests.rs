@@ -11,7 +11,7 @@ use rox_panel_api::piece_actions::{PieceClick, PieceSlot};
 
 use super::{
     CountText, DividerStyle, GapLength, InfoPiece, MarqueeScroll, Motion, PiecePress, PieceTexts,
-    Presses, RowBit, RowCycle, ScrobbleStyle, Segment, TrackInfoConfig, editor_rows, heart, icons,
+    Presses, RowBit, RowCycle, ScrobbleStyle, Segment, TrackInfoConfig, editor_rows, heart,
     opening_alpha, reveal_alphas, row_bits, run_line,
 };
 use crate::marks::Marks;
@@ -376,14 +376,24 @@ fn fixed_pieces_cut_runs_and_empty_fields_drop() {
 }
 
 #[test]
+fn a_placed_source_icon_shows_only_for_a_track_with_one() {
+    let pieces = [InfoPiece::Artist, InfoPiece::Source, InfoPiece::Album];
+
+    let bits = row_bits(&pieces, &texts(), Some(InfoPiece::Source));
+    assert!(matches!(
+        &bits[..],
+        [RowBit::Run(_), RowBit::Glyph, RowBit::Run(_)]
+    ));
+
+    let bits = row_bits(&pieces, &texts(), None);
+    assert!(matches!(&bits[..], [RowBit::Run(_)]));
+}
+
+#[test]
 fn the_source_mark_trails_the_row_it_marks() {
     let pieces = [InfoPiece::Title, InfoPiece::Artist, InfoPiece::Album];
 
-    let bits = row_bits(
-        &pieces,
-        &texts(),
-        Some((InfoPiece::Album, icons::RADIO.into())),
-    );
+    let bits = row_bits(&pieces, &texts(), Some(InfoPiece::Album));
     assert!(bits.len() == 2);
     let RowBit::Run(run) = &bits[0] else {
         panic!("expected a run");
@@ -395,15 +405,11 @@ fn the_source_mark_trails_the_row_it_marks() {
                 ("USAO - REVOLUTION BEATZ".to_string(), true),
             ]
     );
-    assert!(matches!(&bits[1], RowBit::Glyph(path) if path == icons::RADIO));
+    assert!(matches!(&bits[1], RowBit::Glyph));
 
     let trailing = [InfoPiece::Title, InfoPiece::Album, InfoPiece::Output];
-    let bits = row_bits(
-        &trailing,
-        &texts(),
-        Some((InfoPiece::Album, icons::RADIO.into())),
-    );
-    assert!(matches!(&bits[1], RowBit::Glyph(path) if path == icons::RADIO));
+    let bits = row_bits(&trailing, &texts(), Some(InfoPiece::Album));
+    assert!(matches!(&bits[1], RowBit::Glyph));
     assert!(matches!(&bits[2], RowBit::Fixed(InfoPiece::Output)));
 
     let mut known = texts();
@@ -414,27 +420,19 @@ fn the_source_mark_trails_the_row_it_marks() {
         InfoPiece::Output,
         ARTIST_TEXT,
     ];
-    let bits = row_bits(
-        &split,
-        &known,
-        Some((InfoPiece::Album, icons::RADIO.into())),
-    );
+    let bits = row_bits(&split, &known, Some(InfoPiece::Album));
     assert!(matches!(
         &bits[..],
         [
             RowBit::Run(_),
-            RowBit::Glyph(_),
+            RowBit::Glyph,
             RowBit::Fixed(InfoPiece::Output),
             RowBit::Run(_)
         ]
     ));
 
     let elsewhere = [InfoPiece::Title, InfoPiece::Artist];
-    let bits = row_bits(
-        &elsewhere,
-        &texts(),
-        Some((InfoPiece::Album, icons::RADIO.into())),
-    );
+    let bits = row_bits(&elsewhere, &texts(), Some(InfoPiece::Album));
     assert!(bits.len() == 1);
 
     let bits = row_bits(&pieces, &texts(), None);

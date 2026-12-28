@@ -314,6 +314,18 @@ impl PanelSettings for GridPanel {
                             )
                         })
                     })
+                    .row(
+                        rox_i18n::t!("source-icon"),
+                        Some(rox_i18n::t!("grid-source-icon-description")),
+                        toggle(
+                            self.config.source_icon,
+                            |this: &mut Self, on, cx| {
+                                this.config.source_icon = on;
+                                cx.notify();
+                            },
+                            cx,
+                        ),
+                    )
                     .keyed(
                         "grid-tile-size",
                         &["size"],

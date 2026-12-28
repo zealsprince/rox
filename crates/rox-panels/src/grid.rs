@@ -24,7 +24,7 @@ use rox_panel_api::actions::{FocusSearch, JumpToPlaying, PickOrder, TypeAheadNex
 use rox_panel_api::library_wait::{self, Face, LibraryWait};
 use rox_panel_api::order::{OrderControl, Ordered, by_listens};
 use rox_panel_api::pin::Pin;
-use rox_panel_kit::config::{default_true, is_true, is_zero};
+use rox_panel_kit::config::{default_true, is_false, is_true, is_zero};
 use rox_panel_kit::wall::{TILE_DIM_MAX, WallLayout, default_dim};
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -42,6 +42,7 @@ use crate::query::shared_query::{
 use crate::selection::SelectionEvent;
 use crate::settings::ui as settings_ui;
 use crate::thumbs::Thumb;
+use crate::track_ui::track_columns::{SourceMark, title_with_source};
 
 mod settings_pages;
 mod wall;
@@ -209,6 +210,9 @@ pub struct GridConfig {
     #[serde(default)]
     pub label_tracks: bool,
 
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub source_icon: bool,
+
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
     pub animated: bool,
 
@@ -251,6 +255,7 @@ impl Default for GridConfig {
             label_last_played: false,
             label_duration: false,
             label_tracks: false,
+            source_icon: false,
             animated: true,
             scroll: 0,
         }
@@ -402,6 +407,8 @@ struct Cell {
     start: usize,
     len: u32,
     art: Option<Option<PathBuf>>,
+    /// The one source all its tracks come from, as the library numbers them.
+    source: Option<Option<u32>>,
     dim: Option<f32>,
 }
 
@@ -435,6 +442,7 @@ pub struct GridPanel {
     core: GridCore,
     view: Arc<Vec<u32>>,
     cells: Vec<Cell>,
+    sources: HashMap<u32, SourceMark>,
     search: Entity<SearchBox>,
     order_control: Entity<OrderControl>,
     focus: FocusHandle,
@@ -552,6 +560,7 @@ impl GridPanel {
             core: GridCore::new(cx.entity_id(), restore, selection_ids),
             view: Arc::new(Vec::new()),
             cells: Vec::new(),
+            sources: HashMap::new(),
             search,
             order_control,
             focus,
@@ -682,6 +691,7 @@ impl GridPanel {
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {
         self.cells.clear();
+        self.sources.clear();
         self.core.selected.clear();
         self.core.anchor = None;
         self.core.cursor = None;
@@ -703,6 +713,7 @@ impl GridPanel {
                     start: run.start,
                     len: run.len,
                     art: None,
+                    source: None,
                     dim: None,
                 })
                 .collect();
@@ -901,6 +912,35 @@ impl GridPanel {
             cell.art = Some(path.clone());
         }
         path
+    }
+
+    /// Finds the source `source_mark` shows for the album at `ix`.
+    fn resolve_source(&mut self, ix: usize, cx: &App) {
+        let Some(cell) = self.cells.get_mut(ix).filter(|cell| cell.source.is_none()) else {
+            return;
+        };
+        let library = self.state.library.read(cx);
+        let Some(projection) = library.projection() else {
+            return;
+        };
+
+        let rows = &self.view[cell.start..cell.start + cell.len as usize];
+        let source = grid_core::only_source(&projection.source, rows);
+        cell.source = Some(source);
+
+        if let Some(source) = source {
+            self.sources.entry(source).or_insert_with(|| {
+                SourceMark::resolve(&projection.sources.strings[source as usize])
+            });
+        }
+    }
+
+    fn source_mark(&self, ix: usize) -> Option<&SourceMark> {
+        if !self.config.source_icon {
+            return None;
+        }
+
+        self.sources.get(&self.cells.get(ix)?.source??)
     }
 
     fn select(&mut self, ix: usize, modifiers: Modifiers, cx: &mut Context<Self>) {
@@ -1189,6 +1229,9 @@ impl GridPanel {
                 target
             }
         };
+        if self.config.source_icon {
+            self.resolve_source(ix, cx);
+        }
         let path = self.art_path(ix, cx);
         let thumb = match path {
             Some(path) => self
@@ -1413,12 +1456,13 @@ impl GridPanel {
             .flex()
             .flex_col()
             .when(!album.is_empty(), |d| {
-                d.child(
+                d.child(title_with_source(
                     div()
                         .truncate()
                         .text_color(palette::text_bright())
                         .child(panel::named(&album, &album_reading, readings)),
-                )
+                    self.source_mark(ix),
+                ))
             })
             .when(!artist.is_empty(), |d| {
                 d.child(
@@ -1459,13 +1503,26 @@ impl GridPanel {
             TitleAlign::Center => base.text_center(),
             TitleAlign::Right => base.text_right(),
         };
-        base = base.child(
+        let title = title_with_source(
             div()
-                .h(palette::scaled_px(CAPTION_ALBUM_H))
                 .truncate()
                 .text_sm()
                 .text_color(palette::text_bright())
                 .child(panel::named(&album, &album_reading, readings)),
+            self.source_mark(ix),
+        );
+
+        // A line of text is taller than its box, so the box cuts it and the icon centres on the
+        // whole line.
+        base = base.child(
+            div()
+                .h(palette::scaled_px(CAPTION_ALBUM_H))
+                .overflow_hidden()
+                .child(match self.config.label_align {
+                    TitleAlign::Left => title,
+                    TitleAlign::Center => title.justify_center(),
+                    TitleAlign::Right => title.justify_end(),
+                }),
         );
         if self.config.label_artist {
             base = base.child(
@@ -2303,6 +2360,7 @@ mod tests {
             start,
             len,
             art: None,
+            source: None,
             dim: None,
         }
     }
@@ -2322,6 +2380,24 @@ mod tests {
         assert_eq!(cell_at(&cells, 6), Some(0));
         assert_eq!(cell_at(&cells, 1), Some(1));
         assert_eq!(cell_at(&cells, 3), Some(2));
+    }
+
+    #[test]
+    fn a_saved_grid_shows_no_source_icon_and_says_nothing_of_it() {
+        let old: GridConfig =
+            serde_json::from_value(serde_json::json!({ "labels": true })).unwrap();
+        assert!(!old.source_icon);
+
+        let saved = serde_json::to_value(&old).unwrap();
+        assert!(saved.get("source_icon").is_none());
+
+        let shown = GridConfig {
+            source_icon: true,
+            ..old
+        };
+        let back: GridConfig =
+            serde_json::from_value(serde_json::to_value(&shown).unwrap()).unwrap();
+        assert!(back.source_icon);
     }
 
     #[test]

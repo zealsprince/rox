@@ -433,6 +433,7 @@ struct TrackTable {
     header_flush: bool,
     head_lines: Vec<Vec<HeadPiece>>,
     compact_plays: bool,
+    source_icon: bool,
     selected: HashSet<usize>,
     anchor: Option<usize>,
     cursor: Option<usize>,
@@ -2121,15 +2122,25 @@ impl TableDelegate for TrackTable {
                 .into_any_element();
         }
         let cell = match key.as_ref() {
-            "title" => cell
-                .when(playing, |d| d.text_color(palette::accent()))
-                .when(opening, |d| {
-                    d.flex()
-                        .items_center()
-                        .gap_1()
-                        .child(Spinner::new().xsmall().color(palette::accent().into()))
-                })
-                .child(panel::named(v.title, v.title_sort, readings)),
+            "title" => {
+                let title = cell
+                    .when(playing, |d| d.text_color(palette::accent()))
+                    .when(opening, |d| {
+                        d.flex()
+                            .items_center()
+                            .gap_1()
+                            .child(Spinner::new().xsmall().color(palette::accent().into()))
+                    })
+                    .child(panel::named(v.title, v.title_sort, readings));
+
+                if self.source_icon && !self.source_marks.contains_key(v.source) {
+                    let mark = SourceMark::resolve(v.source);
+                    self.source_marks.insert(v.source.to_string(), mark);
+                }
+                let mark = self.source_marks.get(v.source).filter(|_| self.source_icon);
+
+                track_columns::title_with_source(title, mark)
+            }
 
             "source" => {
                 if !self.source_marks.contains_key(v.source) {
@@ -2302,6 +2313,7 @@ pub struct LibraryPanel {
     header_lines: Vec<Vec<HeadPiece>>,
     header_lines_shown: usize,
     compact_plays: bool,
+    source_icon: bool,
     stripes: bool,
     row_borders: bool,
     column_headers: bool,
@@ -2407,6 +2419,7 @@ impl LibraryPanel {
             header_flush: config.header_flush,
             head_lines: effective_head_lines(config.headers, &header_compact, &header_lines),
             compact_plays: config.compact_plays,
+            source_icon: config.source_icon,
             selected: HashSet::new(),
             anchor: None,
             cursor: None,
@@ -2559,6 +2572,7 @@ impl LibraryPanel {
             header_lines,
             header_lines_shown,
             compact_plays: config.compact_plays,
+            source_icon: config.source_icon,
             stripes: config.stripes,
             row_borders: config.row_borders,
             column_headers: config.column_headers,
@@ -3534,6 +3548,7 @@ impl LibraryPanel {
             header_year: None,
             header_details: None,
             compact_plays: self.compact_plays,
+            source_icon: self.source_icon,
             stripes: self.stripes,
             row_borders: self.row_borders,
             column_headers: self.column_headers,
@@ -4180,6 +4195,15 @@ impl LibraryPanel {
         self.compact_plays = on;
         self.table.update(cx, |table, cx| {
             table.delegate_mut().compact_plays = on;
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    fn set_source_icon(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.source_icon = on;
+        self.table.update(cx, |table, cx| {
+            table.delegate_mut().source_icon = on;
             cx.notify();
         });
         cx.notify();

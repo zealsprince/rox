@@ -231,6 +231,18 @@ impl PlaylistsPanel {
                 cx,
             ),
         )
+        .keyed(
+            "source-icon",
+            &["server", "plugin", "origin", "title"],
+            panel::toggle(
+                self.config.source_icon,
+                |this: &mut Self, on, cx| {
+                    this.config.source_icon = on;
+                    this.restyle(cx);
+                },
+                cx,
+            ),
+        )
     }
 
     fn headings_rows<'a>(&mut self, rows: Rows<'a>, cx: &mut Context<Self>) -> Rows<'a> {

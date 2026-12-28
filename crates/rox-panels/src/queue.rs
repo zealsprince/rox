@@ -22,6 +22,7 @@ use rox_playback::shared::QueueEntry;
 
 use rox_panel_api::actions::{FocusSearch, QUEUE_UNDO_CONTEXT, Redo, Undo};
 use rox_panel_api::grouping_adds;
+use rox_panel_kit::config::is_false;
 
 use gpui_component::tooltip::Tooltip;
 
@@ -42,7 +43,7 @@ use crate::selection::SelectionEvent;
 use crate::settings::{Settings, ShuffleMode};
 use crate::track_ui::track_cells;
 use crate::track_ui::track_columns::{
-    self, Column, ColumnGroup, ColumnHost, GroupTrack, HeadingHost,
+    self, Column, ColumnGroup, ColumnHost, GroupTrack, HeadingHost, SourceMark,
 };
 use crate::track_ui::track_drag::PlayDrag;
 use crate::transport::playback::{mode_icon, shuffle_label, shuffle_on};
@@ -143,6 +144,8 @@ pub struct QueueConfig {
     /// Lists what plays after the hand-queued tracks, below them.
     #[serde(skip_serializing_if = "is_true")]
     pub upcoming_rows: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    pub source_icon: bool,
 }
 
 /// The most of `room` that whole rows fill, or all of it when not even one fits.
@@ -174,6 +177,7 @@ impl Default for QueueConfig {
             query: String::new(),
             playing_row: true,
             upcoming_rows: true,
+            source_icon: false,
         }
     }
 }
@@ -312,6 +316,14 @@ fn mark_slot(path: &'static str, color: gpui::Rgba) -> Div {
         .child(svg().path(path).size(px(12.)).text_color(color))
 }
 
+fn with_source(key: &str, cell: Div, source: Option<&SourceMark>) -> Div {
+    match source.filter(|_| key == "name") {
+        Some(source) => track_columns::title_with_source(cell, Some(source)).flex_1(),
+
+        None => cell,
+    }
+}
+
 fn group_track(t: &TrackRow) -> GroupTrack<'_> {
     GroupTrack {
         album: &t.album,
@@ -393,6 +405,8 @@ pub struct QueuePanel {
     /// Reads the tags of files after the queue that no library row covers.
     reading_loose: Option<Task<()>>,
     playing: Option<Playing>,
+    /// The sources of the tracks here, dropped when the library changes.
+    sources: HashMap<SourceId, SourceMark>,
     rev: Option<(u64, u64)>,
     playing_key: Option<TrackKey>,
     live_rev: Option<u64>,
@@ -484,6 +498,7 @@ impl QueuePanel {
             loose_tags: HashMap::new(),
             reading_loose: None,
             playing: None,
+            sources: HashMap::new(),
             rev: None,
             playing_key: None,
             live_rev: None,
@@ -559,6 +574,9 @@ impl QueuePanel {
         let keys = std::mem::take(&mut self.keys);
         let tracks = std::mem::take(&mut self.tracks);
         let mut held: Vec<Option<(TrackKey, TrackRow)>> = Vec::new();
+        if self.rev.is_none() {
+            self.sources.clear();
+        }
         if self.rev.is_some() {
             let last = tracks.iter().map(|row| row.entry_id).max();
             held.resize_with(last.map_or(0, |id| id as usize + 1), || None);
@@ -818,6 +836,13 @@ impl QueuePanel {
             })
             .collect();
         self.keys = keys;
+
+        for key in self.keys.iter().chain(&self.playing_key) {
+            if !self.sources.contains_key(&key.source) {
+                let mark = SourceMark::resolve(&key.source);
+                self.sources.insert(key.source.clone(), mark);
+            }
+        }
 
         if !self.selected.is_empty() || self.anchor.is_some() {
             let live: HashSet<u64> = self.tracks.iter().map(|t| t.entry_id).collect();
@@ -1489,7 +1514,9 @@ impl QueuePanel {
             cover,
         };
 
-        let mark = origin_glyph(t.origin);
+        let source = self.source_mark(Some(&t.source));
+        // The icon after the title says it already, so the row keeps its number.
+        let mark = origin_glyph(t.origin).filter(|_| source.is_none());
         for col in columns() {
             if !self.column_shown(col.key) {
                 continue;
@@ -1502,10 +1529,16 @@ impl QueuePanel {
                 continue;
             }
             if let Some(c) = track_columns::cell(col.key, &cell, &self.state, ROW_H, false) {
-                row = row.child(c);
+                row = row.child(with_source(col.key, c, source));
             }
         }
         row
+    }
+
+    fn source_mark(&self, source: Option<&SourceId>) -> Option<&SourceMark> {
+        source
+            .filter(|_| self.config.source_icon)
+            .and_then(|source| self.sources.get(source))
     }
 }
 
@@ -1659,6 +1692,19 @@ impl PanelSettings for QueuePanel {
                         this.rev = None;
                         this.sync(cx);
                         this.save_config(cx);
+                    },
+                    cx,
+                ),
+            )
+            .keyed(
+                "source-icon",
+                &["server", "plugin", "origin", "title"],
+                panel::toggle(
+                    self.config.source_icon,
+                    |this: &mut Self, on, cx| {
+                        this.config.source_icon = on;
+                        this.save_config(cx);
+                        cx.notify();
                     },
                     cx,
                 ),
@@ -1909,6 +1955,7 @@ impl QueuePanel {
                     plays: p.plays,
                     cover,
                 };
+                let source = self.source_mark(self.playing_key.as_ref().map(|key| &key.source));
                 let mut strip = div()
                     .flex_none()
                     .w_full()
@@ -1930,7 +1977,7 @@ impl QueuePanel {
                         mark_slot(icons::PLAY, palette::accent())
                     } else {
                         match track_columns::cell(col.key, &cell, &self.state, ROW_H, false) {
-                            Some(c) => c,
+                            Some(c) => with_source(col.key, c, source),
                             None => continue,
                         }
                     };

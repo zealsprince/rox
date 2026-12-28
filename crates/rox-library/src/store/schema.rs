@@ -82,6 +82,12 @@ pub(super) const MIGRATIONS: &[crate::migrate::Migration] = &[
         up: |conn| conn.execute_batch(INTAKE),
         rescan: false,
     },
+    // The text of old APE tags was read as if it was all Western.
+    crate::migrate::Migration {
+        name: "ape-tag-alphabets",
+        up: |_| Ok(()),
+        rescan: true,
+    },
 ];
 
 /// The older of the file's modified date and the day it was scanned, as `intake::Chain::default`

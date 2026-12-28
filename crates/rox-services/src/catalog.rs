@@ -6134,12 +6134,10 @@ mod tests {
             let db = tmp.path().join("library.db");
             let conn = store::open(&db).unwrap();
             store::init_schema(&conn).unwrap();
-            let latest: i64 = conn
-                .pragma_query_value(None, "user_version", |row| row.get(0))
-                .unwrap();
 
-            // The last step adds a column that is already there.
-            conn.pragma_update(None, "user_version", latest - 1)
+            // Step 43 adds the intake column, which is already there.
+            let before_intake = 42i64;
+            conn.pragma_update(None, "user_version", before_intake)
                 .unwrap();
             drop(conn);
 
@@ -6157,7 +6155,7 @@ mod tests {
             let version: i64 = conn
                 .pragma_query_value(None, "user_version", |row| row.get(0))
                 .unwrap();
-            assert_eq!(version, latest - 1);
+            assert_eq!(version, before_intake);
         }
 
         #[gpui::test]

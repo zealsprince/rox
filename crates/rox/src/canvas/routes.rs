@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -136,6 +137,25 @@ pub(crate) fn sways(target: &str) -> bool {
     split(target).is_some_and(|(_, property)| {
         matches!(property, Property::Position(_) | Property::Rotation(_))
     })
+}
+
+/// The routes that move something painted. A canvas whose routes all drive hidden items draws no
+/// frames for them.
+pub(crate) fn seen<'a>(routes: &'a [Route], gone: &[String]) -> Cow<'a, [Route]> {
+    if gone.is_empty() {
+        return Cow::Borrowed(routes);
+    }
+
+    let unseen = |route: &Route| {
+        split(&route.target).is_some_and(|(id, _)| gone.iter().any(|gone| gone == id))
+    };
+    Cow::Owned(
+        routes
+            .iter()
+            .filter(|route| !unseen(route))
+            .cloned()
+            .collect(),
+    )
 }
 
 pub(crate) fn running(routes: &[Route]) -> bool {

@@ -232,12 +232,33 @@ fn plain(text: &str, max: usize) -> String {
 }
 
 pub(crate) fn render_image(bytes: &[u8], fit: Option<u32>) -> Result<Arc<RenderImage>, String> {
-    let mut pixels = preview::decode(bytes, fit)?;
+    Ok(uploadable(preview::decode(bytes, fit)?))
+}
+
+/// The picture resampled to the pixels `size` gives for its own, and the aspect it came with.
+pub(crate) fn render_image_at(
+    bytes: &[u8],
+    size: impl FnOnce((u32, u32)) -> (u32, u32),
+) -> Result<(Arc<RenderImage>, f32), String> {
+    let mut pixels = preview::decode(bytes, None)?;
+    let source = pixels.dimensions();
+
+    let (width, height) = size(source);
+    if (width, height) != source {
+        let filter = image::imageops::FilterType::CatmullRom;
+        pixels = image::imageops::resize(&pixels, width, height, filter);
+    }
+
+    Ok((uploadable(pixels), source.0 as f32 / source.1 as f32))
+}
+
+/// gpui takes its pixels as BGRA.
+fn uploadable(mut pixels: image::RgbaImage) -> Arc<RenderImage> {
     for pixel in pixels.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
 
-    Ok(Arc::new(RenderImage::new(vec![image::Frame::new(pixels)])))
+    Arc::new(RenderImage::new(vec![image::Frame::new(pixels)]))
 }
 
 // ── The thumbnail cache ──

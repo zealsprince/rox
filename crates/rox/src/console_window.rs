@@ -133,6 +133,7 @@ impl ConsoleWindow {
                 s.windows.console = Some(LayoutSize {
                     width: frame.size.width.into(),
                     height: frame.size.height.into(),
+                    ..Default::default()
                 });
             });
             true

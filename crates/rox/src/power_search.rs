@@ -32,11 +32,11 @@ use rox_panel_api::query::search::{SearchBox, SearchEvent};
 use rox_panel_api::track_ui::track_cells;
 use rox_panel_api::track_ui::track_columns::{self, Choice, SourceMark};
 use rox_panel_api::{openers, suggest};
+use rox_panel_kit::Tip;
 use rox_panel_kit::ui::{menu_button, small_button};
 use rox_panels::library::cells;
 use rox_panels::library::columns::{self, ColumnSpec};
 use rox_playback::continuation::Scope;
-use rox_playback::engine::reservoir;
 use rox_services::catalog::LibraryEvent;
 use rox_services::player::Player;
 
@@ -216,7 +216,7 @@ struct Matches {
     columns: Vec<Column>,
     /// The own widths of the columns that fill, by key.
     fill: HashMap<String, f32>,
-    locale: &'static str,
+    wording: usize,
     order: Order,
     selected: HashSet<usize>,
     anchor: Option<usize>,
@@ -348,9 +348,9 @@ impl TableDelegate for Matches {
         _: &mut Window,
         _: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        let locale = rox_i18n::locale();
-        if self.locale != locale {
-            self.locale = locale;
+        let wording = rox_i18n::wording();
+        if self.wording != wording {
+            self.wording = wording;
             columns::reword(&mut self.columns, &HashMap::new());
         }
 
@@ -589,6 +589,8 @@ impl TableDelegate for Matches {
         match library_wait::face(phase, false, true) {
             Face::Wait => library_wait::wait(&self.wait).into_any_element(),
 
+            Face::Unopened => library_wait::unopened(&self.state.library, cx).into_any_element(),
+
             _ => div()
                 .size_full()
                 .flex()
@@ -660,7 +662,7 @@ impl PowerSearch {
             projection_gen: 0,
             columns: Vec::new(),
             fill: HashMap::new(),
-            locale: rox_i18n::locale(),
+            wording: rox_i18n::wording(),
             order,
             selected: HashSet::new(),
             anchor: None,
@@ -1079,12 +1081,8 @@ impl PowerSearch {
         }
 
         let (ids, start): (Vec<i64>, usize) = if shuffled {
-            let rest = reservoir((0..len).filter(|&at| at != ix), QUEUE_CAP - 1);
-            let ids = std::iter::once(ix)
-                .chain(rest)
-                .map(|at| matches.ids[at])
-                .collect();
-            (ids, 0)
+            let ids = matches.ids.clone();
+            (panel::shuffled_ids(&self.state, ids, Some(ix), cx), 0)
         } else {
             let from = ix
                 .saturating_sub(QUEUE_CAP / 2)
@@ -1309,19 +1307,17 @@ impl PowerSearch {
                     },
                 )
             })
-            .when(openers::convert_available(), |d| {
-                d.child(small_button(
-                    rox_i18n::t!("panel-convert"),
-                    icons::AUDIO_LINES,
-                    !files,
-                    move |_, _, cx| {
-                        let ids = local(cx);
-                        if !ids.is_empty() {
-                            openers::convert_dialog(convert.clone(), ids, cx);
-                        }
-                    },
-                ))
-            })
+            .child(small_button(
+                rox_i18n::t!("panel-convert"),
+                icons::AUDIO_LINES,
+                !files,
+                move |_, _, cx| {
+                    let ids = local(cx);
+                    if !ids.is_empty() {
+                        openers::convert_dialog(convert.clone(), ids, cx);
+                    }
+                },
+            ))
             .child(self.save_menu(cx))
             .children(
                 self.seed
@@ -1402,7 +1398,7 @@ impl PowerSearch {
             )
     }
 
-    fn footer(&self, cx: &App) -> Div {
+    fn footer(&self, cx: &mut Context<Self>) -> Div {
         let totals = &self.totals;
         let selected = !self.table.read(cx).delegate().selected.is_empty();
 
@@ -1432,10 +1428,33 @@ impl PowerSearch {
             .text_xs()
             .text_color(palette::text_secondary())
             .when(selected, |d| {
+                let clear = div()
+                    .flex()
+                    .items_center()
+                    .p(px(3.))
+                    .rounded(tokens::RADIUS)
+                    .cursor_pointer()
+                    .hover(|d| d.bg(palette::bg_control()))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| this.clear_selection(cx)),
+                    )
+                    .child(
+                        svg()
+                            .path(icons::CLOSE)
+                            .size(px(10.))
+                            .text_color(palette::accent()),
+                    );
+                let tip = rox_i18n::t!("filter-clear-selection");
+
                 d.child(
                     div()
+                        .flex()
+                        .items_center()
+                        .gap(px(2.))
                         .text_color(palette::accent())
-                        .child(rox_i18n::t!("query-source-selection")),
+                        .child(rox_i18n::t!("query-source-selection"))
+                        .child(Tip::keyed("power-clear-selection", tip).apply(clear)),
                 )
             })
             .children(parts.into_iter().map(|part| div().child(part)))

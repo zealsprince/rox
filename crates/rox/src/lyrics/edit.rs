@@ -453,7 +453,7 @@ impl LyricsEdit {
                 .await;
             this.update_in(cx, |this, window, cx| match result {
                 Ok(()) => {
-                    crate::lyrics::saved(&subject, cx);
+                    crate::lyrics::saved(&subject, &this.state.library, cx);
                     window.remove_window();
                 }
                 Err(e) => {

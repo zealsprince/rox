@@ -1,10 +1,10 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 
-use gpui::{Axis, DragMoveEvent, ScrollAnchor, ScrollHandle, relative};
+use gpui::{Axis, DragMoveEvent, ScrollHandle, relative};
 use rox_core::settings::orders::{self, SavedOrder};
 use rox_library::fold::fold;
-use rox_library::order::{Cut, Kind, Order, Sort, choices, keys};
+use rox_library::order::{Cut, Kind, Order, Sort, choices, keys, offers_extras};
 use rox_panel_api::order::{self as order_ui, PreviewRow, SAVED_SECTION};
 use rox_panel_api::panel::{Captions, arrange_editor_captioned};
 use rox_panel_kit::{EdgeScroll, Tip};
@@ -57,6 +57,8 @@ pub(super) fn kind_label(kind: Kind) -> SharedString {
 
             None => SharedString::default(),
         },
+
+        Kind::Extra(tag) => order_ui::extra_label(tag),
     }
 }
 
@@ -361,21 +363,6 @@ fn sorts_line(kind: Kind, sorts: &Order) -> Div {
 }
 
 impl SettingsWindow {
-    /// Scrolls the page to `section` when it is the one the window was asked to open at.
-    fn landed(&self, section: Section, window: &mut Window, cx: &mut App) -> Section {
-        if section.name().is_none() || self.landing.get() != section.name() {
-            return section;
-        }
-        self.landing.set(None);
-
-        let anchor = ScrollAnchor::for_handle(self.scroll.clone());
-        anchor.scroll_to(window, cx);
-        // The anchor moves the page on the next frame and asks for no redraw of its own.
-        window.on_next_frame(|window, _| window.refresh());
-
-        section.anchored(anchor)
-    }
-
     fn set_order_kind(&mut self, kind: Kind, cx: &mut Context<Self>) {
         if self.order_form.kind == kind {
             return;
@@ -548,7 +535,7 @@ impl SettingsWindow {
             window.request_animation_frame();
         }
 
-        let section = Section::new(
+        Section::new(
             q,
             icons::LIST_ORDERED,
             rox_i18n::t!("order-saved"),
@@ -560,9 +547,7 @@ impl SettingsWindow {
                 )
             },
         )
-        .named(SAVED_SECTION);
-
-        self.landed(section, window, cx)
+        .named(SAVED_SECTION)
     }
 
     fn saved_orders_body(&self, cx: &mut Context<Self>) -> Div {
@@ -738,6 +723,12 @@ impl SettingsWindow {
             })
         });
 
+        let tags = (!by_hand && offers_extras(kind))
+            .then(|| {
+                order_ui::tag_button(&self.state.library, &form.sorts, Self::set_order_sorts, cx)
+            })
+            .flatten();
+
         let head = settings_ui::block_header(
             div().min_w_0().truncate().child(title),
             div()
@@ -748,6 +739,7 @@ impl SettingsWindow {
                 .gap(tokens::SPACE_XS)
                 .child(kinds)
                 .children(ways)
+                .children(tags)
                 .children(start),
         );
 
@@ -763,7 +755,6 @@ impl SettingsWindow {
             .flex()
             .flex_row()
             .flex_wrap()
-            .items_center()
             .gap(tokens::SPACE_SM)
             .child(div().flex_1().min_w(px(140.)).child(Input::new(&form.name)))
             .child(small_button(
@@ -838,7 +829,10 @@ impl SettingsWindow {
 
         let editor = arrange_editor_captioned(
             "order-sorts",
-            order_ui::sort_entries(form.kind, keys(form.kind)),
+            order_ui::sort_entries(
+                form.kind,
+                order_ui::editor_keys(keys(form.kind), &form.sorts),
+            ),
             &form.sorts,
             Captions {
                 placed: rox_i18n::t!("order-sort-by"),

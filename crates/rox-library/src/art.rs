@@ -6,8 +6,14 @@ use lofty::file::FileType;
 use lofty::picture::{MimeType, PictureType};
 use lofty::prelude::*;
 
+mod animated;
+
+pub use animated::{AnimatedCover, Moving, animated_cover};
+
 const FOLDER_ART: &[&str] = &["cover", "folder", "front", "album"];
 const ART_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp"];
+/// A GIF is a cover only in a folder with no other picture to show.
+const GIF: &str = "gif";
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub enum ArtKind {
@@ -140,8 +146,8 @@ pub(crate) fn drawable(mime: &str) -> bool {
 
 fn embedded(path: &Path, kind: ArtKind) -> Option<(Vec<u8>, String)> {
     // lofty's generic tag has none of an APE tag's covers, which hide those of an ID3v2 one.
-    let ape =
-        FileType::from_path(path).filter(|kind| matches!(kind, FileType::WavPack | FileType::Ape));
+    let ape = FileType::from_path(path)
+        .filter(|kind| matches!(kind, FileType::WavPack | FileType::Ape | FileType::Mpc));
     if ape.is_none()
         && let Some((bytes, mime)) = unsync_apic(path, kind)
     {
@@ -178,8 +184,29 @@ fn embedded(path: &Path, kind: ArtKind) -> Option<(Vec<u8>, String)> {
     Some((picture.data().to_vec(), mime))
 }
 
+fn extension_in(file: &Path, among: &[&str]) -> bool {
+    file.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| among.iter().any(|x| e.eq_ignore_ascii_case(x)))
+}
+
+/// Where a file's name puts it among a track's covers, lowest first.
+fn rank(file: &Path, track: &Path, kind: ArtKind) -> Option<usize> {
+    let stem = file.file_stem()?.to_str()?;
+
+    let own = track.file_stem().and_then(|s| s.to_str());
+    if kind == ArtKind::Front && own.is_some_and(|own| own.eq_ignore_ascii_case(stem)) {
+        return Some(0);
+    }
+
+    let place = kind
+        .stems()
+        .iter()
+        .position(|n| stem.eq_ignore_ascii_case(n))?;
+    Some(place + 1)
+}
+
 fn folder_art(path: &Path, kind: ArtKind) -> Cover {
-    let stems = kind.stems();
     let Some(dir) = path.parent() else {
         return Cover::None;
     };
@@ -187,35 +214,31 @@ fn folder_art(path: &Path, kind: ArtKind) -> Cover {
         return Cover::None;
     };
 
-    let own = (kind == ArtKind::Front)
-        .then(|| path.file_stem().and_then(|s| s.to_str()))
-        .flatten();
-
-    let mut best: Option<(usize, std::path::PathBuf)> = None;
+    let mut best: Option<((bool, usize), std::path::PathBuf)> = None;
     for entry in entries.flatten() {
         let candidate = entry.path();
-        let has_art_ext = candidate
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| ART_EXTENSIONS.iter().any(|x| e.eq_ignore_ascii_case(x)));
-        if !has_art_ext {
+        let gif = extension_in(&candidate, &[GIF]);
+        if !gif && !extension_in(&candidate, ART_EXTENSIONS) {
             continue;
         }
-        let Some(stem) = candidate.file_stem().and_then(|s| s.to_str()) else {
+        let Some(rank) = rank(&candidate, path, kind) else {
             continue;
         };
 
-        let rank = if own.is_some_and(|own| own.eq_ignore_ascii_case(stem)) {
-            0
-        } else {
-            match stems.iter().position(|n| stem.eq_ignore_ascii_case(n)) {
-                Some(rank) => rank + 1,
-                None => continue,
+        let place = (gif, rank);
+        let wins = match &best {
+            None => true,
+            Some((held, _)) if place != *held => place < *held,
+            // Two pictures share a name: the still one is the cover, the other plays beside it.
+            Some((_, held)) => {
+                animated::moving(held).is_some()
+                    && crate::regular_file(&candidate)
+                    && animated::moving(&candidate).is_none()
             }
         };
         // Checked only for a would-be winner, so a pipe loses to the next name down.
-        if best.as_ref().is_none_or(|(r, _)| rank < *r) && crate::regular_file(&candidate) {
-            best = Some((rank, candidate));
+        if wins && crate::regular_file(&candidate) {
+            best = Some((place, candidate));
         }
     }
     let Some((_, file)) = best else {
@@ -227,6 +250,10 @@ fn folder_art(path: &Path, kind: ArtKind) -> Cover {
     };
     let Some(mime) = sniff(&bytes) else {
         return Cover::Settling;
+    };
+    let bytes = match mime {
+        "image/gif" => animated::first_gif_frame(bytes),
+        _ => bytes,
     };
     Cover::Found {
         bytes,

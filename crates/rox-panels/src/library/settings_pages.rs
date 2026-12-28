@@ -182,6 +182,15 @@ impl panel::PanelSettings for LibraryPanel {
                     cx,
                 ),
             )
+            .keyed(
+                "source-icon",
+                &["server", "plugin", "origin", "title"],
+                panel::toggle(
+                    self.source_icon,
+                    |this: &mut Self, on, cx| this.set_source_icon(on, cx),
+                    cx,
+                ),
+            )
         }))
     }
 

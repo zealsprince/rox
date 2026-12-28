@@ -1,7 +1,8 @@
 //! The view commands, and how they find the Navigation they act on. A window can hold several:
 //! a key goes to the one last focused or used, a mouse button to the one under the pointer,
-//! `show_view` to whichever holds a view by that name, the last used first, and a pin to the
-//! last used one with a Pinned block.
+//! `show_view` and a jump that names a view to whichever holds a view by that name, the last
+//! used first. Where no Navigation holds one, both take a panel in a tab instead ([`super::tabs`]).
+//! A pin goes to the last used one with a Pinned block.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -11,9 +12,11 @@ use gpui::{
     WeakEntity, Window, actions,
 };
 use rox_dock::{DockArea, PanelView, StackPanel, TabPanel};
+use rox_panel_api::panel::AppState;
 use rox_panel_api::windows::WorkspaceWindows;
 
 use super::NavigationPanel;
+use super::tabs::{self, Named};
 use crate::composite;
 
 actions!(
@@ -27,11 +30,19 @@ actions!(
     ]
 );
 
-/// Shows the view by that name, in whichever Navigation of the window holds one.
+/// Shows the view by that name, in whichever Navigation of the window holds one, or else the
+/// panel in a tab that goes by it.
 #[derive(Clone, Default, PartialEq, Eq, gpui::Action)]
 #[action(namespace = rox, no_json)]
 pub(crate) struct ShowView {
     pub(crate) name: String,
+}
+
+/// Shows the view by that name, then jumps to the playing track in it.
+#[derive(Clone, Default, PartialEq, Eq, gpui::Action)]
+#[action(namespace = rox, no_json)]
+pub(crate) struct JumpToPlayingIn {
+    pub(crate) view: String,
 }
 
 pub fn init(cx: &mut App) {
@@ -52,19 +63,58 @@ pub fn init(cx: &mut App) {
 
     cx.on_action(|show: &ShowView, cx| {
         let name = show.name.clone();
-        in_front_window(cx, move |window, cx| {
+        in_front_window(cx, move |_, window, cx| {
             show_view_named(&name, window, cx);
+        });
+    });
+
+    cx.on_action(|jump: &JumpToPlayingIn, cx| {
+        let view = jump.view.clone();
+        in_front_window(cx, move |state, window, cx| {
+            jump_in_view(&view, state, window, cx)
         });
     });
 }
 
+/// Nothing playing leaves the view alone, and a name nothing in the window has leaves the plain
+/// jump.
+/// The switch and the jump land in one update, so the view's first frame has the track in place.
+fn jump_in_view(name: &str, state: &AppState, window: &mut Window, cx: &mut App) {
+    if state.player.read(cx).now_playing().is_none() {
+        return;
+    }
+
+    let Some(nav) = holding(name, window, cx) else {
+        let raised = tabs::raise(name, window, cx).map(|raised| {
+            let panels = tabs::ids(&raised, cx);
+            (panels, raised.opening)
+        });
+        state.jumps.update(cx, |jumps, cx| match raised {
+            Some((panels, opening)) => jumps.jump_within(panels, opening, cx),
+            None => jumps.jump(cx),
+        });
+        return;
+    };
+
+    let opening = nav.read(cx).active_view() != Some(name);
+    nav.update(cx, |nav, cx| nav.show_view(name, window, cx));
+
+    let Some(view) = nav.read(cx).deck.active().cloned() else {
+        return;
+    };
+    let panels = panels_under(&view, cx);
+    state
+        .jumps
+        .update(cx, |jumps, cx| jumps.jump_within(panels, opening, cx));
+}
+
 /// Deferred: a window already on the update stack refuses another update.
-fn in_front_window(cx: &mut App, f: impl FnOnce(&mut Window, &mut App) + 'static) {
+fn in_front_window(cx: &mut App, f: impl FnOnce(&AppState, &mut Window, &mut App) + 'static) {
     cx.defer(move |cx| {
-        let Some((handle, _)) = rox_panel_api::windows::front_workspace(cx) else {
+        let Some((handle, state)) = rox_panel_api::windows::front_workspace(cx) else {
             return;
         };
-        let _ = handle.update(cx, |_, window, cx| f(window, cx));
+        let _ = handle.update(cx, |_, window, cx| f(&state, window, cx));
     });
 }
 
@@ -72,17 +122,27 @@ fn on_target(
     cx: &mut App,
     f: impl FnOnce(&mut NavigationPanel, &mut Window, &mut Context<NavigationPanel>) -> bool + 'static,
 ) {
-    in_front_window(cx, move |window, cx| {
+    in_front_window(cx, move |_, window, cx| {
         if let Some(nav) = keyboard_target(window, cx) {
             nav.update(cx, |nav, cx| f(nav, window, cx));
         }
     });
 }
 
-/// Shows `name` in the window's Navigations, the last used first. False when none holds it.
+/// Whether the Navigation a key reaches has a view to go back to, and one to go forward to. None
+/// where the window has no Navigation.
+pub(crate) fn steps(window: &Window, cx: &App) -> Option<(bool, bool)> {
+    let nav = keyboard_target(window, cx)?;
+    let history = &nav.read(cx).deck.history;
+
+    Some((history.can_back(), history.can_forward()))
+}
+
+/// Shows `name` in the window's Navigations, the last used first, or brings up the tab that goes
+/// by it. False when the window has neither.
 pub(crate) fn show_view_named(name: &str, window: &mut Window, cx: &mut App) -> bool {
     let Some(nav) = holding(name, window, cx) else {
-        return false;
+        return tabs::raise(name, window, cx).is_some();
     };
 
     nav.update(cx, |nav, cx| nav.show_view(name, window, cx))
@@ -124,24 +184,44 @@ pub(crate) fn in_window(
     let mut walk = Walk {
         here,
         docks: vec![workspace.read(cx).dock().clone()],
+        panels: Vec::new(),
         out: Vec::new(),
     };
-    let mut ix = 0;
-    while ix < walk.docks.len() {
-        let root = walk.docks[ix].read(cx).items().view();
-        walk.node(&root, cx);
-        ix += 1;
-    }
+    walk.through_docks(cx);
     walk.out
+}
+
+/// `view` and every panel it hosts, a canvas's docks included.
+pub(super) fn panels_under(view: &Arc<dyn PanelView>, cx: &App) -> Vec<EntityId> {
+    let mut walk = Walk {
+        here: None,
+        docks: Vec::new(),
+        panels: Vec::new(),
+        out: Vec::new(),
+    };
+    walk.panel(view, cx);
+    walk.through_docks(cx);
+    walk.panels
 }
 
 struct Walk<'a> {
     here: Option<&'a Here>,
     docks: Vec<Entity<DockArea>>,
+    panels: Vec<EntityId>,
     out: Vec<Entity<NavigationPanel>>,
 }
 
 impl Walk<'_> {
+    /// Takes the docks in turn, with those a dock adds on the way.
+    fn through_docks(&mut self, cx: &App) {
+        let mut ix = 0;
+        while ix < self.docks.len() {
+            let root = self.docks[ix].read(cx).items().view();
+            self.node(&root, cx);
+            ix += 1;
+        }
+    }
+
     fn node(&mut self, node: &Arc<dyn PanelView>, cx: &App) {
         let view = node.view();
         if let Ok(stack) = view.clone().downcast::<StackPanel>() {
@@ -165,6 +245,7 @@ impl Walk<'_> {
             return;
         }
 
+        self.panels.push(panel.view().entity_id());
         if let Ok(nav) = panel.view().downcast::<NavigationPanel>() {
             self.out.push(nav);
         }
@@ -185,6 +266,13 @@ impl Walk<'_> {
 /// window's when `own` holds no workspace, as a popped-out panel's doesn't. A press makes its
 /// own workspace window the front one, so `show_view` lands where this looked.
 fn reached(own: AnyWindowHandle, cx: &App, here: Option<&Here>) -> Vec<Entity<NavigationPanel>> {
+    match reached_window(own, cx) {
+        Some(window) => in_window(window, cx, here),
+        None => Vec::new(),
+    }
+}
+
+fn reached_window(own: AnyWindowHandle, cx: &App) -> Option<AnyWindowHandle> {
     let open: Vec<AnyWindowHandle> = cx
         .try_global::<WorkspaceWindows>()
         .map(|windows| {
@@ -197,10 +285,7 @@ fn reached(own: AnyWindowHandle, cx: &App, here: Option<&Here>) -> Vec<Entity<Na
         })
         .unwrap_or_default();
 
-    match reach(own, &open) {
-        Some(window) => in_window(window, cx, here),
-        None => Vec::new(),
-    }
+    reach(own, &open)
 }
 
 /// `open` is the workspace windows, the front one first.
@@ -211,27 +296,36 @@ fn reach(own: AnyWindowHandle, open: &[AnyWindowHandle]) -> Option<AnyWindowHand
         .copied()
 }
 
-/// The views showing in the Navigations a button in `own` reaches, one per Navigation.
+/// The views showing in the Navigations a button in `own` reaches, one per Navigation, and the
+/// panels on screen.
 pub(crate) fn showing(own: AnyWindowHandle, cx: &App, here: Option<&Here>) -> Vec<SharedString> {
-    reached(own, cx, here)
+    let mut showing: Vec<SharedString> = reached(own, cx, here)
         .iter()
         .filter_map(|nav| {
             nav.read(cx)
                 .active_view()
                 .map(|name| SharedString::from(name.to_string()))
         })
-        .collect()
+        .collect();
+    if let Some(window) = reached_window(own, cx) {
+        showing.extend(tabs::showing(window, cx));
+    }
+    showing
 }
 
-/// Every view name the Navigations a button in `own` reaches hold, once each, for a picker.
-pub(crate) fn view_names(own: AnyWindowHandle, cx: &App, here: Option<&Here>) -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
+/// Every view name the Navigations a button in `own` reaches hold, once each, then the panels in
+/// its window's tabs, for a picker.
+pub(crate) fn view_names(own: AnyWindowHandle, cx: &App, here: Option<&Here>) -> Vec<Named> {
+    let mut names: Vec<Named> = Vec::new();
     for nav in reached(own, cx, here) {
         for name in nav.read(cx).view_names() {
-            if !names.contains(&name) {
-                names.push(name);
+            if !names.iter().any(|held| held.name == name) {
+                names.push(Named::view(name));
             }
         }
+    }
+    if let Some(window) = reached_window(own, cx) {
+        tabs::add_names(window, &mut names, cx);
     }
     names
 }

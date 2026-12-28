@@ -12,6 +12,7 @@ use rox_library::locator::PluginStream;
 use symphonia::core::io::MediaSource;
 
 use crate::download::{Buffered, Download};
+use crate::failure::Refused;
 use crate::http::{BACKOFF, LiveSource, Upstream};
 use crate::shared::{BufferSink, RefusalSink, StreamSink, StreamState};
 use crate::tape::{Snap, Tape};
@@ -56,7 +57,7 @@ impl ReadAt for Unbuffered {
     }
 }
 
-pub type Opener = Arc<dyn Fn(&PluginStream) -> Result<Opened, String> + Send + Sync>;
+pub type Opener = Arc<dyn Fn(&PluginStream) -> Result<Opened, Refused> + Send + Sync>;
 
 const CHUNK: usize = 256 * 1024;
 
@@ -145,11 +146,11 @@ impl PluginSource {
         let name = rec.stream.source.clone();
 
         let Some(length) = self.len.filter(|_| self.seekable) else {
-            let reason = format!("{name}: {first}, and the stream can't resume where it stopped");
-            return Err(give_up(&rec, reason));
+            let reason = format!("{first}, and the stream can't resume where it stopped");
+            return Err(give_up(&rec, reason.into()));
         };
 
-        let mut lost = first;
+        let mut lost = Refused::from(first);
         for (attempt, wait) in BACKOFF.iter().enumerate() {
             self.reader = None;
 
@@ -177,10 +178,10 @@ impl PluginSource {
 
             if opened.length != Some(length) {
                 let reason = format!(
-                    "{name}: the stream came back as a different encode ({} bytes where it was {length}), and two encodes don't splice",
+                    "the stream came back as a different encode ({} bytes where it was {length}), and two encodes don't splice",
                     opened.length.map_or("unknown".into(), |l| l.to_string())
                 );
-                return Err(give_up(&rec, reason));
+                return Err(give_up(&rec, reason.into()));
             }
 
             let (reader, buffered) = reader_for(opened);
@@ -200,12 +201,11 @@ impl PluginSource {
                     return Ok(bytes);
                 }
 
-                Err(e) => lost = e,
+                Err(e) => lost = e.into(),
             }
         }
 
-        let reason = format!("{name}: {lost}");
-        Err(give_up(&rec, reason))
+        Err(give_up(&rec, lost))
     }
 
     fn trim(&mut self) {
@@ -220,12 +220,13 @@ impl PluginSource {
     }
 }
 
-fn give_up(rec: &Recovery, reason: String) -> io::Error {
-    log::warn!("plugin stream gone: {reason}");
+fn give_up(rec: &Recovery, refused: Refused) -> io::Error {
+    let logged = format!("{}: {refused}", rec.stream.source);
+    log::warn!("plugin stream gone: {logged}");
     (rec.on_stream)(StreamState::Dropped);
-    (rec.on_refusal)(reason.clone());
+    (rec.on_refusal)(refused);
 
-    io::Error::other(reason)
+    io::Error::other(logged)
 }
 
 impl Read for PluginSource {
@@ -561,7 +562,7 @@ mod tests {
         struct Harness {
             opens: Arc<AtomicUsize>,
             states: Arc<Mutex<Vec<StreamState>>>,
-            refusals: Arc<Mutex<Vec<String>>>,
+            refusals: Arc<Mutex<Vec<Refused>>>,
             interrupt: Arc<AtomicBool>,
         }
 
@@ -669,8 +670,8 @@ mod tests {
             assert_eq!(h.states.lock().unwrap().last(), Some(&StreamState::Dropped));
             let refusals = h.refusals.lock().unwrap();
             assert_eq!(refusals.len(), 1);
-            assert!(refusals[0].starts_with("plugin:test: "), "{}", refusals[0]);
-            assert!(refusals[0].contains("different encode"), "{}", refusals[0]);
+            let message = &refusals[0].message;
+            assert!(message.contains("different encode"), "{message}");
         }
 
         #[test]
@@ -689,7 +690,9 @@ mod tests {
             assert_eq!(h.opens.load(Ordering::Relaxed), BACKOFF.len());
             assert_eq!(testing::napped(), Duration::from_secs(1 + 2 + 4));
             assert_eq!(h.states.lock().unwrap().last(), Some(&StreamState::Dropped));
-            assert_eq!(*h.refusals.lock().unwrap(), vec![err.to_string()]);
+            let refusals = h.refusals.lock().unwrap();
+            assert_eq!(refusals.len(), 1);
+            assert_eq!(err.to_string(), format!("plugin:test: {}", refusals[0]));
 
             assert!(src.read(&mut [0; 16]).is_err());
             assert_eq!(h.opens.load(Ordering::Relaxed), BACKOFF.len());
@@ -720,6 +723,35 @@ mod tests {
                 h.refusals.lock().unwrap().is_empty(),
                 "the listener asked for something else"
             );
+        }
+
+        #[test]
+        fn a_refused_reopen_hands_over_its_link() {
+            testing::clear_naps();
+            let said = Arc::new(Mutex::new(Vec::new()));
+            let refusals = Arc::clone(&said);
+            let refused = Refused {
+                message: "Sign in".into(),
+                link: Some(crate::failure::Link {
+                    url: "https://example.com".into(),
+                    label: String::new(),
+                }),
+            };
+            let answer = refused.clone();
+            let opener: Opener = Arc::new(move |_| Err(answer.clone()));
+
+            let mut src =
+                PluginSource::new(Box::new(Failing), Some(8), true).with_recovery(Recovery {
+                    stream: stream(),
+                    opener,
+                    on_stream: crate::shared::no_stream(),
+                    on_refusal: Arc::new(move |refused| said.lock().unwrap().push(refused)),
+                    on_buffer: crate::shared::no_buffer(),
+                    interrupt: Arc::new(AtomicBool::new(false)),
+                });
+
+            assert!(src.read(&mut [0; 16]).is_err());
+            assert_eq!(*refusals.lock().unwrap(), vec![refused]);
         }
 
         #[test]

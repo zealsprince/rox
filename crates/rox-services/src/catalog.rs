@@ -11,10 +11,12 @@ use rox_library::compilation::VARIOUS_ARTISTS;
 use rox_library::cue::{Origin, TrackKey};
 use rox_library::embeddings;
 use rox_library::exclude::Exclusions;
+use rox_library::intake;
 use rox_library::links;
 use rox_library::listen_time;
 use rox_library::listens;
 use rox_library::locator::Locator;
+use rox_library::lyrics::{self, Subject, held};
 use rox_library::order::{Cut, Index, Units};
 use rox_library::playlist_folders::{self, Folders, Item};
 use rox_library::playlist_undo::{self, Change};
@@ -347,6 +349,7 @@ pub fn watch_limit_dirs() -> Option<u64> {
 
 #[derive(Default)]
 struct ScanProgress {
+    roots: Vec<PathBuf>,
     scanned: AtomicUsize,
     total: AtomicUsize,
     current: Mutex<String>,
@@ -388,12 +391,14 @@ pub enum Phase {
     },
     /// Loaded and idle with no tracks; `folders` says whether any library folder is set.
     Empty { folders: bool },
+    /// The database couldn't be opened, so what it holds is unknown.
+    Unopened,
     /// The projection holds tracks.
     Filled,
 }
 
 impl Phase {
-    fn of(tracks: usize, busy: bool, scan: Option<Phase>, folders: bool) -> Phase {
+    fn of(tracks: usize, busy: bool, scan: Option<Phase>, unopened: bool, folders: bool) -> Phase {
         if tracks > 0 {
             return Phase::Filled;
         }
@@ -401,6 +406,7 @@ impl Phase {
         match scan {
             Some(scan) => scan,
             None if busy => Phase::Loading,
+            None if unopened => Phase::Unopened,
             None => Phase::Empty { folders },
         }
     }
@@ -478,6 +484,8 @@ enum Refresh {
     Remove(PathBuf),
     Reindex(Vec<PathBuf>),
     Prune(Vec<PathBuf>),
+    /// Dates every track again by the chain.
+    Intake(intake::Chain),
     Watch {
         paths: Vec<PathBuf>,
         renames: Vec<(PathBuf, PathBuf)>,
@@ -516,7 +524,12 @@ pub struct Library {
     busy: Option<SharedString>,
     interim_loading: bool,
     load_owed: bool,
+    intake_owed: Option<intake::Chain>,
     scan: Option<Arc<ScanProgress>>,
+    /// Folders removed during a scan. Their tracks go once the scan has ended.
+    removals_owed: Vec<PathBuf>,
+    /// The other folders of a scan that a removal cut short.
+    rescans_owed: Vec<PathBuf>,
     pending_ratings: HashMap<i64, u8>,
     rating_write_running: bool,
     link_on: bool,
@@ -528,6 +541,8 @@ pub struct Library {
     held_epoch: u64,
     // The file at launch wasn't a readable database. Only the user's choice moves it.
     damaged: bool,
+    // Why the open failed, until one succeeds.
+    unopened: Option<SharedString>,
     opening: bool,
     watch_on: bool,
     watcher: Option<LibraryWatcher>,
@@ -674,7 +689,10 @@ impl Library {
             busy: None,
             interim_loading: false,
             load_owed: false,
+            intake_owed: None,
             scan: None,
+            removals_owed: Vec::new(),
+            rescans_owed: Vec::new(),
             pending_ratings: HashMap::new(),
             rating_write_running: false,
             link_on: plan.link,
@@ -683,6 +701,7 @@ impl Library {
             held: None,
             held_epoch: 0,
             damaged: false,
+            unopened: None,
             opening: false,
             watch_on: plan.watch_on,
             watcher: None,
@@ -767,6 +786,8 @@ impl Library {
                 self.busy = None;
                 self.locked = None;
                 self.damaged = store::is_damaged(&e);
+                self.unopened = Some(reason(&e));
+                log::error!("library: can't open {}: {e}", self.db_path.display());
                 self.status = Failed::Open.line(&e).into();
                 cx.emit(LibraryEvent::OpenFailed);
                 if self.watch_on {
@@ -782,6 +803,7 @@ impl Library {
         self.opening = false;
         self.busy = None;
         self.locked = None;
+        self.unopened = None;
         self.conn = Some(opening.conn);
         cx.emit(LibraryEvent::Opened);
 
@@ -837,6 +859,11 @@ impl Library {
 
     pub fn damaged(&self) -> bool {
         self.damaged
+    }
+
+    /// Why the database couldn't be opened.
+    pub fn unopened(&self) -> Option<SharedString> {
+        self.unopened.clone()
     }
 
     /// Sets a damaged database aside, keeping it, and starts a fresh one from the folders.
@@ -1151,6 +1178,7 @@ impl Library {
             tracks,
             self.busy.is_some(),
             scan,
+            self.unopened.is_some(),
             !self.scan_roots.is_empty(),
         )
     }
@@ -1176,7 +1204,26 @@ impl Library {
         self.reload(Refresh::Load, cx);
     }
 
+    /// Dates the whole library again by `chain`, once whatever runs is done.
+    pub fn set_intake_again(&mut self, chain: intake::Chain, cx: &mut Context<Self>) {
+        if self.busy.is_some() {
+            self.intake_owed = Some(chain);
+            return;
+        }
+
+        self.reload(Refresh::Intake(chain), cx);
+    }
+
     fn settle_owed_load(&mut self, cx: &mut Context<Self>) {
+        // It loads the library again too, so a load owed beside it is settled by the same pass.
+        if self.busy.is_none()
+            && let Some(chain) = self.intake_owed.take()
+        {
+            self.load_owed = false;
+            self.reload(Refresh::Intake(chain), cx);
+            return;
+        }
+
         if std::mem::take(&mut self.load_owed) {
             self.reload(Refresh::Load, cx);
         }
@@ -1438,8 +1485,10 @@ impl Library {
         self.reload(Refresh::Scan(vec![root]), cx);
     }
 
+    /// Works during a scan too: one that covers the folder is stopped, and the tracks go once it
+    /// has ended.
     pub fn remove_root(&mut self, root: &Path, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.busy.is_some() && self.scan.is_none() {
             return;
         }
         let Some(ix) = self.scan_roots.iter().position(|r| r == root) else {
@@ -1448,7 +1497,41 @@ impl Library {
         self.scan_roots.remove(ix);
         self.persist_roots();
         self.rearm_watch(cx);
-        self.reload(Refresh::Remove(root.to_path_buf()), cx);
+
+        let Some(scan) = &self.scan else {
+            self.reload(Refresh::Remove(root.to_path_buf()), cx);
+            return;
+        };
+
+        // A scan that was already stopped by hand stays stopped.
+        if scan.roots.iter().any(|r| r == root) {
+            if !scan.cancel.load(Ordering::Relaxed) {
+                self.rescans_owed = scan.roots.clone();
+            }
+            self.abort_scan(cx);
+        }
+        self.removals_owed.push(root.to_path_buf());
+
+        cx.emit(LibraryEvent::Updated);
+        cx.notify();
+    }
+
+    /// Runs what a removal during a scan left to do, one job at a time.
+    fn settle_removals(&mut self, cx: &mut Context<Self>) {
+        if self.busy.is_some() {
+            return;
+        }
+
+        if let Some(root) = self.removals_owed.pop() {
+            self.reload(Refresh::Remove(root), cx);
+            return;
+        }
+
+        let mut rescans = std::mem::take(&mut self.rescans_owed);
+        rescans.retain(|root| self.scan_roots.contains(root));
+        if !rescans.is_empty() {
+            self.reload(Refresh::Scan(rescans), cx);
+        }
     }
 
     fn persist_roots(&self) {
@@ -1583,19 +1666,22 @@ impl Library {
         let hearts = share_hearts(conn, &change.tracks);
 
         self.mirror_ratings(&change.rated, cx);
-        self.after_link_change(hearts, cx);
+        self.after_link_change(&change.tracks, hearts, cx);
     }
 
     pub fn unlink_tracks(&mut self, ids: &[i64], cx: &mut Context<Self>) {
         let Some(conn) = self.conn.as_mut() else {
             return;
         };
-        if let Err(e) = links::unlink(conn, ids) {
-            self.write_failed(Failed::Unlink, &e, cx);
-            return;
-        }
+        let change = match links::unlink(conn, ids) {
+            Ok(change) => change,
+            Err(e) => {
+                self.write_failed(Failed::Unlink, &e, cx);
+                return;
+            }
+        };
 
-        self.after_link_change(false, cx);
+        self.after_link_change(&change.tracks, false, cx);
     }
 
     pub fn original_chosen(&self, id: i64) -> bool {
@@ -1643,8 +1729,98 @@ impl Library {
         };
 
         if !change.tracks.is_empty() {
-            self.after_link_change(false, cx);
+            self.after_link_change(&change.tracks, false, cx);
         }
+    }
+
+    /// A sheet was saved, deleted or marked away inside rox.
+    pub fn lyrics_saved(&mut self, subject: &Subject, cx: &mut Context<Self>) {
+        self.lyrics_saved_all(std::slice::from_ref(subject), cx);
+    }
+
+    /// Keeps the watcher from reading the files again for a sheet `lyrics_saved_all` is still
+    /// to be told of.
+    pub fn note_lyrics_write(&mut self, subject: &Subject) {
+        if let Some(path) = subject.file() {
+            let mut written = lyrics::sidecar_candidates(path);
+            written.push(path.to_path_buf());
+            self.note_self_write(written);
+        }
+    }
+
+    /// `lyrics_saved` for many at once, with one update for all of them.
+    pub fn lyrics_saved_all(&mut self, subjects: &[Subject], cx: &mut Context<Self>) {
+        let Some(conn) = self.conn.as_mut() else {
+            return;
+        };
+
+        let settled = subjects
+            .iter()
+            .map(|subject| held::tracks(conn, subject))
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .and_then(|ids| {
+                let ids = ids.concat();
+                held::settle(conn, &ids, &lyrics_dir())?;
+                Ok(ids)
+            });
+        let ids = match settled {
+            Ok(ids) => ids,
+            Err(e) => {
+                log::warn!("library: noting saved lyrics: {e}");
+                return;
+            }
+        };
+        if ids.is_empty() {
+            return;
+        }
+
+        // A save into the tag changed the file, which the library reads again. One beside the
+        // file is settled already, so the watcher's word of it is dropped too.
+        let mut written = Vec::new();
+        for path in subjects.iter().filter_map(Subject::file) {
+            written.extend(lyrics::sidecar_candidates(path));
+            if scanner::is_stale(conn, path) {
+                written.push(path.to_path_buf());
+                self.pending.insert(path.to_path_buf());
+            }
+        }
+        self.note_self_write(written);
+
+        if self.reshow_lyrics(&ids) {
+            cx.emit(LibraryEvent::Updated);
+            cx.notify();
+        }
+        self.pump_watch(cx);
+    }
+
+    /// Puts what the library says about lyrics into the projection for `ids` and the tracks
+    /// linked to them. False when nothing shown changed.
+    fn reshow_lyrics(&mut self, ids: &[i64]) -> bool {
+        let (Some(projection), Some(conn)) = (&self.projection, &self.conn) else {
+            return false;
+        };
+
+        let mut changed = false;
+        for id in ids
+            .iter()
+            .flat_map(|&id| links::members(conn, id).unwrap_or_else(|_| vec![id]))
+        {
+            let Some(&row) = self.row_by_id.get(&id) else {
+                continue;
+            };
+            if projection.db_id.get(row as usize) != Some(&id) {
+                continue;
+            }
+            let Ok(shown) = held::shown(conn, id) else {
+                continue;
+            };
+            changed |= projection.lyrics[row as usize].swap(shown, Ordering::Relaxed) != shown;
+        }
+
+        if changed {
+            self.revision = self.revision.wrapping_add(1);
+        }
+        changed
     }
 
     fn mirror_ratings(&mut self, rated: &[(i64, u8)], cx: &mut Context<Self>) {
@@ -1662,8 +1838,11 @@ impl Library {
         }
     }
 
-    fn after_link_change(&mut self, hearts: bool, cx: &mut Context<Self>) {
+    fn after_link_change(&mut self, tracks: &[i64], hearts: bool, cx: &mut Context<Self>) {
         self.reload_plays(cx);
+        if self.reshow_lyrics(tracks) {
+            cx.emit(LibraryEvent::Updated);
+        }
         if hearts {
             cx.emit(LibraryEvent::PlaylistsChanged);
         }
@@ -1923,6 +2102,51 @@ impl Library {
                 Some(units.rows(unit).to_vec())
             })
             .unwrap_or_default()
+    }
+
+    /// The tracks tagged with the genre `name`, in the library's order.
+    pub fn genre_rows(&self, name: &str) -> Vec<u32> {
+        let Some(projection) = &self.projection else {
+            return Vec::new();
+        };
+        let tags = projection.tags_holding(name);
+
+        self.order
+            .iter()
+            .copied()
+            .filter(|&row| tags[projection.genre[row as usize] as usize])
+            .collect()
+    }
+
+    /// The genres all of `ids` have, in the order the first one's tag names them. Empty when one
+    /// of them isn't a track the library lists.
+    pub fn shared_genres(&self, ids: &[i64]) -> Vec<String> {
+        let Some((projection, rows)) = self.listed_rows(ids) else {
+            return Vec::new();
+        };
+        let Some(&first) = rows.first() else {
+            return Vec::new();
+        };
+
+        let tag = |sym: u32| &projection.genres.strings[sym as usize];
+        let tags: HashSet<u32> = rows
+            .iter()
+            .map(|&row| projection.genre[row as usize])
+            .collect();
+        let mut shared: Vec<String> = Vec::new();
+        for part in rox_library::genre::split(tag(projection.genre[first as usize])) {
+            let Some(name) = projection.genre_named(part) else {
+                continue;
+            };
+            let all = tags
+                .iter()
+                .all(|&sym| rox_library::genre::has(tag(sym), name, projection.fold));
+            if all && !shared.iter().any(|held| held == name) {
+                shared.push(name.to_string());
+            }
+        }
+
+        shared
     }
 
     /// The album all of `ids` are on, as its album artist and its title. `None` when they're on
@@ -3486,9 +3710,16 @@ impl Library {
             Refresh::Remove(_) => rox_i18n::t!("library-busy-removing"),
             Refresh::Reindex(_) => rox_i18n::t!("library-busy-refreshing"),
             Refresh::Prune(_) => rox_i18n::t!("library-busy-removing"),
+            Refresh::Intake(_) => rox_i18n::t!("library-busy-refreshing"),
             Refresh::Watch { .. } => rox_i18n::t!("library-busy-syncing"),
         });
-        let progress = Arc::new(ScanProgress::default());
+        let progress = Arc::new(ScanProgress {
+            roots: match &refresh {
+                Refresh::Scan(roots) => roots.clone(),
+                _ => Vec::new(),
+            },
+            ..ScanProgress::default()
+        });
         if matches!(refresh, Refresh::Scan(_)) {
             self.scan = Some(progress.clone());
             self.poll_scan(progress.clone(), cx);
@@ -3631,6 +3862,7 @@ impl Library {
         cx.emit(LibraryEvent::Updated);
         cx.notify();
 
+        self.settle_removals(cx);
         if owed {
             self.reload(Refresh::Load, cx);
         }
@@ -3780,6 +4012,7 @@ fn load(refresh: Refresh, inputs: LoadInputs) -> LoadResult {
         accounts,
     } = inputs;
 
+    let lyrics_dir = lyrics_dir();
     let mut watch = None;
     let mut touched = Touched::default();
     let mut relinked = Relinked::default();
@@ -3800,10 +4033,21 @@ fn load(refresh: Refresh, inputs: LoadInputs) -> LoadResult {
             let mut done = 0;
             for root in roots {
                 let root_total = AtomicUsize::new(0);
-                let s = scanner::scan(&mut conn, &root, exclude, |scanned, total, path| {
-                    root_total.store(total, Ordering::Relaxed);
-                    progress.tick(done + scanned, done + total, path)
-                })?;
+                let s = scanner::scan_with(
+                    &mut conn,
+                    &root,
+                    exclude,
+                    Some(&lyrics_dir),
+                    |scanned, total, path| {
+                        // Still listing folders, so there's no count to show yet.
+                        if total == 0 {
+                            return !progress.cancel.load(Ordering::Relaxed);
+                        }
+
+                        root_total.store(total, Ordering::Relaxed);
+                        progress.tick(done + scanned, done + total, path)
+                    },
+                )?;
                 done += root_total.load(Ordering::Relaxed);
                 summary.indexed += s.indexed;
                 summary.unchanged += s.unchanged;
@@ -3815,6 +4059,7 @@ fn load(refresh: Refresh, inputs: LoadInputs) -> LoadResult {
                     break;
                 }
             }
+            held::settle_remote(&mut conn, &lyrics_dir)?;
             relinked = relinking(&mut conn, relink_unknown);
             if link {
                 settle_links(&mut conn, &mut touched, &mut relinked);
@@ -3836,6 +4081,7 @@ fn load(refresh: Refresh, inputs: LoadInputs) -> LoadResult {
             scanner::reindex(&mut conn, &paths)?;
             touched.changed.extend(store::ids_for_paths(&conn, &paths)?);
             touched.changed.extend(cue_neighbours(&conn, &paths)?);
+            settle_lyrics(&mut conn, &mut touched, &lyrics_dir)?;
             relinked = relinking(&mut conn, relink_unknown);
             if link {
                 settle_links(&mut conn, &mut touched, &mut relinked);
@@ -3848,6 +4094,13 @@ fn load(refresh: Refresh, inputs: LoadInputs) -> LoadResult {
             for path in &paths {
                 store::remove_subtree(&conn, path)?;
             }
+            None
+        }
+        Refresh::Intake(chain) => {
+            let mut conn = store::open(db_path)?;
+            store::init_schema(&conn)?;
+            let changed = intake::set_again(&mut conn, &chain)?;
+            log::info!("library: set the intake of {changed} tracks again");
             None
         }
         Refresh::Watch {
@@ -3865,6 +4118,7 @@ fn load(refresh: Refresh, inputs: LoadInputs) -> LoadResult {
                 exclude,
                 &mut touched,
             )?);
+            settle_lyrics(&mut conn, &mut touched, &lyrics_dir)?;
             relinked = relinking(&mut conn, relink_unknown);
             if link {
                 settle_links(&mut conn, &mut touched, &mut relinked);
@@ -3955,6 +4209,28 @@ fn settle_links(conn: &mut Connection, touched: &mut Touched, relinked: &mut Rel
     relinked.listens += change.tracks.len();
     touched.changed.extend(&change.tracks);
     relinked.rated = change.rated;
+}
+
+/// Looks up whether the touched tracks have lyrics. A track shows a linked one's sheet, so the
+/// ones linked to them are touched too.
+fn settle_lyrics(
+    conn: &mut Connection,
+    touched: &mut Touched,
+    lyrics_dir: &Path,
+) -> rusqlite::Result<()> {
+    touched.changed.sort_unstable();
+    touched.changed.dedup();
+    held::settle(conn, &touched.changed, lyrics_dir)?;
+
+    if touched.changed.len() <= PATCH_MAX_ROWS {
+        for id in touched.changed.clone() {
+            let group = links::members(conn, id)?;
+            touched
+                .changed
+                .extend(group.into_iter().filter(|&other| other != id));
+        }
+    }
+    Ok(())
 }
 
 fn stored_rating(conn: &Connection, id: i64) -> Option<u8> {
@@ -4065,6 +4341,7 @@ fn watch_sync(
 
             touched.changed.extend(store::ids_under(conn, &from)?);
             summary.renamed += store::rename_within(conn, &from, &to)?;
+            paths.extend([from, to].into_iter().filter(|p| lyrics::is_sidecar(p)));
         }
     }
     let mut changed = Vec::new();
@@ -4072,6 +4349,14 @@ fn watch_sync(
     for path in paths {
         if excluded(&path) {
             removed.push(path);
+            continue;
+        }
+
+        // The track's own file is as it was, so it needs no reread, only a look at its sheets.
+        if lyrics::is_sidecar(&path) && under_root(&path) && !path.is_dir() {
+            touched
+                .changed
+                .extend(store::ids_for_paths(conn, &held::tracks_of(&path))?);
             continue;
         }
 
@@ -4309,6 +4594,11 @@ fn briefly<T>(
     write(conn)
 }
 
+/// The folder rox saves lyrics in, only to look in it, so it isn't made here.
+fn lyrics_dir() -> PathBuf {
+    rox_core::settings::data_dir_unmade().join("lyrics")
+}
+
 /// The writes a launch makes on a library that may already be tidy. Errors other than a lock
 /// are ignored by the caller.
 fn tidy_at_launch(
@@ -4321,7 +4611,13 @@ fn tidy_at_launch(
     let deduped = playlists::dedupe_favourites(conn, now_secs()).map(|_| ());
     let unsent = rox_library::source_playlists::fail_unsent(conn).map(|_| ());
     let swept = playlist_folders::sweep(conn).map(|_| ());
-    ensured.and(deduped).and(unsent).and(swept).and(departed)
+    let lyrics = held::settle_remote(conn, &lyrics_dir());
+    ensured
+        .and(deduped)
+        .and(unsent)
+        .and(swept)
+        .and(lyrics)
+        .and(departed)
 }
 
 /// A library step that failed, as the status line words it.
@@ -4944,18 +5240,28 @@ mod tests {
 
     #[test]
     fn the_library_phase_tells_loading_scanning_empty_and_filled_apart() {
-        assert_eq!(Phase::of(0, true, None, true), Phase::Loading);
-        assert_eq!(Phase::of(0, true, None, false), Phase::Loading);
-        assert_eq!(Phase::of(0, true, Some(SCAN), true), SCAN);
+        assert_eq!(Phase::of(0, true, None, false, true), Phase::Loading);
+        assert_eq!(Phase::of(0, true, None, false, false), Phase::Loading);
+        assert_eq!(Phase::of(0, true, Some(SCAN), false, true), SCAN);
         assert_eq!(
-            Phase::of(0, false, None, false),
+            Phase::of(0, false, None, false, false),
             Phase::Empty { folders: false }
         );
         assert_eq!(
-            Phase::of(0, false, None, true),
+            Phase::of(0, false, None, false, true),
             Phase::Empty { folders: true }
         );
-        assert_eq!(Phase::of(12, false, None, true), Phase::Filled);
+        assert_eq!(Phase::of(12, false, None, false, true), Phase::Filled);
+    }
+
+    #[test]
+    fn a_library_that_didnt_open_is_never_called_empty() {
+        for folders in [false, true] {
+            assert_eq!(Phase::of(0, false, None, true, folders), Phase::Unopened);
+        }
+        assert_eq!(Phase::of(0, true, None, true, true), Phase::Loading);
+        assert_eq!(Phase::of(0, true, Some(SCAN), true, true), SCAN);
+        assert_eq!(Phase::of(12, false, None, true, true), Phase::Filled);
     }
 
     #[test]
@@ -5001,8 +5307,8 @@ mod tests {
 
     #[test]
     fn tracks_landing_mid_scan_fill_the_library_before_the_scan_ends() {
-        assert_eq!(Phase::of(512, true, Some(SCAN), true), Phase::Filled);
-        assert_eq!(Phase::of(512, true, None, true), Phase::Filled);
+        assert_eq!(Phase::of(512, true, Some(SCAN), false, true), Phase::Filled);
+        assert_eq!(Phase::of(512, true, None, false, true), Phase::Filled);
         assert!(SCAN.waiting() && Phase::Loading.waiting());
         assert!(!Phase::Filled.waiting() && !Phase::Empty { folders: true }.waiting());
     }
@@ -5156,6 +5462,52 @@ mod tests {
             1,
             "a root that reads gone is never pruned"
         );
+    }
+
+    #[test]
+    fn a_sheet_that_comes_moves_or_goes_touches_its_track() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("music");
+        std::fs::create_dir_all(&dir).unwrap();
+        let roots = vec![dir.clone()];
+        let mut conn = store::open(&tmp.path().join("library.db")).unwrap();
+        store::init_schema(&conn).unwrap();
+        let (one, two) = (dir.join("1.mp3"), dir.join("2.mp3"));
+        for path in [&one, &two] {
+            std::fs::write(path, b"not audio").unwrap();
+        }
+        rox_library::scanner::scan(&mut conn, &dir, &Exclusions::default(), |_, _, _| true)
+            .unwrap();
+
+        // The tracks the library says have lyrics once the watcher has seen `paths`.
+        let mut sync = |paths: Vec<std::path::PathBuf>,
+                        renames: Vec<(std::path::PathBuf, std::path::PathBuf)>|
+         -> Vec<bool> {
+            let mut touched = Touched::default();
+            let exclude = Exclusions::default();
+            watch_sync(&mut conn, paths, renames, &roots, &exclude, &mut touched).unwrap();
+            super::settle_lyrics(&mut conn, &mut touched, tmp.path()).unwrap();
+
+            [&one, &two]
+                .iter()
+                .map(|path| {
+                    let subject = rox_library::lyrics::Subject::File(path.to_path_buf());
+                    let ids = rox_library::lyrics::held::tracks(&conn, &subject).unwrap();
+                    rox_library::lyrics::held::shown(&conn, ids[0]).unwrap() == 1
+                })
+                .collect()
+        };
+
+        let (first, second) = (dir.join("1.lrc"), dir.join("2.lrc"));
+        std::fs::write(&first, "One").unwrap();
+        assert_eq!(sync(vec![first.clone()], Vec::new()), [true, false]);
+
+        std::fs::rename(&first, &second).unwrap();
+        let moved = vec![(first.clone(), second.clone())];
+        assert_eq!(sync(vec![first, second.clone()], moved), [false, true]);
+
+        std::fs::remove_file(&second).unwrap();
+        assert_eq!(sync(vec![second], Vec::new()), [false, false]);
     }
 
     #[test]
@@ -5777,6 +6129,38 @@ mod tests {
         }
 
         #[gpui::test]
+        fn a_step_that_fails_says_why_and_leaves_the_library_as_it_was(cx: &mut TestAppContext) {
+            let tmp = tempfile::tempdir().unwrap();
+            let db = tmp.path().join("library.db");
+            let conn = store::open(&db).unwrap();
+            store::init_schema(&conn).unwrap();
+            let latest: i64 = conn
+                .pragma_query_value(None, "user_version", |row| row.get(0))
+                .unwrap();
+
+            // The last step adds a column that is already there.
+            conn.pragma_update(None, "user_version", latest - 1)
+                .unwrap();
+            drop(conn);
+
+            let (library, seen) = library(&db, cx);
+            cx.run_until_parked();
+            assert_eq!(*seen.borrow(), ["failed"]);
+            library.read_with(cx, |library, _| {
+                assert_eq!(library.phase(), super::super::Phase::Unopened);
+                assert!(!library.damaged());
+                let why = library.unopened().unwrap();
+                assert!(why.contains("duplicate column"), "{why}");
+            });
+
+            let conn = store::open(&db).unwrap();
+            let version: i64 = conn
+                .pragma_query_value(None, "user_version", |row| row.get(0))
+                .unwrap();
+            assert_eq!(version, latest - 1);
+        }
+
+        #[gpui::test]
         fn starting_fresh_after_a_failed_open_opens_a_new_library(cx: &mut TestAppContext) {
             let tmp = tempfile::tempdir().unwrap();
             let db = tmp.path().join("library.db");
@@ -5793,6 +6177,7 @@ mod tests {
             assert_eq!(seen.borrow()[..2], ["failed", "opened"]);
             library.read_with(cx, |library, _| {
                 assert!(!library.damaged());
+                assert!(library.unopened().is_none());
                 assert!(library.opened());
             });
 

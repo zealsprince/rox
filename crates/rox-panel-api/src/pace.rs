@@ -10,6 +10,7 @@ use gpui::{App, Context, Div, EntityId, SharedString, Task, Window, div, prelude
 use rox_core::settings::visuals::{self, Cap, Holder};
 use rox_design::{palette, tokens};
 use rox_panel_kit::ui::{self as settings_ui, Rows};
+use rox_panel_kit::{Valued, locked_unless, valued};
 
 use crate::panel::{ScrubState, ValueEdit};
 
@@ -192,11 +193,16 @@ pub trait VisualRows: Sized {
         self,
         key: &'static str,
         keywords: &[&str],
-        control: impl IntoElement,
+        control: impl IntoElement + 'static,
         panel: Option<u32>,
     ) -> Self;
 
-    fn scale_row(self, key: &'static str, keywords: &[&str], control: impl IntoElement) -> Self;
+    fn scale_row(
+        self,
+        key: &'static str,
+        keywords: &[&str],
+        control: impl IntoElement + 'static,
+    ) -> Self;
 }
 
 impl VisualRows for Rows<'_> {
@@ -204,7 +210,7 @@ impl VisualRows for Rows<'_> {
         self,
         key: &'static str,
         keywords: &[&str],
-        control: impl IntoElement,
+        control: impl IntoElement + 'static,
         panel: Option<u32>,
     ) -> Self {
         self.keyed_noted(key, keywords, control, limit_notes(panel), |lines| {
@@ -212,7 +218,12 @@ impl VisualRows for Rows<'_> {
         })
     }
 
-    fn scale_row(self, key: &'static str, keywords: &[&str], control: impl IntoElement) -> Self {
+    fn scale_row(
+        self,
+        key: &'static str,
+        keywords: &[&str],
+        control: impl IntoElement + 'static,
+    ) -> Self {
         let notes = scale_note().into_iter().collect();
 
         self.keyed_noted(key, keywords, control, notes, |lines| {
@@ -221,42 +232,41 @@ impl VisualRows for Rows<'_> {
     }
 }
 
-/// A switch for a visual's own limit, with the rate beside it while it's on.
+/// A switch for a visual's own limit, with the rate under it. The slider stays while the
+/// limit is off, showing what switching it on would set.
 pub fn max_fps_control<P: 'static>(
     scrub: &ScrubState,
     edit: &ValueEdit,
     max_fps: Option<u32>,
     set: impl Fn(&mut P, Option<u32>, &mut Context<P>) + Clone + 'static,
     cx: &mut Context<P>,
-) -> Div {
-    let rate = max_fps.map(|fps| {
+) -> Valued {
+    let on = max_fps.is_some();
+    let rate = {
         let set = set.clone();
         settings_ui::scalar(
             scrub,
             edit,
-            fps as f32,
+            max_fps.unwrap_or(visuals::MAX_FPS) as f32,
             settings_ui::span(visuals::FPS_MIN as f32, visuals::FPS_MAX as f32, " fps").hard(),
             move |this: &mut P, fps, cx| {
+                if !on {
+                    return;
+                }
                 let fps = (fps.round() as u32).clamp(visuals::FPS_MIN, visuals::FPS_MAX);
                 set(this, Some(fps), cx);
             },
             cx,
         )
-    });
+    };
 
     let switch = crate::panel::toggle(
-        max_fps.is_some(),
+        on,
         move |this: &mut P, on, cx| set(this, on.then_some(visuals::MAX_FPS), cx),
         cx,
     );
 
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(tokens::SPACE_SM)
-        .children(rate)
-        .child(switch)
+    valued(switch, Some(locked_unless(on, rate)))
 }
 
 #[cfg(test)]

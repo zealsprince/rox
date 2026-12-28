@@ -56,6 +56,8 @@ fn builtins(kind: &str) -> Vec<PanelPreset> {
         "playback" => wrap(kind, transport::playback_presets()),
         "volume" => wrap(kind, transport::volume_presets()),
 
+        "popover" => crate::panels::popover::builtin_presets(),
+
         _ => Vec::new(),
     }
 }
@@ -85,6 +87,7 @@ const SHIPPED_KINDS: &[&str] = &[
     "seek",
     "playback",
     "volume",
+    "popover",
 ];
 
 pub(crate) fn preset_of(

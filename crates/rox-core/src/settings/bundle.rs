@@ -9,7 +9,8 @@ use rox_viz::signal::Signal;
 
 use super::{
     Asset, BACKDROP_VISUAL_STRENGTH, ChromeSide, ChromeStyle, Frame, MenubarButtons, MilkdropTone,
-    NamedShader, PostShaderConfig, QuickPlayConfig, RatingStyle, Settings, ToastPlace, lenient,
+    NamedShader, PostShaderConfig, QuickPlayConfig, RatingStyle, Settings, ToastPlace, UiScale,
+    lenient,
 };
 
 /// A named dock layout preset. The dump stays raw JSON so the file loads
@@ -44,6 +45,10 @@ impl PanelPreset {
 pub struct LayoutSize {
     pub width: f32,
     pub height: f32,
+    /// The size is what shows inside the window's edge. Otherwise it counts the shadow rox draws
+    /// round its own frame on Linux, 12 px a side, which leaves a very small layout nothing.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub without_shadow: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -305,6 +310,15 @@ impl WorkspaceMeta {
         self.updated = today.to_string();
     }
 
+    /// Takes the fields a person types from `said`, leaving the dates, the pictures and the source.
+    pub fn describe(&mut self, said: &WorkspaceMeta) {
+        self.author.clone_from(&said.author);
+        self.description.clone_from(&said.description);
+        self.website.clone_from(&said.website);
+        self.version.clone_from(&said.version);
+        self.license.clone_from(&said.license);
+    }
+
     pub fn carry_forward(&mut self, prior: &WorkspaceMeta) {
         for (mine, theirs) in [
             (&mut self.author, &prior.author),
@@ -368,6 +382,11 @@ pub struct AppearanceBundle {
     /// Grotesk, which ships with rox.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display_font: Option<String>,
+    /// How large everything in the main windows draws, in percent. Layout sizes are measured
+    /// before it: a 550 by 820 layout at 50 opens a window half that. A user's own UI Scale
+    /// wins over this.
+    #[serde(deserialize_with = "lenient::or_default")]
+    pub default_ui_scale: UiScale,
     /// How ratings read and click.
     #[serde(deserialize_with = "lenient::or_default")]
     pub rating_style: RatingStyle,
@@ -422,6 +441,7 @@ impl Default for AppearanceBundle {
             theme_ease: None,
             app_font: None,
             display_font: None,
+            default_ui_scale: UiScale::default(),
             rating_style: RatingStyle::default(),
             rating_dots: false,
             slider: SliderLook::DEFAULT,
@@ -756,6 +776,7 @@ impl WorkspaceBundle {
             let size = s.windows.main.as_ref().map(|w| LayoutSize {
                 width: w.width,
                 height: w.height,
+                ..Default::default()
             });
             if let Some(existing) = bundle.layouts.iter_mut().find(|l| l.name == active) {
                 existing.dump = dump;

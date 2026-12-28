@@ -328,6 +328,71 @@ fn the_shipped_default_carries_cinema_beside_its_roles() {
 }
 
 #[test]
+fn a_click_on_every_shipped_title_jumps_to_a_list_its_layout_holds() {
+    use rox_panels::transport::TrackInfoConfig;
+
+    /// Every panel of the layout, the ones in a canvas included, and every name in it.
+    fn collect(
+        node: &serde_json::Value,
+        titles: &mut Vec<serde_json::Value>,
+        names: &mut Vec<String>,
+    ) {
+        if node["panel_name"] == "track info" {
+            titles.push(node["info"]["panel"].clone());
+        }
+
+        for key in ["panel_name", "title", "name"] {
+            names.extend(node[key].as_str().map(str::to_string));
+        }
+
+        match node {
+            serde_json::Value::Object(fields) => {
+                fields.values().for_each(|v| collect(v, titles, names));
+            }
+
+            serde_json::Value::Array(items) => {
+                items.iter().for_each(|v| collect(v, titles, names));
+            }
+
+            _ => {}
+        }
+    }
+
+    for (stem, bytes) in assets::shipped_workspaces() {
+        let bundle: WorkspaceBundle = serde_json::from_slice(&bytes).unwrap();
+        let layouts = bundle.layouts.iter().filter(|layout| {
+            Some(&layout.name) == bundle.primary_layout.as_ref() || layout.name == "Cinema"
+        });
+
+        for layout in layouts {
+            let (mut titles, mut names) = (Vec::new(), Vec::new());
+            collect(&layout.dump["center"], &mut titles, &mut names);
+            assert!(!titles.is_empty(), "{stem} has no track info");
+
+            for title in titles {
+                let press = &title["piece_actions"]["title"];
+                assert_eq!(press["click"], "single", "{stem}");
+
+                let view = press["action"]
+                    .as_str()
+                    .and_then(|action| action.strip_prefix("jump_to_playing:"))
+                    .unwrap_or_else(|| panic!("{stem}'s title jumps nowhere"));
+                assert!(
+                    names.iter().any(|name| name == view),
+                    "{stem} holds no {view}"
+                );
+
+                let read: TrackInfoConfig = serde_json::from_value(title.clone()).unwrap();
+                assert_eq!(
+                    serde_json::to_value(&read.piece_actions).unwrap(),
+                    title["piece_actions"]
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn every_shipped_role_keeps_its_size() {
     for (stem, bytes) in assets::shipped_workspaces() {
         let bundle: WorkspaceBundle = serde_json::from_slice(&bytes).unwrap();
@@ -358,10 +423,12 @@ fn a_visit_to_cinema_leaves_it_without_a_size() {
     let left_default = LayoutSize {
         width: 1700.0,
         height: 1000.0,
+        ..Default::default()
     };
     let in_cinema = LayoutSize {
         width: 2400.0,
         height: 1300.0,
+        ..Default::default()
     };
 
     // Default to Cinema: Default keeps where it was left, and Cinema leaves the window alone.
@@ -534,13 +601,25 @@ fn evergreens_bar_buttons_show_the_side_columns_views() {
     assert_eq!(rail.edge, NavEdge::Left);
     assert_eq!(side.edge, NavEdge::None);
 
+    // Both titles, the bar's and the side column's, jump to a view only the rail holds.
+    let mut titles = Vec::new();
+    configs_named(&layout.dump["center"], "track info", &mut titles);
+    let jumps: Vec<&str> = titles
+        .iter()
+        .filter_map(|title| title.pointer("/piece_actions/title/action")?.as_str())
+        .collect();
+    assert_eq!(jumps, ["jump_to_playing:Songs"; 2]);
+    assert!(crate::keymap::dispatches(jumps[0]));
+    assert!(rail.views.iter().any(|v| v.name == "Songs"));
+    assert!(side.views.iter().all(|v| v.name != "Songs"));
+
     let side_views: Vec<&str> = side.views.iter().map(|v| v.name.as_str()).collect();
     assert_eq!(side_views, ["Now Playing", "Lyrics", "Queue"]);
 
     let mut found = Vec::new();
     configs_named(&layout.dump["center"], "custom controls", &mut found);
-    let [controls] = found.as_slice() else {
-        panic!("Evergreen's bar holds one strip of custom controls");
+    let [_speed, controls] = found.as_slice() else {
+        panic!("Evergreen's bar holds the Speed popover's strip and the view buttons");
     };
     let config: ControlsConfig = serde_json::from_value(controls.clone()).unwrap();
     let actions: Vec<&str> = config.buttons.iter().map(|b| b.action.as_str()).collect();
@@ -577,6 +656,64 @@ fn evergreens_bar_buttons_show_the_side_columns_views() {
                 rail_views.contains(&view.as_str()),
                 "the strip names {view}"
             );
+        }
+    }
+}
+
+#[test]
+fn evergreens_speed_button_opens_its_controls() {
+    use crate::panels::controls::{ControlsConfig, Slider, WellItem, state_spec};
+    use crate::panels::popover::PopoverConfig;
+
+    let (bundle, _) = shipped_bundle("Evergreen").expect("Evergreen ships");
+    let popovers = |layout: &rox_core::settings::NamedLayout| {
+        let mut found = Vec::new();
+        configs_named(&layout.dump["center"], "popover", &mut found);
+        found
+    };
+    assert!(
+        popovers(&bundle.layouts[1]).is_empty(),
+        "the mini has no room for it"
+    );
+
+    let found = popovers(&bundle.layouts[0]);
+    let [popover] = found.as_slice() else {
+        panic!("Evergreen's bar holds one popover");
+    };
+    let popover: PopoverConfig = serde_json::from_value(popover.clone()).unwrap();
+    assert_eq!(popover.chrome.title.as_deref(), Some("Speed"));
+    assert!(rox_design::assets::icons::CATALOG.contains(&popover.icon.as_str()));
+
+    let mut strips = Vec::new();
+    configs_named(
+        &bundle.layouts[0].dump["center"],
+        "custom controls",
+        &mut strips,
+    );
+    let strip: ControlsConfig = serde_json::from_value(strips[0].clone()).unwrap();
+    assert_eq!(
+        strip.items,
+        [
+            WellItem::Button(1),
+            WellItem::Button(2),
+            WellItem::Button(3),
+            WellItem::Slider(Slider::Speed),
+            WellItem::Button(4),
+        ]
+    );
+
+    let actions: Vec<&str> = strip.buttons.iter().map(|b| b.action.as_str()).collect();
+    assert_eq!(
+        actions,
+        ["daycore", "normal_speed", "nightcore", "toggle_keep_pitch"]
+    );
+    for button in &strip.buttons {
+        assert!(crate::keymap::dispatches(&button.action));
+
+        let spec = state_spec(&button.state).expect("a known state");
+        assert_eq!(spec.action, button.action, "it lights for its own command");
+        for case in spec.cases {
+            assert!(button.cases.iter().any(|held| held.when == case.id));
         }
     }
 }
@@ -2921,7 +3058,7 @@ mod playback {
     #[test]
     fn each_playback_value_is_seen_changing_alone() {
         let base = Settings::default();
-        let edits: [(Playback, Edit); 12] = [
+        let edits: [(Playback, Edit); 13] = [
             (Playback::GainMode, |s| {
                 s.replay_gain.mode = GainModeSetting::Album
             }),
@@ -2941,6 +3078,7 @@ mod playback {
             (Playback::KeepPitch, |s| {
                 s.speed_keep_pitch = !s.speed_keep_pitch
             }),
+            (Playback::Pitch, |s| s.pitch += 1.0),
             (Playback::Step, |s| s.step_ms += 1.0),
             (Playback::StepPreview, |s| s.step_preview_ms += 1.0),
             (Playback::LiveBuffer, |s| s.live_buffer_secs += 1),
@@ -3247,7 +3385,7 @@ fn the_sort_button_shows_in_the_shipped_panels_that_have_a_row_for_it() {
         ("Evergreen", "library", false),
         ("Evergreen", "library", false),
         ("Foobar", "library", false),
-        ("Llama", "library", true),
+        ("Llama", "library", false),
         ("Metro", "album grid", true),
         ("Metro", "artist grid", true),
         ("Metro", "genre grid", true),
@@ -3377,7 +3515,7 @@ fn an_exported_workspace_leaves_the_places_browsed_behind() {
     let origin = Origin::Saved(saved.clone());
 
     let copied = dir.join("copied.roxw");
-    export_to("Browsing", &origin, &copied, Vec::new()).expect("it exports");
+    export_to("Browsing", &origin, &copied, None, Vec::new()).expect("it exports");
     let out = roxw::read_bundle(&copied).unwrap();
     assert!(!holds_places(&out));
     assert!(out.layouts[0].dump.to_string().contains("plugin:tones"));
@@ -3387,13 +3525,178 @@ fn an_exported_workspace_leaves_the_places_browsed_behind() {
         ..Preview::default()
     };
     let pictured = dir.join("pictured.roxw");
-    export_to("Browsing", &origin, &pictured, vec![(picture, png())]).expect("it exports");
+    export_to("Browsing", &origin, &pictured, None, vec![(picture, png())]).expect("it exports");
     let out = roxw::read_bundle(&pictured).unwrap();
     assert!(!holds_places(&out));
     assert_eq!(out.meta.previews.len(), 1);
 
+    // Under other details, with the pictures it already had.
+    let details = Details {
+        name: "Shared".into(),
+        meta: WorkspaceMeta {
+            description: "For a wide window".into(),
+            ..WorkspaceMeta::default()
+        },
+        ..Details::default()
+    };
+    let shared = dir.join("shared.roxw");
+    let from = Origin::Saved(pictured.clone());
+    export_to("Browsing", &from, &shared, Some(&details), Vec::new()).expect("it exports");
+    let out = roxw::read_bundle(&shared).unwrap();
+    assert_eq!(out.name, "Shared");
+    assert_eq!(out.meta.description, "For a wide window");
+    assert!(!out.meta.created.is_empty(), "the dates stay");
+    assert_eq!(out.meta.previews.len(), 1);
+
     let (still, _) = resolve_in(&dir, "Browsing").unwrap();
     assert!(holds_places(&still), "the saved file keeps them");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn saving_details_changes_nothing_else_in_the_copy() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "details");
+    let assets = dir.join("live-assets");
+    std::fs::create_dir_all(&assets).unwrap();
+    assert!(store_in(
+        &dir,
+        &snapshot_in(&dir, "Browsing", &browsing()),
+        None
+    ));
+    let picture = Preview {
+        file: "previews/look.png".into(),
+        ..Preview::default()
+    };
+    picture_in(&dir, "Browsing", vec![(picture, png())]).unwrap();
+    let (before, _) = resolve_in(&dir, "Browsing").unwrap();
+
+    let meta = WorkspaceMeta {
+        author: "Someone".into(),
+        license: "CC0".into(),
+        ..WorkspaceMeta::default()
+    };
+    assert!(save_details_in(&dir, &assets, "Browsing", &meta));
+
+    let (after, origin) = resolve_in(&dir, "Browsing").unwrap();
+    assert_eq!(after.meta.author, "Someone");
+    assert_eq!(after.meta.license, "CC0");
+    assert_eq!(after.meta.created, before.meta.created);
+    assert_eq!(after.meta.previews, before.meta.previews);
+    assert_eq!(after.meta.previews.len(), 1);
+    assert_eq!(after.layouts[0].dump, before.layouts[0].dump);
+    assert!(matches!(origin, Origin::Saved(_)));
+
+    // A shipped workspace has no copy to change, and doesn't get one.
+    assert!(!save_details_in(&dir, &assets, "Evergreen", &meta));
+    assert!(matches!(
+        resolve_in(&dir, "Evergreen"),
+        Some((_, Origin::Shipped(_)))
+    ));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn exporting_the_running_look_takes_what_the_saved_copy_lacks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "running-export");
+    let assets = dir.join("live-assets");
+    std::fs::create_dir_all(&assets).unwrap();
+
+    let mut s = browsing();
+    assert!(store_in(&dir, &snapshot_in(&dir, "Browsing", &s), None));
+    let saved = std::fs::read(dir.join(file_name("Browsing"))).unwrap();
+
+    // Changed since: a file only the live asset folder has, and another panel.
+    let bytes = png();
+    std::fs::write(assets.join("frame.png"), &bytes).unwrap();
+    s.look.bundle.assets.push(Asset {
+        id: "frame".into(),
+        file: "frame.png".into(),
+        bytes: bytes.len() as u64,
+        sha256: asset_store::sha256_hex(&bytes),
+        ..Asset::default()
+    });
+    s.look.layout.as_mut().unwrap()["info"]["panel"]["source"] = "plugin:chimes".into();
+
+    let running = snapshot_in(&dir, "Browsing", &s);
+    let to = dir.join("out.roxw");
+    let mut meta = running.meta.clone();
+    meta.author = "Someone".into();
+    let details = Details {
+        name: "Shared".into(),
+        meta,
+        ..Details::default()
+    };
+    export_running_in(&dir, &assets, running, &to, &details, Vec::new()).expect("it exports");
+
+    let out = roxw::read_bundle(&to).unwrap();
+    assert_eq!(out.name, "Shared");
+    assert_eq!(out.meta.author, "Someone");
+    assert!(out.layouts[0].dump.to_string().contains("plugin:chimes"));
+    assert!(!holds_places(&out));
+    assert_eq!(roxw::read_asset(&to, &out, "frame").unwrap(), bytes);
+    assert_eq!(
+        std::fs::read(dir.join(file_name("Browsing"))).unwrap(),
+        saved,
+        "the saved copy stays as it was"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_fork_credits_its_source_and_takes_none_of_its_details() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "fork-export");
+    let (shipped, origin) = resolve_in(&dir, "Evergreen").unwrap();
+    assert!(!shipped.meta.description.is_empty());
+
+    let details = Details {
+        name: "Mossy".into(),
+        meta: WorkspaceMeta {
+            author: "Sam".into(),
+            ..WorkspaceMeta::default()
+        },
+        forked: true,
+        ..Details::default()
+    };
+    let to = dir.join("fork.roxw");
+    export_to("Evergreen", &origin, &to, Some(&details), Vec::new()).expect("it exports");
+
+    let out = roxw::read_bundle(&to).unwrap();
+    assert_eq!(out.name, "Mossy");
+    assert_eq!(out.meta.author, "Sam");
+    assert!(out.meta.description.is_empty());
+    assert_eq!(out.meta.created, settings::local_today());
+    let source = out.meta.forked_from.expect("it names its source");
+    assert_eq!(source.name, "Evergreen");
+    assert_eq!(source.author, shipped.meta.author);
+
+    // The look on screen the same way, with the picture taken for it.
+    let assets = dir.join("live-assets");
+    std::fs::create_dir_all(&assets).unwrap();
+    let mut running = snapshot_in(&dir, "Evergreen", &browsing());
+    running.meta = shipped.meta.clone();
+    let picture = Preview {
+        file: "previews/look.png".into(),
+        ..Preview::default()
+    };
+    export_running_in(
+        &dir,
+        &assets,
+        running,
+        &to,
+        &details,
+        vec![(picture, png())],
+    )
+    .expect("it exports");
+    let out = roxw::read_bundle(&to).unwrap();
+    assert!(out.meta.description.is_empty());
+    assert_eq!(out.meta.forked_from.unwrap().name, "Evergreen");
+    assert_eq!(out.meta.previews.len(), 1);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -3445,7 +3748,14 @@ fn a_saved_workspace_with_no_places_is_exported_as_it_is() {
     let saved = dir.join(file_name("Plain"));
 
     let copied = dir.join("copied.roxw");
-    export_to("Plain", &Origin::Saved(saved.clone()), &copied, Vec::new()).expect("it exports");
+    export_to(
+        "Plain",
+        &Origin::Saved(saved.clone()),
+        &copied,
+        None,
+        Vec::new(),
+    )
+    .expect("it exports");
     assert_eq!(
         std::fs::read(&copied).unwrap(),
         std::fs::read(&saved).unwrap()

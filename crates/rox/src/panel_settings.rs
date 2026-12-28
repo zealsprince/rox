@@ -12,6 +12,7 @@ use crate::panels::group::GroupPanel;
 use crate::panels::menu::MenuPanel;
 use crate::panels::navigation::NavigationPanel;
 use crate::panels::overlay::OverlayPanel;
+use crate::panels::popover::PopoverPanel;
 use crate::panels::queue_widget::QueueWidgetPanel;
 use crate::panels::slide::SlidePanel;
 use crate::panels::window_controls::WindowControlsPanel;
@@ -92,6 +93,7 @@ macro_rules! with_settings_panel {
             GroupPanel,
             OverlayPanel,
             DrawerPanel,
+            PopoverPanel,
             SlidePanel,
             NavigationPanel,
             FolderTreePanel,

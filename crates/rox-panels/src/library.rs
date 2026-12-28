@@ -33,6 +33,7 @@ use rox_library::projection::{Projection, QUERY_FIELDS, QueryField};
 use rox_library::text_tags::TextTag;
 use rox_library::view::{self, CollapseState, Group, GroupName, Grouping, Row, View, ViewSpec};
 use rox_services::backdrop::WindowBackdrop;
+use rox_services::whole_pick;
 
 use crate::assets::icons;
 use crate::catalog::{LibraryEvent, Phase};
@@ -432,6 +433,7 @@ struct TrackTable {
     header_flush: bool,
     head_lines: Vec<Vec<HeadPiece>>,
     compact_plays: bool,
+    source_icon: bool,
     selected: HashSet<usize>,
     anchor: Option<usize>,
     cursor: Option<usize>,
@@ -441,7 +443,7 @@ struct TrackTable {
     /// room the columns leave.
     fill: HashMap<String, f32>,
     sort_on_click: bool,
-    columns_locale: &'static str,
+    columns_wording: usize,
     playing_id: Option<i64>,
     playing_row: Option<usize>,
     playing_hidden: Option<u32>,
@@ -634,11 +636,11 @@ impl TrackTable {
     }
 
     fn reword_columns(&mut self) {
-        let locale = rox_i18n::locale();
-        if self.columns_locale == locale {
+        let wording = rox_i18n::wording();
+        if self.columns_wording == wording {
             return;
         }
-        self.columns_locale = locale;
+        self.columns_wording = wording;
         columns::reword(&mut self.columns, &self.labels);
     }
 
@@ -1332,7 +1334,7 @@ impl TrackTable {
                             GroupName::Album(..) => String::new(),
                         }
                     }
-                    Kind::Track => String::new(),
+                    Kind::Track | Kind::Extra(_) => String::new(),
                 };
 
                 let name_reading = match self.group_by {
@@ -1348,6 +1350,7 @@ impl TrackTable {
                     | Kind::OriginalYear
                     | Kind::Composer
                     | rox_library::text_kinds!()
+                    | Kind::Extra(_)
                     | Kind::Track => "",
                 };
                 group_head::GroupHead {
@@ -1613,7 +1616,10 @@ impl TrackTable {
             | QueryField::Rating
             | QueryField::Plays
             | QueryField::LastPlayed
-            | QueryField::Added => return None,
+            | QueryField::Added
+            | QueryField::Modified
+            | QueryField::Intake
+            | QueryField::Lyrics => return None,
         };
         Some((key, rest))
     }
@@ -1899,7 +1905,7 @@ impl TableDelegate for TrackTable {
                         move |submenu, window, cx| {
                             track_columns::group_submenus(
                                 submenu,
-                                column_choices(),
+                                panel.read(cx).column_choices(cx),
                                 &panel,
                                 window,
                                 cx,
@@ -2116,15 +2122,25 @@ impl TableDelegate for TrackTable {
                 .into_any_element();
         }
         let cell = match key.as_ref() {
-            "title" => cell
-                .when(playing, |d| d.text_color(palette::accent()))
-                .when(opening, |d| {
-                    d.flex()
-                        .items_center()
-                        .gap_1()
-                        .child(Spinner::new().xsmall().color(palette::accent().into()))
-                })
-                .child(panel::named(v.title, v.title_sort, readings)),
+            "title" => {
+                let title = cell
+                    .when(playing, |d| d.text_color(palette::accent()))
+                    .when(opening, |d| {
+                        d.flex()
+                            .items_center()
+                            .gap_1()
+                            .child(Spinner::new().xsmall().color(palette::accent().into()))
+                    })
+                    .child(panel::named(v.title, v.title_sort, readings));
+
+                if self.source_icon && !self.source_marks.contains_key(v.source) {
+                    let mark = SourceMark::resolve(v.source);
+                    self.source_marks.insert(v.source.to_string(), mark);
+                }
+                let mark = self.source_marks.get(v.source).filter(|_| self.source_icon);
+
+                track_columns::title_with_source(title, mark)
+            }
 
             "source" => {
                 if !self.source_marks.contains_key(v.source) {
@@ -2297,6 +2313,7 @@ pub struct LibraryPanel {
     header_lines: Vec<Vec<HeadPiece>>,
     header_lines_shown: usize,
     compact_plays: bool,
+    source_icon: bool,
     stripes: bool,
     row_borders: bool,
     column_headers: bool,
@@ -2402,6 +2419,7 @@ impl LibraryPanel {
             header_flush: config.header_flush,
             head_lines: effective_head_lines(config.headers, &header_compact, &header_lines),
             compact_plays: config.compact_plays,
+            source_icon: config.source_icon,
             selected: HashSet::new(),
             anchor: None,
             cursor: None,
@@ -2409,7 +2427,7 @@ impl LibraryPanel {
             fill: fill_widths(&config.column_layout),
             labels,
             sort_on_click: config.sort_on_click,
-            columns_locale: rox_i18n::locale(),
+            columns_wording: rox_i18n::wording(),
             playing_id: None,
             playing_row: None,
             playing_hidden: None,
@@ -2460,7 +2478,8 @@ impl LibraryPanel {
         );
 
         let selection_ids = state.selection.read(cx).tracks().to_vec();
-        let _jumps = panel::follow_jumps(&state, Self::jump_to_playing, cx);
+        let _jumps =
+            panel::follow_jumps_opening(&state, Self::jump_to_playing, Self::open_on_playing, cx);
         let _selection_changed = cx.subscribe(
             &state.selection,
             |this: &mut Self, _, event: &SelectionEvent, cx| {
@@ -2553,6 +2572,7 @@ impl LibraryPanel {
             header_lines,
             header_lines_shown,
             compact_plays: config.compact_plays,
+            source_icon: config.source_icon,
             stripes: config.stripes,
             row_borders: config.row_borders,
             column_headers: config.column_headers,
@@ -2911,6 +2931,17 @@ impl LibraryPanel {
     }
 
     fn place_cursor(&mut self, ix: usize, extend: bool, scroll: bool, cx: &mut Context<Self>) {
+        self.pick_row(ix, extend, scroll, true, cx);
+    }
+
+    fn pick_row(
+        &mut self,
+        ix: usize,
+        extend: bool,
+        scroll: bool,
+        publish: bool,
+        cx: &mut Context<Self>,
+    ) {
         self.table.update(cx, |table, cx| {
             let delegate = table.delegate_mut();
             let Some(ix) = delegate.stop_at(ix) else {
@@ -2933,7 +2964,9 @@ impl LibraryPanel {
                 delegate.anchor = Some(ix);
             }
             delegate.sel_gen += 1;
-            table.delegate().publish_selection(cx);
+            if publish {
+                table.delegate().publish_selection(cx);
+            }
             if scroll {
                 table.scroll_to_row(ix, cx);
             }
@@ -3056,14 +3089,58 @@ impl LibraryPanel {
             return;
         }
 
-        self.set_cursor_on_playing(cx);
+        let row = self.table.read(cx).delegate().playing_row;
+        if row.is_some_and(|row| self.row_in_sight(row, cx)) {
+            self.pick_playing_row(cx);
+        } else {
+            self.center_on_playing(cx);
+        }
     }
 
-    fn set_cursor_on_playing(&mut self, cx: &mut Context<Self>) {
-        let row = self.table.read(cx).delegate().playing_row;
-        if let Some(row) = row {
-            self.set_cursor(row, false, cx);
+    fn open_on_playing(&mut self, cx: &mut Context<Self>) {
+        if self.reveal_playing(cx) {
+            self.jump_on_view = true;
+            return;
         }
+
+        self.center_on_playing(cx);
+    }
+
+    fn pick_playing_row(&mut self, cx: &mut Context<Self>) -> Option<usize> {
+        let row = self.table.read(cx).delegate().playing_row?;
+        // The jump makes Select Playing's pick, which would glide to the row once more.
+        self.select_due = false;
+        self.glide_to = None;
+
+        // A list of what's selected lists the album a grid beside it picks in the same jump.
+        // Its own pick published over that would leave it holding one track.
+        let publish = self.query_source != QuerySource::Selection;
+        self.pick_row(row, false, false, publish, cx);
+        Some(row)
+    }
+
+    /// Selects the playing row in the middle of the list.
+    fn center_on_playing(&mut self, cx: &mut Context<Self>) {
+        let Some(row) = self.pick_playing_row(cx) else {
+            return;
+        };
+
+        self.table
+            .read(cx)
+            .vertical_scroll_handle
+            .scroll_to_item_strict(row, ScrollStrategy::Center);
+    }
+
+    /// Whether the whole row shows, by the last frame's layout.
+    fn row_in_sight(&self, row: usize, cx: &App) -> bool {
+        let table = self.table.read(cx);
+        let Some((y, height)) = table.row_bounds(row) else {
+            return false;
+        };
+
+        let handle = table.vertical_scroll_handle.base_handle();
+        let top = -handle.offset().y;
+        y >= top && y + height <= top + handle.bounds().size.height
     }
 
     fn reveal_playing(&mut self, cx: &mut Context<Self>) -> bool {
@@ -3265,7 +3342,7 @@ impl LibraryPanel {
             self.scroll_to_playing(cx);
         }
         if std::mem::take(&mut self.jump_on_view) {
-            self.set_cursor_on_playing(cx);
+            self.center_on_playing(cx);
         }
 
         if std::mem::take(&mut self.follow_on_view)
@@ -3471,6 +3548,7 @@ impl LibraryPanel {
             header_year: None,
             header_details: None,
             compact_plays: self.compact_plays,
+            source_icon: self.source_icon,
             stripes: self.stripes,
             row_borders: self.row_borders,
             column_headers: self.column_headers,
@@ -3675,9 +3753,20 @@ impl LibraryPanel {
             .collect()
     }
 
+    fn column_defs(&self, cx: &App) -> Vec<&'static ColumnDef> {
+        let library = self.state.library.read(cx);
+        let shown = self.columns_shown.iter().map(|key| key.as_ref());
+
+        columns::listed(library.projection().map(|p| &**p), shown)
+    }
+
+    fn column_choices(&self, cx: &App) -> Vec<Choice<Self>> {
+        choices_of(self.column_defs(cx))
+    }
+
     fn column_checklist(&self, cx: &mut Context<Self>) -> Div {
         let shown = self.shown_columns(cx);
-        let entries = columns::offered().map(|def| {
+        let entries = self.column_defs(cx).into_iter().map(|def| {
             let key = def.key;
             let on = shown.contains(key);
             let toggle = cx
@@ -3849,10 +3938,28 @@ impl LibraryPanel {
         let ids = {
             let delegate = self.table.read(cx).delegate();
             let order = &delegate.order;
-            let rows: Vec<u32> = shuffle_seed(order.len(), delegate.order_pos(ix), SHUFFLE_SEED)
-                .into_iter()
-                .map(|pos| order[pos])
-                .collect();
+            let picked = delegate.order_pos(ix);
+            let medleys = self.state.player.read(cx).keep_groupings();
+            let rows: Vec<u32> = match delegate.projection(cx).filter(|_| medleys) {
+                Some(projection) => {
+                    // Listed twice, a track would split the medley it's in.
+                    let mut seen = HashSet::new();
+                    let once: Vec<u32> = order
+                        .iter()
+                        .copied()
+                        .filter(|&row| !delegate.repeats || seen.insert(row))
+                        .collect();
+                    let picked = picked
+                        .and_then(|pos| order.get(pos))
+                        .and_then(|row| once.iter().position(|held| held == row));
+
+                    whole_pick::shuffled(projection, &once, picked, SHUFFLE_SEED + 1)
+                }
+                None => shuffle_seed(order.len(), picked, SHUFFLE_SEED)
+                    .into_iter()
+                    .map(|pos| order[pos])
+                    .collect(),
+            };
             let ids = delegate.ids_of(&rows, cx);
             if delegate.repeats {
                 first_places(ids)
@@ -4088,6 +4195,15 @@ impl LibraryPanel {
         self.compact_plays = on;
         self.table.update(cx, |table, cx| {
             table.delegate_mut().compact_plays = on;
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    fn set_source_icon(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.source_icon = on;
+        self.table.update(cx, |table, cx| {
+            table.delegate_mut().source_icon = on;
             cx.notify();
         });
         cx.notify();
@@ -4459,8 +4575,9 @@ impl Panel for LibraryPanel {
         let menu = menu.separator().label(rox_i18n::t!("library-menu-display"));
 
         let panel = cx.entity();
+        let choices = self.column_choices(cx);
         let submenu = PopupMenu::build(window, cx, move |submenu, window, cx| {
-            track_columns::group_submenus(submenu, column_choices(), &panel, window, cx)
+            track_columns::group_submenus(submenu, choices, &panel, window, cx)
         });
         let menu = menu.item(PopupMenuItem::submenu(
             rox_i18n::t!("library-columns"),
@@ -4680,6 +4797,8 @@ impl LibraryPanel {
             Phase::Empty { folders } => {
                 library_wait::prompt(folders, &self.state.library).into_any_element()
             }
+
+            Phase::Unopened => library_wait::unopened(&self.state.library, cx).into_any_element(),
 
             // A list that follows the selection is blank until something's picked, which reads
             // as broken beside the grid it follows.
@@ -5016,9 +5135,9 @@ impl Render for ColumnRenameWindow {
     }
 }
 
-/// The library's columns as grouped menu checks, read off the panel's own copy of what's shown.
-fn column_choices() -> Vec<Choice<LibraryPanel>> {
-    columns::offered()
+/// `defs` as grouped menu checks, read off the panel's own copy of what's shown.
+fn choices_of(defs: Vec<&'static ColumnDef>) -> Vec<Choice<LibraryPanel>> {
+    defs.into_iter()
         .map(|def| {
             let key = def.key;
             Choice {

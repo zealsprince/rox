@@ -144,6 +144,23 @@ pub fn text_cell(
             } else {
                 SharedString::from(fmt_ago(now - v.added))
             }),
+        "modified" | "intake" => cell.text_color(palette::text_muted()).child(
+            match if key == "modified" {
+                v.modified
+            } else {
+                v.intake
+            } {
+                0 => SharedString::default(),
+                at => rox_core::fmt::fmt_date(at).into(),
+            },
+        ),
+        "lyrics" => cell
+            .text_color(palette::text_muted())
+            .child(match v.lyrics {
+                Some(true) => rox_i18n::t!("metadata-details-yes"),
+                Some(false) => rox_i18n::t!("metadata-details-no"),
+                None => SharedString::default(),
+            }),
 
         key => cell
             .text_color(palette::text_secondary())

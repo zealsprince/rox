@@ -44,14 +44,45 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  # The build's image tag is the manifest's runtime-version. A container is
+  # picked before its job has a checkout, so a job ahead of it reads the line.
+  runtime:
     runs-on: ubuntu-latest
-    # Flathub's CI image: flatpak-builder, flatpak-builder-lint and the 25.08
+    outputs:
+      version: ${{ steps.runtime.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Read the runtime version
+        id: runtime
+        run: |
+          version=$(sed -n "s/^runtime-version: *['\"]\{0,1\}\([0-9.]*\).*/\1/p" \
+            scripts/flatpak/com.zealsprince.rox.yml)
+          if [ -z "$version" ]; then
+            echo "::error::no runtime-version in the Flatpak manifest"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: runtime
+    # The release waits for this job, so a stuck runner can't hold it for the
+    # six hours a job gets by default.
+    timeout-minutes: 120
+    # Flathub builds both architectures. One failing keeps the other's bundle.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            arch: x86_64
+          - os: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.os }}
+    # Flathub's CI image: flatpak-builder, flatpak-builder-lint and the
     # runtime and SDK preinstalled, which the build updates to Flathub's
     # current commit. Privileged because flatpak-builder sandboxes each
     # module with bubblewrap, which needs the user namespaces the default
-    # container profile blocks. The tag has to match the manifest's
-    # runtime-version; bump both together.
+    # container profile blocks.
     #
     # The volume gives the system installation a home off overlayfs. An
     # update retires the old runtime checkout with rename(2), and on some
@@ -60,12 +91,12 @@ jobs:
     # the update fails and flatpak-builder segfaults. Docker seeds a new
     # anonymous volume from the image, so the preinstalled runtimes carry over.
     container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-25.08
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-${{ needs.runtime.outputs.version }}
       options: --privileged --volume /var/lib/flatpak
     env:
       VERSION: ${{ inputs.version }}
       MANIFEST: com.zealsprince.rox.yml
-      BUNDLE: rox-${{ inputs.version }}-flatpak-x86_64.flatpak
+      BUNDLE: rox-${{ inputs.version }}-flatpak-${{ matrix.arch }}.flatpak
     steps:
       - uses: actions/checkout@v7
 
@@ -129,7 +160,7 @@ jobs:
       # workspace; the cache is flatpak-builder's state dir. The mirror url
       # is what Flathub's own build passes: flatpak-builder rewrites the
       # metainfo's screenshot urls to dl.flathub.org and the action commits
-      # the downloaded media into the repo's screenshots/x86_64 branch.
+      # the downloaded media into the repo's screenshots/<arch> branch.
       # Compose runs in flatpak-builder's cleanup stage, whose cache checksum
       # covers the manifest but not command-line options, so a cache built
       # under other compose flags skips compose forever. The "full-urls"
@@ -138,7 +169,8 @@ jobs:
       - uses: flatpak/flatpak-github-actions/flatpak-builder@79327416609af08178ad73b352877e51450790b3
         with:
           manifest-path: ${{ runner.temp }}/flathub/build/com.zealsprince.rox.yml
-          bundle: rox-${{ inputs.version }}-flatpak-x86_64.flatpak
+          arch: ${{ matrix.arch }}
+          bundle: ${{ env.BUNDLE }}
           cache-key: flatpak-full-urls-${{ steps.prepare.outputs.lock }}
           mirror-screenshots-url: https://dl.flathub.org/media
           upload-artifact: false
@@ -150,6 +182,6 @@ jobs:
       # every artifact into one folder and creates the release from it.
       - uses: actions/upload-artifact@v7
         with:
-          name: flatpak-x86_64
+          name: flatpak-${{ matrix.arch }}
           path: rox-*.flatpak
           if-no-files-found: error

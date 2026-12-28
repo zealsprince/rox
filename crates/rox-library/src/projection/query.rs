@@ -26,6 +26,12 @@ pub enum QueryField {
     Plays,
     LastPlayed,
     Added,
+    /// The file's modified date, in days ago.
+    Modified,
+    /// The date the track came in, in days ago.
+    Intake,
+    /// Whether the track has any. Their text isn't searched.
+    Lyrics,
     TrackNo,
     DiscNo,
     /// In seconds.
@@ -86,7 +92,12 @@ impl QueryField {
         self.measured()
             || matches!(
                 self,
-                QueryField::Rating | QueryField::Plays | QueryField::LastPlayed | QueryField::Added
+                QueryField::Rating
+                    | QueryField::Plays
+                    | QueryField::LastPlayed
+                    | QueryField::Added
+                    | QueryField::Modified
+                    | QueryField::Intake
             )
     }
 
@@ -133,6 +144,9 @@ const NAMED_FIELDS: &[(&str, QueryField)] = &[
     ("plays", QueryField::Plays),
     ("lastplayed", QueryField::LastPlayed),
     ("added", QueryField::Added),
+    ("modified", QueryField::Modified),
+    ("intake", QueryField::Intake),
+    ("lyrics", QueryField::Lyrics),
     ("track", QueryField::TrackNo),
     ("disc", QueryField::DiscNo),
     ("length", QueryField::Length),
@@ -273,6 +287,8 @@ pub enum TermMode {
     Match,
     Exclude,
     Absent,
+    /// The field has a value, whatever it is.
+    Present,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -430,10 +446,20 @@ fn within(folder: &str, needle: &str, separator: char) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with(separator))
 }
 
+/// The field a `has:` term names.
+pub(super) fn present(body: &str) -> Option<QueryField> {
+    let name = body
+        .get(..4)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("has:"))
+        .map(|_| &body[4..])?;
+
+    QueryField::named(&name.to_lowercase()).filter(|field| field.absence())
+}
+
 /// What one token asks for, or none when it has nothing to match.
 pub(super) fn term(raw: &str) -> Option<Term> {
     let pin = |body: &str, mode: TermMode| -> Option<Term> {
-        let (field, value) = pinned(body)?;
+        let (field, value) = pinned(body).filter(|(field, _)| *field != QueryField::Lyrics)?;
         let folder = (field == QueryField::Folder)
             .then(|| whole_folder(value))
             .flatten();
@@ -454,21 +480,24 @@ pub(super) fn term(raw: &str) -> Option<Term> {
             whole: folder.is_some(),
         })
     };
-    let absent = |body: &str| -> Option<Term> {
-        let field = QueryField::named(&body.to_lowercase()).filter(|field| field.absence())?;
-
-        Some(Term {
-            field: Some(field),
-            needle: String::new(),
-            num: None,
-            mode: TermMode::Absent,
-            whole: false,
-        })
+    let bare = |field: QueryField, mode: TermMode| Term {
+        field: Some(field),
+        needle: String::new(),
+        num: None,
+        mode,
+        whole: false,
+    };
+    let absent = |body: &str| {
+        QueryField::named(&body.to_lowercase())
+            .filter(|field| field.absence())
+            .or_else(|| present(body))
+            .map(|field| bare(field, TermMode::Absent))
     };
 
     let named = match raw.strip_prefix('-') {
         Some(body) => pin(body, TermMode::Exclude).or_else(|| absent(body)),
-        None => pin(raw, TermMode::Match),
+        None => pin(raw, TermMode::Match)
+            .or_else(|| present(raw).map(|field| bare(field, TermMode::Present))),
     };
     let term = named.unwrap_or_else(|| Term {
         field: None,
@@ -478,7 +507,8 @@ pub(super) fn term(raw: &str) -> Option<Term> {
         whole: false,
     });
 
-    (term.mode == TermMode::Absent || !term.needle.is_empty()).then_some(term)
+    let valueless = matches!(term.mode, TermMode::Absent | TermMode::Present);
+    (valueless || !term.needle.is_empty()).then_some(term)
 }
 
 pub fn parse_query(query: &str) -> Vec<Term> {

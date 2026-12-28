@@ -20,7 +20,7 @@ start in under a second, it isn't rox.
 | Area      | What's there                                                                                                                                                                                                        |
 | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Library   | Parallel scanner reading full tags, true durations, and each file's own codec, sample rate, and bit depth, live folder watching that handles renames, files with unreadable tags indexed by filename so nothing silently drops, folder tree, filters, and search, cue sheets whose tracks become real rows instead of one long file, a quick-play box over the whole workspace on one key, a duplicate finder that groups copies and trashes the ones you don't keep, ffmpeg-backed conversion writing into a folder pattern you name, sort names read from the files or filled in from MusicBrainz, romanized readings for Japanese, Korean, and Chinese names, and a Library Health window of tiles that open the tracks missing each tag or the pass that fixes them |
-| Playback  | Gapless single-stream engine, queue with shuffle, repeat, and play-next, endless play that refills the queue from your browse order, from what you've neglected, or from what the current track sounds like, crossfade that leaves album-contiguous boundaries alone, recovery when an audio device disappears, media keys and now-playing integration on all three platforms, A-B repeat with no gap at the splice, a speed control from half to double speed with the pitch following it or kept where it was, a cover disc you can hold and scratch, a sleep timer that lets the current track finish, and bookmarks you drop with a key, shown as chevrons on the seek strip and waveform and listed in their own panel |
+| Playback  | Gapless single-stream engine, queue with shuffle, repeat, and play-next, endless play that refills the queue from your browse order, from what you've neglected, or from what the current track sounds like, crossfade that leaves album-contiguous boundaries alone, recovery when an audio device disappears, media keys and now-playing integration on all three platforms, A-B repeat with no gap at the splice, a speed control from half to double speed with the pitch following it or kept where it was, a pitch shift of up to an octave either way, a cover disc you can hold and scratch, a sleep timer that lets the current track finish, and bookmarks you drop with a key, shown as chevrons on the seek strip and waveform and listed in their own panel |
 | Sound     | Optional local analysis describing how each track actually sounds, driving a sortable Similar column, Play Similar, and a nearest-by-sound shuffle. The built-in extractor needs no download; PANNs CNN10 or a weights file of your own if you want a heavier ear. Nothing leaves the machine |
 | Audio     | A ten-band equalizer in a window of its own, ReplayGain off the tags (Opus R128 gains included) with an EBU R128 pass for the files no tagger ever measured, Opus decoded in pure Rust, windowed-sinc resampling, and an exclusive output mode (ALSA, WASAPI, CoreAudio) that reports the format the hardware accepted |
 | Panels    | Forty-odd panel types (library, queue, history, bookmarks, playlists, lyrics, cover, biography, artist and genre grids, spectrum, spectrogram, oscilloscope, waveform, VU, milkdrop), composed freely, duplicated with independent configs, popped out into OS windows, saved as named presets, drawers that slide out over a panel and a mini layout you shrink into, and a design mode switch so a finished layout stays put |
@@ -32,7 +32,7 @@ start in under a second, it isn't rox.
 | History   | A full listen log driving the history panel and stats window, Last.fm, ListenBrainz, and Libre.fm scrobbling at one shared threshold, with Last.fm favourites and loved tracks synced in both directions                                                                          |
 | Playlists | Favourites, drag reorder across playlists, M3U, PLS, and XSPF import and export, smart playlists that stay a query with their own sort and limit, entries that persist when their files leave and come back                            |
 | Sharing   | Discord rich presence whose card lines are patterns over the playing track, with optional Last.fm and YouTube buttons and a pick of which line shows beside your name in the member list, and an Icecast source client that pushes what rox plays out as MP3, connecting outward only so an unreachable server never touches local playback |
-| Language  | Nine translations besides the English source (German, French, Italian, Spanish, Brazilian Portuguese, Russian, Ukrainian, Japanese, Simplified Chinese), following the OS by default, with numbers, dates, and plurals rendered per locale |
+| Language  | Follows the OS by default, with numbers, dates, and plurals rendered per locale, and imports any [language from a file](#languages): German, French, Italian, Spanish, Brazilian Portuguese, Russian, Ukrainian, Japanese, and Simplified Chinese come with each release |
 | Control   | A JSON-RPC socket keyed to the data directory that reads the library, drives the transport and queue, and pushes playback, track, and queue events, with a `rox-mcp` proxy beside the app so an MCP client can ask what's playing, search the library, work the transport, read the queue, and start scans and analysis passes. The proxy stays off until you turn AI features on, and every tool call rechecks the toggle |
 | System    | Tray with quit-to-tray, one instance per data directory, portable mode, a self-updater that checksum-verifies the release and stages it beside the running build (notify-only where the install folder isn't writable), a keymap where every shortcut rebinds, chords included, and a tasks window for the long library jobs with time estimates measured on your own machine |
 
@@ -221,6 +221,35 @@ workspaces and asks before it replaces the look. An object joins your objects an
 offered to the canvas in front. A plugin or a renderer lists on its own settings page,
 switched off until you switch it on.
 Shaders inside a workspace or an object are approved the same way.
+
+## Languages
+
+rox follows the system's language, and Settings > Appearance > Language picks another. The
+list there can grow: Import a Language takes an `.ftl` file, adds the language and switches to
+it. Get Languages opens the release your rox came from, where `rox-<version>-languages.zip`
+holds a file for each language. Unpack it and import the one you want.
+
+rox keeps its own copy in the `languages` folder of its data folder. Import a newer file for the
+same language to replace it, and use Remove under Imported Languages to take it out. A file for
+a language that's built in is used instead of the built-in text until you remove it. Texts a
+file doesn't have are shown in English. The file words every button and question in rox, so
+import one only from someone you trust.
+
+To translate rox or try out a change, copy
+[`en-CA/rox.ftl`](crates/rox-i18n/locales/en-CA/rox.ftl), which is in the
+[Fluent](https://projectfluent.org) format, and set the two messages at its top:
+
+```
+language-code = sv
+language-name = Svenska
+```
+
+`language-code` is the language's tag, like `sv` or `pt-BR`, and `language-name` is what the
+language calls itself. Without a `language-code` the file's name says the language, as in
+`sv.ftl`. It doesn't have to be a language rox comes with. Import the file, and import it again
+after each change. A file rox can't read is refused with the line that's wrong. A message that
+uses a variable the English one doesn't, or refers to something that isn't there, is left out
+and listed in the log.
 
 ## Plugins
 

@@ -13,6 +13,7 @@
 mod history;
 pub mod pins;
 pub mod steer;
+pub(crate) mod tabs;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -1220,6 +1221,12 @@ impl NavigationPanel {
         };
         self.go(next, window, cx);
         true
+    }
+
+    /// Whether `child` is the view showing. None for the panel in the end slot, which always is.
+    pub fn shows(&self, child: EntityId) -> Option<bool> {
+        let ix = self.deck.view_of(child)?;
+        Some(ix == self.deck.config.active)
     }
 
     /// Shows the view holding `child`, for a search that found a panel there.
@@ -2901,7 +2908,7 @@ impl NavigationPanel {
                         cx,
                     );
                     views_row(("navigation-command-line", at), &input, kind)
-                        .child(cell(ICON_COL_W).child(picker))
+                        .child(row_cell(ICON_COL_W).child(picker))
                         .child(cell(SHOWS_COL_W))
                         .child(cell(STRIP_COL_W))
                         .into_any_element()
@@ -2992,15 +2999,18 @@ impl NavigationPanel {
         );
 
         views_row(("navigation-view-line", ix), &input, kind)
-            .child(cell(ICON_COL_W).child(glyphs))
-            .child(cell(SHOWS_COL_W).child(count))
-            .child(cell(STRIP_COL_W).child(shown))
+            .child(row_cell(ICON_COL_W).child(glyphs))
+            .child(row_cell(SHOWS_COL_W).child(count))
+            .child(row_cell(STRIP_COL_W).child(shown))
     }
 }
 
 const ICON_COL_W: Pixels = px(48.);
 const SHOWS_COL_W: Pixels = px(104.);
 const STRIP_COL_W: Pixels = px(56.);
+
+/// A small `Input`.
+const FIELD_H: Pixels = px(24.);
 
 /// An entry on the Views page, in strip order.
 enum Line {
@@ -3012,6 +3022,12 @@ enum Line {
 
 fn cell(width: Pixels) -> Div {
     div().w(width).flex_none().flex().items_center()
+}
+
+/// A cell as tall as the name field, so its control is level with the field and not with the kind
+/// under it.
+fn row_cell(width: Pixels) -> Div {
+    cell(width).h(FIELD_H)
 }
 
 fn views_header() -> Div {
@@ -3052,7 +3068,7 @@ fn views_row(
         .id(id)
         .flex()
         .flex_row()
-        .items_center()
+        .items_start()
         .gap(tokens::SPACE_MD)
         .py(tokens::SPACE_XS)
         .border_b_1()
@@ -3124,8 +3140,8 @@ fn heading_line(
         &input,
         rox_i18n::t!("navigation-heading"),
     )
-    .child(cell(ICON_COL_W).child(plus))
-    .child(cell(SHOWS_COL_W).child(list))
+    .child(row_cell(ICON_COL_W).child(plus))
+    .child(row_cell(SHOWS_COL_W).child(list))
     .child(cell(STRIP_COL_W))
 }
 

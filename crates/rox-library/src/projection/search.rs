@@ -118,7 +118,12 @@ impl Projection {
             OriginalYear(Vec<bool>),
             Num(QueryField, NumTerm),
             Unplayed,
+            Undated(&'a [u32]),
+            NoLyrics,
         }
+
+        // A track with no date has no day to compare, so no comparison holds.
+        let dated = |at: u32, num: &NumTerm| at != 0 && num.holds((now - i64::from(at)) / 86_400);
 
         let hit = |table: &SymTable, q: &str| -> Vec<bool> {
             if table.sort_lower.is_empty() {
@@ -138,7 +143,7 @@ impl Projection {
         // By row, since few rows have any one of these tags.
         let tagged = |tag: ExtraTag, hit: &dyn Fn(&str) -> bool| -> Vec<bool> {
             match self.extras.get(tag) {
-                Some(column) => column.matching(self.len(), hit),
+                Some(column) => column.matching(self.len(), false, hit),
                 None => vec![false; self.len()],
             }
         };
@@ -180,6 +185,9 @@ impl Projection {
                     }
                 }
                 QueryField::LastPlayed => Hits::Unplayed,
+                QueryField::Modified => Hits::Undated(&self.modified),
+                QueryField::Intake => Hits::Undated(&self.intake),
+                QueryField::Lyrics => Hits::NoLyrics,
 
                 field => Hits::Num(field, NO_NUMBER),
             }
@@ -188,7 +196,7 @@ impl Projection {
             .iter()
             .map(|t| {
                 let hit = match (t.mode, t.field) {
-                    (TermMode::Absent, Some(field)) => absent(field),
+                    (TermMode::Absent | TermMode::Present, Some(field)) => absent(field),
 
                     _ => match t.field {
                         None => Hits::Any {
@@ -251,6 +259,8 @@ impl Projection {
                         }
                         // Always an extra tag, taken above.
                         Some(QueryField::Custom(_)) => Hits::Rows(Vec::new()),
+                        // Has no value to match, only the two modes taken above.
+                        Some(QueryField::Lyrics) => Hits::Rows(vec![false; self.len()]),
                         Some(QueryField::FileName) => {
                             Hits::FileName(memmem::Finder::new(t.needle.as_bytes()))
                         }
@@ -277,6 +287,8 @@ impl Projection {
                             | QueryField::Plays
                             | QueryField::LastPlayed
                             | QueryField::Added
+                            | QueryField::Modified
+                            | QueryField::Intake
                             | QueryField::TrackNo
                             | QueryField::DiscNo
                             | QueryField::Length
@@ -287,7 +299,7 @@ impl Projection {
                         ) => Hits::Num(field, t.num.unwrap_or(NUM_NEVER)),
                     },
                 };
-                (t.negated(), hit)
+                (t.negated() || t.mode == TermMode::Present, hit)
             })
             .collect();
 
@@ -327,6 +339,10 @@ impl Projection {
                             at => num.holds((now - i64::from(at)) / 86_400),
                         }
                     }
+                    Hits::Undated(dates) => dates[i] == 0,
+                    Hits::NoLyrics => !self.has_lyrics(i),
+                    Hits::Num(QueryField::Modified, num) => dated(self.modified[i], num),
+                    Hits::Num(QueryField::Intake, num) => dated(self.intake[i], num),
                     Hits::Num(field, num) if field.measured() => match self.measure(*field, i) {
                         0 => *num == NO_NUMBER,
                         n => num.holds(n),
@@ -366,6 +382,55 @@ impl Projection {
         }
     }
 
+    /// The genres `query` names, each one that's exactly it first, then by how many tracks they
+    /// have.
+    pub fn search_genres(&self, query: &str) -> Vec<GenreHit> {
+        let terms = parse_query(query);
+        if terms.is_empty() {
+            return Vec::new();
+        }
+
+        let names = self.genre_terms();
+        let matches = |lower: &str| {
+            terms.iter().all(|t| {
+                if matches!(t.mode, TermMode::Absent | TermMode::Present) {
+                    return false;
+                }
+                let hit = match t.field {
+                    None | Some(QueryField::Genre) => lower.contains(&t.needle),
+                    _ => return false,
+                };
+                hit != t.negated()
+            })
+        };
+        let asked = terms
+            .iter()
+            .filter(|t| !t.negated())
+            .map(|t| t.needle.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let pinned = terms.iter().all(|t| t.field.is_some());
+
+        let mut hits: Vec<GenreHit> = self
+            .distinct_genres()
+            .iter()
+            .filter(|h| matches(&names.lower[h.genre as usize]))
+            .map(|h| GenreHit {
+                leads: pinned || names.lower[h.genre as usize] == asked,
+                ..*h
+            })
+            .collect();
+        hits.sort_by(|a, b| {
+            let (a_at, b_at) = (a.genre as usize, b.genre as usize);
+
+            (names.lower[b_at] == asked)
+                .cmp(&(names.lower[a_at] == asked))
+                .then_with(|| b.tracks.cmp(&a.tracks))
+                .then_with(|| names.strings[a_at].cmp(&names.strings[b_at]))
+        });
+        hits
+    }
+
     pub fn search_artists(&self, query: &str) -> Vec<ArtistHit> {
         let terms = parse_query(query);
         if terms.is_empty() {
@@ -374,7 +439,7 @@ impl Projection {
 
         let matches = |name_lower: &str, sort_lower: &str| {
             terms.iter().all(|t| {
-                if t.mode == TermMode::Absent {
+                if matches!(t.mode, TermMode::Absent | TermMode::Present) {
                     return false;
                 }
                 let hit = match t.field {
@@ -418,7 +483,7 @@ impl Projection {
             let artist = |n: &str| artist_lower.contains(n) || artist_sort.contains(n);
             let album = |n: &str| album_lower.contains(n) || album_sort.contains(n);
             terms.iter().all(|t| {
-                if t.mode == TermMode::Absent {
+                if matches!(t.mode, TermMode::Absent | TermMode::Present) {
                     return false;
                 }
                 let hit = match t.field {

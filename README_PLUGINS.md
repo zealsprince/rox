@@ -385,7 +385,7 @@ sandboxed with no asks, and this is what that takes from it, with the way throug
 | A 1.x plugin that | Does this in 2.0 |
 |---|---|
 | Reach the network | List the computers under `network`, or ask for `"network": true`. |
-| Open a browser to sign in | Send a `notice` with a `link`, or answer an action with one: rox opens it when the user clicks. A device code or a token the user pastes into a config field both work. A sign-in that waits for the browser on a local port doesn't, since nothing outside reaches the plugin's network. |
+| Open a browser to sign in | Send a `notice` with a `link`, or answer an action or a refused `source.open` with one: rox opens it when the user clicks. A device code or a token the user pastes into a config field both work. A sign-in that waits for the browser on a local port doesn't, since nothing outside reaches the plugin's network. |
 | Keep a token in the keyring | Keep it under `data_dir`, or in a `"format": "password"` config field. Neither is encrypted on disk. |
 | Keep config or a cache under your home | `HOME` is its own home folder, which stays between runs, and `data_dir` is for what has to last. |
 | Read a folder the user named | Ask for it with `config:<key>`. |
@@ -682,7 +682,7 @@ uses", as "Starts it as", only when there are arguments. `rox --check` reports t
 card names it as a changed entry. Every
 program name, the interpreter included, is looked up in the plugin's own `bin/`
 folder first, then the folders in Program Folders (Settings > Plugins, and beside
-Convert's ffmpeg row on the Integrations page), then PATH.
+Convert's ffmpeg row on the Application page), then PATH.
 
 On Windows, `python3` tries `py -3`, then `python3`, then `python`. Elsewhere it tries
 `python3`, then `python`.
@@ -905,10 +905,28 @@ with an error naming the field. A line that doesn't parse, has a key the frame d
 define, or answers an id rox never sent is logged and dropped, and the call it was
 meant for waits out its timeout.
 
-An error's `code` has to be an integer, but rox reads only its `message`. That message is
-shown to the user when the call was theirs (a browse, a sync, a link) and logged otherwise. The
-tones example follows JSON-RPC's codes: -32601 for an unknown method, -32602 for bad
-params, -32000 for anything else.
+An error's `code` has to be an integer, but rox reads only its `message` and the `link` in
+its `data`. The message is shown to the user when the call was theirs (a track they played,
+a browse, a sync, a link) and logged otherwise. The tones example follows JSON-RPC's codes:
+-32601 for an unknown method, -32602 for bad params, -32000 for anything else.
+
+#### An error with a link
+
+When `hello` listed `error-link` in `features`, an error can carry a page for the user to
+visit, like a sign-in page:
+
+```
+← {"jsonrpc":"2.0","id":7,"error":{"code":-32000,"message":"Sign in with the code ABCDE.","data":{"link":{"url":"https://example.com/device?code=ABCDE","label":"Sign In"}}}}
+```
+
+`link` has the shape of a [notice's](#sourcebrowse-and-sourcesearch): an `http` or
+`https` `url`, and an optional `label` that names the button. rox drops a link that fails
+those checks and keeps the error. It ignores anything else in `data`.
+
+rox reads the link on `source.open`, where Track Info shows the message with the link as a
+button. The page opens only when the user clicks. Without a link the button opens the
+plugin's External Sources panel. Track Info can be a single line, so put what the user has
+to do first in the message and leave the address to the link.
 
 stderr is free text. Each line goes to rox's log as `plugin <id>: <line>`, cut at 4 KiB.
 The log is live in the Console window (F12), and on disk at `<data>/logs/rox.log`, which
@@ -1017,7 +1035,7 @@ send it, so a plugin treats a missing `locale` as unknown.
 feature refuses a result that uses it, so a plugin uses one only when it's listed, and
 treats a missing `features` as an empty list. This host lists `notice`, `notice-link`,
 `node-kind`, `node-art`, `sections`, `views`, `fields`, `tiles`, `home`,
-`open-duration`, `go-to`, `flags`, `chapters`, `ratings`, `sort`, `play-counts`, `action-options`, `playlists` and `track-details`, and adds `files` for
+`open-duration`, `go-to`, `flags`, `chapters`, `ratings`, `sort`, `play-counts`, `action-options`, `playlists`, `track-details` and `error-link`, and adds `files` for
 a plugin whose card names folders ([Files through rox](#files-through-rox)).
 
 ### source.browse and source.search
@@ -1342,6 +1360,8 @@ with the plugin stopped or the network down.
 → {"jsonrpc":"2.0","id":7,"method":"source.open","params":{"key":"tone:A4"}}
 ← {"jsonrpc":"2.0","id":7,"result":{"stream":"s1","hint":"wav","length":882044,"seekable":true,"live":false}}
 ```
+
+A refused open can carry a link, like a sign-in page ([An error with a link](#an-error-with-a-link)).
 
 | Field      | Meaning                                                                                |
 | ---------- | -------------------------------------------------------------------------------------- |
@@ -2055,7 +2075,7 @@ signal that reaches a plugin on every OS when rox goes away without a shutdown.
 ## Streams
 
 The plugin hands rox container bytes, and rox decodes them with the same decoder it
-uses for files. It reads CAF, MP4, Matroska, Ogg, AIFF, WAV, WavPack, and raw ADTS AAC
+uses for files. It reads CAF, MP4, Matroska, Ogg, AIFF, WAV, WavPack, Musepack, and raw ADTS AAC
 and MP3, and Monkey's Audio when `length` is known. There's no MPEG-TS reader, so a
 segmented upstream is the plugin's to join into one continuous stream in one of those
 containers.

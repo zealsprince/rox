@@ -3,19 +3,20 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Context, Corner, Entity, FocusHandle, Global, KeyBinding, KeyDownEvent,
-    MouseButton, Pixels, SharedString, WeakEntity, Window, actions, canvas, div, prelude::*, px,
-    relative, svg,
+    MouseButton, Pixels, ScrollHandle, SharedString, WeakEntity, Window, actions, canvas, div,
+    prelude::*, px, relative, svg,
 };
 use gpui_component::Selectable;
-use gpui_component::menu::PopupMenu;
+use gpui_component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_component::popover::Popover;
+use gpui_component::scroll::Scrollbar;
 use gpui_component::tooltip::Tooltip;
 use rox_core::settings::orders::{self, SavedOrder};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_library::extra_tags::ExtraTag;
 use rox_library::order::{
-    Choice, Cut, Kind, Order, Shown, Sort, Value, choices, descends_first, head_rows,
+    Choice, Cut, Kind, Order, Shown, Sort, Value, choices, descends_first, head_rows, offers_extras,
 };
 use rox_library::projection::{Projection, SortKey};
 use rox_library::text_tags::TextTag;
@@ -59,6 +60,10 @@ const PREVIEW_W: Pixels = px(280.);
 /// The name leading each line of groupings.
 const GROUP_LEAD_W: Pixels = px(84.);
 
+/// The most and the fewest custom tags the list shows at once. The rest scroll.
+const TAG_ROWS: usize = 8;
+const TAG_ROWS_MIN: usize = 3;
+
 /// The fewest of the library's things the preview shows.
 const PREVIEW_ROWS: usize = 8;
 
@@ -98,6 +103,10 @@ pub fn kind_group(kind: Option<Kind>) -> ColumnGroup {
         rox_library::text_kinds!() => kind
             .text()
             .map_or(ColumnGroup::Basics, ColumnGroup::of_text),
+
+        Kind::Extra(ExtraTag::Stored(tag)) => ColumnGroup::of_text(tag),
+
+        Kind::Extra(ExtraTag::Custom(_)) => ColumnGroup::Custom,
     }
 }
 
@@ -548,6 +557,8 @@ pub struct Picker {
     foot: bool,
     block: Block,
     offer: Offer,
+    /// The library's custom tags, where the list can sort by them.
+    tags: Vec<ExtraTag>,
     /// The place's own field the list is sorted by, and whether it descends.
     on_field: Option<(String, bool)>,
     /// The order the reset row goes back to, in a list that has one.
@@ -599,6 +610,7 @@ impl Picker {
             foot: false,
             block: Block::Orders,
             offer: Offer::default(),
+            tags: Vec::new(),
             on_field: None,
             base: None,
             astray: false,
@@ -613,6 +625,51 @@ impl Picker {
         self.on_field = field;
         self.cursor = self.row_of(order);
         self
+    }
+
+    /// Offers a sort by each of `tags`, `order` being the panel's.
+    pub fn with_tags(mut self, tags: Vec<ExtraTag>, order: &Order) -> Self {
+        self.tags = tags;
+        self.cursor = self.row_of(order);
+        self
+    }
+
+    pub fn tags(&self) -> &[ExtraTag] {
+        &self.tags
+    }
+
+    pub fn first_tag_row(&self) -> usize {
+        self.first_field_row() + self.offer.fields.len()
+    }
+
+    fn tag_at(&self, row: usize) -> Option<ExtraTag> {
+        self.tags
+            .get(row.checked_sub(self.first_tag_row())?)
+            .copied()
+    }
+
+    /// The row of the custom tag the list is sorted by, that being its only sort.
+    pub fn tag_row(&self, order: &Order) -> Option<usize> {
+        let [sort] = order.sorts() else {
+            return None;
+        };
+        if self.on_hand.is_some() || self.on_field.is_some() {
+            return None;
+        }
+
+        let at = self
+            .tags
+            .iter()
+            .position(|&tag| sort.key == SortKey::Extra(tag))?;
+
+        Some(self.first_tag_row() + at)
+    }
+
+    /// The place among the custom tags of the one the keyboard is on.
+    fn tag_cursor(&self) -> Option<usize> {
+        self.tag_at(self.cursor)?;
+
+        Some(self.cursor - self.first_tag_row())
     }
 
     /// The rows ahead of the kind's choices: the one that keeps the place as listed.
@@ -762,14 +819,12 @@ impl Picker {
     pub fn new_by_hand_row(&self) -> Option<usize> {
         let offered = self.hands && self.saved.iter().all(|saved| saved.by_hand.is_none());
 
-        offered.then(|| self.first_field_row() + self.offer.fields.len())
+        offered.then(|| self.first_tag_row() + self.tags.len())
     }
 
     /// The row the first saved order is on.
     pub fn first_saved_row(&self) -> usize {
-        self.first_field_row()
-            + self.offer.fields.len()
-            + usize::from(self.new_by_hand_row().is_some())
+        self.first_tag_row() + self.tags.len() + usize::from(self.new_by_hand_row().is_some())
     }
 
     fn rows(&self) -> usize {
@@ -790,6 +845,7 @@ impl Picker {
 
         self.saved_row(order)
             .or(self.offered_row(order))
+            .or(self.tag_row(order))
             .unwrap_or(0)
     }
 
@@ -830,8 +886,15 @@ impl Picker {
         let groups = if self.group.is_some() { 2 } else { 0 };
         let saved_label = usize::from(!self.saved.is_empty());
         let fields_label = usize::from(!self.offer.fields.is_empty());
+        let tags_label = usize::from(!self.tags.is_empty());
+        let scrolled = self.tags.len().saturating_sub(TAG_ROWS);
 
-        self.rows() + saved_label + fields_label + groups + usize::from(self.foot)
+        self.rows() - scrolled
+            + saved_label
+            + fields_label
+            + tags_label
+            + groups
+            + usize::from(self.foot)
     }
 
     /// The keyboard's place on the row of groupings while it's on that row.
@@ -1002,6 +1065,12 @@ impl Picker {
             return saved.sorts.clone();
         }
 
+        if let Some(tag) = self.tag_at(self.cursor)
+            && self.tag_row(order) != Some(self.cursor)
+        {
+            return Order::by(SortKey::Extra(tag), false);
+        }
+
         let on_it = self.choice_row(order) == Some(self.cursor);
         let offered = self.offered();
         let at = self.cursor.checked_sub(self.lead());
@@ -1102,6 +1171,19 @@ impl Picker {
             self.on_field = Some((id.clone(), descending));
 
             return Some(Picked::Field { id, descending });
+        }
+
+        if let Some(tag) = self.tag_at(row) {
+            let turned = was_on_hand.is_none()
+                && was_on_field.is_none()
+                && self.tag_row(order) == Some(row)
+                && self.saved_row(order).is_none();
+
+            return Some(Picked::Order(match turned {
+                true => self.flipped(order),
+
+                false => Order::by(SortKey::Extra(tag), false),
+            }));
         }
 
         if self.new_by_hand_row() == Some(row) {
@@ -1206,6 +1288,7 @@ pub struct OrderControl {
     preview: Vec<PreviewRow>,
     /// How wide the list last drew, which decides whether the preview fits beside it.
     list_w: Option<Pixels>,
+    tags_scroll: ScrollHandle,
     return_to: Option<FocusHandle>,
 }
 
@@ -1269,6 +1352,7 @@ impl OrderControl {
             open: None,
             preview: Vec::new(),
             list_w: None,
+            tags_scroll: ScrollHandle::new(),
             return_to: None,
         }
     }
@@ -1325,10 +1409,38 @@ impl OrderControl {
         saved
     }
 
+    /// The custom tags the list offers: the library's, and one `order` sorts by that no track
+    /// has any more.
+    fn tags(&self, order: &Order, cx: &App) -> Vec<ExtraTag> {
+        if !offers_extras(self.kind) {
+            return Vec::new();
+        }
+
+        let mut tags = custom_tags(self.library.read(cx));
+        for sort in order.sorts() {
+            if let SortKey::Extra(tag @ ExtraTag::Custom(_)) = sort.key
+                && !tags.contains(&tag)
+            {
+                tags.push(tag);
+            }
+        }
+        tags.retain(|&tag| self.runs(SortKey::Extra(tag)));
+
+        tags
+    }
+
+    /// Scrolls the custom tags to the one the keyboard is on.
+    fn follow_cursor(&self) {
+        if let Some(at) = self.picker.tag_cursor() {
+            self.tags_scroll.scroll_to_item(at);
+        }
+    }
+
     /// Lists another kind's orders, `order` being the panel's order for it.
     pub fn relist(&mut self, kind: Kind, cut: Option<Cut>, order: &Order, cx: &mut Context<Self>) {
         self.kind = kind;
         self.cut = cut;
+        self.picker.tags = self.tags(order, cx);
         self.picker.relist(kind, self.saved(), order);
 
         if self.open.is_some() {
@@ -1373,6 +1485,7 @@ impl OrderControl {
         let picker = Picker::new(self.kind, order, group)
             .leaving_out(self.without, order)
             .offering(self.offer.clone(), off.field, order)
+            .with_tags(self.tags(order, cx), order)
             .with_saved(self.saved(), order);
         let picker = match self.hands {
             true => picker.by_hand(off.by_hand, order),
@@ -1388,6 +1501,7 @@ impl OrderControl {
             // The page's own list is in the window the entry would open.
             Site::Page | Site::Column => picker,
         };
+        self.follow_cursor();
         self.refresh(order, cx);
     }
 
@@ -1407,6 +1521,7 @@ impl OrderControl {
 
     fn press(&mut self, press: Press, order: &Order, cx: &mut Context<Self>) -> Option<Picked> {
         let picked = self.picker.press(press, order);
+        self.follow_cursor();
         if picked.is_none() {
             self.refresh(order, cx);
         }
@@ -1578,6 +1693,12 @@ pub fn key_label(kind: Kind, cut: Option<Cut>, key: SortKey) -> SharedString {
 
         SortKey::Added => rox_i18n::t!("order-key-added"),
 
+        SortKey::Modified => rox_i18n::t!("order-key-modified"),
+
+        SortKey::Intake => rox_i18n::t!("order-key-intake"),
+
+        SortKey::Lyrics => rox_i18n::t!("tags-field-lyrics"),
+
         SortKey::LastPlayed => rox_i18n::t!("order-key-last-played"),
 
         SortKey::Plays => rox_i18n::t!("order-key-plays"),
@@ -1649,7 +1770,89 @@ pub fn group_label(group: Option<Kind>) -> SharedString {
         Some(Kind::Composer) => rox_i18n::t!("tags-field-composer"),
 
         Some(kind @ rox_library::text_kinds!()) => kind.text().map(text_label).unwrap_or_default(),
+
+        Some(Kind::Extra(tag)) => extra_label(tag),
     }
+}
+
+/// The library's custom tags, by name.
+pub fn custom_tags(library: &Library) -> Vec<ExtraTag> {
+    library
+        .projection()
+        .map(|projection| projection.extras().custom())
+        .unwrap_or_default()
+        .into_iter()
+        .map(ExtraTag::Custom)
+        .collect()
+}
+
+/// The keys of `all`, then any other key `placed` sorts by. An editor of an order lists these:
+/// its custom tags come from [`tag_button`], since a library can have hundreds of them.
+pub fn editor_keys(mut all: Vec<SortKey>, placed: &[Sort]) -> Vec<SortKey> {
+    for sort in placed {
+        if !all.contains(&sort.key) {
+            all.push(sort.key);
+        }
+    }
+
+    all
+}
+
+/// `placed` with a sort by `tag` put last, or without the one it has.
+fn toggled_tag(placed: &[Sort], tag: ExtraTag) -> Vec<Sort> {
+    let key = SortKey::Extra(tag);
+    let mut sorts: Vec<Sort> = placed
+        .iter()
+        .copied()
+        .filter(|sort| sort.key != key)
+        .collect();
+
+    if sorts.len() == placed.len() {
+        sorts.push(Sort {
+            key,
+            descending: false,
+        });
+    }
+    sorts
+}
+
+/// The menu an editor of an order adds sorts by the library's custom tags from. `None` for a
+/// library with none.
+pub fn tag_button<P: 'static>(
+    library: &Entity<Library>,
+    placed: &[Sort],
+    apply: impl Fn(&mut P, Vec<Sort>, &mut Context<P>) + Clone + 'static,
+    cx: &mut Context<P>,
+) -> Option<AnyElement> {
+    let tags = custom_tags(library.read(cx));
+    if tags.is_empty() {
+        return None;
+    }
+
+    let this = cx.entity().downgrade();
+    let placed = placed.to_vec();
+    let button =
+        menu_button(
+            "order-tags",
+            rox_i18n::t!("column-group-custom"),
+            icons::PLUS,
+        )
+        .dropdown_menu(move |menu, _, _| {
+            tags.iter().fold(menu.scrollable(true), |menu, &tag| {
+                let (this, apply) = (this.clone(), apply.clone());
+                let on = placed.iter().any(|sort| sort.key == SortKey::Extra(tag));
+                let next = toggled_tag(&placed, tag);
+
+                menu.item(PopupMenuItem::new(extra_label(tag)).checked(on).on_click(
+                    move |_, _, cx| {
+                        this.update(cx, |this, cx| apply(this, next.clone(), cx))
+                            .ok();
+                    },
+                ))
+            })
+        });
+
+    Some(button.into_any_element())
 }
 
 /// `keys` as entries of an editor that builds an order for a list of `kind`, each with a
@@ -2064,6 +2267,14 @@ fn list_of<P: PanelSettings>(
             let first_field = state.picker.first_field_row();
             let field_row = state.picker.field_row();
             let reset_row = state.picker.reset_row();
+            let tags = state.picker.tags().to_vec();
+            let first_tag = state.picker.first_tag_row();
+            let tag_row = state
+                .picker
+                .tag_row(&order)
+                .filter(|_| !outside && picked_saved.is_none());
+            let tags_scroll = state.tags_scroll.clone();
+            let other_lines = state.picker.lines() - tags.len().min(TAG_ROWS);
 
             let list_w = state.list_w.unwrap_or(LIST_MIN_W);
             let fits = window.viewport_size().width >= list_w + PREVIEW_W;
@@ -2207,6 +2418,52 @@ fn list_of<P: PanelSettings>(
                     .child(block_label(rox_i18n::t!("order-fields")))
                     .children(field_rows)
             });
+
+            // The tags give up rows in a short window, so the list keeps its foot in view.
+            let room = (window.viewport_size().height / ROW_H) as usize;
+            let tags_shown = room
+                .saturating_sub(other_lines + 3)
+                .clamp(TAG_ROWS_MIN, TAG_ROWS);
+            let tag_rows: Vec<gpui::Div> = tags
+                .iter()
+                .enumerate()
+                .map(|(at, &tag)| {
+                    let row = first_tag + at;
+                    let mark = (tag_row == Some(row)).then(|| arrow(leading));
+
+                    order_row(row, extra_label(tag), mark).flex_none()
+                })
+                .collect();
+            let tags_block = (!tag_rows.is_empty()).then(|| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .mt(tokens::SPACE_XS)
+                    .pt(tokens::SPACE_XS)
+                    .border_t_1()
+                    .border_color(palette::border_light())
+                    .child(block_label(rox_i18n::t!("column-group-custom")))
+                    .child(
+                        div()
+                            .relative()
+                            .child(
+                                div()
+                                    .id("order-tag-rows")
+                                    .flex()
+                                    .flex_col()
+                                    .max_h(ROW_H * tags_shown as f32)
+                                    .overflow_y_scroll()
+                                    .track_scroll(&tags_scroll)
+                                    .children(tag_rows),
+                            )
+                            .child(
+                                div()
+                                    .absolute()
+                                    .inset_0()
+                                    .child(Scrollbar::vertical(&tags_scroll)),
+                            ),
+                    )
+            });
             let by_hand_row =
                 new_by_hand.map(|row| order_row(row, rox_i18n::t!("order-by-hand"), None));
 
@@ -2277,6 +2534,7 @@ fn list_of<P: PanelSettings>(
                 .child(block_label(orders_label(kind, group.is_some())))
                 .children(rows)
                 .children(fields_block)
+                .children(tags_block)
                 .children(by_hand_row)
                 .children(saved_block)
                 .children(foot)
@@ -2687,7 +2945,7 @@ mod tests {
         assert_eq!(picker.group_cursor(), Some(4));
 
         picker.relist(Kind::Year, Vec::new(), &by(SortKey::Plays, true));
-        assert_eq!(picker.cursor(), 3, "the row of the new kind's order");
+        assert_eq!(picker.cursor(), 5, "the row of the new kind's order");
         assert_eq!(picker.block(), Block::Groups);
         assert_eq!(picker.pick_group(GROUPS.len()), None);
     }
@@ -2940,6 +3198,51 @@ mod tests {
         ]
     }
 
+    fn library_tags() -> Vec<ExtraTag> {
+        (0..20)
+            .map(|at| ExtraTag::of_key(&format!("tag:shelf{at:02}")).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn custom_tags_are_rows_between_the_kinds_own_and_the_saved() {
+        let order = Order::default();
+        let tags = library_tags();
+        let built_in = choices(Kind::Album).len();
+        let mut picker = Picker::new(Kind::Album, &order, None)
+            .with_tags(tags.clone(), &order)
+            .with_saved(two_saved(), &order);
+
+        assert_eq!(picker.first_tag_row(), built_in);
+        assert_eq!(picker.first_saved_row(), built_in + 20);
+        assert_eq!(picker.lines(), built_in + TAG_ROWS + 1 + 2 + 1);
+
+        let picked = order_of(picker.pick(built_in + 3, &order));
+        assert_eq!(picked, by(SortKey::Extra(tags[3]), false));
+        assert_eq!(picker.tag_row(&picked), Some(built_in + 3));
+
+        let turned = order_of(picker.pick(built_in + 3, &picked));
+        assert_eq!(turned, by(SortKey::Extra(tags[3]), true));
+
+        let opened = Picker::new(Kind::Album, &turned, None).with_tags(tags, &turned);
+        assert_eq!(opened.cursor(), built_in + 3, "on the tag in use");
+        assert_eq!(opened.tag_cursor(), Some(3));
+    }
+
+    #[test]
+    fn a_custom_tag_goes_in_and_out_of_an_order_being_built() {
+        let tag = library_tags()[0];
+        let placed = by(SortKey::Year, true).sorts().to_vec();
+
+        let with = toggled_tag(&placed, tag);
+        assert_eq!(with.len(), 2);
+        assert_eq!(with[1].key, SortKey::Extra(tag));
+        assert_eq!(toggled_tag(&with, tag), placed);
+
+        let listed = editor_keys(vec![SortKey::Year, SortKey::Added], &with);
+        assert_eq!(listed, [SortKey::Year, SortKey::Added, SortKey::Extra(tag)]);
+    }
+
     #[test]
     fn saved_orders_are_rows_under_the_kinds_own() {
         let order = Order::default();
@@ -3097,7 +3400,7 @@ mod tests {
         let newest = by(SortKey::Added, true);
         let mut picker = Picker::new(Kind::Album, &newest, Some(Some(Kind::Album))).footed();
 
-        picker.point_row(7);
+        picker.point_row(9);
         assert_eq!(picker.pointed(&newest), by(SortKey::Plays, true));
 
         picker.point_foot();
@@ -3137,7 +3440,7 @@ mod tests {
             "the row in use, as it runs"
         );
 
-        picker.point_row(7);
+        picker.point_row(9);
         assert_eq!(picker.pointed(&newest), by(SortKey::Plays, true));
 
         picker.point_row(0);

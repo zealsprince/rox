@@ -18,14 +18,16 @@ use rox_design::palette::deferred;
 use rox_dock::{OpenPanelSettings, Panel, PanelInfo, PanelState, PanelView, TabPanel};
 use serde::{Deserialize, Serialize};
 
-use crate::actions::{FocusSearch, JumpToPlaying, SeekBackward, SeekForward, TogglePlayback};
+use crate::actions::{FocusSearch, SeekBackward, SeekForward, TogglePlayback};
+use crate::grouping_adds;
 use crate::pin::Pin;
 use crate::query::shared_query::SharedQuery;
 use crate::toast::{self, Toast};
-use rox_core::settings;
+use rox_core::{QUEUE_CAP, settings};
 use rox_design::assets::icons;
 use rox_design::palette::PanelTheme;
 use rox_design::{palette, tokens};
+use rox_playback::engine::shuffle_slice;
 use rox_services::backdrop::{NowPlayingArt, WindowBackdrop};
 use rox_services::catalog::Library;
 use rox_services::cues::Cues;
@@ -40,6 +42,7 @@ use rox_services::portraits::Portraits;
 use rox_services::radio::Radio;
 use rox_services::selection::Selection;
 use rox_services::thumbs::Thumbs;
+use rox_services::whole_pick;
 
 pub mod arrange;
 pub use arrange::*;
@@ -51,17 +54,18 @@ pub use rox_panel_kit::ui::{PageBody, Query, Rows, Section};
 pub use rox_panel_kit::{
     Align, FlickState, ModeSpec, PANEL_NAV_CONTEXT, PatternNote, RailLabel, ResumeIdle,
     SLIDER_STEP, ScrubState, SliderWidth, TYPE_AHEAD_CYCLE_CONTEXT, Tip, Tone, TrackedImage,
-    VAlign, ValueEdit, align_rows, banner, banner_flow, banner_with, check_row, choices,
+    VAlign, ValueEdit, Valued, align_rows, banner, banner_flow, banner_with, check_row, choices,
     choices_gated, choices_icons, choices_shared, display_name, flick_on_paint_axis, follow_panel,
     font_picker, fraction_volume, glide_snap_axis, glide_step, glide_step_axis, glide_target,
     glide_target_at, glide_target_axis, icon_choices, icon_control, icon_control_sized,
     icon_toggles, item_in_view, items, justify, justify_v, language_picker, letter_rail, list_nav,
-    mode_list, paint_slider, paint_volume_slider, paint_volume_slider_vertical, panel_nav_context,
-    pattern_input, picker, scrub_on_paint, scrub_on_paint_vertical, setting_block, setting_row,
-    setting_row_dyn, setting_row_wrap, title_text, toggle, toggle_face, toggle_locked,
-    tracking_rows, type_ahead_context, type_ahead_fade, type_ahead_grow, type_ahead_hit,
-    type_ahead_live, type_ahead_overlay, type_ahead_scan, valign_rows, value_dial_edit,
-    value_slider_edit, value_slider_edit_between, value_slider_edit_over, value_slider_edit_sized,
+    locked_unless, mode_list, paint_slider, paint_volume_slider, paint_volume_slider_vertical,
+    panel_nav_context, pattern_input, picker, scrub_on_paint, scrub_on_paint_vertical,
+    setting_block, setting_block_noted, setting_row, setting_row_dyn, setting_row_noted,
+    setting_row_wrap, title_text, toggle, toggle_face, toggle_locked, tracking_rows,
+    type_ahead_context, type_ahead_fade, type_ahead_grow, type_ahead_hit, type_ahead_live,
+    type_ahead_overlay, type_ahead_scan, valign_rows, value_dial_edit, value_slider_edit,
+    value_slider_edit_between, value_slider_edit_over, value_slider_edit_sized, valued,
     window_body, workspace_body,
 };
 
@@ -132,11 +136,31 @@ impl TabHosts {
 #[derive(Default)]
 pub struct Jumps;
 
-impl EventEmitter<JumpToPlaying> for Jumps {}
+/// One jump to the playing track, as the panels following it hear it.
+pub struct Jump {
+    /// The panels it moves. None moves every panel in the window.
+    within: Option<Vec<EntityId>>,
+    /// The view holding them comes on screen with this jump.
+    opening: bool,
+}
+
+impl EventEmitter<Jump> for Jumps {}
 
 impl Jumps {
     pub fn jump(&mut self, cx: &mut Context<Self>) {
-        cx.emit(JumpToPlaying);
+        cx.emit(Jump {
+            within: None,
+            opening: false,
+        });
+    }
+
+    /// Jumps in `panels` alone. A grid elsewhere would replace the shared selection with its
+    /// own pick, or filter the library by it.
+    pub fn jump_within(&mut self, panels: Vec<EntityId>, opening: bool, cx: &mut Context<Self>) {
+        cx.emit(Jump {
+            within: Some(panels),
+            opening,
+        });
     }
 }
 
@@ -146,8 +170,32 @@ pub fn follow_jumps<T: 'static>(
     jump: fn(&mut T, &mut Context<T>),
     cx: &mut Context<T>,
 ) -> Subscription {
-    cx.subscribe(&state.jumps, move |this, _, _: &JumpToPlaying, cx| {
-        jump(this, cx)
+    follow_jumps_opening(state, jump, jump, cx)
+}
+
+/// [`follow_jumps`] for a panel that glides or leaves a visible row where it is. `open` runs
+/// when the jump also brings the panel on screen, and puts the track in place by its first frame.
+pub fn follow_jumps_opening<T: 'static>(
+    state: &AppState,
+    jump: fn(&mut T, &mut Context<T>),
+    open: fn(&mut T, &mut Context<T>),
+    cx: &mut Context<T>,
+) -> Subscription {
+    let own = cx.entity_id();
+
+    cx.subscribe(&state.jumps, move |this, _, event: &Jump, cx| {
+        if event
+            .within
+            .as_ref()
+            .is_some_and(|panels| !panels.contains(&own))
+        {
+            return;
+        }
+
+        match event.opening {
+            true => open(this, cx),
+            false => jump(this, cx),
+        }
     })
 }
 
@@ -743,6 +791,11 @@ impl CopyText {
         Some(CopyText::from_tags(&key, meta.as_ref()))
     }
 
+    /// As the Copy menu words it. Whichever half is there stands alone.
+    pub fn artist_and_title(&self) -> String {
+        artist_and_title(self)
+    }
+
     fn from_tags(
         key: &rox_library::cue::TrackKey,
         meta: Option<&rox_library::store::TrackMeta>,
@@ -938,18 +991,86 @@ pub fn copy_ids_submenu(
     )
 }
 
-pub fn queue_tracks(state: &AppState, ids: &[i64], next: bool, cx: &mut App) {
-    let keys = match state.library.read(cx).keys_for(ids) {
-        Ok(keys) if !keys.is_empty() => keys,
-        _ => return,
+/// The tracks to play all of `rows` with, which are in the order they play in. More than a queue
+/// holds is cut to the first ones, or with shuffle on to a pick from all of them.
+pub fn whole_ids(state: &AppState, rows: &[u32], cx: &App) -> Vec<i64> {
+    picked_ids(state, rows, whole_pick::pick, cx)
+}
+
+/// As [`whole_ids`] for the tracks of a genre, which come as shuffled albums with shuffle off.
+pub fn genre_ids(state: &AppState, rows: &[u32], cx: &App) -> Vec<i64> {
+    // Two genres played together can share a track.
+    let mut seen = std::collections::HashSet::new();
+    let rows: Vec<u32> = rows
+        .iter()
+        .copied()
+        .filter(|row| seen.insert(*row))
+        .collect();
+
+    picked_ids(state, &rows, whole_pick::pick_genre, cx)
+}
+
+fn picked_ids(
+    state: &AppState,
+    rows: &[u32],
+    pick: fn(
+        &rox_library::projection::Projection,
+        &[u32],
+        Option<rox_core::settings::ShuffleMode>,
+        usize,
+    ) -> Vec<u32>,
+    cx: &App,
+) -> Vec<i64> {
+    let library = state.library.read(cx);
+    let Some(projection) = library.projection() else {
+        return Vec::new();
     };
-    state.player.update(cx, |player, cx| {
-        if next {
-            player.play_next(keys, cx);
-        } else {
-            player.enqueue(keys, cx);
-        }
-    });
+    let player = state.player.read(cx);
+    let shuffle = player.shuffle().then(|| player.shuffle_mode());
+
+    let picked = match player.shuffles_medleys() {
+        true => whole_pick::pick_medleys(projection, rows, QUEUE_CAP),
+        false => pick(projection, rows, shuffle, QUEUE_CAP),
+    };
+    picked
+        .into_iter()
+        .map(|row| projection.db_id[row as usize])
+        .collect()
+}
+
+/// `ids` shuffled, up to what a queue holds, for a play that's shuffled whatever the player's own
+/// shuffle is. The one at `first` leads. Keep Groupings Together applies to it as well.
+pub fn shuffled_ids(
+    state: &AppState,
+    mut ids: Vec<i64>,
+    first: Option<usize>,
+    cx: &App,
+) -> Vec<i64> {
+    let library = state.library.read(cx);
+    if state.player.read(cx).keep_groupings()
+        && let Some(projection) = library.projection()
+        && let Some(rows) = ids
+            .iter()
+            .map(|&id| library.row_of(id))
+            .collect::<Option<Vec<u32>>>()
+    {
+        return whole_pick::shuffled(projection, &rows, first, QUEUE_CAP)
+            .into_iter()
+            .map(|row| projection.db_id[row as usize])
+            .collect();
+    }
+
+    if let Some(first) = first {
+        ids.swap(0, first);
+    }
+    shuffle_slice(&mut ids[usize::from(first.is_some())..]);
+    ids.truncate(QUEUE_CAP);
+    ids
+}
+
+/// A person's own add, so one that holds part of a grouping may ask.
+pub fn queue_tracks(state: &AppState, ids: &[i64], next: bool, cx: &mut App) {
+    grouping_adds::queue_ids(state, ids, next, cx);
 }
 
 pub fn playlist_item(
@@ -984,7 +1105,16 @@ pub fn playlist_item_deferred(
                 .on_click(move |_, _, cx| {
                     let state = new_state.clone();
                     new_ids(
-                        Box::new(move |ids, cx| crate::openers::playlist_create(state, ids, cx)),
+                        Box::new(move |ids, cx| {
+                            let made = state.clone();
+                            grouping_adds::playlist_ids(
+                                &state,
+                                ids,
+                                None,
+                                move |ids, cx| crate::openers::playlist_create(made, ids, cx),
+                                cx,
+                            );
+                        }),
                         cx,
                     );
                 }),
@@ -1021,9 +1151,7 @@ pub fn playlist_item_deferred(
                 let state = add_state.clone();
                 add_ids(
                     Box::new(move |ids, cx| {
-                        state.library.update(cx, |library, cx| {
-                            library.add_to_playlist(id, &ids, cx);
-                        });
+                        grouping_adds::add_to_playlist(&state, id, ids, cx);
                     }),
                     cx,
                 );
@@ -1068,6 +1196,11 @@ pub struct Extras {
     pub artist: Option<String>,
     /// What the view with this menu shows already, so the menu doesn't offer it.
     pub showing: Option<Pin>,
+    /// The genre Show Genre opens, for a menu on a genre's own row or tile. Without one it's
+    /// those the tracks share.
+    pub genre: Option<String>,
+    /// The genre whose page has this menu, which it doesn't offer.
+    pub showing_genre: Option<String>,
     /// For a view that opens an album or artist as a page of its own, whatever the workspace
     /// filters.
     pub pages: bool,
@@ -1168,6 +1301,11 @@ fn track_actions_erased(
         extras.pages,
         cx,
     );
+    let genres = match extras.genre {
+        Some(name) => vec![name],
+        None => state.library.read(cx).shared_genres(&ids),
+    };
+    let menu = genre_item(menu, &state, genres, extras.showing_genre, window, cx);
     let marks = mark_state.library.read(cx).bookmark_count_for(&mark_ids);
     let menu = menu.when(marks > 0, |menu| {
         menu.item(
@@ -1207,7 +1345,7 @@ fn track_actions_erased(
                 }),
         )
     });
-    let menu = if has_files && crate::openers::convert_available() {
+    let menu = if has_files {
         menu.item(
             PopupMenuItem::new(rox_i18n::t!("panel-convert"))
                 .icon(Icon::default().path(icons::AUDIO_LINES))
@@ -1357,7 +1495,10 @@ pub fn cover_items(
     let has_file = !state.library.read(cx).local_ids(&[id]).is_empty();
     let editor_state = state.clone();
 
-    show_items(menu, state, &[id], None, None, false, cx)
+    let genres = state.library.read(cx).shared_genres(&[id]);
+    let menu = show_items(menu, state, &[id], None, None, false, cx);
+
+    genre_item(menu, state, genres, None, window, cx)
         .when_some(go_to, |menu, item| menu.item(item))
         .when(has_file, |menu| {
             menu.item(
@@ -1414,6 +1555,43 @@ fn show_items(
                     }),
             )
         })
+}
+
+/// "Show Genre", with the names in a submenu when there are several. `showing` is left out.
+fn genre_item(
+    menu: PopupMenu,
+    state: &AppState,
+    mut names: Vec<String>,
+    showing: Option<String>,
+    window: &mut Window,
+    cx: &mut App,
+) -> PopupMenu {
+    names.retain(|name| !name.is_empty() && showing.as_ref() != Some(name));
+
+    let item = |label: SharedString, name: String, state: AppState| {
+        PopupMenuItem::new(label).on_click(move |_, window, cx| {
+            crate::openers::show_genre(state.clone(), name.clone(), window, cx)
+        })
+    };
+    let label = rox_i18n::t!("panel-show-genre");
+    let icon = Icon::default().path(icons::TAG);
+
+    match names.as_slice() {
+        [] => menu,
+
+        [name] => menu.item(item(label, name.clone(), state.clone()).icon(icon)),
+
+        _ => {
+            let state = state.clone();
+            let submenu = PopupMenu::build(window, cx, move |submenu, _, _| {
+                names.into_iter().fold(submenu, |submenu, name| {
+                    submenu.item(item(name.clone().into(), name, state.clone()))
+                })
+            });
+
+            menu.item(PopupMenuItem::submenu(label, submenu).icon(icon))
+        }
+    }
 }
 
 fn go_to_submenu(
@@ -1561,8 +1739,10 @@ fn panel_window(panel: Arc<dyn PanelView>, state: AppState, fresh: bool, cx: &mu
         SharedString::from(format!("rox - {name}"))
     };
     let bounds = Bounds::centered(None, size(px(900.), px(600.)), cx);
+    let (bounds, display_id) = crate::windows::child_place(bounds, cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
+        display_id,
         window_decorations: Some(rox_core::settings::child_window_decorations()),
         titlebar: Some(child_titlebar(title())),
         app_id: Some(rox_core::APP_ID.into()),
@@ -1645,15 +1825,13 @@ fn open_window<V: 'static + Render>(
     resizable: bool,
     build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
 ) -> anyhow::Result<WindowHandle<Root>> {
-    let bounds = Bounds {
-        size: crate::windows::fit_to_displays(bounds.size, cx),
-        ..bounds
-    };
+    let (bounds, display_id) = crate::windows::child_place(bounds, cx);
     // A fixed window's minimum is its own size, which may just have been cut.
     let min_size = min_size.map(|min| min.min(&bounds.size));
 
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
+        display_id,
         window_min_size: min_size,
         is_resizable: resizable,
         window_decorations: Some(rox_core::settings::child_window_decorations()),
@@ -1945,6 +2123,24 @@ pub fn themed(chrome: &PanelChrome, build: impl FnOnce() -> Div) -> AnyElement {
     themed_root(chrome, rox_panel_kit::arm_window_move, build)
 }
 
+/// How tall [`themed`] draws a panel whose content is `inner` tall. `inner` is measured at the
+/// panel's own text size.
+pub fn framed_height(chrome: &PanelChrome, inner: impl FnOnce() -> Pixels) -> Pixels {
+    let theme = &chrome.theme;
+    let app = rox_core::settings::app_frame();
+
+    let around = [
+        theme.margin.unwrap_or(app.margin),
+        theme.padding.unwrap_or(app.padding),
+        theme.border_sides(app.border),
+    ]
+    .into_iter()
+    .map(|sides| sides.positive())
+    .fold(0., |height, sides| height + sides.top + sides.bottom);
+
+    panel_env(None, own_text_scale(theme), inner) + px(around)
+}
+
 /// [`themed`] for a panel that is mostly bare bar: anchored, a double-click on it zooms the window.
 pub fn themed_bar(chrome: &PanelChrome, build: impl FnOnce() -> Div) -> AnyElement {
     let anchored = |root| rox_panel_kit::zoom_on_second_press(rox_panel_kit::arm_window_move(root));
@@ -2040,13 +2236,10 @@ fn themed_root(
         }
     };
 
-    let rem_scale = theme
-        .font_scale
-        .map(|s| s.clamp(palette::PANEL_FONT_SCALE_MIN, palette::PANEL_FONT_SCALE_MAX))
-        .filter(|s| (s - 1.0).abs() > 0.001);
+    let rem_scale = own_text_scale(theme);
 
     let surface = shader::PanelSurface::build(chrome, margin);
-    if scope.is_none() && rem_scale.is_none() && surface.is_none() {
+    if scope.is_none() && rem_scale.is_none() && surface.is_none() && !rox_dock::picking() {
         return frame();
     }
 
@@ -2058,6 +2251,13 @@ fn themed_root(
         child,
     }
     .into_any_element()
+}
+
+pub fn own_text_scale(theme: &palette::PanelTheme) -> Option<f32> {
+    theme
+        .font_scale
+        .map(|s| s.clamp(palette::PANEL_FONT_SCALE_MIN, palette::PANEL_FONT_SCALE_MAX))
+        .filter(|s| (s - 1.0).abs() > 0.001)
 }
 
 fn panel_env<R>(
@@ -2119,11 +2319,13 @@ impl Element for Themed {
         &mut self,
         _id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
+        bounds: Bounds<Pixels>,
         _request_layout: &mut Self::RequestLayoutState,
         window: &mut Window,
         cx: &mut App,
     ) {
+        crate::picker::probe(bounds, window, cx);
+
         let scope = self.scope.as_ref();
         let rem_scale = self.rem_scale;
         let child = &mut self.child;
@@ -2162,15 +2364,22 @@ impl Element for Themed {
                     panel_env(scope, rem_scale, || child.paint(window, cx));
                 });
             });
-        } else {
+            // Post-order: the body is in the scene before the shader records, so a screen pass
+            // samples it.
+            if let Some(surface) = &self.surface {
+                surface.paint(bounds, window, cx);
+            }
+            return;
+        }
+
+        let mut body = |window: &mut Window, cx: &mut App| {
             window.with_rem_size(rem, |window| {
                 panel_env(scope, rem_scale, || child.paint(window, cx));
             });
-        }
-        // Post-order: the body is in the scene before the shader records, so a screen pass samples
-        // it.
-        if let Some(surface) = &self.surface {
-            surface.paint(bounds, window, cx);
+        };
+        match self.surface.take() {
+            Some(surface) => shader::paint_with_surface(surface, bounds, window, cx, body),
+            None => body(window, cx),
         }
     }
 }
@@ -2262,8 +2471,10 @@ impl Render for PopoutHost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let player = self.state.player.entity_id();
         palette::note_focus(player, window.is_window_active(), cx);
+        rox_dock::note_shown(&self.panel_view, cx);
+
         window_body(player, || {
-            div()
+            let body = div()
                 .flex()
                 .flex_col()
                 .size_full()
@@ -2304,6 +2515,7 @@ impl Render for PopoutHost {
                 })
                 .children(self.backdrop.layer(&self.state.now_art, window, cx))
                 .child(self.panel_view.view())
+                .children(crate::floating::layer(window, cx))
                 .when_some(self.context_menu.as_ref(), |this, (position, menu, _)| {
                     this.child(
                         deferred(
@@ -2323,7 +2535,9 @@ impl Render for PopoutHost {
                         .with_priority(1),
                     )
                 })
-                .into_any_element()
+                .into_any_element();
+
+            crate::picker::over(body, window, cx)
         })
     }
 }

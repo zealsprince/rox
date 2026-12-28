@@ -1,10 +1,11 @@
-//! The speed the mix plays at. At 1 it's a bit-exact passthrough. Away from 1 the pitch either
-//! follows the speed, through a resampling filter, or stays where it was, through a stretch.
+//! The speed the mix plays at, and how far its pitch is shifted. With neither it's a bit-exact
+//! passthrough. A resampling filter moves speed and pitch together, and a stretch moves the
+//! speed alone, so any other pair is a stretch with a filter behind it.
 //!
-//! A change of speed mid-stream builds a new filter and hands over to it with no flush: the old
-//! one is dropped where its output ends, and the new one is fed the frames just behind that
-//! point first, so neither side of the seam is computed against silence. A stretch takes a new
-//! speed as it goes, and fades into whatever follows it.
+//! A change mid-stream builds a new stage and hands over to it with no flush: the old one is
+//! dropped where its output ends, and a new filter is fed the frames just behind that point
+//! first, so neither side of the seam is computed against silence. A stretch takes a new speed
+//! as it goes, and fades into whatever follows it.
 
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{
@@ -19,12 +20,25 @@ pub const SPEED_MAX: f64 = 2.0;
 
 const SPEED_STEP: f64 = 0.05;
 
+/// The pitch shift's range, in semitones.
+pub const PITCH_MIN: f64 = -12.0;
+pub const PITCH_MAX: f64 = 12.0;
+
 const GLIDE_STEPS: u32 = 10;
 
 /// Closer to 1 than this is 1: the passthrough, and nothing to hear.
 const UNITY_SLACK: f64 = 1e-4;
 
 const CHUNK: usize = 1024;
+/// The chunk of a filter behind a stretch, which adds this much to what the stretch holds back.
+const SHIFT_CHUNK: usize = 256;
+/// How many times as long a stretch's blocks and search are with a filter behind it. At 2 what
+/// a chord picks up beside its own notes is 7 to 10 dB lower than at 1. The price is a clock
+/// that may be off the sound by 30 ms.
+const SHIFT_LENGTH: u32 = 2;
+/// The fade out of a shift. The two sides of it are at different pitches, so a longer one has
+/// them drift apart and cancel halfway.
+const SHIFT_FADE_SECS: f64 = 0.005;
 const SINC_LEN: usize = 128;
 
 /// Frames of the real past a new filter is fed before the seam, a full filter length and more.
@@ -73,10 +87,65 @@ pub fn is_speed(a: f32, b: f32) -> bool {
     (a - b).abs() < 0.005
 }
 
+/// A pitch shift in range, on tenths of a semitone.
+pub fn clamp_pitch(semitones: f64) -> f64 {
+    if !semitones.is_finite() {
+        return 0.0;
+    }
+
+    // Adding zero turns a rounded -0 into 0.
+    (semitones * 10.0)
+        .round()
+        .clamp(PITCH_MIN * 10.0, PITCH_MAX * 10.0)
+        / 10.0
+        + 0.0
+}
+
+/// The shift a number of semitones away.
+pub fn step_pitch(semitones: f64, steps: f64) -> f64 {
+    clamp_pitch(semitones + steps)
+}
+
+/// Whether two shifts read as the same one.
+pub fn is_pitch(a: f32, b: f32) -> bool {
+    (a - b).abs() < 0.05
+}
+
+/// What the two stages do for a speed and a pitch.
+#[derive(Clone, Copy, PartialEq)]
+struct Rates {
+    /// Program frames to a frame out of the stretch.
+    stretch: f64,
+    /// Frames into the filter to a frame out of it, which is how much higher it sounds.
+    filter: f64,
+}
+
+impl Rates {
+    fn new(speed: f64, keep_pitch: bool, pitch: f64) -> Rates {
+        let shift = match pitch == 0.0 {
+            true => 1.0,
+            false => (pitch / 12.0).exp2(),
+        };
+
+        match keep_pitch {
+            true => Rates {
+                stretch: speed / shift,
+                filter: shift,
+            },
+            false => Rates {
+                stretch: 1.0 / shift,
+                filter: speed * shift,
+            },
+        }
+    }
+}
+
 pub struct Pace {
     rate: u32,
     speed: f64,
     keep_pitch: bool,
+    /// Semitones on top of what the speed does.
+    pitch: f64,
     stage: Stage,
     /// Frames taken in and not yet through: `[cursor, fed)`.
     held: Vec<f32>,
@@ -89,6 +158,10 @@ pub struct Pace {
     /// frames had been emitted before it.
     epoch_in: f64,
     epoch_out: u64,
+    /// How far ahead of the clock the frames heard are. A stretch puts a block up to its search
+    /// off, and what follows it carries that on. The next stretch aims for the clock again, so
+    /// however many changes there are it never adds up.
+    ahead: f64,
     /// The end of a stretch, fading out under the first frames of what took over from it.
     fade: Vec<f32>,
     fade_len: usize,
@@ -98,13 +171,29 @@ enum Stage {
     Through,
     Resample(Box<Filter>),
     Stretch(Box<Stretch>),
+    Shift(Box<Shift>),
+}
+
+/// A stretch and the filter it runs into.
+struct Shift {
+    stretch: Stretch,
+    filter: Filter,
+    /// Frames out of the stretch that don't fill a chunk yet.
+    mid: Vec<f32>,
+    /// The stretch's output frame that the run of output began on. Below zero is the program
+    /// just before the stretch's first block, which is what the filter was primed with.
+    from: f64,
 }
 
 struct Filter {
     rs: Async<f32>,
+    chunk: usize,
     scratch: Vec<f32>,
     /// Output frames still to drop: the filter's own delay, and the priming run's output.
     skip: usize,
+    /// How far past the first frame in the first one kept lies, in input frames. The delay is
+    /// rarely a whole number of output frames.
+    late: f64,
 }
 
 impl Pace {
@@ -114,6 +203,7 @@ impl Pace {
             rate,
             speed: 1.0,
             keep_pitch: false,
+            pitch: 0.0,
             stage: Stage::Through,
             held: Vec::new(),
             past: Vec::new(),
@@ -122,6 +212,7 @@ impl Pace {
             emitted: 0,
             epoch_in: 0.0,
             epoch_out: 0,
+            ahead: 0.0,
             fade: Vec::new(),
             fade_len: 0,
         }
@@ -140,100 +231,197 @@ impl Pace {
         self.keep_pitch
     }
 
-    /// Changes the speed from where the output so far ends. False when the filter for it
-    /// couldn't be built, and the speed stands.
-    pub fn set_speed(&mut self, speed: f64) -> bool {
-        self.retune(clamp_speed(speed), self.keep_pitch)
+    /// The shift in force, in semitones.
+    pub fn pitch(&self) -> f64 {
+        self.pitch
     }
 
-    /// Whether a speed away from 1 leaves the pitch alone. False as for [`Self::set_speed`].
-    pub fn set_keep_pitch(&mut self, keep: bool) -> bool {
-        self.retune(self.speed, keep)
-    }
+    /// Changes the speed, whether one away from 1 leaves the pitch alone, and the shift in
+    /// semitones, from where the output so far ends. False when a filter for them couldn't be
+    /// built, and what was in force stands.
+    pub fn tune(&mut self, speed: f64, keep_pitch: bool, pitch: f64) -> bool {
+        let (speed, pitch) = (clamp_speed(speed), clamp_pitch(pitch));
+        let was = Rates::new(self.speed, self.keep_pitch, self.pitch);
+        let rates = Rates::new(speed, keep_pitch, pitch);
 
-    fn retune(&mut self, speed: f64, keep_pitch: bool) -> bool {
-        if speed == self.speed && keep_pitch == self.keep_pitch {
-            return true;
+        if rates != was && !self.retune(rates, was) {
+            return false;
         }
 
-        // Where the output ends, in program frames. A stage runs its delay behind the cursor.
-        let at = match self.stage {
-            Stage::Through => self.cursor as f64,
-            _ => self.epoch_in + (self.emitted - self.epoch_out) as f64 * self.speed,
+        self.speed = speed;
+        self.keep_pitch = keep_pitch;
+        self.pitch = pitch;
+        true
+    }
+
+    fn retune(&mut self, rates: Rates, was: Rates) -> bool {
+        // Where the clock has the end of the output, in program frames. A stage runs its delay
+        // behind the cursor.
+        let run = (self.emitted - self.epoch_out) as f64;
+        let clock = match self.stage {
+            Stage::Through => self.cursor as f64 - self.ahead,
+            Stage::Resample(_) => self.epoch_in + run * self.speed - self.ahead,
+            Stage::Stretch(_) | Stage::Shift(_) => self.epoch_in + run * self.speed,
         };
 
         // A stretch already running looks for its next block further along, and that's all.
-        if let Stage::Stretch(stretch) = &mut self.stage
-            && keep_pitch
-            && speed != 1.0
-        {
-            stretch.set_speed(speed);
-            self.speed = speed;
-            self.epoch_in = at;
-            self.epoch_out = self.emitted;
-            return true;
+        if rates.stretch != 1.0 && rates.filter == was.filter {
+            let moved = match &mut self.stage {
+                Stage::Through | Stage::Resample(_) => false,
+
+                Stage::Stretch(stretch) => {
+                    stretch.set_speed(rates.stretch);
+                    true
+                }
+
+                // What it has already made is still to be heard at the new speed.
+                Stage::Shift(shift) => {
+                    shift.from += run * was.filter;
+                    let waiting = shift.stretch.made() as f64 - shift.from;
+
+                    shift.stretch.set_speed(rates.stretch);
+                    shift.stretch.aim(clock + waiting * rates.stretch);
+                    true
+                }
+            };
+
+            if moved {
+                self.epoch_in = clock;
+                self.epoch_out = self.emitted;
+                return true;
+            }
         }
 
-        let stage = match (speed == 1.0, keep_pitch) {
-            (true, _) => Stage::Through,
-            (false, true) => Stage::Stretch(Box::new(Stretch::new(self.rate, speed))),
-            (false, false) => match Filter::build(1.0 / speed) {
+        let ratio = 1.0 / rates.filter;
+        let stage = match (rates.stretch == 1.0, rates.filter == 1.0) {
+            (true, true) => Stage::Through,
+            (false, true) => Stage::Stretch(Box::new(Stretch::new(self.rate, rates.stretch))),
+            (true, false) => match Filter::build(ratio, CHUNK) {
                 Some(filter) => Stage::Resample(Box::new(filter)),
+                None => return false,
+            },
+            (false, false) => match Filter::build(ratio, SHIFT_CHUNK) {
+                Some(filter) => Stage::Shift(Box::new(Shift {
+                    stretch: Stretch::new(self.rate * SHIFT_LENGTH, rates.stretch),
+                    filter,
+                    mid: Vec::new(),
+                    from: 0.0,
+                })),
                 None => return false,
             },
         };
 
-        // A stretch gives back the frames it held, and its last half block to fade out under
-        // whatever plays next.
-        let mut resume = None;
-        if let Stage::Stretch(stretch) = &mut self.stage {
-            let handed = stretch.hand_back();
+        // The program frame that's next to be heard. A stretch is somewhere in a block, and what
+        // it would have gone on with fades out under whatever plays next, which picks up from
+        // that same frame, so the fade joins two copies of the same waveform.
+        let at = match &mut self.stage {
+            Stage::Through => clock + self.ahead,
+            Stage::Resample(filter) => clock + self.ahead + filter.late,
 
-            self.past = handed.frames;
-            self.fade = handed.fading;
-            self.fade_len = self.fade.len();
-            resume = handed.resume;
-        }
+            Stage::Stretch(stretch) => {
+                let (at, hop) = (stretch.program_at(stretch.made() as f64), stretch.hop());
 
-        // After a stretch the output picks up where its last block ran on to, which is within
-        // the stretch's search of `at`, so the fade joins two copies of the same waveform.
+                let onward = stretch.onward();
+                let onward = onward[..onward.len().min(hop * 2)].to_vec();
+
+                self.past = stretch.hand_back();
+                self.fade_out(onward);
+                at
+            }
+
+            Stage::Shift(shift) => {
+                let at = shift.stretch.program_at(shift.from + run * was.filter);
+
+                let onward = shift.run_on((SHIFT_FADE_SECS * f64::from(self.rate)) as usize);
+
+                self.past = shift.stretch.hand_back();
+                self.fade_out(onward);
+                at
+            }
+        };
+
         let oldest = self.cursor - (self.past.len() / 2) as u64;
-        let at = resume
-            .map_or(at, |frame| frame as f64)
-            .clamp(oldest as f64, self.cursor as f64);
+        let at = at.clamp(oldest as f64, self.cursor as f64);
 
-        let from = match stage {
-            Stage::Resample(_) => prime_from(at, 1.0 / speed, oldest),
-            _ => at.ceil() as u64,
+        // The first frame the new stage takes, and the program frame its output begins on.
+        let (from, skip, begins) = match rates.filter == 1.0 {
+            true => (at.ceil() as u64, None, at.ceil()),
+
+            // With nothing before it to line up with, a new filter starts as a fresh run does.
+            false if at == oldest as f64 => (oldest, None, at),
+
+            false => {
+                let from = prime_from(at, rates.filter, oldest);
+                let skip = filter_frame(at - from as f64, rates.filter).ceil().max(0.0);
+                let begins = from as f64 + filter_place(skip, rates.filter);
+                (from, Some(skip as usize), begins)
+            }
         };
         self.rewind(from);
 
-        self.speed = speed;
-        self.keep_pitch = keep_pitch;
         self.stage = stage;
         self.epoch_out = self.emitted;
-        self.epoch_in = from as f64;
+        self.ahead = begins - clock;
+        self.epoch_in = begins;
 
         match &mut self.stage {
             Stage::Through => {}
-
             Stage::Resample(filter) => {
-                let primed = ((at - from as f64) * (1.0 / speed)).ceil() as usize;
-                filter.skip += primed;
-                self.epoch_in += primed as f64 * speed;
+                if let Some(skip) = skip {
+                    filter.start(skip);
+                }
             }
 
             // It keeps its own frames: the past to look back into, and all that's waiting.
             Stage::Stretch(stretch) => {
+                self.epoch_in = clock;
+
+                let mut frames = std::mem::take(&mut self.past);
+                frames.append(&mut self.held);
+                stretch.begin(oldest, &frames, from, self.epoch_in);
+                self.cursor = self.fed;
+            }
+
+            // The filter is primed with the program itself, up to where the first block starts.
+            Stage::Shift(shift) => {
+                self.epoch_in = clock;
+
                 let mut frames = std::mem::take(&mut self.past);
                 frames.append(&mut self.held);
 
-                stretch.begin(oldest, &frames, from);
+                let first = (at.floor() as u64).max(from);
+                let place = |frame: u64| (frame - oldest) as usize * 2;
+                shift.mid.extend(&frames[place(from)..place(first)]);
+
+                if let Some(skip) = skip {
+                    shift.filter.start(skip);
+                }
+                shift.from = begins - first as f64 + shift.filter.late;
+
+                let ideal = self.epoch_in - shift.from * rates.stretch;
+                shift.stretch.begin(oldest, &frames, first, ideal);
                 self.cursor = self.fed;
             }
         }
 
         true
+    }
+
+    /// Sets `onward`, what the stage being left would have played next, to fade out under what
+    /// plays instead.
+    fn fade_out(&mut self, mut onward: Vec<f32>) {
+        // It may itself still be coming in over the one before.
+        self.blend(&mut onward);
+
+        let len = onward.len() / 2;
+        for (n, frame) in onward.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+            let down = 1.0 - stretch::rise(n, len);
+            frame[0] *= down;
+            frame[1] *= down;
+        }
+
+        self.fade_len = onward.len();
+        self.fade = onward;
     }
 
     /// Moves the cursor back to `from`, which the past still holds, so those frames go through
@@ -275,12 +463,20 @@ impl Pace {
                 self.cursor = self.fed;
                 self.emitted += stretch.give(buf);
             }
+
+            Stage::Shift(shift) => {
+                shift.stretch.take(buf);
+                buf.clear();
+
+                self.cursor = self.fed;
+                self.emitted += shift.give(buf);
+            }
         }
 
         self.blend(buf);
     }
 
-    /// Fades the end of a stretch out under `fresh`, the first frames to come out after it.
+    /// Fades the end of a stretch out under `fresh`, the next frames to come out after it.
     fn blend(&mut self, fresh: &mut [f32]) {
         if self.fade.is_empty() {
             return;
@@ -385,6 +581,17 @@ impl Pace {
                     pushed += 1;
                 }
             }
+
+            Stage::Shift(shift) => {
+                let zeros = vec![0.0; CHUNK * 2];
+                let mut pushed = 0;
+
+                while self.emitted < target && pushed < FINISH_CHUNK_LIMIT {
+                    shift.stretch.take(&zeros);
+                    self.emitted += shift.give(out);
+                    pushed += 1;
+                }
+            }
         }
 
         if self.emitted > target {
@@ -432,27 +639,41 @@ impl Pace {
         self.cursor = self.fed;
         self.epoch_in = self.fed as f64;
         self.epoch_out = self.emitted;
+        self.ahead = 0.0;
 
         match &mut self.stage {
             Stage::Through => {}
+            Stage::Resample(filter) => filter.reset(),
+            Stage::Stretch(stretch) => stretch.begin(self.fed, &[], self.fed, self.epoch_in),
 
-            Stage::Resample(filter) => {
-                filter.rs.reset();
-                filter.skip = filter.rs.output_delay();
+            Stage::Shift(shift) => {
+                shift.mid.clear();
+                shift.filter.reset();
+                shift.from = shift.filter.late;
+                shift.stretch.begin(self.fed, &[], self.fed, self.epoch_in);
             }
-
-            Stage::Stretch(stretch) => stretch.begin(self.fed, &[], self.fed),
         }
     }
+}
+
+/// Where the filter's output frame `frame` lies, in frames from its first one in, at `step`
+/// input frames to an output frame. The first it makes is a step past half its length back.
+fn filter_place(frame: f64, step: f64) -> f64 {
+    (frame + 1.0) * step - (SINC_LEN / 2) as f64
+}
+
+/// The reverse: which output frame lies at `place`.
+fn filter_frame(place: f64, step: f64) -> f64 {
+    (place + (SINC_LEN / 2) as f64) / step - 1.0
 }
 
 /// The frame a new filter starts from so its output picks up at `at`: a priming run back, and
 /// of the few starts around there, the one whose output grid lands nearest `at`. A filter only
 /// starts on a whole frame, and the miss is a step in the signal at the seam.
-fn prime_from(at: f64, ratio: f64, oldest: u64) -> u64 {
+fn prime_from(at: f64, step: f64, oldest: u64) -> u64 {
     let base = (at.floor() as u64).saturating_sub(PRIME as u64);
     let miss = |from: u64| {
-        let along = (at - from as f64) * ratio;
+        let along = filter_frame(at - from as f64, step);
         along.ceil() - along
     };
 
@@ -478,8 +699,47 @@ fn remember(past: &mut Vec<f32>, frames: &[f32]) {
     }
 }
 
+impl Shift {
+    /// Appends what the frames in hand allow, and gives the frames that came to.
+    fn give(&mut self, out: &mut Vec<f32>) -> u64 {
+        self.stretch.give(&mut self.mid);
+
+        let chunk = self.filter.chunk * 2;
+        let mut made = 0;
+        let mut done = 0;
+        while self.mid.len() - done >= chunk {
+            made += self.filter.feed(&self.mid[done..done + chunk], None, out);
+            done += chunk;
+        }
+
+        self.mid.drain(..done);
+        made
+    }
+
+    /// The frames that would come next if the stretch's last block ran on, `fade` of them at
+    /// most. It leaves the filter spent.
+    fn run_on(&mut self, fade: usize) -> Vec<f32> {
+        let chunk = self.filter.chunk * 2;
+
+        let mut frames = std::mem::take(&mut self.mid);
+        frames.extend_from_slice(self.stretch.onward());
+
+        // Whole chunks only: a short one is filled up with silence, which would be heard here.
+        let mut out = Vec::new();
+        for piece in frames.chunks_exact(chunk) {
+            if out.len() >= fade * 2 {
+                break;
+            }
+            self.filter.feed(piece, None, &mut out);
+        }
+
+        out.truncate(fade * 2);
+        out
+    }
+}
+
 impl Filter {
-    fn build(ratio: f64) -> Option<Filter> {
+    fn build(ratio: f64, chunk: usize) -> Option<Filter> {
         let params = SincInterpolationParameters {
             sinc_len: SINC_LEN,
             f_cutoff: None,
@@ -488,7 +748,7 @@ impl Filter {
             window: WindowFunction::BlackmanHarris2,
         };
 
-        let rs = match Async::<f32>::new_sinc(ratio, 1.0, &params, CHUNK, 2, FixedAsync::Input) {
+        let rs = match Async::<f32>::new_sinc(ratio, 1.0, &params, chunk, 2, FixedAsync::Input) {
             Ok(rs) => rs,
             Err(e) => {
                 log::error!("pace filter at ratio {ratio} could not be built: {e}");
@@ -496,21 +756,47 @@ impl Filter {
             }
         };
 
-        let skip = rs.output_delay();
         let scratch = vec![0.0; rs.output_frames_max() * 2];
-        Some(Filter { rs, scratch, skip })
+        let mut filter = Filter {
+            rs,
+            chunk,
+            scratch,
+            skip: 0,
+            late: 0.0,
+        };
+        filter.reset();
+        Some(filter)
+    }
+
+    /// Starts over at its first frame in.
+    fn reset(&mut self) {
+        self.rs.reset();
+        self.skip = self.rs.output_delay();
+        self.late = filter_place(self.skip as f64, 1.0 / self.rs.resample_ratio());
+    }
+
+    /// Starts at the output frame `skip`, which the run of output is counted from.
+    fn start(&mut self, skip: usize) {
+        self.skip = skip;
+        self.late = 0.0;
     }
 
     /// Feeds one chunk, or the `partial` frames of a last short one, and gives how many frames
     /// it appended to `out`.
     fn feed(&mut self, input: &[f32], partial: Option<usize>, out: &mut Vec<f32>) -> u64 {
-        let Filter { rs, scratch, skip } = self;
+        let Filter {
+            rs,
+            chunk,
+            scratch,
+            skip,
+            ..
+        } = self;
 
         let need = rs.output_frames_next();
         if scratch.len() < need * 2 {
             scratch.resize(need * 2, 0.0);
         }
-        let frames_in = partial.unwrap_or(CHUNK);
+        let frames_in = partial.unwrap_or(*chunk);
 
         let src = match InterleavedSlice::new(input, 2, frames_in) {
             Ok(src) => src,
@@ -547,6 +833,20 @@ mod tests {
     use super::*;
 
     const RATE: f64 = 48_000.0;
+
+    impl Pace {
+        fn set_speed(&mut self, speed: f64) -> bool {
+            self.tune(speed, self.keep_pitch, self.pitch)
+        }
+
+        fn set_keep_pitch(&mut self, keep: bool) -> bool {
+            self.tune(self.speed, keep, self.pitch)
+        }
+
+        fn set_pitch(&mut self, semitones: f64) -> bool {
+            self.tune(self.speed, self.keep_pitch, semitones)
+        }
+    }
 
     fn sine(from: usize, frames: usize, freq: f64) -> Vec<f32> {
         let mut v = Vec::with_capacity(frames * 2);
@@ -865,6 +1165,237 @@ mod tests {
         let mut out = play(&mut pace, &mut at, 10_000, 440.0);
         pace.finish(&mut out);
         assert_eq!(out.len() / 2, 8_000);
+    }
+
+    /// Every way the two stages combine: neither speed nor stretch, each alone, both, and the
+    /// far corners.
+    const COMBINATIONS: [(f64, bool, f64); 12] = [
+        (1.0, false, 5.0),
+        (1.0, true, -5.0),
+        (1.0, false, 12.0),
+        (1.0, false, -12.0),
+        (1.0, false, 0.1),
+        (1.25, true, 3.0),
+        (1.25, false, 3.0),
+        (0.8, true, -7.0),
+        (0.5, true, 12.0),
+        (2.0, true, -12.0),
+        (2.0, false, 12.0),
+        (0.5, false, -12.0),
+    ];
+
+    #[test]
+    fn a_shift_moves_the_note_and_leaves_the_length() {
+        for (speed, keep, semitones) in COMBINATIONS {
+            let what = format!("{semitones} at {speed}, keep {keep}");
+            let mut pace = Pace::new(48_000);
+            assert!(pace.tune(speed, keep, semitones));
+
+            let mut at = 0;
+            let frames = 192_000;
+            let mut out = play(&mut pace, &mut at, frames, 440.0);
+            let so_far = (out.len() / 2) as u64;
+            assert!(pace.owes());
+
+            let ahead = ((frames + 4_800) as f64 / speed).ceil() as u64;
+            assert_eq!(so_far + pace.lead(4_800), ahead, "{what}");
+
+            pace.finish(&mut out);
+            assert!(!pace.owes());
+            let want = (frames as f64 / speed).ceil() as usize;
+            assert_eq!(out.len() / 2, want, "{what}");
+
+            let own = match keep {
+                true => 1.0,
+                false => speed,
+            };
+            let heard = 440.0 * own * (semitones / 12.0).exp2();
+            let mono = left(&out);
+            let mono = &mono[2_400..mono.len() - 9_600];
+            let got = pitch(mono);
+            assert!(
+                (got / heard - 1.0).abs() < 0.004,
+                "{what}: {got} of {heard}"
+            );
+
+            let rms = (mono.iter().map(|s| s * s).sum::<f32>() / mono.len() as f32).sqrt();
+            assert!((rms - 0.707).abs() < 0.02, "{what}: rms {rms}");
+
+            let steepest = (std::f64::consts::TAU * heard / RATE) as f32;
+            assert!(roughest(mono) < steepest * 1.25, "{what}: a step");
+        }
+    }
+
+    #[test]
+    fn no_shift_is_the_passthrough_whatever_came_before() {
+        let mut pace = Pace::new(48_000);
+        assert!(pace.set_pitch(4.0));
+        assert!(pace.set_pitch(0.0));
+
+        let original = sine(0, 3000, 440.0);
+        let mut buf = original.clone();
+        pace.run(&mut buf);
+        assert_eq!(buf, original, "bit for bit");
+
+        // And back to it from a shift that was heard.
+        assert!(pace.set_pitch(4.0));
+        let mut at = 3000;
+        play(&mut pace, &mut at, 30_000, 440.0);
+        assert!(pace.set_pitch(0.0));
+        play(&mut pace, &mut at, 6_000, 440.0);
+
+        let original = sine(at, 3000, 440.0);
+        let mut buf = original.clone();
+        pace.run(&mut buf);
+        assert_eq!(buf, original, "bit for bit again");
+        assert!(!pace.owes());
+    }
+
+    #[test]
+    fn a_change_of_shift_leaves_no_seam() {
+        let freq = 200.0;
+        let mut pace = Pace::new(48_000);
+        let mut at = 0;
+        let mut out = play(&mut pace, &mut at, 24_000, freq);
+        let mut seams = Vec::new();
+        let mut want = 24_000.0;
+
+        // From each kind of stage to every other, and between shifts.
+        for (speed, keep, semitones) in [
+            (1.0, false, 3.0),
+            (1.0, false, 4.0),
+            (1.0, false, -4.0),
+            (1.0, false, 0.0),
+            (1.25, false, 0.0),
+            (1.25, false, 2.0),
+            (0.75, false, 2.0),
+            (0.75, false, 0.0),
+            (0.75, true, 0.0),
+            (0.75, true, 3.0),
+            (1.5, true, 3.0),
+            (1.5, true, 0.0),
+            (1.0, true, 5.0),
+            (1.0, true, 0.0),
+        ] {
+            seams.push(out.len() / 2);
+            assert!(pace.tune(speed, keep, semitones));
+            out.extend(play(&mut pace, &mut at, 24_000, freq));
+            want += 24_000.0 / speed;
+        }
+        pace.finish(&mut out);
+
+        let mono = left(&out);
+        assert!(
+            (mono.len() as f64 - want).abs() < 2_400.0,
+            "{} frames of {want}",
+            mono.len()
+        );
+
+        // The highest note here is 1.25 times and two semitones over.
+        let limit = (std::f64::consts::TAU * freq * 1.41 / RATE) as f32 * 1.25;
+        assert!(roughest(&mono) < limit, "{} over {limit}", roughest(&mono));
+
+        for (n, seam) in seams.into_iter().enumerate() {
+            let near = &mono[seam.saturating_sub(800)..(seam + 1200).min(mono.len())];
+            let peak = near.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+            assert!(peak > 0.97, "peak {peak} at change {n}");
+
+            let rms = (near.iter().map(|s| s * s).sum::<f32>() / near.len() as f32).sqrt();
+            assert!((rms - 0.707).abs() < 0.06, "rms {rms} at change {n}");
+        }
+    }
+
+    #[test]
+    fn a_shift_dragged_about_never_leaves_the_clock_behind() {
+        let mut pace = Pace::new(48_000);
+        let mut at = 0;
+        let mut out = play(&mut pace, &mut at, 9_600, 300.0);
+
+        // The clock is right when what's still to come is what the frames taken in leave over.
+        let mut straight = true;
+        for n in 0..1_500 {
+            let semitones = f64::from(n * 7 % 25 - 12);
+            assert!(pace.set_pitch(semitones));
+            out.extend(play(&mut pace, &mut at, 1_600, 300.0));
+
+            let total = (out.len() / 2) as u64 + pace.lead(0);
+
+            // With no shift what's heard is the input itself, as far off as the last block was.
+            // The shift after it takes a moment to be back on the clock.
+            let slack = match straight || semitones == 0.0 {
+                true => 2_000,
+                false => 3,
+            };
+            straight = semitones == 0.0;
+
+            assert!(
+                total.abs_diff(at as u64) <= slack,
+                "{total} of {at} after change {n}"
+            );
+        }
+
+        pace.finish(&mut out);
+        assert!(roughest(&left(&out)) < 0.12);
+    }
+
+    /// A ramp reads as its own place, so a seam shows how far off it picks up.
+    #[test]
+    fn a_new_filter_picks_up_where_the_output_ended() {
+        let ramp = |from: usize, to: usize| -> Vec<f32> {
+            (from..to).flat_map(|n| [n as f32 * 1e-5; 2]).collect()
+        };
+
+        for (speed, pitch) in [
+            (0.5, 0.0),
+            (0.8, 0.0),
+            (1.25, 0.0),
+            (1.9, 0.0),
+            (1.0, 5.0),
+            (1.0, -5.0),
+            (1.25, 3.0),
+        ] {
+            let mut pace = Pace::new(48_000);
+            pace.run(&mut ramp(0, 9_000));
+
+            assert!(pace.tune(speed, false, pitch));
+            let mut out = ramp(9_000, 20_000);
+            pace.run(&mut out);
+
+            let picked_up = f64::from(out[0]) * 1e5;
+            assert!(
+                (picked_up - 9_000.0).abs() < 0.2,
+                "{speed}, {pitch}: {picked_up}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_reset_starts_a_shift_clean_too() {
+        let mut pace = Pace::new(48_000);
+        assert!(pace.tune(1.25, true, 5.0));
+
+        let mut at = 0;
+        play(&mut pace, &mut at, 5_000, 440.0);
+        pace.reset();
+        assert!(!pace.owes());
+        assert_eq!(pace.lead(1_250), 1_000);
+
+        let mut out = play(&mut pace, &mut at, 10_000, 440.0);
+        pace.finish(&mut out);
+        assert_eq!(out.len() / 2, 8_000);
+    }
+
+    #[test]
+    fn shifts_are_kept_in_range_and_on_tenths() {
+        assert_eq!(clamp_pitch(30.0), PITCH_MAX);
+        assert_eq!(clamp_pitch(-30.0), PITCH_MIN);
+        assert_eq!(clamp_pitch(f64::NAN), 0.0);
+        assert_eq!(clamp_pitch(f64::from(3.3f32)), 3.3);
+        assert!(clamp_pitch(-0.04).is_sign_positive());
+
+        assert_eq!(step_pitch(-0.5, 1.0), 0.5);
+        assert_eq!(step_pitch(11.5, 1.0), PITCH_MAX);
+        assert!(is_pitch(3.0, 3.0) && !is_pitch(3.0, 3.1));
     }
 
     #[test]

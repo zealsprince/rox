@@ -47,7 +47,9 @@ fn gated_items(menu: &'static Menu, playing: bool) -> Vec<gpui::MenuItem> {
     menu.entries
         .iter()
         .filter_map(|entry| match entry {
-            MenuEntry::Item(item) => Some(item_group(*item, playing)),
+            MenuEntry::Item(item) if !matches!(item.action, MenuAction::PickColor) => {
+                Some(item_group(*item, playing))
+            }
             _ => None,
         })
         .flatten()
@@ -113,6 +115,13 @@ fn entry_items(entry: &'static MenuEntry, playing: bool) -> Vec<gpui::MenuItem> 
         MenuEntry::SpeedSubmenu { label, .. } => vec![gpui::MenuItem::submenu(gpui::Menu {
             name: rox_i18n::t!(*label),
             items: speed_items()
+                .into_iter()
+                .filter_map(|item| action_item(item, playing))
+                .collect(),
+        })],
+        MenuEntry::PitchSubmenu { label, .. } => vec![gpui::MenuItem::submenu(gpui::Menu {
+            name: rox_i18n::t!(*label),
+            items: pitch_items()
                 .into_iter()
                 .filter_map(|item| action_item(item, playing))
                 .collect(),
@@ -203,6 +212,7 @@ fn native_label(item: MenuItem, playing: bool) -> String {
             rox_i18n::t!("menu-remain-in-tray"),
         ),
         MenuAction::Speed(percent) => rox_panels::transport::speed_label(f32::from(percent) / 100.),
+        MenuAction::Pitch(semitones) => pitch_row_label(semitones),
         _ => rox_i18n::t_static(item.label).into(),
     }
 }

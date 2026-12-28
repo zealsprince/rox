@@ -3,11 +3,12 @@ use gpui::{
     MouseDownEvent, Pixels, Point, SharedString, WeakEntity, Window, anchored, canvas, div, point,
     prelude::*, px, svg,
 };
-use gpui_component::menu::PopupMenu;
+use gpui_component::menu::{PopupMenu, SubmenuAim};
 use rox_design::palette::deferred;
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use serde::{Deserialize, Serialize};
 
+use crate::menu_hover::{HoverRow as _, MenuHover};
 use crate::panel_catalog::PanelDef;
 use crate::workspace::menubar::{
     NavRow, NavSlot, menu_entry_rows, nav_lit, nav_row_at, plugins_group, renderers_group,
@@ -17,7 +18,7 @@ use crate::workspace::{
     ADD_ON_PANELS, BUILT_IN_PANELS, LayoutTarget, MENUS, Menu, MenuEntry, MenuItem, PanelTarget,
     PluginPanel, RendererEntry, SAVED_PANELS, Shown, Workspace, WorkspaceTarget, addons_show,
     bar_menus, first_section, flyout_leftward, flyout_side, kept_look_label, kept_looks_show,
-    menu_item_checked, menu_item_display, menu_section, panel_items, panel_menu_item,
+    menu_item_checked, menu_item_display, menu_section, panel_items, panel_menu_item, pitch_items,
     plugin_panels, plugins_show, renderer_entries, renderers_show, restore_kept_look_in_front,
     shortcut_for, signal_marked, speed_items,
 };
@@ -47,6 +48,10 @@ pub struct MenuPanel {
     open_sub: Option<usize>,
     open_subgroup: Option<usize>,
     menu_surfaces: [Option<Bounds<Pixels>>; 3],
+    /// Menu aim at the flyout open at each depth.
+    aims: [SubmenuAim; 3],
+    /// A menu has opened from the root list, so the next one needn't wait as long.
+    browsing: bool,
     button_bounds: Option<Bounds<Pixels>>,
     nav_top: Option<usize>,
     nav_slot: Option<NavSlot>,
@@ -75,6 +80,8 @@ impl MenuPanel {
             open_sub: None,
             open_subgroup: None,
             menu_surfaces: [None; 3],
+            aims: Default::default(),
+            browsing: false,
             button_bounds: None,
             nav_top: None,
             nav_slot: None,
@@ -112,6 +119,7 @@ impl MenuPanel {
 
     fn open_menu(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         self.open_at = Some(position);
+        self.browsing = false;
         self.open_top = None;
         self.open_sub = None;
         self.open_subgroup = None;
@@ -145,6 +153,7 @@ impl MenuPanel {
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
+        self.clear_aims();
         self.open_at = None;
         self.open_top = None;
         self.open_sub = None;
@@ -163,7 +172,14 @@ impl MenuPanel {
         self.open_flyout(None);
     }
 
+    fn clear_aims(&mut self) {
+        for aim in &mut self.aims {
+            aim.clear();
+        }
+    }
+
     fn open_flyout(&mut self, index: Option<usize>) {
+        self.clear_aims();
         self.open_sub = index;
         self.nav_sub = None;
         self.open_subgroup = None;
@@ -196,6 +212,8 @@ impl MenuPanel {
             }
             return false;
         }
+        // The keys drop a row the pointer had waiting.
+        self.clear_aims();
         match key {
             "escape" => self.nav_escape(cx),
             "up" => self.nav_step(-1, cx),
@@ -373,16 +391,12 @@ impl MenuPanel {
     ) -> impl IntoElement + use<> {
         let open = self.open_top == Some(index);
         row()
+            .hover_if(self.open_top.is_none())
             .id(("menu-top", index))
             .relative()
             .justify_between()
             .when(open || self.nav_top == Some(index), nav_lit)
-            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                if *hovered && this.open_top != Some(index) {
-                    this.open_top_at(index);
-                    cx.notify();
-                }
-            }))
+            .tracks_pointer(0, Some(index), cx)
             .child(rox_i18n::t!(menu.label))
             .child(chevron())
             .when(open, |d| {
@@ -394,18 +408,14 @@ impl MenuPanel {
         dropdown(px(180.))
             .absolute()
             .child(self.menu_surface_capture(1, cx))
+            .child(self.aims[0].surface())
             .children(menu.entries.iter().enumerate().map(|(i, entry)| {
                 match entry {
                     MenuEntry::Item(item) => self
-                        .action_row(*item, cx)
+                        .action_row(*item, self.open_sub.is_none(), cx)
                         .id(("menu-entry", i))
                         .when(self.nav_on(i, None), nav_lit)
-                        .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                            if *hovered && this.open_sub.is_some() {
-                                this.open_flyout(None);
-                                cx.notify();
-                            }
-                        }))
+                        .tracks_pointer(1, None, cx)
                         .into_any_element(),
                     MenuEntry::AddonSection(_) if !addons_show() => div().into_any_element(),
                     MenuEntry::Section(label) | MenuEntry::AddonSection(label) => {
@@ -415,21 +425,21 @@ impl MenuPanel {
                         None => div()
                             .flex()
                             .flex_col()
+                            .gap(px(1.))
                             .children(
                                 crate::panel_catalog::live(section)
                                     .panels
                                     .iter()
                                     .enumerate()
                                     .map(|(j, def)| {
-                                        self.action_row(panel_menu_item(def), cx)
-                                            .id(("panel-entry", j))
-                                            .when(self.nav_on(i, Some(j)), nav_lit)
-                                            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                                                if *hovered && this.open_sub.is_some() {
-                                                    this.open_flyout(None);
-                                                    cx.notify();
-                                                }
-                                            }))
+                                        self.action_row(
+                                            panel_menu_item(def),
+                                            self.open_sub.is_none(),
+                                            cx,
+                                        )
+                                        .id(("panel-entry", j))
+                                        .when(self.nav_on(i, Some(j)), nav_lit)
+                                        .tracks_pointer(1, None, cx)
                                     }),
                             )
                             .into_any_element(),
@@ -446,6 +456,9 @@ impl MenuPanel {
                     },
                     MenuEntry::SpeedSubmenu { label, icon } => self
                         .group_row(i, label, icon, px(180.), speed_items(), cx)
+                        .into_any_element(),
+                    MenuEntry::PitchSubmenu { label, icon } => self
+                        .group_row(i, label, icon, px(180.), pitch_items(), cx)
                         .into_any_element(),
                     MenuEntry::LayoutsSubmenu {
                         label,
@@ -497,15 +510,16 @@ impl MenuPanel {
             }))
     }
 
-    fn action_row(&self, item: MenuItem, cx: &mut Context<Self>) -> Div {
+    fn action_row(&self, item: MenuItem, hoverable: bool, cx: &mut Context<Self>) -> Div {
         let action = item.action;
 
         let player = self.state.player.read(cx);
-        let checked = menu_item_checked(action, player.speed(), player.keep_pitch());
+        let checked = menu_item_checked(action, player);
         let (is_playing, ab) = (player.is_playing(), player.ab_state());
         let sleep = player.sleep_remaining().map(|left| left.as_secs());
         let (label, item_icon) = menu_item_display(item, is_playing, ab, sleep);
         row()
+            .hover_if(hoverable)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _: &MouseDownEvent, window, cx| {
@@ -555,26 +569,25 @@ impl MenuPanel {
     ) -> impl IntoElement + use<> {
         let open = self.open_sub == Some(index);
         row()
+            .hover_if(self.open_sub.is_none())
             .id(("menu-group", index))
             .relative()
             .justify_between()
             .when(open || self.nav_on(index, None), nav_lit)
-            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                if *hovered && this.open_sub != Some(index) {
-                    this.open_flyout(Some(index));
-                    cx.notify();
-                }
-            }))
+            .tracks_pointer(1, Some(index), cx)
             .child(label_with_icon(icon_path, label))
             .child(chevron())
             .when(open, |d| {
                 d.child(
-                    flyout_side(dropdown(width).absolute(), self.flyout_left(1))
-                        .top(px(-5.))
-                        .children(items.into_iter().enumerate().map(|(row, item)| {
-                            self.action_row(item, cx)
-                                .when(self.nav_on_sub(row), nav_lit)
-                        })),
+                    flyout_side(
+                        dropdown(width).absolute().child(self.aims[1].surface()),
+                        self.flyout_left(1),
+                    )
+                    .top(px(-5.))
+                    .children(items.into_iter().enumerate().map(|(row, item)| {
+                        self.action_row(item, true, cx)
+                            .when(self.nav_on_sub(row), nav_lit)
+                    })),
                 )
             })
     }
@@ -590,22 +603,21 @@ impl MenuPanel {
     ) -> impl IntoElement + use<> {
         let open = self.open_sub == Some(index);
         row()
+            .hover_if(self.open_sub.is_none())
             .id(("menu-layouts", index))
             .relative()
             .justify_between()
             .when(open || self.nav_on(index, None), nav_lit)
-            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                if *hovered && this.open_sub != Some(index) {
-                    this.open_flyout(Some(index));
-                    cx.notify();
-                }
-            }))
+            .tracks_pointer(1, Some(index), cx)
             .child(label_with_icon(icon_path, label))
             .child(chevron())
             .when(open, |d| {
                 let presets = &self.layout_names;
-                let mut flyout =
-                    flyout_side(dropdown(px(180.)).absolute(), self.flyout_left(1)).top(px(-5.));
+                let mut flyout = flyout_side(
+                    dropdown(px(180.)).absolute().child(self.aims[1].surface()),
+                    self.flyout_left(1),
+                )
+                .top(px(-5.));
                 if with_new {
                     flyout = flyout.child(self.new_row(cx).when(self.nav_on_sub(0), nav_lit));
                 }
@@ -631,6 +643,7 @@ impl MenuPanel {
 
     fn new_row(&self, cx: &mut Context<Self>) -> Div {
         row()
+            .hover_if(true)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseDownEvent, window, cx| {
@@ -648,6 +661,7 @@ impl MenuPanel {
     fn preset_row(&self, name: String, target: LayoutTarget, cx: &mut Context<Self>) -> Div {
         let label = SharedString::from(name.clone());
         row()
+            .hover_if(true)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _: &MouseDownEvent, _, cx| {
@@ -674,8 +688,11 @@ impl MenuPanel {
         self.sub_row(index, label, icon_path, open, cx)
             .when(open, |d| {
                 let presets = crate::panel_presets::saved();
-                let flyout =
-                    flyout_side(dropdown(px(180.)).absolute(), self.flyout_left(1)).top(px(-5.));
+                let flyout = flyout_side(
+                    dropdown(px(180.)).absolute().child(self.aims[1].surface()),
+                    self.flyout_left(1),
+                )
+                .top(px(-5.));
                 d.child(if presets.is_empty() {
                     flyout.child(
                         div()
@@ -704,8 +721,11 @@ impl MenuPanel {
         self.sub_row(index, label, icon_path, open, cx)
             .when(open, |d| {
                 let now = settings::look_history::now();
-                let flyout =
-                    flyout_side(dropdown(px(240.)).absolute(), self.flyout_left(1)).top(px(-5.));
+                let flyout = flyout_side(
+                    dropdown(px(240.)).absolute().child(self.aims[1].surface()),
+                    self.flyout_left(1),
+                )
+                .top(px(-5.));
                 d.child(
                     flyout.children(settings::look_history::list().into_iter().enumerate().map(
                         |(row, kept)| {
@@ -726,6 +746,7 @@ impl MenuPanel {
         let label = kept_look_label(kept.at, now);
         let path = kept.path;
         row()
+            .hover_if(true)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _: &MouseDownEvent, _, cx| {
@@ -748,8 +769,11 @@ impl MenuPanel {
         let open = self.open_sub == Some(index);
         self.sub_row(index, label, icon_path, open, cx)
             .when(open, |d| {
-                let flyout =
-                    flyout_side(dropdown(px(200.)).absolute(), self.flyout_left(1)).top(px(-5.));
+                let flyout = flyout_side(
+                    dropdown(px(200.)).absolute().child(self.aims[1].surface()),
+                    self.flyout_left(1),
+                )
+                .top(px(-5.));
                 d.child(flyout.children(plugin_panels().into_iter().enumerate().map(
                     |(row, panel)| {
                         self.plugin_panel_row(panel, target, cx)
@@ -769,8 +793,11 @@ impl MenuPanel {
         let open = self.open_sub == Some(index);
         self.sub_row(index, label, icon_path, open, cx)
             .when(open, |d| {
-                let flyout =
-                    flyout_side(dropdown(px(200.)).absolute(), self.flyout_left(1)).top(px(-5.));
+                let flyout = flyout_side(
+                    dropdown(px(200.)).absolute().child(self.aims[1].surface()),
+                    self.flyout_left(1),
+                )
+                .top(px(-5.));
                 d.child(
                     flyout.children(renderer_entries().into_iter().enumerate().map(
                         |(row, entry)| {
@@ -790,6 +817,7 @@ impl MenuPanel {
     ) -> Div {
         let id = entry.id;
         row()
+            .hover_if(true)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _: &MouseDownEvent, window, cx| {
@@ -816,19 +844,27 @@ impl MenuPanel {
             .when(open, |d| {
                 let presets = crate::panel_presets::saved();
 
-                let mut flyout = flyout_side(dropdown(px(180.)).absolute(), self.flyout_left(1))
-                    .top(px(-5.))
-                    .child(self.menu_surface_capture(2, cx))
-                    .child(first_section(BUILT_IN_PANELS));
+                let mut flyout = flyout_side(
+                    dropdown(px(180.)).absolute().child(self.aims[1].surface()),
+                    self.flyout_left(1),
+                )
+                .top(px(-5.))
+                .child(self.menu_surface_capture(2, cx))
+                .child(first_section(BUILT_IN_PANELS));
 
                 for (i, section) in crate::panel_catalog::menu_sections().enumerate() {
+                    // Rows of the flyout itself close an open group, and wait like
+                    // its heads do. Rows inside a group do neither.
+                    let loose = section.group.is_none();
+                    let hoverable = !loose || self.open_subgroup.is_none();
                     let rows = section
                         .panels
                         .iter()
                         .enumerate()
                         .map(|(row, def)| {
-                            self.panel_window_row(def, cx)
+                            self.panel_window_row(def, hoverable, cx)
                                 .when(self.nav_in_group(i + 1, row), nav_lit)
+                                .when(loose, |d| d.tracks_pointer(2, None, cx))
                         })
                         .collect::<Vec<_>>();
                     flyout = match section.group {
@@ -911,30 +947,34 @@ impl MenuPanel {
     ) -> impl IntoElement + use<> {
         let open = self.open_subgroup == Some(index);
         row()
+            .hover_if(self.open_subgroup.is_none())
             .id(("panel-window-group", index))
             .relative()
             .justify_between()
             .when(open || self.nav_on_group(index), nav_lit)
-            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                if *hovered && this.open_subgroup != Some(index) {
-                    this.open_subgroup = Some(index);
-                    this.nav_group = None;
-                    cx.notify();
-                }
-            }))
+            .tracks_pointer(2, Some(index), cx)
             .child(label_with_icon(icon_path, label))
             .child(chevron())
             .when(open, |d| {
                 d.child(
-                    flyout_side(dropdown(px(160.)).absolute(), self.flyout_left(2))
-                        .top(px(-5.))
-                        .children(rows),
+                    flyout_side(
+                        dropdown(px(160.)).absolute().child(self.aims[2].surface()),
+                        self.flyout_left(2),
+                    )
+                    .top(px(-5.))
+                    .children(rows),
                 )
             })
     }
 
-    fn panel_window_row(&self, def: &'static PanelDef, cx: &mut Context<Self>) -> Div {
+    fn panel_window_row(
+        &self,
+        def: &'static PanelDef,
+        hoverable: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
         row()
+            .hover_if(hoverable)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _: &MouseDownEvent, window, cx| {
@@ -960,6 +1000,7 @@ impl MenuPanel {
         let scope = crate::panel_presets::save_scope(&entry.scope);
         let name = entry.preset.name;
         row()
+            .hover_if(true)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _: &MouseDownEvent, window, cx| {
@@ -985,6 +1026,7 @@ impl MenuPanel {
     ) -> Div {
         let (plugin, key) = (panel.plugin, panel.key);
         row()
+            .hover_if(true)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _: &MouseDownEvent, window, cx| {
@@ -1016,16 +1058,12 @@ impl MenuPanel {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
         row()
+            .hover_if(self.open_sub.is_none())
             .id(("menu-entry", index))
             .relative()
             .justify_between()
             .when(open || self.nav_on(index, None), nav_lit)
-            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                if *hovered && this.open_sub != Some(index) {
-                    this.open_flyout(Some(index));
-                    cx.notify();
-                }
-            }))
+            .tracks_pointer(1, Some(index), cx)
             .child(label_with_icon(icon_path, label))
             .child(chevron())
     }
@@ -1041,16 +1079,12 @@ impl MenuPanel {
     ) -> impl IntoElement + use<> {
         let open = self.open_sub == Some(index);
         row()
+            .hover_if(self.open_sub.is_none())
             .id(("menu-workspaces", index))
             .relative()
             .justify_between()
             .when(open || self.nav_on(index, None), nav_lit)
-            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                if *hovered && this.open_sub != Some(index) {
-                    this.open_flyout(Some(index));
-                    cx.notify();
-                }
-            }))
+            .tracks_pointer(1, Some(index), cx)
             .child(label_with_icon(icon_path, label))
             .child(chevron())
             .when(open, |d| {
@@ -1058,8 +1092,11 @@ impl MenuPanel {
                 if target == WorkspaceTarget::Overwrite {
                     entries.retain(|entry| !entry.builtin);
                 }
-                let mut flyout =
-                    flyout_side(dropdown(px(180.)).absolute(), self.flyout_left(1)).top(px(-5.));
+                let mut flyout = flyout_side(
+                    dropdown(px(180.)).absolute().child(self.aims[1].surface()),
+                    self.flyout_left(1),
+                )
+                .top(px(-5.));
                 if with_new {
                     flyout =
                         flyout.child(self.new_workspace_row(cx).when(self.nav_on_sub(0), nav_lit));
@@ -1087,6 +1124,7 @@ impl MenuPanel {
 
     fn new_workspace_row(&self, cx: &mut Context<Self>) -> Div {
         row()
+            .hover_if(true)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseDownEvent, window, cx| {
@@ -1111,6 +1149,7 @@ impl MenuPanel {
     ) -> Div {
         let label = title;
         row()
+            .hover_if(true)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _: &MouseDownEvent, _, cx| {
@@ -1200,6 +1239,9 @@ fn dropdown(min_w: Pixels) -> Div {
         .min_w(min_w)
         .flex()
         .flex_col()
+        // gpui counts both edges of a row as inside it, so rows that touch are both
+        // hovered on the line between them.
+        .gap(px(1.))
         .py(tokens::SPACE_XS)
         .bg(palette::bg_menu_opaque())
         .border_1()
@@ -1217,7 +1259,6 @@ fn row() -> Div {
         .flex_row()
         .items_center()
         .gap(tokens::SPACE_SM)
-        .hover(|d| d.bg(palette::bg_control_hover_opaque()))
 }
 
 fn icon(path: &'static str) -> impl IntoElement {
@@ -1401,5 +1442,46 @@ impl Panel for MenuPanel {
             self.state.clone(),
             window,
         )
+    }
+}
+
+impl MenuHover for MenuPanel {
+    fn aim(&mut self, depth: usize) -> &mut SubmenuAim {
+        &mut self.aims[depth]
+    }
+
+    fn open_row(&self, depth: usize) -> Option<usize> {
+        match depth {
+            0 => self.open_top,
+            1 => self.open_sub,
+            _ => self.open_subgroup,
+        }
+    }
+
+    fn set_open_row(&mut self, depth: usize, row: Option<usize>) {
+        match (depth, row) {
+            (0, Some(top)) => self.open_top_at(top),
+            (0, None) => {
+                self.open_flyout(None);
+                self.open_top = None;
+                // Or the row it left stays lit.
+                self.nav_top = None;
+                self.nav_slot = None;
+            }
+            (1, _) => self.open_flyout(row),
+            _ => {
+                self.clear_aims();
+                self.open_subgroup = row;
+                self.nav_group = None;
+            }
+        }
+    }
+
+    fn switching(&mut self, depth: usize, _: Option<usize>) {
+        self.browsing |= depth == 0 && self.open_top.is_some();
+    }
+
+    fn first_open(&self, depth: usize) -> bool {
+        depth == 0 && !self.browsing
     }
 }

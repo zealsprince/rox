@@ -5435,32 +5435,35 @@ dependencies = [
 
 [[package]]
 name = "notify"
-version = "8.2.0"
+version = "9.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4d3d07927151ff8575b7087f245456e549fea62edf0ec4e565a5ee50c8402bc3"
+checksum = "e881f5cf1b314c98756a76a7e169f7108228ab74654c749b1c7bcf9127ce257f"
 dependencies = [
  "bitflags 2.13.0",
- "fsevent-sys",
  "inotify 0.11.4",
  "kqueue",
  "libc",
  "log",
  "mio",
- "notify-types 2.1.0",
+ "notify-types 2.3.1",
+ "objc2-core-foundation",
+ "objc2-core-services",
  "walkdir",
- "windows-sys 0.60.2",
+ "windows-sys 0.101.0",
+ "xxhash-rust",
 ]
 
 [[package]]
 name = "notify-debouncer-full"
-version = "0.7.0"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c02b49179cfebc9932238d04d6079912d26de0379328872846118a0fa0dbb302"
+checksum = "6b4029a4d8d71c0c466e412c30a0bf3bfb009677f6c4172a76a02d11f8d39047"
 dependencies = [
  "file-id",
  "log",
- "notify 8.2.0",
- "notify-types 2.1.0",
+ "notify 9.0.1",
+ "notify-types 2.3.1",
+ "rustc-hash 2.1.3",
  "walkdir",
 ]
 
@@ -5475,9 +5478,9 @@ dependencies = [
 
 [[package]]
 name = "notify-types"
-version = "2.1.0"
+version = "2.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "42b8cfee0e339a0337359f3c88165702ac6e600dc01c0cc9579a92d62b08477a"
+checksum = "cbd044e85df3d939d8e32a1c35a3b737c7d0a4eeb7acd737bd207644e00f4e5f"
 dependencies = [
  "bitflags 2.13.0",
 ]
@@ -5747,6 +5750,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-core-services"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "583300ad934cba24ff5292aee751ecc070f7ca6b39a574cc21b7b5e588e06a0b"
+dependencies = [
+ "libc",
+ "objc2-core-foundation",
+]
+
+[[package]]
 name = "objc2-encode"
 version = "4.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5953,6 +5966,15 @@ dependencies = [
  "bytemuck",
  "serde_json",
  "thiserror 2.0.20",
+]
+
+[[package]]
+name = "oxideav-musepack"
+version = "0.0.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69daa528da9d929e6e6e1fedd5bd8308e4d3d41ac219c619233555b1687da947"
+dependencies = [
+ "oxideav-core",
 ]
 
 [[package]]
@@ -6968,7 +6990,7 @@ dependencies = [
 
 [[package]]
 name = "rox"
-version = "2.3.0"
+version = "2.5.0"
 dependencies = [
  "anyhow",
  "async-channel 2.5.0",
@@ -7034,7 +7056,7 @@ dependencies = [
 
 [[package]]
 name = "rox-acoustic"
-version = "2.3.0"
+version = "2.5.0"
 dependencies = [
  "candle-core",
  "candle-nn",
@@ -7053,11 +7075,11 @@ dependencies = [
 
 [[package]]
 name = "rox-ape"
-version = "2.3.0"
+version = "2.5.0"
 
 [[package]]
 name = "rox-canvas"
-version = "2.3.0"
+version = "2.5.0"
 dependencies = [
  "log",
  "serde",
@@ -7066,7 +7088,7 @@ dependencies = [
 
 [[package]]
 name = "rox-cli"
-version = "2.3.0"
+version = "2.5.0"
 dependencies = [
  "base64 0.22.1",
  "dirs 5.0.1",
@@ -7077,7 +7099,7 @@ dependencies = [
 
 [[package]]
 name = "rox-core"
-version = "2.3.0"
+version = "2.5.0"
 dependencies = [
  "async-task",
  "base64 0.22.1",
@@ -7100,11 +7122,12 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "usvg",
+ "uuid 1.23.4",
 ]
 
 [[package]]
 name = "rox-design"
-version = "2.3.0"
+version = "2.5.0"
 dependencies = [
  "gpui",
  "gpui-component",
@@ -7118,7 +7141,7 @@ dependencies = [
 
 [[package]]
 name = "rox-dock"
-version = "2.3.0"
+version = "2.5.0"
 dependencies = [
  "anyhow",
  "gpui",
@@ -7133,7 +7156,7 @@ dependencies = [
 
 [[package]]
 name = "rox-frames"
-version = "2.3.0"
+version = "2.5.0"
 dependencies = [
  "libc",
  "tempfile",
@@ -7142,11 +7165,11 @@ dependencies = [
 
 [[package]]
 name = "rox-genre"
-version = "2.3.0"
+version = "2.5.0"
 
 [[package]]
 name = "rox-i18n"
-version = "2.3.0"
+version = "2.5.0"
 dependencies = [
  "fixed_decimal",
  "fluent-bundle",
@@ -7170,7 +7193,7 @@ dependencies = [
 
 [[package]]
 name = "rox-ipc"
-version = "2.3.0"
+version = "2.5.0"
 dependencies = [
  "async-channel 2.5.0",
  "dirs 5.0.1",
@@ -7181,7 +7204,7 @@ dependencies = [
 
 [[package]]
 name = "rox-library"
-version = "2.3.0"
+version = "2.5.0"
 dependencies = [
  "async-channel 2.5.0",
  "base64 0.22.1",
@@ -7211,7 +7234,7 @@ dependencies = [
 
 [[package]]
 name = "rox-mcp"
-version = "2.3.0"
+version = "2.5.0"
 dependencies = [
  "dirs 5.0.1",
  "rox-ipc",
@@ -7220,7 +7243,7 @@ dependencies = [
 
 [[package]]
 name = "rox-milkdrop"
-version = "2.3.0"
+version = "2.5.0"
 dependencies = [
  "crossbeam-channel",
  "glutin",
@@ -7237,14 +7260,14 @@ dependencies = [
 
 [[package]]
 name = "rox-milkdrop-sys"
-version = "2.3.0"
+version = "2.5.0"
 dependencies = [
  "cmake",
 ]
 
 [[package]]
 name = "rox-net"
-version = "2.3.0"
+version = "2.5.0"
 dependencies = [
  "dotenvy",
  "md5",
@@ -7260,7 +7283,7 @@ dependencies = [
 
 [[package]]
 name = "rox-package"
-version = "2.3.0"
+version = "2.5.0"
 dependencies = [
  "flate2",
  "image",
@@ -7276,7 +7299,7 @@ dependencies = [
 
 [[package]]
 name = "rox-panel-api"
-version = "2.3.0"
+version = "2.5.0"
 dependencies = [
  "anyhow",
  "getrandom 0.3.4",
@@ -7304,7 +7327,7 @@ dependencies = [
 
 [[package]]
 name = "rox-panel-kit"
-version = "2.3.0"
+version = "2.5.0"
 dependencies = [
  "gpui",
  "gpui-component",
@@ -7315,8 +7338,9 @@ dependencies = [
 
 [[package]]
 name = "rox-panels"
-version = "2.3.0"
+version = "2.5.0"
 dependencies = [
+ "async-channel 2.5.0",
  "dirs 5.0.1",
  "gpui",
  "gpui-component",
@@ -7343,7 +7367,7 @@ dependencies = [
 
 [[package]]
 name = "rox-playback"
-version = "2.3.0"
+version = "2.5.0"
 dependencies = [
  "alsa",
  "async-io 2.6.0",
@@ -7356,6 +7380,7 @@ dependencies = [
  "log",
  "mp3lame-encoder",
  "opus-pure",
+ "oxideav-musepack",
  "oxideav-wavpack",
  "realfft",
  "rox-ape",
@@ -7376,7 +7401,7 @@ dependencies = [
 
 [[package]]
 name = "rox-plugins"
-version = "2.3.0"
+version = "2.5.0"
 dependencies = [
  "base64 0.22.1",
  "libc",
@@ -7393,7 +7418,7 @@ dependencies = [
 
 [[package]]
 name = "rox-romanize"
-version = "2.3.0"
+version = "2.5.0"
 dependencies = [
  "lindera",
  "log",
@@ -7408,7 +7433,7 @@ dependencies = [
 
 [[package]]
 name = "rox-services"
-version = "2.3.0"
+version = "2.5.0"
 dependencies = [
  "async-channel 2.5.0",
  "chrono",
@@ -7430,13 +7455,15 @@ dependencies = [
  "rox-viz",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "url",
+ "zip",
 ]
 
 [[package]]
 name = "rox-share"
-version = "2.3.0"
+version = "2.5.0"
 dependencies = [
  "log",
  "objc2",
@@ -7445,7 +7472,7 @@ dependencies = [
 
 [[package]]
 name = "rox-tagging"
-version = "2.3.0"
+version = "2.5.0"
 dependencies = [
  "async-channel 2.5.0",
  "gpui",
@@ -7467,7 +7494,7 @@ dependencies = [
 
 [[package]]
 name = "rox-viz"
-version = "2.3.0"
+version = "2.5.0"
 dependencies = [
  "libm",
  "schemars",
@@ -8290,8 +8317,6 @@ dependencies = [
 [[package]]
 name = "souvlaki"
 version = "0.8.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5855c8f31521af07d896b852eaa9eca974ddd3211fc2ae292e58dda8eb129bc8"
 dependencies = [
  "base64 0.22.1",
  "block",
@@ -10364,6 +10389,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
 
 [[package]]
+name = "windows-link"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4"
+
+[[package]]
 name = "windows-numerics"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10474,6 +10505,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
 dependencies = [
  "windows-link 0.2.1",
+]
+
+[[package]]
+name = "windows-sys"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eed2df9f5f458664c87437f6758f0d93085b06433bf66b2b84c23c19f3d2012c"
+dependencies = [
+ "windows-link 0.101.0",
 ]
 
 [[package]]
@@ -10973,6 +11013,12 @@ name = "xmlwriter"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
+
+[[package]]
+name = "xxhash-rust"
+version = "0.8.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "40de123dbb523ebcc00d61ec01840ad192578afc378d859f3429caa38308fad5"
 
 [[package]]
 name = "y4m"

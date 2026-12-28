@@ -33,6 +33,11 @@ assets = [
     ["../../licenses/*", "usr/share/doc/rox/licenses/", "644"],
 ]
 
+[features]
+# Compiles in only the languages listed in rox-i18n's `VERIFIED`. The others
+# can still be imported.
+verified-languages = ["rox-i18n/verified-languages"]
+
 [dependencies]
 gpui = { workspace = true }
 gpui-component = { workspace = true }
@@ -97,7 +102,7 @@ anyhow = "1"
 # Media-key events from the OS transport's thread to the UI, no poll.
 async-channel = "2"
 # The workspaces folder watch.
-notify-debouncer-full = "0.7"
+notify-debouncer-full = "0.8"
 # The duplicates window's delete goes to the OS trash, never unlink.
 # coinit_multithreaded: the delete runs on the WinRT thread pool, already in
 # the MTA, where the default CoInitializeEx(STA) fails and the crate panics.
@@ -169,7 +174,9 @@ windows = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_System_Com",
     "Win32_System_Registry",
+    "Win32_UI_HiDpi",
     "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
     # Track notifications are toasts.
     "Data_Xml_Dom",
     "UI_Notifications",

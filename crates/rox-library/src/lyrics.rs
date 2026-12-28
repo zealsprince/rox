@@ -6,6 +6,7 @@ use std::sync::Arc;
 use crate::writer::{self, Change, Field, WriteError};
 
 pub mod authoring;
+pub mod held;
 mod xlrc;
 
 /// In the order a load tries them, so an `.xlrc` beside an `.lrc` wins.
@@ -94,6 +95,10 @@ pub struct Line {
     pub voice: Option<String>,
     pub ruby: Vec<Ruby>,
     pub translations: Vec<Translation>,
+    /// The `[bg:]` rows under the line. Each has its own word times, and always an `at`.
+    pub background: Vec<Line>,
+    /// A blank row stands above it in a synced sheet, whose blank rows make no line of their own.
+    pub after_blank: bool,
 }
 
 impl Line {
@@ -122,6 +127,7 @@ pub struct Meta {
 pub enum Warning {
     MalformedOffset,
     OrphanTranslation,
+    OrphanBackground,
     MalformedTranslation,
     TranslationVoice,
     MalformedTimestamp,
@@ -132,11 +138,12 @@ pub enum Warning {
 }
 
 impl Warning {
-    /// The reference parser's code for the same warning.
+    /// The reference parser's code for the same warning, where it has one.
     pub fn code(self) -> &'static str {
         match self {
             Warning::MalformedOffset => "malformed-offset",
             Warning::OrphanTranslation => "orphan-translation",
+            Warning::OrphanBackground => "orphan-background",
             Warning::MalformedTranslation => "malformed-translation",
             Warning::TranslationVoice => "translation-voice",
             Warning::MalformedTimestamp => "malformed-timestamp",
@@ -155,6 +162,8 @@ pub struct Sheet {
     pub synced: bool,
     pub meta: Meta,
     pub warnings: Vec<(usize, Warning)>,
+    /// A line names its voice as XLRC writes it.
+    tagged_voices: bool,
 }
 
 impl Sheet {
@@ -162,10 +171,15 @@ impl Sheet {
     pub fn is_xlrc(&self) -> bool {
         let meta = &self.meta;
         let lines = self.lines.iter().any(|line| {
-            line.voice.is_some() || !line.ruby.is_empty() || !line.translations.is_empty()
+            let background = line.background.iter().any(|row| !row.ruby.is_empty());
+            background || !line.ruby.is_empty() || !line.translations.is_empty()
         });
 
-        lines || meta.lang.is_some() || !meta.langs.is_empty() || meta.version.is_some()
+        self.tagged_voices
+            || lines
+            || meta.lang.is_some()
+            || !meta.langs.is_empty()
+            || meta.version.is_some()
     }
 
     pub fn format(&self) -> Format {
@@ -210,6 +224,26 @@ impl Lyrics {
         }
     }
 
+    /// The words as they're sung, one line per row with a blank one between verses: no stamps,
+    /// headers, voices, readings or translations. Background vocals follow the line they back.
+    pub fn plain(&self) -> String {
+        let mut rows: Vec<String> = Vec::new();
+        for line in &self.lines {
+            if self.synced {
+                if line.after_blank {
+                    rows.push(String::new());
+                }
+                rows.push(line.text.clone());
+                rows.extend(line.background.iter().map(|row| row.text.clone()));
+            } else {
+                rows.extend(unsynced_words(&line.text));
+            }
+        }
+
+        rows.dedup_by(|next, last| next.trim().is_empty() && last.trim().is_empty());
+        rows.join("\n").trim_matches('\n').to_string()
+    }
+
     /// Every translation language the sheet carries, in the order its `langs` header lists
     /// them and then as they first appear.
     pub fn languages(&self) -> Vec<String> {
@@ -238,10 +272,40 @@ impl Lyrics {
     }
 }
 
+/// The words in a row of a sheet that isn't synced, which can still have marks from before its
+/// stamps were taken out. None for a row that holds no words. A `[Chorus: Name]` stays: it only
+/// looks like a header.
+fn unsynced_words(row: &str) -> Option<String> {
+    if xlrc::translation(row).is_some() {
+        return None;
+    }
+    if let Some((key, value)) = xlrc::header(row).filter(|(key, _)| *key != "bg") {
+        let mut meta = Meta::default();
+        let known = xlrc::apply_header(&mut meta, key, value).is_err() || meta.other.is_empty();
+        return (!known).then(|| row.to_string());
+    }
+
+    let words = xlrc::background(row).unwrap_or(row);
+    let voice = voice_mark(words.trim_start()).filter(|mark| mark.tagged);
+    let words = match voice {
+        Some(mark) => words.trim_start()[mark.len..].trim_start(),
+        None => words,
+    };
+    Some(scan_body(words, 0, &mut Vec::new()).text)
+}
+
 pub fn load(subject: &Subject, store_dir: Option<&Path>) -> Option<Lyrics> {
     if marked_none(subject, store_dir) {
         return None;
     }
+    if let Some((text, source)) = sheet_text(subject, store_dir) {
+        return Some(Lyrics::from_text(text, source));
+    }
+    Some(Lyrics::from_text(tag_lyrics(subject.file()?)?, Source::Tag))
+}
+
+/// The text of the sheet a load shows ahead of the file's tag, with where it is.
+fn sheet_text(subject: &Subject, store_dir: Option<&Path>) -> Option<(String, Source)> {
     if let Some(path) = subject.file() {
         for side in sidecar_candidates(path) {
             if !crate::regular_file(&side) {
@@ -251,19 +315,14 @@ pub fn load(subject: &Subject, store_dir: Option<&Path>) -> Option<Lyrics> {
             if let Ok(text) = fs::read_to_string(&side)
                 && !text.trim().is_empty()
             {
-                return Some(Lyrics::from_text(text, Source::Sidecar(side)));
+                return Some((text, Source::Sidecar(side)));
             }
         }
     }
-    if let Some(dir) = store_dir {
-        let file = store_file(dir, subject);
-        if let Ok(text) = fs::read_to_string(&file)
-            && !text.trim().is_empty()
-        {
-            return Some(Lyrics::from_text(text, Source::Store(file)));
-        }
-    }
-    Some(Lyrics::from_text(tag_lyrics(subject.file()?)?, Source::Tag))
+
+    let file = store_file(store_dir?, subject);
+    let text = fs::read_to_string(&file).ok()?;
+    (!text.trim().is_empty()).then_some((text, Source::Store(file)))
 }
 
 pub fn has_sheet_file(subject: &Subject, store_dir: Option<&Path>) -> bool {
@@ -469,6 +528,14 @@ pub fn shift_stamps(text: &str, delta: f64) -> String {
             break;
         };
         let inner = &rest[1..end];
+
+        // A background row's bracket closes past its word stamps, which move too.
+        if close == ']' && inner.starts_with("bg:") {
+            out.push_str("[bg:");
+            rest = &rest["[bg:".len()..];
+            continue;
+        }
+
         match parse_time(inner) {
             Some(secs) => {
                 let decimals = inner
@@ -527,6 +594,12 @@ pub fn strip_leading_stamps(line: &str) -> &str {
     }
 }
 
+/// Whether a path is named like a sheet beside a track. A text file that belongs to no track is
+/// one too.
+pub fn is_sidecar(path: &Path) -> bool {
+    !crate::scanner::is_junk(path) && held::is_sheet_name(path)
+}
+
 pub fn sidecar_candidates(path: &Path) -> Vec<PathBuf> {
     let mut out = Vec::with_capacity(SIDECAR_EXTS.len() * 2);
     for ext in SIDECAR_EXTS {
@@ -548,17 +621,20 @@ pub fn parse(text: &str) -> (Vec<Line>, bool) {
 /// falls back to plain text, one line per row.
 pub fn parse_sheet(text: &str) -> Sheet {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let (meta, mut warnings) = parse_meta(text);
+    let (mut meta, mut warnings) = parse_meta(text);
     let offset = meta.offset_ms.unwrap_or(0.0) / 1000.0;
 
     let mut timed: Vec<Line> = Vec::new();
     // The lines the last timed row made, which the translation rows under it attach to.
     let mut parent = 0..0;
+    let mut tagged_voices = false;
+    let mut after_blank = false;
 
     for (ix, raw) in text.lines().enumerate() {
         let row = ix + 1;
         let line = raw.trim_end();
         if line.trim().is_empty() {
+            after_blank = true;
             continue;
         }
 
@@ -581,8 +657,43 @@ pub fn parse_sheet(text: &str) -> Sheet {
             continue;
         }
 
-        let (times, voice, body) = match scan_head(line) {
-            Head::Timed { times, voice, body } => (times, voice, body),
+        if let Some(inner) = xlrc::background(line) {
+            let body = scan_body(inner.trim_start(), row, &mut warnings);
+            if parent.is_empty() {
+                // With no word times it may be any tool's own header, so it's kept as one.
+                if !body.words.is_empty() {
+                    warnings.push((row, Warning::OrphanBackground));
+                }
+                meta.other.push(("bg".to_string(), inner.to_string()));
+                continue;
+            }
+            if body.text.is_empty() {
+                continue;
+            }
+
+            let sung = timed[parent.start].at;
+            for lyric in &mut timed[parent.clone()] {
+                let shift = lyric.at.unwrap_or(0.0) - sung.unwrap_or(0.0) - offset;
+                let starts = body.words.first().map(|word| (word.at + shift).max(0.0));
+                lyric.background.push(Line {
+                    at: starts.or(lyric.at),
+                    text: body.text.clone(),
+                    words: body.words_moved(shift),
+                    end: body.end.map(|end| (end + shift).max(0.0)),
+                    ruby: body.ruby.clone(),
+                    ..Line::default()
+                });
+            }
+            continue;
+        }
+
+        let (times, voice, tagged, body) = match scan_head(line) {
+            Head::Timed {
+                times,
+                voice,
+                tagged,
+                body,
+            } => (times, voice, tagged, body),
 
             Head::Malformed => {
                 warnings.push((row, Warning::MalformedTimestamp));
@@ -606,6 +717,7 @@ pub fn parse_sheet(text: &str) -> Sheet {
             }
             label => label.map(str::to_string),
         };
+        tagged_voices |= tagged && voice.is_some();
         let body = scan_body(body, row, &mut warnings);
 
         // A repeated stamp sings the line again, so its word clock moves with it.
@@ -616,20 +728,16 @@ pub fn parse_sheet(text: &str) -> Sheet {
             timed.push(Line {
                 at: Some((at - offset).max(0.0)),
                 text: body.text.clone(),
-                words: body
-                    .words
-                    .iter()
-                    .map(|word| Word {
-                        at: (word.at + shift - offset).max(0.0),
-                        range: word.range.clone(),
-                    })
-                    .collect(),
+                words: body.words_moved(shift - offset),
                 end: body.end.map(|end| (end + shift - offset).max(0.0)),
                 voice: voice.clone(),
                 ruby: body.ruby.clone(),
                 translations: Vec::new(),
+                background: Vec::new(),
+                after_blank,
             });
         }
+        after_blank = false;
         parent = from..timed.len();
     }
     warnings.sort_by_key(|(row, _)| *row);
@@ -641,6 +749,7 @@ pub fn parse_sheet(text: &str) -> Sheet {
             synced: true,
             meta,
             warnings,
+            tagged_voices,
         };
     }
 
@@ -657,6 +766,7 @@ pub fn parse_sheet(text: &str) -> Sheet {
         synced: false,
         meta,
         warnings,
+        tagged_voices: false,
     }
 }
 
@@ -666,6 +776,11 @@ fn parse_meta(text: &str) -> (Meta, Vec<(usize, Warning)>) {
     let mut meta = Meta::default();
     let mut warnings = Vec::new();
     for (ix, line) in text.lines().enumerate() {
+        // Whether it's a header depends on the row above, which `parse_sheet` knows.
+        if xlrc::background(line).is_some() {
+            continue;
+        }
+
         let Some((key, value)) = xlrc::header(line) else {
             continue;
         };
@@ -680,14 +795,15 @@ enum Head<'a> {
     Timed {
         times: Vec<f64>,
         voice: Option<&'a str>,
+        /// The voice is a `[v:label]`, never the `v1:` of an LRC.
+        tagged: bool,
         body: &'a str,
     },
     Untimed,
     Malformed,
 }
 
-/// The stamps that open a line, then an optional `[v:label]`. The first other bracket starts
-/// the body, so `[Chorus]` after a stamp stays in the words.
+/// The stamps that open a line, then an optional voice. The first other bracket starts the body, so `[Chorus]` after a stamp stays in the words.
 fn scan_head(line: &str) -> Head<'_> {
     let mut rest = line.trim_start();
     let mut times = Vec::new();
@@ -703,16 +819,45 @@ fn scan_head(line: &str) -> Head<'_> {
         return Head::Untimed;
     }
 
-    let voice = bracket(rest).and_then(|inner| inner.strip_prefix("v:"));
-    if let Some(label) = voice {
-        rest = rest["[v:".len() + label.len() + 1..].trim_start();
+    let mark = voice_mark(rest);
+    if let Some(mark) = &mark {
+        rest = rest[mark.len..].trim_start();
     }
 
     Head::Timed {
         times,
-        voice,
+        voice: mark.as_ref().map(|mark| mark.label),
+        tagged: mark.is_some_and(|mark| mark.tagged),
         body: rest,
     }
+}
+
+struct VoiceMark<'a> {
+    label: &'a str,
+    /// Bytes the mark takes, brackets and colon included.
+    len: usize,
+    tagged: bool,
+}
+
+/// The voice a stamped line opens with: XLRC's `[v:label]`, or the `v1:` that word-synced LRC
+/// from other tools has.
+fn voice_mark(rest: &str) -> Option<VoiceMark<'_>> {
+    if let Some(label) = bracket(rest).and_then(|inner| inner.strip_prefix("v:")) {
+        return Some(VoiceMark {
+            label,
+            len: "[v:]".len() + label.len(),
+            tagged: true,
+        });
+    }
+
+    let (label, _) = rest.split_once(':')?;
+    let number = label.strip_prefix('v')?;
+    let numbered = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
+    numbered.then_some(VoiceMark {
+        label,
+        len: label.len() + 1,
+        tagged: false,
+    })
 }
 
 fn bracket(text: &str) -> Option<&str> {
@@ -737,6 +882,18 @@ struct Body {
     words: Vec<Word>,
     ruby: Vec<Ruby>,
     end: Option<f64>,
+}
+
+impl Body {
+    fn words_moved(&self, by: f64) -> Vec<Word> {
+        self.words
+            .iter()
+            .map(|word| Word {
+                at: (word.at + by).max(0.0),
+                range: word.range.clone(),
+            })
+            .collect()
+    }
 }
 
 /// The words of a timed line: word stamps come out as ranges into the text, furigana as
@@ -852,23 +1009,37 @@ fn parse_time(inner: &str) -> Option<f64> {
 
 const REST_HOLD_SECS: f64 = 4.0;
 
+/// The least a rest pushed back by a long line has to last to be worth showing.
+const REST_MIN_SECS: f64 = 1.0;
+
 pub fn weave_rests(raw: &Arc<Lyrics>, intro: bool, gap: bool, gap_secs: f64) -> Arc<Lyrics> {
     if !raw.synced || (!intro && !gap) {
         return raw.clone();
     }
     let mut lines = Vec::with_capacity(raw.lines.len() + 4);
     let mut prev_timed: Option<f64> = None;
-    for line in &raw.lines {
+    // No rest comes in while a line above is still being sung.
+    let mut sung_to = 0.0_f64;
+    for (ix, line) in raw.lines.iter().enumerate() {
         if let Some(at) = line.at {
             match prev_timed {
                 None if intro && at > gap_secs => lines.push(rest_line(0.0)),
                 Some(prev) if gap && at - prev > gap_secs => {
                     let hold = ((at - prev) * 0.5).min(REST_HOLD_SECS);
-                    lines.push(rest_line(prev + hold));
+                    let from = (prev + hold).max(sung_to);
+                    if from == prev + hold || at - from >= REST_MIN_SECS {
+                        lines.push(rest_line(from));
+                    }
                 }
                 _ => {}
             }
             prev_timed = Some(at);
+
+            for end in line.background.iter().map(|row| row.end).chain([line.end]) {
+                if let Some(end) = end.filter(|end| !strays(&raw.lines, ix, *end)) {
+                    sung_to = sung_to.max(end);
+                }
+            }
         }
         lines.push(line.clone());
     }
@@ -889,16 +1060,121 @@ pub fn rest_line(at: f64) -> Line {
     }
 }
 
+/// How far ahead of its stamp a line lights.
+const LEAD_SECS: f64 = 0.05;
+
+/// The newest line to have started. It only ever moves forward as a song plays, so it holds
+/// the scroll position while older lines may still be lit.
 pub fn active_line(lyrics: &Lyrics, position: f64) -> Option<usize> {
     let mut active = None;
     for (ix, line) in lyrics.lines.iter().enumerate() {
         match line.at {
-            Some(at) if at <= position + 0.05 => active = Some(ix),
+            Some(at) if at <= position + LEAD_SECS => active = Some(ix),
             Some(_) => break,
             None => {}
         }
     }
     active
+}
+
+/// How many later lines a line may be sung across. An end past the start of one more is taken
+/// for a wrong stamp, and the line dims when the next one starts, as one with no end does.
+const MAX_CROSSED: usize = 4;
+
+fn strays(lines: &[Line], ix: usize, end: f64) -> bool {
+    let later = lines.partition_point(|line| line.at <= lines[ix].at);
+
+    lines
+        .get(later + MAX_CROSSED)
+        .and_then(|line| line.at)
+        .is_some_and(|at| at < end)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Backing {
+    /// Neither it nor its line is being sung.
+    Off,
+    /// Its first word is still to come.
+    Waiting,
+    Sung,
+}
+
+/// A line being sung, or one with a background row being sung.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Singing {
+    pub line: usize,
+    pub lit: bool,
+    /// One per background row of the line.
+    pub background: Vec<Backing>,
+}
+
+/// Everything being sung at `position`, in sheet order. The active line is lit, with every
+/// line that shares its stamp and every line before it that hasn't reached its own end.
+pub fn singing(lyrics: &Lyrics, position: f64) -> Vec<Singing> {
+    let lines = &lyrics.lines;
+    let clock = position + LEAD_SECS;
+    let active = active_line(lyrics, position);
+    let started = active.map_or(0, |ix| ix + 1);
+
+    let mut found = Vec::new();
+
+    // A background row can come in just ahead of its line.
+    if let Some(next) = lines.get(started)
+        && next.background.iter().any(|row| row.at <= Some(clock))
+    {
+        found.extend(sung(lines, started, false, true, clock));
+    }
+
+    for ix in (0..started).rev() {
+        let at = lines[ix].at;
+        let later = lines.partition_point(|line| line.at <= at);
+        if started.saturating_sub(later) > MAX_CROSSED {
+            break;
+        }
+
+        // A blank row sharing the stamp would only add a rest mark beside the words.
+        let blank = lines[ix].text.is_empty() && lines[ix].background.is_empty();
+        let together =
+            active == Some(ix) || (!blank && active.is_some_and(|active| lines[active].at == at));
+        found.extend(sung(lines, ix, together, false, clock));
+    }
+    found.reverse();
+
+    found
+}
+
+fn sung(lines: &[Line], ix: usize, together: bool, early: bool, clock: f64) -> Option<Singing> {
+    let line = &lines[ix];
+    let holds = |end: Option<f64>| end.is_some_and(|end| end > clock && !strays(lines, ix, end));
+    let lit = !early && (together || holds(line.end));
+
+    let background: Vec<Backing> = line
+        .background
+        .iter()
+        .map(|row| match row.at <= Some(clock) {
+            _ if !lit && !holds(row.end) => Backing::Off,
+            true => Backing::Sung,
+            false if early => Backing::Off,
+            false => Backing::Waiting,
+        })
+        .collect();
+
+    let any = lit || background.iter().any(|row| *row != Backing::Off);
+    any.then_some(Singing {
+        line: ix,
+        lit,
+        background,
+    })
+}
+
+/// When the line at `ix` gives way with no end of its own: the next stamp after its own.
+pub fn sung_until(lines: &[Line], ix: usize) -> Option<f64> {
+    let at = lines[ix].at;
+    lines[ix + 1..]
+        .iter()
+        .map(|line| line.at)
+        .find(|next| next.is_some() && *next > at)
+        .flatten()
 }
 
 pub fn read_head(line: &Line, position: f64, until: Option<f64>) -> usize {
@@ -1262,6 +1538,41 @@ mod tests {
         assert_ne!(
             store_file(dir, &one),
             store_file(dir, &Subject::remote("subsonic-1|abc"))
+        );
+    }
+
+    fn plain(text: &str) -> String {
+        Lyrics::from_text(text.to_string(), Source::Tag).plain()
+    }
+
+    #[test]
+    fn plain_keeps_the_words_and_the_breaks_between_verses() {
+        let sheet = "[ti:Song]\r\n[offset:100]\r\n\r\n\
+            [00:01.00][v:A]<00:01.00>Bring <00:01.50>me <00:01.90>\r\n\
+            [bg:<00:02.00>ooh <00:02.50>]\r\n[>de]Bring mich\r\n\
+            [00:03.00]v2: 歌[うた] <3\r\n\r\n[00:05.00]second verse\r\n\
+            [00:07.00]\r\n\r\n[00:09.00][Chorus] third\r\n[00:12.00]\r\n";
+        assert_eq!(
+            plain(sheet),
+            "Bring me\nooh\n歌 <3\n\nsecond verse\n\n[Chorus] third"
+        );
+    }
+
+    #[test]
+    fn plain_repeats_a_line_wherever_its_stamps_sing_it() {
+        let sheet = "[00:01.00]one\n\n[00:02.00][00:06.00]chorus\n\n[00:04.00]two";
+        assert_eq!(plain(sheet), "one\n\nchorus\n\ntwo\n\nchorus");
+    }
+
+    #[test]
+    fn plain_takes_the_marks_off_an_unsynced_sheet_and_leaves_its_words() {
+        assert_eq!(
+            plain("[ar:Name]\n[v:A]One\n[bg:ooh]\n[>en]Uno\n\n\n[Chorus: Name]\n two\n"),
+            "One\nooh\n\n[Chorus: Name]\n two"
+        );
+        assert_eq!(
+            plain("just words\nv1: and more"),
+            "just words\nv1: and more"
         );
     }
 

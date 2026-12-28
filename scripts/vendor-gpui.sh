@@ -13,6 +13,7 @@ crates=(
     "gpui 0.2.2 979b45cfa6ec723b6f42330915a1b3769b930d02b2d505f9697f8ca602bee707"
     "gpui-component 0.5.1 d021d46b4088d3d93a57ccdf443da85695a77272108caca2f6fe5369f584966a"
     "blade-graphics 0.7.1 e71cfb73b98eb9f58ee84048aa1bdf4e7497fd20c141b57523499fa066b48fed"
+    "souvlaki 0.8.3 5855c8f31521af07d896b852eaa9eca974ddd3211fc2ae292e58dda8eb129bc8"
 )
 
 checksum() {

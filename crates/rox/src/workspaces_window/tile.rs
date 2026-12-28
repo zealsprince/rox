@@ -4,20 +4,27 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Div, ImageSource, MouseButton, ObjectFit,
-    SharedString, Window, div, img, prelude::*, px, svg,
+    AnyElement, App, Div, ImageSource, MouseButton, ObjectFit, SharedString, Window, div, img,
+    prelude::*, px, relative, rems, svg,
 };
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_panel_kit::plate::{self, Baseline, Face};
+
+use super::hover::Stand;
 
 pub(crate) const FRAME_ASPECT: f32 = 16. / 9.;
 
 /// The body text size the window sets with `text_sm`, in rems.
 const CAPTION_SIZE: f32 = 0.875;
 
+const CAPTION_LINE: f32 = 1.25;
+
+/// The least room the author is shown in, in rems. With less left beside the name it's dropped.
+const AUTHOR_MIN: f32 = 4.5;
+
 const CAPTION: Baseline = Baseline::new(
-    1.25,
+    CAPTION_LINE,
     &[(Face::Mono, plate::MONO_SIZE), (Face::Body, CAPTION_SIZE)],
 );
 
@@ -27,7 +34,9 @@ pub(crate) struct Tile {
     pub author: Option<SharedString>,
     /// The picture and its width over its height.
     pub picture: Option<(ImageSource, f32)>,
-    pub hovered: bool,
+    /// The picture is on its way, so its frame stays empty.
+    pub loading: bool,
+    pub stand: Stand,
     /// Shows the picture in its colours at rest too.
     pub coloured: bool,
     pub width: f32,
@@ -48,7 +57,8 @@ impl Tile {
             title,
             author: None,
             picture: None,
-            hovered: false,
+            loading: false,
+            stand: Stand::default(),
             coloured: false,
             width,
             tag: None,
@@ -68,7 +78,8 @@ pub(crate) fn workspace_tile(
         title,
         author,
         picture,
-        hovered,
+        loading,
+        stand,
         coloured,
         width,
         tag,
@@ -78,8 +89,9 @@ pub(crate) fn workspace_tile(
     } = tile;
 
     // The one in use keeps its colour, the rest take theirs under the pointer.
-    let lit = hovered || marked || coloured;
-    let frame_height = (width / FRAME_ASPECT).round();
+    let colour = if marked || coloured { 1. } else { stand.glow };
+    let bright = if marked { 1. } else { stand.glow };
+    let frame_height = frame_height(width);
     let picture = div()
         .w_full()
         .h(px(frame_height))
@@ -88,43 +100,35 @@ pub(crate) fn workspace_tile(
         .overflow_hidden()
         .bg(palette::bg_control())
         .map(|d| match picture {
-            Some((source, aspect)) if width / aspect > frame_height => {
-                let height = (width / aspect).round();
-                let pan = height - frame_height;
-                // Exact aspect, whole pixels: Cover's ratio check jitters while panning.
-                let frame = move |offset: f32| {
-                    img(source.clone())
-                        .absolute()
-                        .left(px(0.))
-                        .top(px(-offset))
-                        .w_full()
-                        .h(px(height))
-                        .object_fit(ObjectFit::Fill)
-                        .grayscale(!lit)
+            Some((source, aspect)) => {
+                let (_, height) = drawn(width, aspect);
+                let top = -((height - frame_height) * stand.pan).round();
+                let layer = |grey: bool| {
+                    let picture = img(source.clone()).grayscale(grey);
+                    if height > frame_height {
+                        // Exact aspect, whole pixels: Cover's ratio check jitters while panning.
+                        picture
+                            .absolute()
+                            .left(px(0.))
+                            .top(px(top))
+                            .w_full()
+                            .h(px(height))
+                            .object_fit(ObjectFit::Fill)
+                    } else {
+                        picture
+                            .absolute()
+                            .inset_0()
+                            .size_full()
+                            .overflow_hidden()
+                            .object_fit(ObjectFit::Cover)
+                    }
                 };
-                if hovered && !rox_core::settings::reduce_motion() {
-                    let duration = Duration::from_secs_f32((pan / 12.).clamp(4., 16.));
-                    d.child(
-                        frame(0.).with_animation(
-                            "pan",
-                            Animation::new(duration)
-                                .repeat()
-                                .with_easing(|t| 0.5 - 0.5 * (t * std::f32::consts::TAU).cos()),
-                            move |el, delta| el.top(px(-(delta * pan).round())),
-                        ),
-                    )
-                } else {
-                    d.child(frame(0.))
-                }
+
+                d.when(colour < 1., |d| d.child(layer(true)))
+                    .when(colour > 0., |d| d.child(layer(false).opacity(colour)))
             }
 
-            Some((source, _)) => d.child(
-                img(source)
-                    .size_full()
-                    .overflow_hidden()
-                    .object_fit(ObjectFit::Cover)
-                    .grayscale(!lit),
-            ),
+            None if loading => d,
 
             None => d.flex().items_center().justify_center().child(
                 svg()
@@ -148,9 +152,54 @@ pub(crate) fn workspace_tile(
                     .absolute()
                     .top(tokens::SPACE_XS)
                     .right(tokens::SPACE_XS)
+                    .opacity(stand.glow)
                     // The tile under them applies on a press.
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(over),
+            )
+        });
+
+    // The name keeps its room and the author takes what's left, so the row stays one line. An
+    // author with no room beside the name wraps to a second line, which is cut off.
+    let words = div()
+        .flex_1()
+        .min_w_0()
+        .h(rems(CAPTION_LINE))
+        .overflow_hidden()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_start()
+        .content_start()
+        .gap_x(tokens::SPACE_SM)
+        .child(
+            CAPTION.set(
+                div()
+                    .flex_none()
+                    .max_w(relative(1.))
+                    .truncate()
+                    .text_color(palette::mix(
+                        palette::text_muted(),
+                        palette::text_bright(),
+                        bright,
+                    ))
+                    .child(title),
+                Face::Body,
+                CAPTION_SIZE,
+            ),
+        )
+        .when_some(author, |d, author| {
+            d.child(
+                CAPTION.set(
+                    plate::mono_label()
+                        .flex_1()
+                        .min_w(rems(AUTHOR_MIN))
+                        .truncate()
+                        .text_color(palette::text_faint())
+                        .child(rox_i18n::t!("welcome-tile-by", author = author.to_string())),
+                    Face::Mono,
+                    plate::MONO_SIZE,
+                ),
             )
         });
 
@@ -161,40 +210,19 @@ pub(crate) fn workspace_tile(
             CAPTION.set(
                 plate::mono_label()
                     .flex_none()
-                    .when(hovered || marked, |d| d.text_color(palette::accent()))
+                    .text_color(palette::mix(
+                        palette::text_muted(),
+                        palette::accent(),
+                        bright,
+                    ))
                     .child(plate::number(index)),
                 Face::Mono,
                 plate::MONO_SIZE,
             ),
         )
-        .child(
-            CAPTION.set(
-                div()
-                    .min_w_0()
-                    .text_color(if hovered || marked {
-                        palette::text_bright()
-                    } else {
-                        palette::text_muted()
-                    })
-                    .child(title),
-                Face::Body,
-                CAPTION_SIZE,
-            ),
-        )
-        .when_some(author, |d, author| {
-            d.child(
-                CAPTION.set(
-                    plate::mono_label()
-                        .min_w_0()
-                        .text_color(palette::text_faint())
-                        .child(rox_i18n::t!("welcome-tile-by", author = author.to_string())),
-                    Face::Mono,
-                    plate::MONO_SIZE,
-                ),
-            )
-        })
+        .child(words)
         .when_some(tag, |d, tag| {
-            d.child(div().flex_1().min_w(tokens::SPACE_XS)).child(
+            d.child(
                 CAPTION.set(
                     plate::mono_label()
                         .flex_none()
@@ -217,7 +245,7 @@ pub(crate) fn workspace_tile(
         .flex_none()
         .gap(tokens::SPACE_XS)
         .cursor_pointer()
-        .hover(|d| d.opacity(0.85))
+        .opacity(1. - 0.15 * stand.glow)
         .on_mouse_down(MouseButton::Left, on_click)
         .child(picture)
         .child(match foot {
@@ -228,6 +256,30 @@ pub(crate) fn workspace_tile(
                 .into_any_element(),
             None => caption.into_any_element(),
         })
+}
+
+fn frame_height(width: f32) -> f32 {
+    (width / FRAME_ASPECT).round()
+}
+
+/// The size a picture of this aspect is drawn at in a tile this wide: across the frame, or as tall
+/// as it where that would leave a gap.
+pub(crate) fn drawn(width: f32, aspect: f32) -> (f32, f32) {
+    let frame_height = frame_height(width);
+    let height = (width / aspect).round();
+
+    if height > frame_height {
+        (width, height)
+    } else {
+        (frame_height * aspect, frame_height)
+    }
+}
+
+/// One pan down a picture and back, at a pace set by how much of it the frame leaves out.
+pub(crate) fn pan_cycle(width: f32, aspect: f32) -> Duration {
+    let hidden = drawn(width, aspect).1 - frame_height(width);
+
+    Duration::from_secs_f32((hidden / 12.).clamp(4., 16.))
 }
 
 /// How many tiles go across `across` and how wide each is.

@@ -46,6 +46,8 @@ pub(crate) struct GridCore {
     pub(crate) select_due: bool,
     /// A picked tile to glide to once the grid knows how many lanes it has.
     pub(crate) follow_cell: Option<usize>,
+    /// The tile in `follow_cell` is put in place without the glide.
+    place_cell: bool,
     /// When the user last scrolled, pressed or typed in the grid.
     pub(crate) handled_at: Option<Instant>,
     pub(crate) dim_fading: bool,
@@ -85,6 +87,7 @@ impl GridCore {
             playing: false,
             select_due: false,
             follow_cell: None,
+            place_cell: false,
             handled_at: None,
             dim_fading: false,
             tile_scrub: ScrubState::default(),
@@ -259,7 +262,15 @@ impl GridCore {
         true
     }
 
-    /// Turns a picked tile into a glide once the grid has been laid out.
+    /// Has the grid come on screen with the playing tile in place.
+    pub(crate) fn open_on_playing(&mut self) {
+        self.select_due = false;
+        self.glide_to = None;
+        self.follow_cell = self.playing_ix;
+        self.place_cell = true;
+    }
+
+    /// Scrolls to a picked tile once the grid has been laid out.
     pub(crate) fn settle_follow(&mut self, lanes: usize) {
         if self.cross <= px(0.) {
             return;
@@ -267,7 +278,14 @@ impl GridCore {
         if let Some(ix) = self.follow_cell.take() {
             self.letter_hold = None;
             self.restore = None;
-            self.glide_to = Some(ix / lanes.max(1));
+
+            let line = ix / lanes.max(1);
+            if std::mem::take(&mut self.place_cell) {
+                self.scroll
+                    .scroll_to_item_strict(line, ScrollStrategy::Center);
+            } else {
+                self.glide_to = Some(line);
+            }
         }
     }
 
@@ -433,6 +451,17 @@ pub(crate) fn albums_among(projection: &Projection, rows: &[u32]) -> u32 {
     albums
 }
 
+/// The one source `rows` come from, `sources` giving each row's. None when they come from
+/// several.
+pub(crate) fn only_source(sources: &[u32], rows: &[u32]) -> Option<u32> {
+    let (first, rest) = rows.split_first()?;
+    let source = sources[*first as usize];
+
+    rest.iter()
+        .all(|&row| sources[row as usize] == source)
+        .then_some(source)
+}
+
 /// The jump rail over tiles of `units` in `order`, `tiles` being each tile's unit as the
 /// tiles run. An order with no scale to mark gives none.
 pub(crate) fn rail(
@@ -570,7 +599,17 @@ mod tests {
 
     use gpui::{EntityId, px};
 
-    use super::{GridCore, HANDS_ON};
+    use super::{GridCore, HANDS_ON, only_source};
+
+    #[test]
+    fn an_album_has_a_source_only_when_all_its_tracks_share_it() {
+        let sources = [0, 7, 7, 0];
+
+        assert_eq!(only_source(&sources, &[1, 2]), Some(7));
+        assert_eq!(only_source(&sources, &[2]), Some(7));
+        assert_eq!(only_source(&sources, &[0, 1, 2]), None);
+        assert_eq!(only_source(&sources, &[]), None);
+    }
 
     fn core() -> GridCore {
         let mut core = GridCore::new(EntityId::from(1u64), None, Vec::new());
@@ -599,6 +638,27 @@ mod tests {
         assert_eq!(core.follow_cell, None);
 
         assert!(!core.pick_playing(), "nothing is due after the pick");
+    }
+
+    #[test]
+    fn a_grid_opened_on_the_playing_tile_never_glides() {
+        let mut core = core();
+        core.glide_to = Some(3);
+        core.open_on_playing();
+        assert!(!core.pick_playing(), "the jump made the pick");
+
+        core.settle_follow(4);
+        assert_eq!(core.scroll.deferred_item_index(), None, "no layout yet");
+
+        core.cross = px(600.);
+        core.settle_follow(4);
+        assert_eq!(core.scroll.deferred_item_index(), Some(1));
+        assert_eq!(core.glide_to, None);
+
+        // The next pick glides again.
+        core.follow_cell = Some(9);
+        core.settle_follow(4);
+        assert_eq!(core.glide_to, Some(2));
     }
 
     #[test]

@@ -19,6 +19,7 @@ use rox_library::cue::{Origin, Span, TrackKey};
 use rox_library::embeddings;
 use rox_library::listen_time::Context as ListenContext;
 use rox_library::locator::Locator;
+use rox_library::medley::{self, Medley};
 use rox_library::song;
 use rox_library::store;
 use rox_playback::IcyTitle;
@@ -45,7 +46,9 @@ use rox_playback::shared::{QueueEntry, QueueSnapshot, Shared};
 use rox_viz::AudioFeed;
 
 use crate::catalog::Library;
+use crate::grouping_adds::Beside;
 use crate::pending_play::{LateOpen, PendingPlay, Then, late_open};
+use crate::play_error::PlayError;
 use crate::player_file::{self, Kept, OnFile};
 pub use crate::queue_context::Shown;
 use crate::queue_context::{EntryFrom, QueueContext};
@@ -379,7 +382,7 @@ impl Session {
         stop_after: bool,
         paused_at: Option<f64>,
         crossfade: (f32, bool),
-        speed: (f32, bool),
+        pace: (f32, bool, f32),
         rule: gain::GainRule,
         feed: Arc<AudioFeed>,
     ) -> Result<Session, String> {
@@ -414,8 +417,10 @@ impl Session {
             secs: crossfade.0,
             albums: crossfade.1,
         });
-        let _ = tx.send(Cmd::SetKeepPitch(speed.1));
-        let _ = tx.send(Cmd::SetSpeed(f64::from(speed.0)));
+        let (speed, keep_pitch, pitch) = pace;
+        let _ = tx.send(Cmd::SetKeepPitch(keep_pitch));
+        let _ = tx.send(Cmd::SetSpeed(f64::from(speed)));
+        let _ = tx.send(Cmd::SetPitch(f64::from(pitch)));
         let _ = tx.send(Cmd::SetGainRule(rule));
 
         let _ = tx.send(Cmd::ChainPush(Box::new(Eq::new(eq_params().clone()))));
@@ -458,6 +463,7 @@ fn replaces_queue(keys: &[TrackKey]) -> bool {
 
 struct QueueMeta {
     groups: Vec<Option<u64>>,
+    medleys: Vec<Option<Medley>>,
     gains: Vec<gain::ReplayGain>,
     ids: Vec<Option<i64>>,
     spans: Vec<Option<Span>>,
@@ -495,12 +501,19 @@ fn album_starts(groups: &[Option<u64>]) -> Vec<usize> {
         .collect()
 }
 
+/// Where each unit of a shuffle that keeps medleys together begins.
+fn medley_starts(medleys: &[Option<Medley>]) -> Vec<usize> {
+    let units = medley::split(medleys);
+    units.iter().map(|unit| unit[0]).collect()
+}
+
 fn resolve_queue_meta(
     conn: Option<&rox_library::rusqlite::Connection>,
     keys: &[TrackKey],
 ) -> QueueMeta {
     let mut meta = QueueMeta {
         groups: Vec::with_capacity(keys.len()),
+        medleys: Vec::with_capacity(keys.len()),
         gains: Vec::with_capacity(keys.len()),
         ids: Vec::with_capacity(keys.len()),
         spans: Vec::with_capacity(keys.len()),
@@ -514,6 +527,7 @@ fn resolve_queue_meta(
             .unwrap_or_default();
         let rg = row.replay_gain;
         meta.groups.push(row.group);
+        meta.medleys.push(row.medley);
         meta.gains.push(gain::ReplayGain {
             track_db: rg.track_db,
             track_peak: rg.track_peak,
@@ -756,6 +770,12 @@ struct TracksHeard {
     count: u64,
 }
 
+fn passed(refused_at: Option<usize>, playing: Option<usize>) -> bool {
+    refused_at
+        .zip(playing)
+        .is_some_and(|(refused, playing)| playing > refused)
+}
+
 impl TracksHeard {
     /// The number of the track at `entry`, which stays the same for as long as that entry plays.
     fn note(&mut self, entry: Option<EntryRef>) -> Option<u64> {
@@ -822,12 +842,13 @@ pub struct PlayerView {
     pub continuation: continuation::Mode,
     pub crossfade_secs: f32,
     pub speed: f32,
+    pub pitch: f32,
     pub stop_after: bool,
     pub ab: AbState,
     pub sleep_remaining_secs: Option<u64>,
     pub muted: bool,
     pub volume: f32,
-    pub error: Option<SharedString>,
+    pub error: Option<PlayError>,
     pub fade: Option<FadeView>,
     pub title_rev: u64,
 }
@@ -959,7 +980,9 @@ pub struct Player {
     /// The last session's stream on its way out. The next open waits for it on its own thread.
     released: Option<output::Released>,
     open_ids: u64,
-    error: Option<SharedString>,
+    error: Option<PlayError>,
+    /// The place in the queue of the track the last refusal was about.
+    refused_at: Option<usize>,
     feed: Arc<AudioFeed>,
     tracks_heard: TracksHeard,
     settings: Settings,
@@ -972,8 +995,12 @@ pub struct Player {
     stop_after: bool,
     ab_pending_a: Option<(TrackKey, f64)>,
     sleep: Option<Instant>,
+    /// How long the running sleep timer was set for.
+    sleep_set: Option<Duration>,
     similar_skips: u32,
     last_skip: Option<Instant>,
+    /// The session plays its queue as given, whatever shuffle is set to, until shuffle is changed.
+    in_order: bool,
     reseeded_at: Option<usize>,
     skip_reseed: SkipReseed,
     follow_rate: Option<u32>,
@@ -1011,7 +1038,7 @@ impl Player {
         let ceiling = rox_core::settings::volume_ceiling();
         if settings.session.volume > ceiling {
             settings.session.volume = ceiling;
-            Settings::update(move |s| s.session.volume = ceiling);
+            update_settings(move |s| s.session.volume = ceiling);
         }
 
         Self::with_settings(settings, cx)
@@ -1038,6 +1065,7 @@ impl Player {
             released: None,
             open_ids: 0,
             error: None,
+            refused_at: None,
             feed: Arc::new(AudioFeed::new()),
             tracks_heard: TracksHeard::default(),
             on_file: OnFile::new(player_file::PLAYBACK, &settings),
@@ -1050,8 +1078,10 @@ impl Player {
             stop_after: false,
             ab_pending_a: None,
             sleep: None,
+            sleep_set: None,
             similar_skips: 0,
             last_skip: None,
+            in_order: false,
             reseeded_at: None,
             skip_reseed: SkipReseed::Idle,
             follow_rate: None,
@@ -1210,14 +1240,17 @@ impl Player {
             return;
         }
 
-        // Only an album has to start at its first track, so only then is the queue read here.
+        // Only an album or a medley has to start at its first track, so only then is the queue
+        // read here.
         let albums = self.shuffle_mode() == ShuffleMode::Albums;
-        let read = albums.then(|| Prefetched {
+        let medleys = self.shuffles_medleys();
+        let read = (albums || medleys).then(|| Prefetched {
             meta: self.queue_meta_for(&queue),
             locators: self.locators_for(&queue),
         });
 
         let mut starts = match &read {
+            Some(read) if medleys => medley_starts(&read.meta.medleys),
             Some(read) => album_starts(&read.meta.groups),
             None => (0..queue.len()).collect(),
         };
@@ -1231,6 +1264,19 @@ impl Player {
     /// already behind it.
     pub fn play_whole_from(&mut self, queue: Vec<TrackKey>, start: usize, cx: &mut Context<Self>) {
         self.play_carrying(queue, start, false, None, Vec::new(), cx);
+    }
+
+    /// As [`Self::play_whole`], in the order given even with shuffle on. The setting stays as it
+    /// is, and changing it shuffles what's left.
+    pub fn play_in_order(&mut self, queue: Vec<TrackKey>, cx: &mut Context<Self>) {
+        if queue.is_empty() {
+            return;
+        }
+
+        let replaced = self.replaced_queue();
+        self.start_session(queue, 0, None, Vec::new(), true, cx);
+        self.in_order = true;
+        self.settle_play(0, Vec::new(), replaced, cx);
     }
 
     fn play_carrying(
@@ -1247,15 +1293,30 @@ impl Player {
         }
 
         let start = start.min(queue.len() - 1);
+        let replaced = self.replaced_queue();
+        self.start_session_with(queue, start, leads, None, Vec::new(), false, prefetched, cx);
+        self.settle_play(start, queued, replaced, cx);
+    }
+
+    /// The undo step for the queue a new play is about to replace.
+    fn replaced_queue(&mut self) -> Option<Op> {
         let heard = self.unheard_pick().is_none();
 
         // A play that never got its output passes on the step for the queue it had replaced.
-        let replaced = match self.order_model() {
+        match self.order_model() {
             Some(order) => order.rebuild_back(heard),
             None => self.pending.as_mut().and_then(PendingPlay::take_replaced),
-        };
-        self.start_session_with(queue, start, leads, None, Vec::new(), false, prefetched, cx);
+        }
+    }
 
+    /// Finishes a play that just started its session, or leaves that to the output's landing.
+    fn settle_play(
+        &mut self,
+        start: usize,
+        queued: Vec<TrackKey>,
+        replaced: Option<Op>,
+        cx: &mut Context<Self>,
+    ) {
         if self.session.is_some() {
             self.finish_play_at(start, queued, replaced, cx);
         } else if let Some(pending) = self.pending.as_mut() {
@@ -1687,6 +1748,27 @@ impl Player {
         self.record_queue(undo.into_iter().collect(), None);
     }
 
+    /// What's on both sides of the place [`Player::play_next`] or [`Player::enqueue`] adds at.
+    pub fn beside_add(&self, next: bool) -> Beside {
+        let after = match next {
+            true => self.playing_after(),
+            false => self.enqueue_after(),
+        };
+        let (Some(session), Some(after)) = (self.session.as_ref(), after) else {
+            return Beside::default();
+        };
+
+        let snap = session.shared.queue_snapshot();
+        let Some(at) = snap.entries.iter().position(|entry| entry.id == after) else {
+            return Beside::default();
+        };
+        let (before, rest) = snap.entries.split_at(at + 1);
+        Beside {
+            before: before.iter().rev().map(|e| self.pool_id(e.idx)).collect(),
+            after: rest.iter().map(|e| self.pool_id(e.idx)).collect(),
+        }
+    }
+
     fn audible_index(&self, snap: &QueueSnapshot) -> Option<usize> {
         let now = self.now_playing()?;
         snap.place_of(now.audible_idx)
@@ -1853,6 +1935,7 @@ impl Player {
             after,
             locators,
             groups,
+            medleys: meta.medleys,
             gains: meta.gains,
             spans: meta.spans,
             explicit,
@@ -2254,6 +2337,7 @@ impl Player {
         self.continued_rev = None;
         self.rewinding = false;
 
+        self.in_order = false;
         self.reseeded_at = None;
         self.skip_reseed = SkipReseed::Idle;
         self.song_start = None;
@@ -2488,7 +2572,7 @@ impl Player {
             pending.limit = None;
         }
 
-        self.error = Some(error);
+        self.error = Some(error.into());
         cx.notify();
     }
 
@@ -2531,7 +2615,8 @@ impl Player {
             Some(read) => (read.meta, read.locators),
             None => (self.queue_meta_for(&queue), self.locators_for(&queue)),
         };
-        let (groups, gains, spans) = (meta.groups, meta.gains, meta.spans);
+        let (groups, medleys) = (meta.groups, meta.medleys);
+        let (gains, spans) = (meta.gains, meta.spans);
         let prime = paused_at.map(|secs| {
             let offset = spans
                 .get(start)
@@ -2558,6 +2643,9 @@ impl Player {
                 leads,
                 explicit,
                 groups,
+                medleys,
+                keep_medleys: self.keep_groupings(),
+                gathers: !preserve_order && self.shuffles_medleys(),
                 gains,
                 spans,
                 live_buffer_secs: clamp_live_buffer_secs(self.settings.live_buffer_secs),
@@ -2572,7 +2660,7 @@ impl Player {
             self.stop_after,
             paused_at,
             (self.settings.crossfade_secs, self.settings.crossfade_albums),
-            (self.speed(), self.settings.speed_keep_pitch),
+            (self.speed(), self.settings.speed_keep_pitch, self.pitch()),
             self.settings.replay_gain.rule(),
             self.feed.clone(),
         ) {
@@ -2620,7 +2708,7 @@ impl Player {
 
             Err(e) => {
                 log::warn!("audio output: {e}");
-                self.error = Some(rox_i18n::t!("player-error-output", reason = e));
+                self.error = Some(rox_i18n::t!("player-error-output", reason = e).into());
             }
         }
         cx.notify();
@@ -2696,6 +2784,7 @@ impl Player {
                     this.track_song_start();
                     this.track_resume();
                     this.take_refusal(cx);
+                    this.pass_refusal(cx);
                     this.take_failure(cx);
                     this.take_stop_fired(cx);
                     this.swap_moved_audible(cx);
@@ -2833,6 +2922,13 @@ impl Player {
         };
 
         let order = self.queue_order();
+        let medleys = self.keep_groupings()
+            && !matches!(seed.scope, continuation::Scope::Provided(_))
+            && (mode == continuation::Mode::Weighted
+                || matches!(
+                    order,
+                    continuation::Order::Random | continuation::Order::Similar
+                ));
         self.continuing = true;
         self.continued_rev = Some(rev);
         cx.notify();
@@ -2843,7 +2939,15 @@ impl Player {
                 .background_executor()
                 .spawn(async move {
                     let conn = store::open(&db_path).ok()?;
-                    Some(continuation::draw(mode, order, &conn, &seed))
+                    let mut picks = continuation::draw(mode, order, &conn, &seed);
+                    if order == continuation::Order::Random {
+                        shuffle_slice(&mut picks);
+                    }
+
+                    Some(match medleys {
+                        true => continuation::keep_medleys(&conn, &seed, &picks),
+                        false => picks,
+                    })
                 })
                 .await
                 .unwrap_or_default();
@@ -2895,14 +2999,11 @@ impl Player {
             log::info!("continuation: {} had nothing left", mode.label());
             return;
         }
-        let mut resolved = self.resolve_picks(&picks);
+        let resolved = self.resolve_picks(&picks);
         if resolved.is_empty() {
             return;
         }
 
-        if self.settings.session.shuffle && self.shuffle_mode() == ShuffleMode::Random {
-            shuffle_slice(&mut resolved);
-        }
         let (keys, groups): (Vec<TrackKey>, Vec<Option<u64>>) = resolved.into_iter().unzip();
 
         let ids = self.splice(None, keys, Some(groups), false, false, None, false, cx);
@@ -2954,7 +3055,9 @@ impl Player {
     }
 
     fn similar_order(&self) -> bool {
-        self.settings.session.shuffle && self.shuffle_mode() == ShuffleMode::Similar
+        !self.in_order
+            && self.settings.session.shuffle
+            && self.shuffle_mode() == ShuffleMode::Similar
     }
 
     /// What happens once everything in the queue has played.
@@ -3022,7 +3125,7 @@ impl Player {
             self.last_continuation = mode;
         }
         self.continued_rev = None;
-        Settings::update(move |s| s.session.continuation = mode);
+        update_settings(move |s| s.session.continuation = mode);
         cx.notify();
     }
 
@@ -3407,7 +3510,7 @@ impl Player {
         }
 
         self.halt(cx);
-        self.error = Some(rox_i18n::t!("player-error-device-lost").to_string().into());
+        self.error = Some(rox_i18n::t!("player-error-device-lost").into());
         cx.notify();
     }
 
@@ -3564,11 +3667,12 @@ impl Player {
     /// Takes the playing record in hand. From here it plays where [`Self::scratch_turn`] puts
     /// it, backwards included, until [`Self::scratch_let_go`]. False with nothing loaded.
     pub fn scratch_take(&self) -> bool {
-        let Some(scratch) = self.scratch() else {
+        let Some((session, scratch)) = self.session.as_ref().zip(self.scratch()) else {
             return false;
         };
 
         scratch.take();
+        session.shared.rouse();
         self.send(Cmd::Scratch);
         true
     }
@@ -3699,8 +3803,31 @@ impl Player {
         }
         self.settings.speed_keep_pitch = on;
         self.send(Cmd::SetKeepPitch(on));
-        Settings::update(move |s| s.speed_keep_pitch = on);
+        update_settings(move |s| s.speed_keep_pitch = on);
         cx.notify();
+    }
+
+    /// How far the pitch is shifted, in semitones. With Keep Pitch on it's the whole change,
+    /// and with it off it adds to the one the speed makes.
+    pub fn pitch(&self) -> f32 {
+        pace::clamp_pitch(f64::from(self.settings.pitch)) as f32
+    }
+
+    pub fn set_pitch(&mut self, semitones: f32, cx: &mut Context<Self>) {
+        let semitones = pace::clamp_pitch(f64::from(semitones)) as f32;
+        if self.settings.pitch == semitones {
+            return;
+        }
+
+        self.settings.pitch = semitones;
+        self.send(Cmd::SetPitch(f64::from(semitones)));
+        self.persist_playback_soon(cx);
+        cx.notify();
+    }
+
+    /// Moves the shift by a number of semitones, stopping at either end of the range.
+    pub fn step_pitch(&mut self, steps: f64, cx: &mut Context<Self>) {
+        self.set_pitch(pace::step_pitch(f64::from(self.pitch()), steps) as f32, cx);
     }
 
     pub fn set_crossfade_albums(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -3709,7 +3836,7 @@ impl Player {
         }
         self.settings.crossfade_albums = on;
         self.send_crossfade();
-        Settings::update(move |s| s.crossfade_albums = on);
+        update_settings(move |s| s.crossfade_albums = on);
         cx.notify();
     }
 
@@ -3778,7 +3905,7 @@ impl Player {
         }
         self.settings.replay_gain.mode = mode;
         self.send_gain_rule();
-        Settings::update(move |s| s.replay_gain.mode = mode);
+        update_settings(move |s| s.replay_gain.mode = mode);
 
         rox_core::settings::set_gain_mode(mode, cx);
         cx.notify();
@@ -3811,7 +3938,7 @@ impl Player {
             return;
         }
         self.settings.replay_gain.save = save;
-        Settings::update(move |s| s.replay_gain.save = save);
+        update_settings(move |s| s.replay_gain.save = save);
         cx.notify();
     }
 
@@ -3820,7 +3947,7 @@ impl Player {
             return;
         }
         self.settings.replay_gain.auto = auto;
-        Settings::update(move |s| s.replay_gain.auto = auto);
+        update_settings(move |s| s.replay_gain.auto = auto);
         cx.notify();
     }
 
@@ -3861,7 +3988,7 @@ impl Player {
             return;
         }
         self.settings.output.exclusive = on;
-        Settings::update(move |s| s.output.exclusive = on);
+        update_settings(move |s| s.output.exclusive = on);
 
         self.refused_rates.clear();
         self.rebuild_session(cx);
@@ -3878,7 +4005,7 @@ impl Player {
         } else {
             self.settings.output.device = device.clone();
         }
-        Settings::update(move |s| {
+        update_settings(move |s| {
             if exclusive {
                 s.output.exclusive_device = device;
             } else {
@@ -3895,7 +4022,7 @@ impl Player {
             return;
         }
         self.settings.output.rate = rate;
-        Settings::update(move |s| s.output.rate = rate);
+        update_settings(move |s| s.output.rate = rate);
         self.refused_rates.clear();
         self.follow_rate = None;
         self.rebuild_session(cx);
@@ -3907,7 +4034,7 @@ impl Player {
             return;
         }
         self.settings.output.format = format.clone();
-        Settings::update(move |s| s.output.format = format);
+        update_settings(move |s| s.output.format = format);
         self.rebuild_session(cx);
         cx.notify();
     }
@@ -3917,7 +4044,7 @@ impl Player {
             return;
         }
         self.settings.output.period_ms = ms;
-        Settings::update(move |s| s.output.period_ms = ms);
+        update_settings(move |s| s.output.period_ms = ms);
         self.rebuild_session(cx);
         cx.notify();
     }
@@ -4230,7 +4357,7 @@ impl Player {
 
     fn skip(&mut self, cx: &mut Context<Self>) {
         self.send(Cmd::Next);
-        if !self.settings.session.shuffle || self.shuffle_mode() != ShuffleMode::Similar {
+        if !self.similar_order() {
             return;
         }
 
@@ -4601,7 +4728,7 @@ impl Player {
                 }
 
                 let (player, on_file) = (&this.settings, &this.on_file);
-                Settings::update(|s| {
+                update_settings(|s| {
                     s.session.volume = player.session.volume;
                     s.session.muted = player.session.muted;
                     on_file.put(s, player);
@@ -4617,7 +4744,7 @@ impl Player {
         let muted = !self.settings.session.muted;
         self.settings.session.muted = muted;
         self.send(Cmd::Volume(self.effective_volume()));
-        Settings::update(move |s| s.session.muted = muted);
+        update_settings(move |s| s.session.muted = muted);
         cx.notify();
     }
 
@@ -4638,9 +4765,37 @@ impl Player {
             return;
         }
         self.settings.session.shuffle_mode = mode;
-        Settings::update(move |s| s.session.shuffle_mode = mode);
+        update_settings(move |s| s.session.shuffle_mode = mode);
         if self.settings.session.shuffle {
             self.apply_shuffle_order(cx);
+        }
+        cx.notify();
+    }
+
+    /// Whether tracks of one album with the same Grouping stay together in a shuffle.
+    pub fn keep_groupings(&self) -> bool {
+        self.settings.session.keep_groupings
+    }
+
+    /// Whether the shuffle that's on keeps them together. An album shuffle keeps whole albums.
+    pub fn shuffles_medleys(&self) -> bool {
+        self.keep_groupings() && self.shuffle() && self.shuffle_mode() != ShuffleMode::Albums
+    }
+
+    pub fn set_keep_groupings(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.settings.session.keep_groupings == on {
+            return;
+        }
+        self.settings.session.keep_groupings = on;
+        update_settings(move |s| s.session.keep_groupings = on);
+
+        self.send(Cmd::SetKeepMedleys(on));
+        if self.shuffle() && !self.in_order {
+            match self.shuffle_mode() {
+                ShuffleMode::Random => self.send(Cmd::SetShuffle(true)),
+                ShuffleMode::Similar => self.order_tail_by_similarity(1, None, false, cx),
+                ShuffleMode::Albums => {}
+            }
         }
         cx.notify();
     }
@@ -4655,13 +4810,13 @@ impl Player {
         }
         self.settings.session.shuffle = on;
         self.send(Cmd::SetShuffle(on));
-        Settings::update(move |s| s.session.shuffle = on);
+        update_settings(move |s| s.session.shuffle = on);
     }
 
     pub fn shuffle_in_mode(&mut self, mode: ShuffleMode, cx: &mut Context<Self>) {
         self.settings.session.shuffle_mode = mode;
         self.settings.session.shuffle = true;
-        Settings::update(move |s| {
+        update_settings(move |s| {
             s.session.shuffle_mode = mode;
             s.session.shuffle = true;
         });
@@ -4674,7 +4829,7 @@ impl Player {
             return;
         }
         self.settings.session.shuffle = on;
-        Settings::update(move |s| s.session.shuffle = on);
+        update_settings(move |s| s.session.shuffle = on);
         if on {
             self.apply_shuffle_order(cx);
         } else {
@@ -4691,6 +4846,8 @@ impl Player {
     }
 
     fn apply_shuffle_order(&mut self, cx: &mut Context<Self>) {
+        self.in_order = false;
+
         match self.shuffle_mode() {
             ShuffleMode::Random => self.send(Cmd::SetShuffle(true)),
             ShuffleMode::Albums => self.send(Cmd::ShuffleGroups),
@@ -4885,6 +5042,7 @@ impl Player {
 
     pub fn set_sleep(&mut self, after: Option<Duration>, cx: &mut Context<Self>) {
         self.sleep = after.map(|after| Instant::now() + after);
+        self.sleep_set = after;
         cx.notify();
     }
 
@@ -4892,6 +5050,11 @@ impl Player {
         let now = Instant::now();
         self.sleep
             .map(|ends_at| ends_at.saturating_duration_since(now))
+    }
+
+    /// How long the running sleep timer was set for, None with none running.
+    pub fn sleep_set_for(&self) -> Option<Duration> {
+        self.sleep.and(self.sleep_set)
     }
 
     fn tick_sleep(&mut self, cx: &mut Context<Self>) {
@@ -4912,7 +5075,7 @@ impl Player {
         };
         self.settings.session.set_loop_mode(mode);
         self.send(Cmd::SetLoop(mode));
-        Settings::update(|s| s.session.set_loop_mode(mode));
+        update_settings(|s| s.session.set_loop_mode(mode));
         cx.notify();
     }
 
@@ -4933,12 +5096,33 @@ impl Player {
             return;
         };
 
-        let Some(reason) = session.shared.take_refusal() else {
+        let Some((idx, refused)) = session.shared.take_refusal() else {
             return;
         };
 
-        self.error = Some(rox_i18n::t!("player-stream-refused", reason = reason));
+        let source = session.queue.get(idx).map(|key| &*key.source);
+        self.error = Some(PlayError::refused(source, refused));
+        self.refused_at = Some(idx);
         cx.notify();
+    }
+
+    /// Drops a refusal once a track after the refused one plays, so it isn't what the queue ends
+    /// on, and one about a plugin that wasn't running once it runs.
+    fn pass_refusal(&mut self, cx: &mut Context<Self>) {
+        let playing = self
+            .session
+            .as_ref()
+            .and_then(|session| session.shared.position(session.device_rate))
+            .map(|(idx, _)| idx);
+        let Some(refusal) = self.error.as_ref().and_then(|e| e.refusal.as_ref()) else {
+            return;
+        };
+
+        let back = refusal.off && crate::plugins::is_up(&refusal.source);
+        if back || passed(self.refused_at, playing) {
+            self.error = None;
+            cx.notify();
+        }
     }
 
     fn take_failure(&mut self, cx: &mut Context<Self>) {
@@ -4951,14 +5135,19 @@ impl Player {
         };
 
         let (title, body) = failure_lines(&failure);
-        self.error = Some(format!("{title}. {body}").into());
+        self.error = Some(SharedString::from(format!("{title}. {body}")).into());
 
         cx.emit(PlayFailed(failure));
         cx.notify();
     }
 
     pub fn error(&self) -> Option<SharedString> {
-        self.error.clone()
+        self.error.as_ref().map(|error| error.line.clone())
+    }
+
+    /// [`Player::error`] with its parts.
+    pub fn play_error(&self) -> Option<&PlayError> {
+        self.error.as_ref()
     }
 
     pub fn view(&self) -> PlayerView {
@@ -4975,12 +5164,13 @@ impl Player {
             continuation: self.continuation_mode(),
             crossfade_secs: self.crossfade_secs(),
             speed: self.speed(),
+            pitch: self.pitch(),
             stop_after: self.stop_after(),
             ab: self.ab_state(),
             sleep_remaining_secs: self.sleep_remaining().map(|left| left.as_secs()),
             muted: self.muted(),
             volume: self.volume(),
-            error: self.error(),
+            error: self.error.clone(),
             fade: self.crossfade(),
             title_rev: self.title_rev().unwrap_or(0),
         }
@@ -5047,6 +5237,13 @@ fn saved_settings() -> Settings {
     match cfg!(test) {
         true => Settings::default(),
         false => Settings::load(),
+    }
+}
+
+/// Tests must not write the data folder of whoever runs them.
+fn update_settings(change: impl FnOnce(&mut Settings)) {
+    if !cfg!(test) {
+        Settings::update(change);
     }
 }
 
@@ -5121,7 +5318,7 @@ pub fn eq_gain(band: usize) -> f32 {
 
 pub fn set_eq_enabled(on: bool, cx: &mut App) {
     eq_params().set_enabled(on);
-    Settings::update(move |s| s.eq.enabled = on);
+    update_settings(move |s| s.eq.enabled = on);
     eq_changed(cx);
 }
 
@@ -5245,7 +5442,7 @@ pub fn convolver_enabled() -> bool {
 
 pub fn set_convolver_enabled(on: bool, cx: &mut App) {
     convolver_params().set_enabled(on);
-    Settings::update(move |s| s.eq.convolver.enabled = on);
+    update_settings(move |s| s.eq.convolver.enabled = on);
     eq_changed(cx);
 }
 
@@ -5255,7 +5452,7 @@ pub fn convolver_mode() -> ConvolverMode {
 
 pub fn set_convolver_mode(mode: ConvolverMode, cx: &mut App) {
     convolver_params().set_mode(mode);
-    Settings::update(move |s| s.eq.convolver.mode = mode);
+    update_settings(move |s| s.eq.convolver.mode = mode);
     eq_changed(cx);
 }
 
@@ -5344,7 +5541,7 @@ pub fn convolver_profile() -> BuiltinHesuviProfile {
 
 pub fn set_convolver_profile(profile: BuiltinHesuviProfile, cx: &mut App) {
     convolver_params().set_ir(profile.load_ir());
-    Settings::update(move |s| {
+    update_settings(move |s| {
         s.eq.convolver.profile = profile;
         s.eq.convolver.ir_path = None;
     });
@@ -5362,7 +5559,7 @@ pub fn apply_convolver_ir(path: std::path::PathBuf, cx: &mut App) -> Result<IrLa
     let layout = ir.layout;
     convolver_params().set_ir(Some(ir));
     let path_str = path.to_string_lossy().to_string();
-    Settings::update(move |s| {
+    update_settings(move |s| {
         s.eq.convolver.profile = BuiltinHesuviProfile::None;
         s.eq.convolver.ir_path = Some(path_str);
     });
@@ -5372,7 +5569,7 @@ pub fn apply_convolver_ir(path: std::path::PathBuf, cx: &mut App) -> Result<IrLa
 
 pub fn clear_convolver_ir(cx: &mut App) {
     convolver_params().set_ir(None);
-    Settings::update(move |s| {
+    update_settings(move |s| {
         s.eq.convolver.profile = BuiltinHesuviProfile::None;
         s.eq.convolver.ir_path = None;
     });
@@ -5629,6 +5826,46 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_refusal_is_passed_only_by_a_later_track() {
+        assert!(passed(Some(1), Some(2)));
+        assert!(!passed(Some(1), Some(0)), "read ahead of the playing track");
+        assert!(!passed(Some(1), None));
+    }
+
+    #[gpui::test]
+    fn a_refusal_names_the_source_of_the_track_it_was_about(cx: &mut gpui::TestAppContext) {
+        let mut deck = Deck::new(cx);
+        deck.whole(&["a1", "a2"]);
+        deck.settles_on(">a1 a2");
+
+        let error = deck.update(|player, cx| {
+            let session = player.session.as_mut().unwrap();
+            session.queue[1].source = Arc::from("plugin:demo");
+            session.shared.publish_refusal(
+                1,
+                rox_playback::failure::Refused {
+                    message: "Sign in first".into(),
+                    link: Some(rox_playback::failure::Link {
+                        url: "https://example.com/device".into(),
+                        label: "Sign In".into(),
+                    }),
+                },
+            );
+
+            player.take_refusal(cx);
+            player.play_error().cloned().unwrap()
+        });
+        let refusal = error.refusal.unwrap();
+        assert_eq!(refusal.source, "plugin:demo");
+        assert_eq!(refusal.link.unwrap().url, "https://example.com/device");
+        assert_eq!(deck.update(|player, _| player.error()), Some(error.line));
+
+        deck.whole(&["b1"]);
+        deck.settles_on(">b1");
+        assert_eq!(deck.update(|player, _| player.error()), None);
+    }
+
     fn silence(secs: f64) -> Vec<u8> {
         let rate = 8000u32;
         let data = vec![0u8; (secs * f64::from(rate)) as usize * 4];
@@ -5700,6 +5937,130 @@ mod tests {
             assert_eq!(all, names);
         }
         assert!(first.len() > 1, "always began on {first:?}");
+    }
+
+    #[gpui::test]
+    fn a_play_in_order_ignores_shuffle_until_it_changes(cx: &mut gpui::TestAppContext) {
+        let mut deck = Deck::new(cx);
+        let names: Vec<String> = (10..40).map(|ix| format!("a{ix}")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+
+        for mode in ShuffleMode::ALL {
+            deck.update(|player, _| {
+                player.settings.session.shuffle = true;
+                player.settings.session.shuffle_mode = mode;
+            });
+            let keys = deck.keys(&names);
+            deck.update(|player, cx| player.play_in_order(keys, cx));
+
+            deck.settles_on(&format!(">{}", names.join(" ")));
+            assert!(deck.update(|player, _| player.shuffle() && !player.similar_order()));
+        }
+
+        deck.update(|player, cx| player.shuffle_in_mode(ShuffleMode::Random, cx));
+        let whole = format!(">{}", names.join(" "));
+        deck.settles(|order| order != whole);
+    }
+
+    /// `names` in the deck's library, all on one album, `medley` of them with one grouping.
+    fn with_medley(deck: &mut Deck, names: &[&str], medley: &[&str]) {
+        let keys = deck.keys(names);
+        deck.update(|player, _| {
+            let conn = player.meta_conn.as_ref().unwrap();
+            for (at, (key, name)) in keys.iter().zip(names).enumerate() {
+                let grouping = if medley.contains(name) { "g" } else { "" };
+                conn.execute(
+                    "INSERT INTO tracks (path, title, artist, album, album_artist, genre, year,
+                        track_no, disc_no, duration_ms, size, mtime, grouping)
+                     VALUES (?1, ?2, 'A', 'al', 'A', 'g', 0, ?3, 1, 1000, 0, 0, ?4)",
+                    params![key.path.to_str().unwrap(), name, at as i64 + 1, grouping],
+                )
+                .unwrap();
+            }
+
+            player.settings.session.shuffle = true;
+            player.settings.session.keep_groupings = true;
+        });
+    }
+
+    const EIGHT: [&str; 8] = ["a", "b", "m1", "m2", "m3", "c", "d", "e"];
+
+    #[gpui::test]
+    fn a_whole_play_keeps_groupings_together(cx: &mut gpui::TestAppContext) {
+        let mut deck = Deck::new(cx);
+        with_medley(&mut deck, &EIGHT, &["m1", "m2", "m3"]);
+
+        let mut led = 0;
+        for _ in 0..40 {
+            deck.whole(&EIGHT);
+            let order = deck.settles(|order| order.starts_with('>') && order.contains("m1 m2 m3"));
+            led += usize::from(order.starts_with(">m1"));
+        }
+        assert!(led > 0, "one can be where a play begins");
+    }
+
+    #[gpui::test]
+    fn a_track_from_the_middle_of_a_grouping_plays_on_to_its_end(cx: &mut gpui::TestAppContext) {
+        let mut deck = Deck::new(cx);
+        with_medley(&mut deck, &EIGHT, &["m1", "m2", "m3"]);
+
+        for _ in 0..10 {
+            deck.single(&EIGHT, 3);
+            let order = deck.settles(|order| order.contains(">m2 m3 "));
+            let (_, ahead) = order.split_once(">m2 m3 ").unwrap();
+            assert!(order.starts_with("a b >m2"), "{order}");
+            assert!(ahead.contains("m1") && !ahead.starts_with("m1"), "{order}");
+        }
+
+        // Saved and opened again, it's in the same order.
+        let order = deck.order();
+        let (saved, cursor, _) = deck.update(|player, _| player.queue_state()).unwrap();
+        let keys: Vec<TrackKey> = saved.into_iter().map(|entry| entry.0).collect();
+        deck.update(|player, cx| {
+            player.start_session(keys, cursor, Some(0.0), Vec::new(), true, cx)
+        });
+        deck.settles_on(&order);
+    }
+
+    #[gpui::test]
+    fn keep_groupings_switched_while_playing_leaves_the_track_alone(cx: &mut gpui::TestAppContext) {
+        let mut deck = Deck::new(cx);
+        with_medley(&mut deck, &EIGHT, &["m1", "m2", "m3"]);
+        deck.update(|player, _| player.settings.session.keep_groupings = false);
+        deck.single(&EIGHT, 0);
+        deck.settles(|order| order.starts_with(">a"));
+        deck.enqueue(&["e", "m3"]);
+        deck.settles(|order| order.starts_with(">a e* m3* "));
+
+        deck.update(|player, cx| player.set_keep_groupings(true, cx));
+        deck.settles(|order| order.starts_with(">a e* m3* ") && order.contains("m1 m2 m3"));
+
+        // An undo takes the two back out, and the grouping stays whole.
+        assert!(deck.update(|player, cx| player.undo_queue(cx)));
+        deck.settles(|order| {
+            order.starts_with(">a ") && !order.contains('*') && order.contains("m1 m2 m3")
+        });
+
+        deck.update(|player, cx| player.set_keep_groupings(false, cx));
+        deck.settles(|order| order.starts_with(">a "));
+    }
+
+    #[gpui::test]
+    fn keep_groupings_leaves_a_play_in_order_alone(cx: &mut gpui::TestAppContext) {
+        let mut deck = Deck::new(cx);
+        let names = ["m2", "a", "m1", "b", "m3", "c"];
+        with_medley(&mut deck, &names, &["m1", "m2", "m3"]);
+        let keys = deck.keys(&names);
+        deck.update(|player, cx| player.play_in_order(keys, cx));
+        deck.settles_on(">m2 a m1 b m3 c");
+
+        for on in [false, true] {
+            deck.update(|player, cx| player.set_keep_groupings(on, cx));
+            deck.enqueue(&["d"]);
+            deck.settles(|order| order.contains("d*"));
+            assert!(deck.order().ends_with("d* a m1 b m3 c"), "{}", deck.order());
+        }
+        assert!(deck.update(|player, _| player.in_order));
     }
 
     #[gpui::test]

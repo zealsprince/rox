@@ -473,6 +473,15 @@ def parts(packages, texts):
             "rox keeps only the order of the letters, in crates/rox-library/src/alphabet.rs.",
         ),
         part(
+            "libmpcdec",
+            "",
+            "BSD-3-Clause",
+            "https://www.musepack.net",
+            [read(ROOT / "scripts/licenses/libmpcdec.txt")],
+            "The original Musepack decoder. crates/rox-playback/src/musepack.rs and the gain in "
+            "crates/rox-library/src/ape.rs were written with its source at hand.",
+        ),
+        part(
             "Inter",
             "4.1",
             "OFL-1.1",
@@ -500,6 +509,16 @@ def parts(packages, texts):
             "https://lucide.dev",
             [read(assets / "icons/LICENSE")],
             "The icons.",
+        ),
+        part(
+            "FFmpeg",
+            ", ".join(sorted(set(re.findall(r'^ +version: "([\d.]+)",$', read(ROOT / "crates/rox-services/src/ffmpeg/download.rs"), re.M)))),
+            "GPL-3.0-or-later",
+            "https://ffmpeg.org",
+            [read(sysroot_doc() / "licenses/GPL-3.0-or-later.txt")],
+            "Not part of rox. Set Up FFmpeg downloads it when someone asks it to, from the imageio project's "
+            "package on PyPI, https://pypi.org/project/imageio-ffmpeg/, or on macOS from Martin Riedl's builds, "
+            "https://ffmpeg.martin-riedl.de. rox starts it as a separate program. The Flatpak brings a build of its own.",
         ),
         part(
             "HeSuVi impulse responses",

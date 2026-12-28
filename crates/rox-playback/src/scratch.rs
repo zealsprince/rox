@@ -254,6 +254,12 @@ impl Scratch {
         self.on.load(Ordering::Acquire) || self.phase.load(Ordering::Relaxed) != NORMAL
     }
 
+    /// Whether a hand is on the disc or it's still turning from one. A disc let go under a
+    /// pause stands off the ring until play, with nothing to sound meanwhile.
+    pub(crate) fn sounding(&self) -> bool {
+        self.held() || (self.phase.load(Ordering::Relaxed) != NORMAL && load(&self.vel) != 0.0)
+    }
+
     /// The ring was thrown away at frame `at`. Says whether that was a wind, which the hand
     /// keeps the disc through. Anything else is a seek or a skip, and ends the hold.
     pub(crate) fn flushed(&self, at: u64) -> bool {

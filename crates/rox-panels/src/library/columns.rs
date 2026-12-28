@@ -8,7 +8,7 @@ use rox_library::order::{Kind, Order, offers};
 use rox_library::projection::{Projection, SortKey};
 use rox_library::text_tags::TextTag;
 use rox_library::view::CollapseState;
-use rox_panel_kit::config::{default_true, is_true};
+use rox_panel_kit::config::{default_true, is_false, is_true};
 use serde::{Deserialize, Serialize};
 
 use crate::group_head::{self, ArtSide, HeadPiece, Headers, TileFace};
@@ -30,12 +30,12 @@ pub struct ColumnDef {
 /// Adding one is an entry here plus its arm in `TrackTable::render_td`. The shown text tags'
 /// columns come from their table.
 pub fn columns() -> &'static [ColumnDef] {
-    static CACHE: std::sync::Mutex<Option<(&'static str, &'static [ColumnDef])>> =
+    static CACHE: std::sync::Mutex<Option<(usize, &'static [ColumnDef])>> =
         std::sync::Mutex::new(None);
-    let locale = rox_i18n::locale();
+    let wording = rox_i18n::wording();
     let mut cache = CACHE.lock().unwrap();
-    if let Some((cached_locale, cached_columns)) = *cache
-        && cached_locale == locale
+    if let Some((cached_wording, cached_columns)) = *cache
+        && cached_wording == wording
     {
         return cached_columns;
     }
@@ -304,6 +304,33 @@ pub fn columns() -> &'static [ColumnDef] {
             group: ColumnGroup::File,
         },
         ColumnDef {
+            key: "modified",
+            label: rox_i18n::t_static("order-key-modified"),
+            default_width: 124.,
+            right: true,
+            default_on: false,
+            sort: SortKey::Modified,
+            group: ColumnGroup::File,
+        },
+        ColumnDef {
+            key: "intake",
+            label: rox_i18n::t_static("order-key-intake"),
+            default_width: 124.,
+            right: true,
+            default_on: false,
+            sort: SortKey::Intake,
+            group: ColumnGroup::File,
+        },
+        ColumnDef {
+            key: "lyrics",
+            label: rox_i18n::t_static("tags-field-lyrics"),
+            default_width: 64.,
+            right: false,
+            default_on: false,
+            sort: SortKey::Lyrics,
+            group: ColumnGroup::File,
+        },
+        ColumnDef {
             key: "similar",
             label: rox_i18n::t_static("columns-similar"),
             default_width: 64.,
@@ -322,7 +349,7 @@ pub fn columns() -> &'static [ColumnDef] {
     built.splice(at..at, TextTag::SHOWN.map(text_column));
 
     let leaked: &'static [ColumnDef] = Box::leak(built.into_boxed_slice());
-    *cache = Some((locale, leaked));
+    *cache = Some((wording, leaked));
     leaked
 }
 
@@ -361,6 +388,24 @@ pub fn extra_columns(library: &Projection) -> impl Iterator<Item = &'static Colu
     let custom = library.extras().custom().into_iter().map(ExtraTag::Custom);
 
     stored.chain(custom).map(extra_column)
+}
+
+/// Every column the Songs table can show: the offered ones, those of `extra_columns`, and any of
+/// the `shown` keys whose tag no track has.
+pub fn listed<'a>(
+    library: Option<&Projection>,
+    shown: impl Iterator<Item = &'a str>,
+) -> Vec<&'static ColumnDef> {
+    let extra = library.into_iter().flat_map(extra_columns);
+    let mut all: Vec<&'static ColumnDef> = offered().chain(extra).collect();
+
+    for tag in shown.filter_map(ExtraTag::of_key) {
+        if !all.iter().any(|def| def.key == tag.key()) {
+            all.push(extra_column(tag));
+        }
+    }
+
+    all
 }
 
 /// The column of a tag, kept once per name it has been shown under: a stored one's follows the
@@ -478,10 +523,6 @@ fn default_group() -> Kind {
     Kind::Album
 }
 
-fn is_false(flag: &bool) -> bool {
-    !*flag
-}
-
 /// What the table's headings gather by: `group_by` with the headings on. A list of tracks
 /// has no groups of tracks, so that kind gathers nothing.
 pub fn grouping(headers: Headers, group_by: Kind) -> Option<Kind> {
@@ -586,7 +627,7 @@ fn whole_group_key(kind: Kind, key: SortKey) -> Option<SortKey> {
 
         rox_library::text_kinds!() => kind.text().and_then(SortKey::of_text) == Some(own),
 
-        Kind::Track => false,
+        Kind::Track | Kind::Extra(_) => false,
     };
 
     whole.then_some(own)
@@ -815,6 +856,8 @@ pub struct LibraryConfig {
 
     #[serde(default)]
     pub compact_plays: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub source_icon: bool,
     #[serde(default = "default_true")]
     pub stripes: bool,
     #[serde(default = "default_true")]
@@ -868,6 +911,7 @@ impl Default for LibraryConfig {
             header_year: None,
             header_details: None,
             compact_plays: false,
+            source_icon: false,
             stripes: true,
             row_borders: true,
             column_headers: true,

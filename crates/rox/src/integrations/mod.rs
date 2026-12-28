@@ -6,6 +6,7 @@ pub mod ipc;
 #[cfg(debug_assertions)]
 mod ipc_addons;
 mod ipc_documents;
+mod ipc_lyrics;
 mod ipc_plugins;
 mod ipc_settings;
 mod ipc_track;

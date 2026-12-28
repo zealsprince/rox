@@ -1,4 +1,5 @@
 use super::*;
+use crate::workspace_export;
 
 pub(super) enum LayoutDialog {
     Save(Entity<InputState>),
@@ -11,6 +12,7 @@ pub(super) enum LayoutDialog {
         imported: bool,
         update: Option<crate::addons::Update>,
     },
+    ExportWorkspace(Box<workspace_export::Form>),
     ConfirmCloseLocked {
         panel: Arc<dyn PanelView>,
         tabs: WeakEntity<TabPanel>,
@@ -43,6 +45,7 @@ impl LayoutDialog {
             | LayoutDialog::ConfirmApply(_)
             | LayoutDialog::SaveWorkspace(_)
             | LayoutDialog::ConfirmApplyWorkspace { .. }
+            | LayoutDialog::ExportWorkspace(_)
             | LayoutDialog::ConfirmCloseLocked { .. } => false,
         }
     }
@@ -124,6 +127,56 @@ impl Workspace {
         };
         self.apply_workspace(&name, shaders, ShaderNotice::Told, window, cx);
         self.close_layout_dialog(window, cx);
+    }
+
+    /// The look on screen goes out under the name of the workspace in use. Its saved copy can be
+    /// older, and stays as it is.
+    pub(super) fn export_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = Settings::load();
+        let bundle = crate::workspaces::snapshot(&settings.look.bundle.name, &settings);
+        let pictures = crate::previews::can_capture();
+        let form = workspace_export::Form::new(&bundle, pictures, window, cx);
+        self.raise_confirm(LayoutDialog::ExportWorkspace(Box::new(form)), window, cx);
+    }
+
+    fn export_confirmed(&mut self, pictured: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(LayoutDialog::ExportWorkspace(form)) = self.layout_dialog.as_mut()
+            && !form.ready(window, cx)
+        {
+            cx.notify();
+            return;
+        }
+
+        let Some(LayoutDialog::ExportWorkspace(form)) = self.layout_dialog.take() else {
+            return;
+        };
+        self.close_layout_dialog(window, cx);
+
+        let capture = pictured.then(|| form.capture(cx));
+        self.export_running(&form.name, form.details(cx), capture, window, cx);
+    }
+
+    fn export_running(
+        &mut self,
+        name: &str,
+        details: workspace_export::Details,
+        capture: Option<workspace_export::Capture>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Panel config only reaches the settings file on the next dump.
+        self.persist(window, cx);
+        let bundle = crate::workspaces::snapshot(name, &Settings::load());
+
+        workspace_export::start(
+            name,
+            workspace_export::Source::Running(Box::new(bundle)),
+            details,
+            capture,
+            "workspace menu",
+            window.window_handle(),
+            cx,
+        );
     }
 
     pub(super) fn import_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -751,6 +804,29 @@ impl Workspace {
 
                 dialog_card("workspace-apply-card", body, footer)
                     .w(px(crate::package_card::WIDTH))
+                    .track_focus(&self.dialog_focus)
+                    .occlude()
+            }
+            LayoutDialog::ExportWorkspace(form) => {
+                let body = workspace_export::body(
+                    form,
+                    |this: &mut Self| match this.layout_dialog.as_mut() {
+                        Some(LayoutDialog::ExportWorkspace(form)) => Some(form),
+                        _ => None,
+                    },
+                    cx,
+                );
+                let footer = workspace_export::footer(
+                    form,
+                    |this: &mut Self, window, cx| this.close_layout_dialog(window, cx),
+                    |this, pictured, window, cx| this.export_confirmed(pictured, window, cx),
+                    cx,
+                );
+
+                // The typing context keeps the transport's bare keys out of the fields.
+                dialog_card("workspace-export-card", body, footer)
+                    .w(workspace_export::WIDTH)
+                    .key_context("SearchInput")
                     .track_focus(&self.dialog_focus)
                     .occlude()
             }

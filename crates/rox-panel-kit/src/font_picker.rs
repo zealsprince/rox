@@ -46,7 +46,7 @@ pub fn fonts_changed() {
 
 struct Families {
     rev: u64,
-    locale: &'static str,
+    wording: usize,
     rows: Arc<Vec<PickRow>>,
 }
 
@@ -54,11 +54,11 @@ fn families(cx: &mut App) -> Arc<Vec<PickRow>> {
     static FONTS: Mutex<Option<Families>> = Mutex::new(None);
 
     let rev = FONTS_REV.load(Ordering::Relaxed);
-    let locale = rox_i18n::locale();
+    let wording = rox_i18n::wording();
     let mut cache = FONTS.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(held) = cache.as_ref()
         && held.rev == rev
-        && held.locale == locale
+        && held.wording == wording
     {
         return held.rows.clone();
     }
@@ -89,7 +89,7 @@ fn families(cx: &mut App) -> Arc<Vec<PickRow>> {
     let rows = Arc::new(rows);
     *cache = Some(Families {
         rev,
-        locale,
+        wording,
         rows: rows.clone(),
     });
 

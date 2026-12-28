@@ -56,10 +56,21 @@ pub fn set_language(language: Option<&str>, cx: &mut App) -> bool {
         *running = chosen;
     }
 
+    speak(language, cx);
+    true
+}
+
+/// `set_language` for when the languages there are to pick changed, which can change the text
+/// under a choice that stays the same.
+pub fn reset_language(language: Option<&str>, cx: &mut App) {
+    *LANGUAGE.lock().unwrap_or_else(PoisonError::into_inner) = Some(language.map(str::to_string));
+    speak(language, cx);
+}
+
+fn speak(language: Option<&str>, cx: &mut App) {
     rox_i18n::set_locale(language);
     cx.default_global::<LanguageSwitch>().0 += 1;
     cx.refresh_windows();
-    true
 }
 
 #[derive(Default)]
@@ -314,6 +325,64 @@ pub enum ChromeStyle {
     Traffic,
 }
 
+/// How large everything in the main windows draws. Fixed steps, so a skin made of pixels stays on
+/// whole ones on a 1x or 2x display.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub enum UiScale {
+    #[serde(rename = "50%")]
+    Half,
+    #[default]
+    #[serde(rename = "100%")]
+    Full,
+    #[serde(rename = "150%")]
+    OneAndHalf,
+    #[serde(rename = "200%")]
+    Double,
+}
+
+impl UiScale {
+    pub const SMALLEST: UiScale = UiScale::Half;
+
+    pub fn factor(self) -> f32 {
+        match self {
+            UiScale::Half => 0.5,
+            UiScale::Full => 1.0,
+            UiScale::OneAndHalf => 1.5,
+            UiScale::Double => 2.0,
+        }
+    }
+
+    fn doubled(self) -> UiScale {
+        match self {
+            UiScale::Half => UiScale::Full,
+            UiScale::Full | UiScale::OneAndHalf | UiScale::Double => UiScale::Double,
+        }
+    }
+}
+
+/// The user's own pick, or the workspace's where there isn't one.
+pub fn ui_scale() -> f32 {
+    declared::UI_SCALE
+        .now()
+        .unwrap_or(declared::DEFAULT_UI_SCALE.now())
+        .factor()
+}
+
+/// Whether the main windows draw larger than the workspace asks for.
+pub fn double_size() -> bool {
+    ui_scale() > declared::DEFAULT_UI_SCALE.now().factor()
+}
+
+/// The pick that turns double size on or off. Off is no pick at all, so one workspace's small
+/// scale never follows the user into the next.
+pub fn double_size_flipped() -> Option<UiScale> {
+    flipped(declared::DEFAULT_UI_SCALE.now(), double_size())
+}
+
+fn flipped(asked: UiScale, doubled: bool) -> Option<UiScale> {
+    (!doubled).then(|| asked.doubled())
+}
+
 /// Where toasts stack in a window.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -555,4 +624,16 @@ pub fn display_font_choice() -> Option<SharedString> {
 
 pub fn set_display_font(font: Option<String>, cx: &mut App) {
     rox_design::fonts::set_display_chosen(font.map(SharedString::from), cx);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn double_size_switches_off_to_no_pick_at_all() {
+        assert_eq!(flipped(UiScale::Half, false), Some(UiScale::Full));
+        assert_eq!(flipped(UiScale::Full, false), Some(UiScale::Double));
+        assert_eq!(flipped(UiScale::Half, true), None);
+    }
 }

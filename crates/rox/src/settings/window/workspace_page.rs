@@ -4,78 +4,21 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use rox_core::settings::assets;
 use rox_core::settings::{Asset, AssetKind, IconsView};
-use rox_panel_kit::PlaceholderKey as _;
 
 use super::asset_previews::Preview;
+use crate::workspace_details::{self, Fields};
+use crate::workspace_export;
 
 pub(crate) struct CardEditor {
     name: String,
     meta: WorkspaceMeta,
-    fields: Option<Vec<Entity<InputState>>>,
+    fields: Option<Fields>,
 }
-
-type CardField = (
-    &'static str,
-    &'static str,
-    fn(&mut WorkspaceMeta) -> &mut String,
-);
-const DESCRIPTION_LABEL: &str = "settings-workspace-card-description";
-const CARD_FIELDS: [CardField; 5] = [
-    (
-        "settings-workspace-card-author",
-        "settings-workspace-card-author-placeholder",
-        |meta| &mut meta.author,
-    ),
-    (
-        DESCRIPTION_LABEL,
-        "settings-workspace-card-description-placeholder",
-        |meta| &mut meta.description,
-    ),
-    (
-        "settings-workspace-card-website",
-        "settings-workspace-card-website-placeholder",
-        |meta| &mut meta.website,
-    ),
-    (
-        "settings-workspace-card-version",
-        "settings-workspace-card-version-placeholder",
-        |meta| &mut meta.version,
-    ),
-    (
-        "settings-workspace-card-license",
-        "settings-workspace-card-license-placeholder",
-        |meta| &mut meta.license,
-    ),
-];
 
 const WORKSPACE_ROW: &str = "workspace-row";
 
-const CARD_LABEL_WIDTH: Pixels = px(96.);
 // Past this the fields run wider than anything typed into them.
 const CARD_FORM_WIDTH: Pixels = px(640.);
-
-const EXPORT_SIZE_WARN: u64 = 4 * 1024 * 1024;
-
-struct Capture {
-    both: bool,
-    light: String,
-    dark: String,
-}
-
-impl Capture {
-    fn caption(&self, mut pictures: crate::previews::Pictures) -> crate::previews::Pictures {
-        for (picture, _) in &mut pictures {
-            let typed = match picture.theme {
-                Some(rox_package::preview::Theme::Light) => &self.light,
-                Some(rox_package::preview::Theme::Dark) => &self.dark,
-                None => continue,
-            };
-            picture.caption =
-                rox_package::text::plain(typed.trim(), rox_package::preview::CAPTION_MAX, false);
-        }
-        pictures
-    }
-}
 
 /// An asset's picture in the list.
 const ASSET_ICON: Pixels = px(24.);
@@ -216,14 +159,10 @@ fn apply_second_yes(split: bool, unapproved: bool) -> Option<SharedString> {
 
 impl CardEditor {
     fn typed(&self, cx: &App) -> WorkspaceMeta {
-        let mut meta = self.meta.clone();
-        let Some(fields) = self.fields.as_ref() else {
-            return meta;
-        };
-        for ((_, _, field), input) in CARD_FIELDS.iter().zip(fields) {
-            *field(&mut meta) = input.read(cx).value().trim().to_string();
+        match self.fields.as_ref() {
+            Some(fields) => fields.typed(&self.meta, cx),
+            None => self.meta.clone(),
         }
-        meta
     }
 }
 
@@ -267,7 +206,7 @@ impl SettingsWindow {
             ))
             .child(small_button(
                 rox_i18n::t!("workspace-save-current"),
-                icons::DOWNLOAD,
+                icons::SAVE,
                 false,
                 cx.listener(|this, _, window, cx| this.save_workspace(window, cx)),
             ))
@@ -558,30 +497,18 @@ impl SettingsWindow {
             .gap(tokens::SPACE_SM)
             .pb(tokens::SPACE_SM)
             .pl(px(14.) + tokens::SPACE_XS * 2. + tokens::SPACE_SM);
-        let source = card.meta.forked_from.as_ref().map(|source| {
-            let name = crate::workspaces::display_title(&source.name);
-            match source.author.trim() {
-                "" => rox_i18n::t!("settings-workspace-card-forked", name = name),
-                author => rox_i18n::t!(
-                    "settings-workspace-card-forked-by",
-                    name = name,
-                    author = author.to_string()
-                ),
-            }
-        });
+        let source = workspace_details::source(&card.meta);
         let dates = card_dates(&card.meta);
 
         match card.fields.as_ref() {
             Some(fields) => {
-                let mut form = div()
+                let form = div()
                     .flex()
                     .flex_col()
                     .gap(tokens::SPACE_SM)
                     .max_w(CARD_FORM_WIDTH)
-                    .child(muted(rox_i18n::t!("settings-workspace-card-hint")));
-                for ((label, _, _), input) in CARD_FIELDS.iter().zip(fields) {
-                    form = form.child(card_field_row(rox_i18n::t!(*label), input));
-                }
+                    .child(muted(rox_i18n::t!("settings-workspace-card-hint")))
+                    .children(fields.rows());
 
                 // The save sits under the fields it writes, with what the card says on its own
                 // beside it.
@@ -591,14 +518,14 @@ impl SettingsWindow {
                     .gap(px(2.))
                     .children(source.map(muted))
                     .children(dates.map(muted));
-                form = form.child(
+                let form = form.child(
                     div()
                         .flex()
                         .flex_row()
                         .flex_wrap()
                         .items_center()
                         .gap_y(tokens::SPACE_XS)
-                        .pl(CARD_LABEL_WIDTH + tokens::SPACE_MD)
+                        .pl(workspace_details::LABEL_WIDTH + tokens::SPACE_MD)
                         .child(said)
                         .child(row_actions().child(small_button(
                             rox_i18n::t!("settings-workspace-card-save"),
@@ -620,12 +547,8 @@ impl SettingsWindow {
                 {
                     meta.description = blurb.to_string();
                 }
-                for (label, _, field) in CARD_FIELDS {
-                    let value = field(&mut meta).clone();
-                    if value.trim().is_empty() {
-                        continue;
-                    }
-                    body = body.child(card_readout_line(rox_i18n::t!(label), value));
+                for (label, value) in workspace_details::lines(&meta) {
+                    body = body.child(card_readout_line(label, value));
                 }
             }
         }
@@ -655,26 +578,7 @@ impl SettingsWindow {
             return;
         };
         let meta = bundle.meta.clone();
-        let fields = (!builtin).then(|| {
-            CARD_FIELDS
-                .iter()
-                .map(|(label, placeholder, field)| {
-                    let mut seed = meta.clone();
-                    let value = field(&mut seed).clone();
-                    cx.new(|cx| {
-                        let input = InputState::new(window, cx);
-
-                        let input = match *label == DESCRIPTION_LABEL {
-                            true => input.auto_grow(3, 10),
-                            false => input,
-                        };
-                        input
-                            .placeholder_key(placeholder, window, cx)
-                            .default_value(value)
-                    })
-                })
-                .collect()
-        });
+        let fields = (!builtin).then(|| Fields::new(&meta, window, cx));
         self.workspace_card = Some(CardEditor {
             name: name.to_string(),
             meta,
@@ -690,15 +594,15 @@ impl SettingsWindow {
         if card.fields.is_none() {
             return;
         }
-        let Some(mut bundle) = crate::workspaces::resolve(&card.name) else {
+        let meta = card.typed(cx);
+        if !crate::workspaces::save_details(&card.name, &meta) {
             return;
-        };
-        bundle.meta = card.typed(cx);
-
-        bundle.name = card.name.clone();
-        crate::workspaces::store(&bundle);
+        }
         if let Some(card) = self.workspace_card.as_mut() {
-            card.meta = bundle.meta;
+            if !meta.author.is_empty() && meta.author != card.meta.author {
+                crate::workspaces::sign_as(meta.author.clone());
+            }
+            card.meta = meta;
         }
         self.workspace_authors = crate::workspaces::saved_authors();
         cx.notify();
@@ -1008,7 +912,7 @@ impl SettingsWindow {
     fn splits_yes(&self, pending: &Pending) -> bool {
         match pending {
             Pending::ApplyWorkspace { card, .. } => card.splits_apply(),
-            Pending::ExportWorkspace { .. } => true,
+            Pending::ExportWorkspace(form) => form.pictures,
             Pending::ClearListens => self.listens().imported > 0,
             _ => false,
         }
@@ -1207,11 +1111,12 @@ impl SettingsWindow {
                 rox_i18n::t!("canvas-target-signals-confirm"),
                 None,
             ),
-            Pending::ExportWorkspace { name, .. } => (
-                rox_i18n::t!("previews-export-title", name = name.as_str()),
-                rox_i18n::t!("previews-export-body"),
-                rox_i18n::t!("previews-export-plain"),
-                Some(rox_i18n::t!("previews-export-capture")),
+            Pending::ExportWorkspace(form) => (
+                rox_i18n::t!("previews-export-title", name = form.name.as_str()),
+                rox_i18n::t!("workspace-export-body"),
+                form.plain_label(),
+                form.pictures
+                    .then(|| rox_i18n::t!("previews-export-capture")),
             ),
             Pending::RemovePlugin(kind, id) => (
                 rox_i18n::t!(
@@ -1276,6 +1181,12 @@ impl SettingsWindow {
                 rox_i18n::t!("settings-common-remove"),
                 None,
             ),
+            Pending::SetIntakeAgain => (
+                rox_i18n::t!("settings-confirm-intake-title"),
+                rox_i18n::t!("settings-confirm-intake-body"),
+                rox_i18n::t!("settings-confirm-intake"),
+                None,
+            ),
             Pending::RemoveStation { name, .. } => (
                 rox_i18n::t!("workspace-dialog-remove-title", name = name.as_str()),
                 rox_i18n::t!("stations-remove-body", count = 1),
@@ -1306,12 +1217,24 @@ impl SettingsWindow {
                 rox_i18n::t!("settings-common-delete"),
                 None,
             ),
+            Pending::RemoveLanguage { name, .. } => (
+                rox_i18n::t!("workspace-dialog-remove-title", name = name.as_str()),
+                rox_i18n::t!("settings-language-remove-body"),
+                rox_i18n::t!("settings-common-remove"),
+                None,
+            ),
             Pending::DeleteDictionary(dictionary) => (
                 rox_i18n::t!("workspace-dialog-delete-title", name = dictionary.label),
                 rox_i18n::t!(
                     "settings-dictionary-delete-body",
                     size = human_size(dictionary.bytes)
                 ),
+                rox_i18n::t!("settings-common-delete"),
+                None,
+            ),
+            Pending::DeleteFfmpeg { size } => (
+                rox_i18n::t!("workspace-dialog-delete-title", name = "FFmpeg"),
+                rox_i18n::t!("settings-ffmpeg-delete-body", size = human_size(*size)),
                 rox_i18n::t!("settings-common-delete"),
                 None,
             ),
@@ -1397,7 +1320,7 @@ impl SettingsWindow {
                                 .child(div().child(title))
                                 .child(line(body))
                                 .children(lines.into_iter().map(line))
-                                .children(self.export_both_row(cx)),
+                                .children(self.export_rows(cx)),
                         },
                         div()
                             .flex()
@@ -1445,6 +1368,13 @@ impl SettingsWindow {
 
     /// On an apply, `Yes::Second` is this path's only write to the approved list.
     fn confirm_pending(&mut self, yes: Yes, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Pending::ExportWorkspace(form)) = self.pending.as_mut()
+            && !form.ready(window, cx)
+        {
+            cx.notify();
+            return;
+        }
+
         match self.pending.take() {
             Some(Pending::OverwritePreset(name)) => self.overwrite_preset(name, window, cx),
             Some(Pending::OverwriteWorkspace(name)) => self.overwrite_workspace(name, window, cx),
@@ -1469,20 +1399,16 @@ impl SettingsWindow {
                 self.library
                     .update(cx, |library, cx| library.remove_root(&folder, cx));
             }
+            Some(Pending::SetIntakeAgain) => {
+                let chain = self.intake.clone();
+                self.library
+                    .update(cx, |library, cx| library.set_intake_again(chain, cx));
+            }
             Some(Pending::RemoveStation { url, .. }) => self.remove_station(&url, cx),
             Some(Pending::DeleteWorkspace(name)) => self.delete_workspace(&name, cx),
-            Some(Pending::ExportWorkspace {
-                name,
-                both,
-                light,
-                dark,
-            }) => {
-                let capture = matches!(yes, Yes::Second).then(|| Capture {
-                    both,
-                    light: light.read(cx).value().to_string(),
-                    dark: dark.read(cx).value().to_string(),
-                });
-                self.export_workspace_to(&name, capture, window, cx)
+            Some(Pending::ExportWorkspace(form)) => {
+                let capture = matches!(yes, Yes::Second).then(|| form.capture(cx));
+                self.export_workspace_to(&form.name, form.details(cx), capture, window, cx)
             }
             Some(Pending::DeletePreset(name)) => self.delete_preset(&name, cx),
             Some(Pending::DeletePanelPreset { scope, name }) => {
@@ -1493,7 +1419,11 @@ impl SettingsWindow {
                 assets::remove(&id);
                 cx.notify();
             }
+            Some(Pending::RemoveLanguage { file, .. }) => {
+                crate::languages::remove(&file, window.window_handle(), cx);
+            }
             Some(Pending::DeleteDictionary(dictionary)) => self.delete_dictionary(dictionary, cx),
+            Some(Pending::DeleteFfmpeg { .. }) => self.delete_ffmpeg(cx),
             Some(Pending::DeleteModel(model)) => self.delete_model(model, cx),
             Some(Pending::ApplyOrder { kind, order, .. }) => {
                 crate::workspace::order_all(kind, &order, cx);
@@ -1578,161 +1508,54 @@ impl SettingsWindow {
     }
 
     fn export_workspace(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let can = crate::previews::can_capture()
+        let Some((bundle, _)) = crate::workspaces::resolve_with_origin(name) else {
+            return;
+        };
+
+        // A picture shows the window, so only the workspace that's on it can have one taken.
+        let pictures = crate::previews::can_capture()
             && rox_panel_api::windows::front_workspace(cx).is_some()
             && Settings::load().look.bundle.name == name;
-        if can {
-            let caption = |window: &mut Window, cx: &mut Context<Self>| {
-                cx.new(|cx| {
-                    InputState::new(window, cx).placeholder_key(
-                        "previews-export-caption-placeholder",
-                        window,
-                        cx,
-                    )
-                })
-            };
-            self.pending = Some(Pending::ExportWorkspace {
-                name: name.to_string(),
-                both: false,
-                light: caption(window, cx),
-                dark: caption(window, cx),
-            });
-            cx.notify();
-            return;
-        }
-
-        self.export_workspace_to(name, None, window, cx);
+        let form = workspace_export::Form::new(&bundle, pictures, window, cx);
+        self.pending = Some(Pending::ExportWorkspace(Box::new(form)));
+        cx.notify();
     }
 
-    fn export_both_row(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let Some(Pending::ExportWorkspace {
-            both, light, dark, ..
-        }) = self.pending.as_ref()
-        else {
+    fn export_rows(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let Some(Pending::ExportWorkspace(form)) = self.pending.as_ref() else {
             return None;
         };
 
-        let now = crate::previews::current_theme();
-        let caption = |theme: rox_package::preview::Theme, input: &Entity<InputState>| {
-            let label = match theme {
-                rox_package::preview::Theme::Light => "previews-export-caption-light",
-                rox_package::preview::Theme::Dark => "previews-export-caption-dark",
-            };
-            (*both || theme == now).then(|| {
-                panel::setting_row(
-                    rox_i18n::t!(label),
-                    None,
-                    Input::new(input).small().w(px(200.)),
-                )
-            })
-        };
-
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap(tokens::SPACE_SM)
-                .child(panel::setting_row(
-                    rox_i18n::t!("previews-export-both"),
-                    None,
-                    panel::toggle(
-                        *both,
-                        |this: &mut Self, on, cx| {
-                            if let Some(Pending::ExportWorkspace { both, .. }) =
-                                this.pending.as_mut()
-                            {
-                                *both = on;
-                            }
-                            cx.notify();
-                        },
-                        cx,
-                    ),
-                ))
-                .children(caption(rox_package::preview::Theme::Light, light))
-                .children(caption(rox_package::preview::Theme::Dark, dark)),
-        )
+        Some(form.rows(
+            |this: &mut Self| match this.pending.as_mut() {
+                Some(Pending::ExportWorkspace(form)) => Some(form),
+                _ => None,
+            },
+            cx,
+        ))
     }
 
     fn export_workspace_to(
         &mut self,
         name: &str,
-        capture: Option<Capture>,
+        details: workspace_export::Details,
+        capture: Option<workspace_export::Capture>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some((_, origin)) = crate::workspaces::resolve_with_origin(name) else {
             return;
         };
-        let toast_on = window.window_handle();
-        let home = dirs::home_dir().unwrap_or_default();
-        let file = format!(
-            "{}.{}",
-            rox_core::settings::safe_file_stem(name, "workspace"),
-            rox_core::settings::roxw::EXT
-        );
-        let label = name.to_string();
-        let rx = rox_core::desktop::prompt_for_new_path(
+
+        workspace_export::start(
+            name,
+            workspace_export::Source::Stored(origin),
+            details,
+            capture,
+            "settings workspace",
+            window.window_handle(),
             cx,
-            "settings workspace: export workspace",
-            &home,
-            Some(file.as_str()),
         );
-        cx.spawn(async move |_, cx| {
-            let Ok(Ok(Some(path))) = rx.await else {
-                return;
-            };
-
-            let pictures = match capture {
-                Some(capture) => {
-                    let taking = cx.update(|cx| crate::previews::capture_look(capture.both, cx));
-                    let taken = match taking {
-                        Ok(task) => task.await,
-                        Err(e) => Err(e.to_string()),
-                    };
-                    match taken {
-                        Ok(pictures) => capture.caption(pictures),
-                        Err(e) => {
-                            log::warn!("workspace {label:?}: capturing a preview: {e}");
-                            let toast = rox_panel_api::toast::Toast::new(panel::Tone::Bad, e)
-                                .title(rox_i18n::t!("previews-export-failed"));
-                            cx.update(|cx| toast.post(toast_on, cx)).ok();
-                            return;
-                        }
-                    }
-                }
-                None => Vec::new(),
-            };
-            let count = pictures.len();
-
-            let target = path.clone();
-            let exporting = {
-                let label = label.clone();
-                cx.background_executor().spawn(async move {
-                    crate::workspaces::export_to(&label, &origin, &target, pictures)
-                })
-            };
-            let written = match exporting.await {
-                Ok(written) => written,
-                Err(e) => {
-                    log::warn!("workspace {label:?}: exporting to {}: {e}", path.display());
-                    return;
-                }
-            };
-            if count > 0 {
-                let toast = rox_panel_api::toast::Toast::new(
-                    panel::Tone::Good,
-                    rox_i18n::t!("previews-exported", name = label.as_str(), count = count as u64),
-                );
-                cx.update(|cx| toast.post(toast_on, cx)).ok();
-            }
-            if written > EXPORT_SIZE_WARN {
-                log::warn!(
-                    "workspace {label:?}: exported at {:.1} MiB, heavier than a look usually runs. Its assets ride inside the archive.",
-                    written as f64 / (1024.0 * 1024.0)
-                );
-            }
-        })
-        .detach();
     }
 
     fn import_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1889,28 +1712,6 @@ fn card_dates(meta: &WorkspaceMeta) -> Option<SharedString> {
     }
 }
 
-/// The label is as tall as a one-line field and the row aligns to its top, so it sits beside the
-/// first line of a field that grows.
-fn card_field_row(label: SharedString, input: &Entity<InputState>) -> Div {
-    div()
-        .flex()
-        .flex_row()
-        .items_start()
-        .gap(tokens::SPACE_MD)
-        .child(
-            div()
-                .w(CARD_LABEL_WIDTH)
-                .h_6()
-                .flex_none()
-                .flex()
-                .items_center()
-                .text_sm()
-                .text_color(palette::text_muted())
-                .child(label),
-        )
-        .child(div().flex_1().min_w_0().child(Input::new(input).small()))
-}
-
 fn card_readout_line(label: impl Into<SharedString>, value: String) -> Div {
     div()
         .flex()
@@ -1947,7 +1748,6 @@ fn tag(text: SharedString) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rox_package::preview::{CAPTION_MAX, Preview, Theme};
 
     #[test]
     fn enter_never_accepts_a_consent_card_and_other_confirms_keep_it() {
@@ -1979,34 +1779,5 @@ mod tests {
         let shown = Pending::ShowPlugin(Box::new(crate::enable_card::tests::plugin_card()));
         assert_eq!(enter_on(&shown, false), Enter::Cancel);
         assert!(!shown.destructive());
-    }
-
-    fn taken(theme: Option<Theme>) -> (Preview, Vec<u8>) {
-        let preview = Preview {
-            file: "previews/shot.png".into(),
-            theme,
-            ..Preview::default()
-        };
-        (preview, Vec::new())
-    }
-
-    #[test]
-    fn each_picture_takes_the_caption_typed_for_its_theme() {
-        let capture = Capture {
-            both: true,
-            light: "  A sunny\nmorning  ".into(),
-            dark: "x".repeat(CAPTION_MAX + 20),
-        };
-
-        let pictures = capture.caption(vec![
-            taken(Some(Theme::Light)),
-            taken(Some(Theme::Dark)),
-            taken(None),
-        ]);
-
-        assert_eq!(pictures[0].0.caption, "A sunny morning");
-        assert!(pictures[1].0.caption.chars().count() <= CAPTION_MAX);
-        assert!(pictures[1].0.caption.ends_with("..."));
-        assert!(pictures[2].0.caption.is_empty());
     }
 }

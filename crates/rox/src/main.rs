@@ -14,6 +14,8 @@ mod bookmark_dialog;
 mod canvas;
 mod check;
 mod cjk_fonts;
+mod command_palette;
+mod commands;
 mod composite;
 mod composition_window;
 mod console_window;
@@ -25,15 +27,22 @@ mod embeddings;
 mod enable_card;
 mod eq_presets;
 mod eq_window;
+mod ffmpeg_setup;
 mod goto_dialog;
+mod grouping_ask;
 mod health_window;
 mod hold;
 mod icons_window;
 mod integrations;
 mod keymap;
+mod languages;
 mod lastfm;
 mod listen_play;
 mod lyrics;
+mod lyrics_job;
+#[cfg(test)]
+mod menu_aim_tests;
+mod menu_hover;
 mod milkdrop_picker;
 mod milkdrop_shipped;
 mod needs;
@@ -71,6 +80,8 @@ mod stats_window;
 mod tasks_window;
 mod tempo_job;
 mod workspace;
+mod workspace_details;
+mod workspace_export;
 mod workspace_fonts;
 mod workspace_icons;
 mod workspaces;
@@ -84,11 +95,11 @@ use gpui_component::Root;
 
 use rox_core::settings::declared;
 use rox_core::settings::{
-    MIN_WINDOW_SIZE, Settings, layouts, note_first_run, note_os_appearance, os_decorations,
-    resize_border, seed_os_appearance, set_acoustic_analysis, set_app_font, set_app_frame,
-    set_bare_child_windows, set_child_titlebar, set_display_font, set_gain_mode, set_language,
-    set_menubar_buttons, set_plugin_favourites, set_plugins_enabled, set_tempo_analysis,
-    set_unknown_plugin, split_folders, window_decorations,
+    MIN_WINDOW_SIZE, Settings, UiScale, WindowState, layouts, note_first_run, note_os_appearance,
+    os_decorations, resize_border, seed_os_appearance, set_acoustic_analysis, set_app_font,
+    set_app_frame, set_bare_child_windows, set_child_titlebar, set_display_font, set_gain_mode,
+    set_language, set_menubar_buttons, set_plugin_favourites, set_plugins_enabled,
+    set_tempo_analysis, set_unknown_plugin, split_folders, window_decorations,
 };
 use rox_core::{APP_ID, logging};
 use rox_design::assets::Assets;
@@ -161,12 +172,17 @@ fn open_workspace_window(
     {
         window_bounds = WindowBounds::Windowed(Bounds {
             origin: window_bounds.get_bounds().origin,
-            size: size(
-                px(s.width).max(MIN_WINDOW_SIZE.width),
-                px(s.height).max(MIN_WINDOW_SIZE.height),
-            ),
+            size: workspace::outer_size(s),
         });
     }
+    // Saved and layout sizes are in the window's own pixels. The flag below is in the display's.
+    let scale = rox_core::settings::ui_scale();
+    let shown = window_bounds
+        .get_bounds()
+        .size
+        .map(|side| (side * scale).round());
+    window_bounds = with_size(window_bounds, shown);
+
     if let Some(s) = window_size_override() {
         window_bounds = WindowBounds::Windowed(Bounds {
             origin: window_bounds.get_bounds().origin,
@@ -187,15 +203,30 @@ fn open_workspace_window(
         );
         window_bounds = with_size(window_bounds, fitted);
     }
-    if let WindowBounds::Windowed(bounds) = &mut window_bounds
+    let place = saved.and_then(|saved| {
+        rox_panel_api::windows::saved_place(window_bounds.get_bounds(), saved.display, cx)
+    });
+    if let Some((_, origin)) = place {
+        window_bounds = with_origin(window_bounds, origin);
+    } else if let WindowBounds::Windowed(bounds) = &mut window_bounds
         && let Some(origin) = rox_panel_api::windows::pulled_into_view(*bounds, cx)
     {
         bounds.origin = origin;
     }
 
+    // The move once it's open goes to the place chosen here, or it would undo it.
+    let origin = window_bounds.get_bounds().origin;
+    let saved = saved.map(|saved| WindowState {
+        x: origin.x.into(),
+        y: origin.y.into(),
+        ..saved
+    });
+
     let options = WindowOptions {
         window_bounds: Some(window_bounds),
-        window_min_size: Some(MIN_WINDOW_SIZE),
+        display_id: place.map(|(display, _)| display),
+        // The platform keeps the minimum it opened with, so it has to hold at every scale.
+        window_min_size: Some(MIN_WINDOW_SIZE.map(|side| side * UiScale::SMALLEST.factor())),
         window_decorations: Some(window_decorations()),
         titlebar: Some(TitlebarOptions {
             title: Some(SharedString::from("rox")),
@@ -211,6 +242,7 @@ fn open_workspace_window(
         // Wayland ignores the creation-time title.
         rox_panel_api::windows::set_window_title(window, "rox");
 
+        window.set_scale_boost(rox_core::settings::ui_scale());
         window.activate_window();
         window.set_resize_border(resize_border());
         window.set_background_appearance(palette::window_appearance(true));
@@ -243,6 +275,14 @@ fn open_workspace_window(
     }
 }
 
+fn with_origin(bounds: WindowBounds, origin: gpui::Point<gpui::Pixels>) -> WindowBounds {
+    match bounds {
+        WindowBounds::Windowed(b) => WindowBounds::Windowed(Bounds { origin, ..b }),
+        WindowBounds::Maximized(b) => WindowBounds::Maximized(Bounds { origin, ..b }),
+        WindowBounds::Fullscreen(b) => WindowBounds::Fullscreen(Bounds { origin, ..b }),
+    }
+}
+
 fn with_size(bounds: WindowBounds, size: gpui::Size<gpui::Pixels>) -> WindowBounds {
     match bounds {
         WindowBounds::Windowed(b) => WindowBounds::Windowed(Bounds { size, ..b }),
@@ -261,7 +301,8 @@ fn install_openers() {
         convert_dialog: convert_dialog::open,
         trash_tracks: workspace::trash_tracks,
         confirm: workspace::confirm_delete,
-        convert_available: convert::available,
+        grouping_ask: grouping_ask::open,
+        ffmpeg_setup: ffmpeg_setup::open,
         playlist_create: playlist_create::open,
         playlist_rename: playlist_create::open_rename,
         playlist_create_in: playlist_create::open_in,
@@ -294,12 +335,23 @@ fn install_openers() {
         confirm_close_locked,
         task_started: tasks_window::repaint_while_running,
         go_to_source: workspace::go_to_source,
+        open_source: workspace::open_source,
         dock_back_home: workspace::dock_back_home,
         panel_window_closed: workspace::closed::window_closed,
         pin_item: panels::navigation::pins::pin_item,
         quick_play: workspace::open_quick_play,
         show_page: album_page::show,
+        show_genre: album_page::show_genre,
         power_search: search_window::open_with_query,
+        command_rows: panels::controls::click_rows,
+        command_label: |action| keymap::dispatches(action).then(|| keymap::action_label(action)),
+        command_argument: |action, own, cx| {
+            commands::prepare(action, cx);
+            panels::controls::argument(action, || {
+                panels::navigation::steer::view_names(own, cx, None)
+            })
+        },
+        run_command: keymap::dispatch,
     });
 }
 
@@ -489,10 +541,12 @@ fn main() {
     // Before anything can write settings.json.
     note_first_run();
     let early = Settings::load();
+    rox_core::settings::languages::load();
     rox_i18n::set_locale(early.language.as_deref());
     declared::FOLD_CASE.prime(early.fold_case);
     declared::NAMELESS_LAST.prime(early.nameless_last);
     rox_core::settings::orders::prime(&early.saved_orders);
+    rox_library::intake::set_chain(early.intake.clone());
     rox_services::catalog::prestart(early);
 
     // After the claim, so a launch that only hands files to a running rox needs no display.
@@ -568,6 +622,7 @@ fn main() {
         workspace_fonts::register_shipped(cx);
         rox_panel_kit::ui::init(cx);
         rox_panel_api::windows::follow_foreground(cx);
+        rox_panel_api::windows::follow_displays(cx);
         rox_dock::init(cx);
         workspace::init(cx);
         share::init(cx);
@@ -676,6 +731,8 @@ fn hook_settings() {
     declared::WINDOW_BACKGROUND.on_change(workspace::apply_window_background);
     // The palette repaints through each window's handle, which misses a window mid-update. On the
     // hook, not in `after`, so the page's scrub doesn't refresh every window on every tick.
+    declared::UI_SCALE.on_change(workspace::apply_ui_scale);
+    declared::DEFAULT_UI_SCALE.on_change(workspace::apply_ui_scale);
     declared::APP_FONT_SIZE.on_change(|cx| cx.refresh_windows());
     declared::ART_THEMING.on_change(workspace::native_menu::rebuild);
     declared::ART_TINT.on_change(workspace::native_menu::rebuild);

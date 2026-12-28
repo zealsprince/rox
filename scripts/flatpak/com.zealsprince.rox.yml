@@ -20,11 +20,11 @@
 
 app-id: com.zealsprince.rox
 runtime: org.freedesktop.Platform
-runtime-version: '25.08'
+runtime-version: '26.08'
 sdk: org.freedesktop.Sdk
+command: rox
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
-command: rox
 
 # The tree keeps the bare names (rox.desktop, rox.svg, rox.metainfo.xml) so
 # the deb, the AUR package, nix and the tarball stay on what they install
@@ -90,7 +90,27 @@ modules:
         url: https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz
         sha256: ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e
 
-  # Encoders are cut down to what Convert offers. Decoders, demuxers and
+  # Plays AV1 video covers. ffmpeg's own av1 decoder only drives a graphics card's, and hardware
+  # decoding is off below. Linked into ffmpeg, so nothing of it is left to install.
+  - name: dav1d
+    buildsystem: meson
+    config-opts:
+      - -Ddefault_library=static
+      - -Denable_tools=false
+      - -Denable_tests=false
+    cleanup:
+      - /include
+      - /lib/pkgconfig
+      - /lib/*.a
+    post-install:
+      - install -Dm644 -t /app/share/licenses/com.zealsprince.rox/dav1d COPYING
+    sources:
+      - type: archive
+        url: https://downloads.videolan.org/pub/videolan/dav1d/1.6.0/dav1d-1.6.0.tar.xz
+        sha256: bf6e056c1260cd0de03bacc41a49c738809750c7c3544ec2629070dc512562b7
+
+  # Encoders are cut down to what Convert offers, plus rawvideo and
+  # wrapped_avframe, which hand a video cover's frames to rox. Decoders, demuxers and
   # muxers stay at their defaults: the library holds every format
   # rox_library::scanner::EXTENSIONS lists and ffmpeg has to read them all.
   # ffprobe is only used by tests. If configure ever fails to find opus or
@@ -110,10 +130,11 @@ modules:
       - --disable-devices
       - --disable-hwaccels
       - --disable-encoders
-      - --enable-encoder=flac,libmp3lame,libopus,libvorbis,pcm_s16le,pcm_s24le,pcm_f32le
+      - --enable-encoder=flac,libmp3lame,libopus,libvorbis,pcm_s16le,pcm_s24le,pcm_f32le,rawvideo,wrapped_avframe
       - --enable-libmp3lame
       - --enable-libopus
       - --enable-libvorbis
+      - --enable-libdav1d
     cleanup:
       - /include
       - /lib/pkgconfig
@@ -151,13 +172,13 @@ modules:
       # sources below have already put the pristine trees under vendor/.
       - |
         export LC_ALL=C
-        for name in gpui gpui-component blade-graphics projectm; do
+        for name in gpui gpui-component blade-graphics souvlaki projectm; do
           for p in patches/$name/*.patch; do
             patch -p1 -F0 -d "vendor/$name" --no-backup-if-mismatch < "$p"
           done
         done
       - cargo --offline fetch --manifest-path Cargo.toml
-      - cargo --offline build --release --package rox --package rox-mcp
+      - cargo --offline build --release --package rox --package rox-mcp --features rox/verified-languages
       - install -Dm755 target/release/rox /app/bin/rox
       - install -Dm755 target/release/rox-mcp /app/bin/rox-mcp
       - install -Dm644 crates/rox/assets/app/rox.desktop /app/share/applications/rox.desktop
@@ -174,9 +195,9 @@ modules:
         url: https://github.com/zealsprince/rox.git
         tag: v1.27.0
         commit: 62bdd0ba6cabaea392a2fc58934deb0a8062608e
-      # Every registry crate in Cargo.lock. gpui, gpui-component and
-      # blade-graphics aren't in it: the lock carries them as path deps with
-      # no source, which is why the three tarballs below are fetched here.
+      # Every registry crate in Cargo.lock. gpui, gpui-component,
+      # blade-graphics and souvlaki aren't in it: the lock carries them as path
+      # deps with no source, which is why their tarballs below are fetched here.
       - cargo-sources.json
       - type: archive
         url: https://static.crates.io/crates/gpui/gpui-0.2.2.crate
@@ -196,6 +217,12 @@ modules:
         archive-type: tar-gzip
         strip-components: 1
         dest: vendor/blade-graphics
+      - type: archive
+        url: https://static.crates.io/crates/souvlaki/souvlaki-0.8.3.crate
+        sha256: 5855c8f31521af07d896b852eaa9eca974ddd3211fc2ae292e58dda8eb129bc8
+        archive-type: tar-gzip
+        strip-components: 1
+        dest: vendor/souvlaki
       # Submodules on: vendor/projectm-eval is what the build links when
       # ENABLE_SYSTEM_PROJECTM_EVAL is off, and an empty directory there is a
       # link error a long way downstream.

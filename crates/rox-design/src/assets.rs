@@ -80,6 +80,7 @@ pub mod icons {
     pub const FILE_TEXT: &str = "icons/file-text.svg";
     pub const DOWNLOAD: &str = "icons/download.svg";
     pub const UPLOAD: &str = "icons/upload.svg";
+    pub const SAVE: &str = "icons/save.svg";
 
     pub const CLOUD_UPLOAD: &str = "icons/cloud-upload.svg";
     pub const CLOUD_OFF: &str = "icons/cloud-off.svg";
@@ -263,6 +264,7 @@ pub mod icons {
         FOLDER_PLUS,
         FILE_TEXT,
         DOWNLOAD,
+        SAVE,
         UPLOAD,
         CLOUD_UPLOAD,
         CLOUD_OFF,

@@ -2,11 +2,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    App, Context, Entity, Focusable as _, MouseButton, Pixels, ScrollStrategy, SharedString,
-    Subscription, UniformListScrollHandle, Window, div, prelude::*, px, svg, uniform_list,
+    App, Context, Entity, Focusable as _, Length, MouseButton, Pixels, ScrollStrategy,
+    SharedString, Subscription, UniformListScrollHandle, Window, div, prelude::*, px, svg,
+    uniform_list,
 };
 use gpui_component::input::{Enter, Input, InputEvent, InputState, MoveDown, MoveUp};
-use gpui_component::popover::Popover;
+use gpui_component::popover::{Popover, PopoverState};
 use gpui_component::scroll::Scrollbar;
 use gpui_component::{Icon, Sizable as _};
 
@@ -33,6 +34,16 @@ pub struct PickRow {
     pub icon: Option<SharedString>,
 }
 
+type Run = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// A line under the list that does something other than pick.
+#[derive(Clone)]
+pub struct PickAction {
+    pub label: SharedString,
+    pub icon: &'static str,
+    pub run: Run,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn search_picker<P, A>(
     id: &'static str,
@@ -43,7 +54,7 @@ pub fn search_picker<P, A>(
     empty: SharedString,
     apply: A,
     cx: &mut Context<P>,
-) -> impl IntoElement + use<P, A>
+) -> SearchPicker
 where
     P: 'static,
     A: Fn(&mut P, Option<String>, &mut Context<P>) + 'static,
@@ -76,6 +87,7 @@ where
         empty,
         glyph: None,
         width: None,
+        actions: Vec::new(),
         pick: Rc::new(move |value, cx| {
             if let Some(host) = host.upgrade() {
                 host.update(cx, |this, cx| apply(this, value, cx));
@@ -196,7 +208,7 @@ impl Search {
 }
 
 #[derive(IntoElement)]
-pub(crate) struct SearchPicker {
+pub struct SearchPicker {
     id: &'static str,
     rows: Arc<Vec<PickRow>>,
     label: SharedString,
@@ -204,7 +216,8 @@ pub(crate) struct SearchPicker {
     placeholder: SharedString,
     empty: SharedString,
     glyph: Option<SharedString>,
-    width: Option<Pixels>,
+    width: Option<Length>,
+    actions: Vec<PickAction>,
     pick: Pick,
 }
 
@@ -221,7 +234,18 @@ impl SearchPicker {
     }
 
     pub(crate) fn width(mut self, width: Pixels) -> Self {
-        self.width = Some(width);
+        self.width = Some(width.into());
+        self
+    }
+
+    pub(crate) fn actions(mut self, actions: Vec<PickAction>) -> Self {
+        self.actions = actions;
+        self
+    }
+
+    /// As wide as what it's in.
+    pub fn full_width(mut self) -> Self {
+        self.width = Some(Length::Auto);
         self
     }
 }
@@ -242,6 +266,7 @@ impl RenderOnce for SearchPicker {
         let focus = search.read(cx).input.read(cx).focus_handle(cx);
         let pick = self.pick;
         let empty = self.empty;
+        let actions = self.actions;
 
         Popover::new((self.id, 0usize))
             .appearance(false)
@@ -262,6 +287,7 @@ impl RenderOnce for SearchPicker {
             })
             .content(move |_, _, cx| {
                 let popover = cx.entity();
+                let foot = (!actions.is_empty()).then(|| action_rows(&actions, &popover));
                 let commit: Commit = Rc::new({
                     let pick = pick.clone();
                     move |value, window, cx| {
@@ -374,8 +400,29 @@ impl RenderOnce for SearchPicker {
                             ),
                     )
                     .child(div().p(tokens::SPACE_XS).child(body))
+                    .children(foot)
             })
     }
+}
+
+fn action_rows(actions: &[PickAction], popover: &Entity<PopoverState>) -> gpui::Div {
+    div()
+        .p(tokens::SPACE_XS)
+        .border_t_1()
+        .border_color(palette::border())
+        .children(actions.iter().map(|action| {
+            let run = action.run.clone();
+            let popover = popover.clone();
+
+            row_body(action.label.clone(), Some(action.icon.into()), false, false).on_mouse_down(
+                MouseButton::Left,
+                move |_, window, cx| {
+                    window.prevent_default();
+                    popover.update(cx, |popover, cx| popover.dismiss(window, cx));
+                    run(window, cx);
+                },
+            )
+        }))
 }
 
 fn row_body(

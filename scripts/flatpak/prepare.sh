@@ -23,9 +23,24 @@ curl -fsSLo "$tmp/flatpak-cargo-generator.py" \
     "https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/$tools_sha/cargo/flatpak-cargo-generator.py"
 curl -fsSLo "$tmp/Cargo.lock" \
     "https://raw.githubusercontent.com/zealsprince/rox/$commit/Cargo.lock"
-python3 "$tmp/flatpak-cargo-generator.py" "$tmp/Cargo.lock" -o "$out/cargo-sources.json"
 
-cp "$here/flathub.json" "$out/"
+# Flathub takes only the languages a person has checked, and a build that forgets to ask for them
+# ships them all without a word. A commit from before the feature can't be asked.
+curl -fsSLo "$tmp/rox.toml" \
+    "https://raw.githubusercontent.com/zealsprince/rox/$commit/crates/rox/Cargo.toml"
+feature=verified-languages
+builds=$(grep -E '^[^#]*cargo .*build' "$here/$manifest" || true)
+if grep -q "^$feature *=" "$tmp/rox.toml"; then
+    if ! grep -qE -- "--features[= ][^ ]*$feature" <<< "$builds"; then
+        echo "::error::$manifest builds rox without --features rox/$feature, so it would ship every language" >&2
+        exit 1
+    fi
+elif grep -q "$feature" <<< "$builds"; then
+    echo "::error::$manifest asks for $feature, which $commit doesn't have" >&2
+    exit 1
+fi
+
+python3 "$tmp/flatpak-cargo-generator.py" "$tmp/Cargo.lock" -o "$out/cargo-sources.json"
 
 # projectM's own commit line further down is out of the range. The build copy drops the tag:
 # the bundle is built before the release creates it, and flatpak-builder refuses a missing tag.
@@ -35,4 +50,4 @@ sed -e "$rox{s|tag: .*|tag: v$version|;s|commit: .*|commit: $commit|;}" \
 sed -e "$rox{/tag: /d;}" "$out/$manifest" > "$out/build/$manifest"
 
 # The crate list resolves beside the manifest, so the build copy needs it too.
-cp "$out/flathub.json" "$out/cargo-sources.json" "$out/build/"
+cp "$out/cargo-sources.json" "$out/build/"

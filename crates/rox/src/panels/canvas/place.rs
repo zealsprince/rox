@@ -1,4 +1,10 @@
-use gpui::{AnyElement, AnyView, Context, SharedString, StyleRefinement, div, prelude::*, px};
+use std::panic::Location;
+
+use gpui::{
+    AnyElement, AnyView, App, Bounds, ContentMask, Context, Element, ElementId, GlobalElementId,
+    InspectorElementId, LayoutId, Pixels, SharedString, StyleRefinement, Window, div, prelude::*,
+    px,
+};
 use rox_canvas::{
     CanvasItem, Content, Frame, Hit as HitTest, Viewport, child_frame, frame_corners, paint_order,
     project,
@@ -7,6 +13,7 @@ use rox_canvas::{
 use super::{CanvasPanel, Draw, Shape, ShapeKind};
 use crate::canvas::grid::Grid;
 use crate::canvas::image;
+use crate::canvas::reveal::{self, Veil};
 use crate::canvas::routes;
 use crate::canvas::shader as shader_item;
 use crate::canvas::states;
@@ -44,6 +51,43 @@ impl Layer {
             viewport,
             std::mem::take(&mut self.elements),
         )];
+    }
+
+    /// The slide moves what's drawn and leaves the shapes, so an item can't slide out from under
+    /// the pointer that called it up.
+    fn wear(&mut self, veil: &Veil, viewport: Viewport) {
+        if veil.slide > 0.
+            && !self.elements.is_empty()
+            && let Some(corners) = around(&self.shapes)
+        {
+            let (origin, extent) = canvas::bbox(&corners);
+            let edges = [
+                origin[0],
+                origin[1],
+                origin[0] + extent[0],
+                origin[1] + extent[1],
+            ];
+            let way = reveal::way_out(edges, [viewport.width, viewport.height]);
+
+            let moved = div()
+                .absolute()
+                .left(px(way[0] * veil.slide))
+                .top(px(way[1] * veil.slide))
+                .w(px(viewport.width))
+                .h(px(viewport.height))
+                .children(std::mem::take(&mut self.elements));
+            self.elements = vec![moved.into_any_element()];
+        }
+
+        if let Some(stop) = &veil.stop {
+            // In a group of its own, as a panel is: gpui orders a deeper group after a shallow one.
+            let stop = div()
+                .absolute()
+                .size_0()
+                .tab_group()
+                .child(div().size_0().track_focus(stop));
+            self.elements.insert(0, stop.into_any_element());
+        }
     }
 }
 
@@ -97,11 +141,19 @@ pub(super) fn place(
         let through = draw.through
             || (item.hit == HitTest::Off && !matches!(item.content, Content::Grid { .. }));
 
+        let veil = draw.veils.get(&item.id);
+        let gone = draw.gone || veil.is_some_and(|veil| veil.gone);
+        let faint =
+            draw.faint || (!at.design && veil.is_some_and(|veil| veil.opacity < reveal::TAKES));
+
         let mut live = routes::live_for(draw.lives, item);
         if applied.visible || !at.design {
             live = states::fold(live, faded.opacity);
         } else if !draw.ghost {
             live.opacity *= states::GHOST;
+        }
+        if let Some(veil) = veil {
+            live = states::fold(live, veil.opacity);
         }
 
         let flat = shader_item::sits_flat(&item.content, draw.shaders.painted_flat(&item.id, cx));
@@ -121,7 +173,7 @@ pub(super) fn place(
             }),
             kind,
             locked: item.locked,
-            hidden: ghost || through,
+            hidden: ghost || through || faint,
             pictures: None,
             anchor: item.place.anchor,
             own: corners,
@@ -146,14 +198,13 @@ pub(super) fn place(
                 let Some(projected) = projected() else {
                     continue;
                 };
-                let mut elements = vec![grid_element(
-                    item,
-                    grid,
-                    projected.corners,
-                    projected.opacity,
-                )];
-                if ghost && !at.design {
-                    elements.push(blocker(projected.corners));
+                let mut elements = Vec::new();
+                if !gone {
+                    let grid = grid_element(item, grid, projected.corners, projected.opacity);
+                    elements.push(Untouched::when(faint, grid));
+                    if ghost && !at.design {
+                        elements.push(blocker(projected.corners));
+                    }
                 }
                 layers.push(Layer {
                     depth: projected.depth,
@@ -188,6 +239,9 @@ pub(super) fn place(
                     preview: draw.preview,
                     ghost,
                     through,
+                    veils: draw.veils,
+                    gone,
+                    faint,
                     fades: &mut *draw.fades,
                     rooms: &mut *draw.rooms,
                     now: draw.now,
@@ -230,6 +284,19 @@ pub(super) fn place(
                 });
             }
 
+            (Body::Image, Content::Image { asset, .. }) if gone => {
+                // Asked for all the same, so it's decoded by the time it's called up.
+                draw.images.look(asset, cx);
+                let Some(projected) = projected() else {
+                    continue;
+                };
+                layers.push(Layer {
+                    depth: projected.depth,
+                    elements: Vec::new(),
+                    shapes: vec![shape(projected.corners, ShapeKind::Perspective)],
+                });
+            }
+
             (Body::Image, _) => {
                 let by_picture = !at.design && item.hit == HitTest::Picture;
                 let drawn = image::element(
@@ -259,7 +326,7 @@ pub(super) fn place(
                 let Some(projected) = projected() else {
                     continue;
                 };
-                let element = canvas::on_stage(&projected.corners, at.viewport)
+                let element = (!gone && canvas::on_stage(&projected.corners, at.viewport))
                     .then(|| shader_item::element(item, projected, at.design, draw.shaders, cx))
                     .flatten();
                 layers.push(Layer {
@@ -282,18 +349,19 @@ pub(super) fn place(
                 let Some(projected) = projected() else {
                     continue;
                 };
-                let (shown, faint) = text::in_design(line.render(draw.values), pattern, at.design);
+                let (shown, stand_in) =
+                    text::in_design(line.render(draw.values), pattern, at.design);
                 let paint = text::Paint {
                     id: item.id.clone(),
                     text: SharedString::from(shown),
                     family: font.clone(),
                     size: size * parent.rest * item.place.scale,
                     color: text::mixed(&faded.colors, color),
-                    opacity: projected.opacity * if faint { text::FAINT } else { 1. },
+                    opacity: projected.opacity * if stand_in { text::FAINT } else { 1. },
                     align: *align,
                 };
                 let rest = rox_canvas::rest_size(item, parent);
-                let element = canvas::on_stage(&projected.corners, at.viewport)
+                let element = (!gone && canvas::on_stage(&projected.corners, at.viewport))
                     .then(|| text::element(paint, projected.corners, rest));
 
                 layers.push(Layer {
@@ -310,14 +378,19 @@ pub(super) fn place(
                 };
                 let seen = canvas::on_stage(&projected.corners, at.viewport);
                 let rest = rox_canvas::rest_size(item, parent);
-                let element = draw.targets.element(
-                    item,
-                    seen.then_some(projected),
-                    rest,
-                    at.design,
-                    CanvasPanel::answer_target_prompt,
-                    cx,
-                );
+                let element = if gone {
+                    draw.targets.hold(&item.id);
+                    Vec::new()
+                } else {
+                    draw.targets.element(
+                        item,
+                        seen.then_some(projected),
+                        rest,
+                        at.design,
+                        CanvasPanel::answer_target_prompt,
+                        cx,
+                    )
+                };
 
                 layers.push(Layer {
                     depth: projected.depth,
@@ -356,6 +429,12 @@ pub(super) fn place(
                     elements: Vec::new(),
                     shapes: vec![shape(projected.corners, kind)],
                 });
+            }
+        }
+
+        if let Some(veil) = veil {
+            for layer in &mut layers[first..] {
+                layer.wear(veil, at.viewport);
             }
         }
 
@@ -402,6 +481,79 @@ fn clipped(
                 .children(elements),
         )
         .into_any_element()
+}
+
+/// Paints its child without letting it have the pointer, which goes to what's behind it.
+struct Untouched(AnyElement);
+
+impl Untouched {
+    fn when(untouched: bool, child: AnyElement) -> AnyElement {
+        if untouched {
+            Untouched(child).into_any_element()
+        } else {
+            child
+        }
+    }
+}
+
+impl IntoElement for Untouched {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for Untouched {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.0.request_layout(window, cx), ())
+    }
+
+    /// A hitbox keeps the mask it was made under, and nothing is inside an empty one.
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let nothing = ContentMask {
+            bounds: Bounds::default(),
+        };
+        window.with_content_mask(Some(nothing), |window| self.0.prepaint(window, cx));
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.0.paint(window, cx);
+    }
 }
 
 fn blocker(corners: [[f32; 2]; 4]) -> AnyElement {

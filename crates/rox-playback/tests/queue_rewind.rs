@@ -160,6 +160,7 @@ impl Rig {
             after: Some(front),
             locators: vec![locator],
             groups: Vec::new(),
+            medleys: Vec::new(),
             gains: Vec::new(),
             spans: Vec::new(),
             explicit: false,

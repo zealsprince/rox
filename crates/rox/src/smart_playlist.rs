@@ -48,15 +48,9 @@ fn values_shown(width: Pixels) -> usize {
 /// doesn't offer still shows and can be taken out.
 fn sort_keys(placed: &[Sort]) -> Vec<SortKey> {
     let mut all = keys(Kind::Track);
-    let others = placed.iter().map(|sort| sort.key);
+    all.push(SortKey::Genre);
 
-    for key in std::iter::once(SortKey::Genre).chain(others) {
-        if !all.contains(&key) {
-            all.push(key);
-        }
-    }
-
-    all
+    order_ui::editor_keys(all, placed)
 }
 
 /// The keys a matched track shows its values under: the order's, less the two every row
@@ -91,6 +85,7 @@ pub(crate) fn query_note(query: &str) -> Option<SharedString> {
         Slip::Stars => rox_i18n::t!("smart-playlist-slip-stars"),
         Slip::Year => rox_i18n::t!("smart-playlist-slip-year"),
         Slip::Folder => rox_i18n::t!("smart-playlist-slip-folder"),
+        Slip::Lyrics(term) => rox_i18n::t!("smart-playlist-slip-lyrics", term = term),
         Slip::Unit(word) => rox_i18n::t!("smart-playlist-slip-unit", word = word),
         Slip::Or(word) => rox_i18n::t!("smart-playlist-slip-or", word = word),
         Slip::And(word) => rox_i18n::t!("smart-playlist-slip-and", word = word),
@@ -620,6 +615,12 @@ impl SmartPlaylistWindow {
                         d.child(rox_i18n::t!("smart-playlist-sort-default"))
                     }),
             )
+            .children(order_ui::tag_button(
+                &self.state.library,
+                &self.sorts,
+                Self::set_sorts,
+                cx,
+            ))
             .child(self.start_from(cx));
 
         let editor = arrange_editor_captioned(

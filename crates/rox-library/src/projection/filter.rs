@@ -23,6 +23,8 @@ pub enum FilterField {
     Lyricist,
     Arranger,
     Remixer,
+    /// A tag with no projection column of its own.
+    Extra(ExtraTag),
 }
 
 impl FilterField {
@@ -167,7 +169,8 @@ pub fn comment_has(s: &str, pick: &str, fold: bool) -> bool {
     comment_items(s).any(|item| crate::value_eq(item, pick, fold))
 }
 
-/// The scanner joins several composers with "; ", and a name can hold commas of its own.
+/// The scanner joins several composers with "; ", and a name can hold commas of its own. Text
+/// tags and custom tags are joined and split the same way.
 pub fn composer_items(s: &str) -> impl Iterator<Item = &str> {
     s.split(';').map(str::trim).filter(|item| !item.is_empty())
 }
@@ -255,22 +258,24 @@ pub fn track_matches(terms: &[Term], fields: &TrackFields) -> bool {
                         | QueryField::Composer
                         | QueryField::OriginalYear
                         | QueryField::FileName
+                        | QueryField::Lyrics
                         | QueryField::Text(_)
                         | QueryField::Custom(_)
                 )
         }) {
             return false;
         }
-        if t.mode == TermMode::Absent {
-            return match t.field {
+        if matches!(t.mode, TermMode::Absent | TermMode::Present) {
+            let empty = match t.field {
                 Some(QueryField::Title) => fields.title.is_empty(),
                 Some(QueryField::Artist) => fields.artist.is_empty(),
                 Some(QueryField::AlbumArtist) => fields.album_artist.is_empty(),
                 Some(QueryField::Album) => fields.album.is_empty(),
                 Some(QueryField::Genre) => fields.genre.is_empty(),
                 Some(QueryField::Year) => fields.year == 0,
-                _ => false,
+                _ => return false,
             };
+            return empty == (t.mode == TermMode::Absent);
         }
         let hit = match t.field {
             None => {
@@ -297,6 +302,9 @@ pub fn track_matches(terms: &[Term], fields: &TrackFields) -> bool {
                 | QueryField::Plays
                 | QueryField::LastPlayed
                 | QueryField::Added
+                | QueryField::Modified
+                | QueryField::Intake
+                | QueryField::Lyrics
                 | QueryField::Comment
                 | QueryField::Composer
                 | QueryField::OriginalYear

@@ -37,6 +37,7 @@ use crate::canvas::grid::{self, Grid};
 use crate::canvas::image::{self, Images};
 use crate::canvas::overlay::Inspector;
 use crate::canvas::pace::{self, Pace};
+use crate::canvas::reveal::Veils;
 use crate::canvas::routes::{self, Snapshot};
 use crate::canvas::selection::Selection;
 use crate::canvas::shader::{self as shader_item, Shaders};
@@ -68,6 +69,7 @@ mod adding;
 mod commands;
 mod menus;
 mod place;
+mod reveal;
 mod set;
 
 pub(crate) use adding::Land;
@@ -75,6 +77,7 @@ use adding::NewItem;
 pub(crate) use commands::*;
 pub(crate) use menus::{panel_icon, panel_label};
 use place::place;
+pub(crate) use reveal::PREVIEW as HIDDEN_PREVIEW;
 
 pub const PANEL_NAME: &str = "canvas";
 
@@ -654,6 +657,7 @@ pub struct CanvasPanel {
     looks: canvas::looks::Looks,
     fades: Fades,
     rooms: Fades,
+    revealing: reveal::Revealing,
     pub(crate) object_dialog: Option<objects::Dialog>,
     marks: MarkCache,
     cases: Cases,
@@ -813,6 +817,7 @@ impl CanvasPanel {
             looks: canvas::looks::Looks::default(),
             fades: Fades::default(),
             rooms: Fades::default(),
+            revealing: reveal::Revealing::new(cx),
             object_dialog: None,
             marks: MarkCache::default(),
             cases: Cases::new(),
@@ -1283,14 +1288,19 @@ impl CanvasPanel {
         let stage = Frame::stage(&self.config.canvas.stage, at.viewport);
 
         let still = settings::reduce_motion();
+        let active = design && self.is_active(cx);
+        let veils = self.veils(active, still, window, cx);
+        let gone = canvas::reveal::gone(&self.config.canvas.items, &veils);
+        let routes = routes::seen(&self.config.routes, &gone);
+
         let mut drifts = false;
-        let lives = if routes::running(&self.config.routes) {
+        let lives = if routes::running(&routes) {
             let player = self.state.player.read(cx);
             let running = routes::playback_running(player.is_playing(), player.queue_ended());
             let pose = routes::pose(
                 &mut self.motion,
                 &self.config.canvas,
-                &self.config.routes,
+                &routes,
                 running,
                 still,
                 &self.state.signals,
@@ -1363,7 +1373,6 @@ impl CanvasPanel {
             self.settle.set(2);
         }
 
-        let active = design && self.is_active(cx);
         let changed = if active {
             panel::cover_with_inspector(cx.entity_id(), self.panels_on(cx))
         } else {
@@ -1395,6 +1404,9 @@ impl CanvasPanel {
             preview,
             ghost: false,
             through: false,
+            veils: &veils,
+            gone: false,
+            faint: false,
             fades: &mut self.fades,
             rooms: &mut self.rooms,
             now: Instant::now(),
@@ -1511,6 +1523,8 @@ impl CanvasPanel {
         let canvas = &self.config.canvas;
         let clicks = (!design && (has_commands(canvas) || target::holds_targets(canvas)))
             .then(|| self.click_layer(cx));
+        let reveals =
+            (!canvas::reveal::hiding(&canvas.items).is_empty()).then(|| self.reveal_layer(cx));
         let inspector = active.then(|| crate::canvas::overlay::render(self, window, cx));
         let tab = (design && !active && self.near_edge.get()).then(|| self.edge_tab(cx));
         let toggle = self
@@ -1597,6 +1611,7 @@ impl CanvasPanel {
             .child(watch)
             .children(layers)
             .children(clicks)
+            .children(reveals)
             .children(chrome)
             .children(inspector)
             .children(tab)
@@ -1613,6 +1628,9 @@ impl CanvasPanel {
         let mut shell = controls::shell(window, cx);
         if states::needs_views(&self.config.canvas) {
             shell.views = steer::showing(window.window_handle(), cx, Some(&self.here(cx)));
+        }
+        if states::needs_saved(&self.config.canvas) {
+            crate::commands::read_saved(&mut shell);
         }
         let live = buttons::Live {
             player: self.state.player.read(cx),
@@ -1725,6 +1743,11 @@ struct Draw<'a> {
     preview: Option<(&'a str, &'a str)>,
     ghost: bool,
     through: bool,
+    veils: &'a Veils,
+    /// In something that isn't painted.
+    gone: bool,
+    /// In something too faint to take the pointer.
+    faint: bool,
     fades: &'a mut Fades,
     rooms: &'a mut Fades,
     now: Instant,
@@ -3585,9 +3608,7 @@ impl Panel for CanvasPanel {
         PANEL_NAME
     }
 
-    fn open_settings(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        panel_settings::open(cx.entity(), cx);
-    }
+    rox_panel_api::opens_settings!();
 
     fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         panel::title_text(

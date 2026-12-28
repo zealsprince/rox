@@ -1,0 +1,28 @@
+Menus draw their checkmarks on the right.
+
+Upstream draws one on the left, where it takes the place of the row's icon
+and indents every other row of the menu. rox's own menus ask for the right
+side, and one that didn't ask stood out.
+
+Diffed against the tree with every earlier patch applied.
+
+--- a/src/menu/popup_menu.rs
++++ b/src/menu/popup_menu.rs
+@@ -323,7 +323,7 @@
+             min_width: None,
+             max_width: None,
+             max_height: None,
+-            check_side: Side::Left,
++            check_side: Side::Right,
+             bounds: Bounds::default(),
+             scrollable: false,
+             scroll_handle: ScrollHandle::default(),
+@@ -378,7 +378,7 @@
+         self
+     }
+ 
+-    /// Set the side to show check icon, default is `Side::Left`.
++    /// Set the side to show check icon, default is `Side::Right`.
+     pub fn check_side(mut self, side: Side) -> Self {
+         self.check_side = side;
+         self

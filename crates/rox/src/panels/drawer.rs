@@ -13,6 +13,7 @@ use rox_dock::{Panel, PanelEvent, PanelView, TabPanel};
 use serde::{Deserialize, Serialize};
 
 use crate::composite::{self, Slot};
+use crate::panels::navigation::tabs;
 use crate::workspace::Workspace;
 use rox_design::assets::icons;
 use rox_design::palette::Sides;
@@ -24,6 +25,7 @@ use rox_panel_kit::{ScrubState, choices_shared};
 use rox_services::selection::SelectionEvent;
 
 const HANDLE: Pixels = px(18.);
+const BORDER: f32 = 1.;
 
 const MIN_REVEAL: f32 = 0.15;
 
@@ -200,7 +202,16 @@ impl DrawerPanel {
         if let Some(drawer) = &self.slots[1] {
             drawer.set_active(self.active && open, window, cx);
         }
+        tabs::refresh(cx);
         cx.notify();
+    }
+
+    /// Whether `child` shows, when it's the panel in the drawer.
+    pub fn shows(&self, child: EntityId) -> Option<bool> {
+        self.slots[1]
+            .as_ref()
+            .filter(|drawer| drawer.view().entity_id() == child)
+            .map(|_| self.open)
     }
 
     /// Opens the drawer when `child` is the panel in it.
@@ -418,7 +429,18 @@ impl DrawerPanel {
                 )
             });
 
+        // Laid out at the size it has once open and cut off until then, so nothing reflows on the
+        // way. Its near side stays at the handle.
+        let full = px((self.extent(1.0) - self.home() - BORDER).max(0.0));
+        let inside = div().absolute().map(|d| match edge {
+            DrawerEdge::Top => d.left_0().right_0().bottom_0().h(full),
+            DrawerEdge::Bottom => d.left_0().right_0().top_0().h(full),
+            DrawerEdge::Left => d.top_0().bottom_0().right_0().w(full),
+            DrawerEdge::Right => d.top_0().bottom_0().left_0().w(full),
+        });
+
         let content = div()
+            .relative()
             .flex_1()
             .min_h_0()
             .children(
@@ -428,12 +450,12 @@ impl DrawerPanel {
             .min_w_0()
             .overflow_hidden()
             .when(u > 0.001, |d| {
-                d.child(composite::menu_routed_slot(
+                d.child(inside.child(composite::menu_routed_slot(
                     &child,
                     &self.tab_panel,
                     window,
                     cx,
-                ))
+                )))
             });
 
         let boxed = div()
@@ -484,13 +506,18 @@ impl DrawerPanel {
             .map(|bounds| f32::from(bounds.size.along(axis)))
             .unwrap_or(0.0);
         let reveal = self.config.reveal.clamp(MIN_REVEAL, 1.0);
-        let home = if handle_dropped(&self.config, self.primed) {
+        let home = self.home();
+        let reveal_px = (reveal * slot).max(home);
+        home + u * (reveal_px - home)
+    }
+
+    /// The size of the closed drawer: its handle, or nothing when that's hidden.
+    fn home(&self) -> f32 {
+        if handle_dropped(&self.config, self.primed) {
             0.0
         } else {
             f32::from(HANDLE)
-        };
-        let reveal_px = (reveal * slot).max(home);
-        home + u * (reveal_px - home)
+        }
     }
 
     fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -682,7 +709,7 @@ fn pointer_move(inside: bool, entered: bool, floating: bool) -> Move {
 /// Whether focus sits in an open menu or popover, matched by gpui-component's key contexts.
 /// Both take focus when they open. A pointer crossing between a menu and its submenu can pass
 /// over neither, so while one is open a move outside the drawer isn't read as leaving it.
-fn floating_open(contexts: &[KeyContext]) -> bool {
+pub(crate) fn floating_open(contexts: &[KeyContext]) -> bool {
     contexts
         .iter()
         .any(|context| context.contains("PopupMenu") || context.contains("Popover"))

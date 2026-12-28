@@ -1,3 +1,6 @@
+use rox_panel_api::buttons::pitch_arg;
+use rox_services::player::Player;
+
 use super::*;
 
 #[derive(Clone, Copy)]
@@ -56,6 +59,10 @@ pub(crate) enum MenuEntry {
         with_new: bool,
     },
     SpeedSubmenu {
+        label: &'static str,
+        icon: &'static str,
+    },
+    PitchSubmenu {
         label: &'static str,
         icon: &'static str,
     },
@@ -144,6 +151,11 @@ pub(crate) const MENUS: &[Menu] = &[
                 action: MenuAction::OpenQuickPlay,
             }),
             MenuEntry::Item(MenuItem {
+                label: "menu-command-palette",
+                icon: icons::SQUARE_TERMINAL,
+                action: MenuAction::OpenCommandPalette,
+            }),
+            MenuEntry::Item(MenuItem {
                 label: "menu-rescan-library",
                 icon: icons::REFRESH_CW,
                 action: MenuAction::RescanLibrary,
@@ -173,6 +185,11 @@ pub(crate) const MENUS: &[Menu] = &[
                 label: "menu-romanize-library",
                 icon: icons::GLOBE,
                 action: MenuAction::RomanizeLibrary,
+            }),
+            MenuEntry::Item(MenuItem {
+                label: "menu-download-lyrics",
+                icon: icons::MIC,
+                action: MenuAction::DownloadLyrics,
             }),
             MenuEntry::Section("menu-section-maintain"),
             MenuEntry::Item(MenuItem {
@@ -213,6 +230,10 @@ pub(crate) const MENUS: &[Menu] = &[
             MenuEntry::SpeedSubmenu {
                 label: "settings-playback-speed",
                 icon: icons::GAUGE,
+            },
+            MenuEntry::PitchSubmenu {
+                label: "settings-playback-pitch",
+                icon: icons::MUSIC,
             },
             MenuEntry::Section("menu-section-sleep"),
             MenuEntry::Item(MenuItem {
@@ -325,14 +346,19 @@ pub(crate) const MENUS: &[Menu] = &[
             },
             MenuEntry::WorkspacesSubmenu {
                 label: "menu-save-workspace",
-                icon: icons::DOWNLOAD,
+                icon: icons::SAVE,
                 target: WorkspaceTarget::Overwrite,
                 with_new: true,
             },
             MenuEntry::Item(MenuItem {
                 label: "menu-import-workspace",
-                icon: icons::UPLOAD,
+                icon: icons::DOWNLOAD,
                 action: MenuAction::ImportWorkspace,
+            }),
+            MenuEntry::Item(MenuItem {
+                label: "menu-export-workspace",
+                icon: icons::UPLOAD,
+                action: MenuAction::ExportWorkspace,
             }),
             MenuEntry::KeptLooksSubmenu {
                 label: "menu-restore-earlier-layout",
@@ -366,6 +392,11 @@ pub(crate) const MENUS: &[Menu] = &[
                 label: "menu-composition",
                 icon: icons::LAYERS,
                 action: MenuAction::OpenComposition,
+            }),
+            MenuEntry::Item(MenuItem {
+                label: "menu-pick-color",
+                icon: icons::PALETTE,
+                action: MenuAction::PickColor,
             }),
             MenuEntry::Section(BUILT_IN_PANELS),
             MenuEntry::Panels(&catalog::APPLICATION),
@@ -587,8 +618,21 @@ pub(crate) fn speed_items() -> Vec<MenuItem> {
         .collect()
 }
 
-/// Whether a row carries a tick: a switch that is on, or the speed the player is at.
-pub(crate) fn menu_item_checked(action: MenuAction, speed: f32, keep_pitch: bool) -> bool {
+/// The Pitch submenu's rows: the transport's presets.
+pub(crate) fn pitch_items() -> Vec<MenuItem> {
+    rox_panels::transport::PITCHES
+        .iter()
+        .copied()
+        .map(|semitones| MenuItem {
+            label: "settings-playback-pitch",
+            icon: icons::MUSIC,
+            action: MenuAction::Pitch(semitones),
+        })
+        .collect()
+}
+
+/// Whether a row carries a tick: a switch that is on, or the speed or the pitch the player is at.
+pub(crate) fn menu_item_checked(action: MenuAction, player: &Player) -> bool {
     match action {
         MenuAction::ToggleMenubar => settings::hide_menubar(),
         MenuAction::ToggleDesignMode => settings::design_mode(),
@@ -598,9 +642,11 @@ pub(crate) fn menu_item_checked(action: MenuAction, speed: f32, keep_pitch: bool
         MenuAction::ToggleArtTint => palette::art_tint() == palette::ArtTint::Surfaces,
         MenuAction::TogglePostShader => settings::post_shader_on(),
         MenuAction::Speed(percent) => {
-            rox_panels::transport::is_speed(f32::from(percent) / 100., speed)
+            rox_panels::transport::is_speed(f32::from(percent) / 100., player.speed())
         }
-        MenuAction::ToggleKeepPitch => keep_pitch,
+        MenuAction::Pitch(semitones) => pitch_arg(semitones)
+            .is_some_and(|semitones| rox_playback::pace::is_pitch(semitones, player.pitch())),
+        MenuAction::ToggleKeepPitch => player.keep_pitch(),
         _ => false,
     }
 }
@@ -631,8 +677,13 @@ pub(crate) fn menu_item_display(
             rox_panels::transport::speed_label(f32::from(percent) / 100.).into(),
             item.icon,
         ),
+        MenuAction::Pitch(semitones) => (pitch_row_label(semitones).into(), item.icon),
         _ => (rox_i18n::t_static(item.label).into(), item.icon),
     }
+}
+
+pub(crate) fn pitch_row_label(semitones: &str) -> String {
+    pitch_arg(semitones).map_or_else(|| semitones.to_string(), rox_panels::transport::pitch_label)
 }
 
 pub(crate) fn sleep_off_label(sleep_remaining_secs: Option<u64>) -> SharedString {
@@ -671,6 +722,7 @@ pub(super) fn keymap_command(action: MenuAction) -> Option<&'static str> {
         MenuAction::ToggleMenubar => "toggle_menubar",
         MenuAction::ToggleDecorations => "toggle_decorations",
         MenuAction::ToggleDesignMode => "toggle_design_mode",
+        MenuAction::PickColor => "pick_color",
         MenuAction::ToggleArtTheming => "toggle_art_theming",
         MenuAction::ToggleArtTint => "toggle_art_tint",
         MenuAction::OpenSettings => "open_settings",
@@ -679,6 +731,7 @@ pub(super) fn keymap_command(action: MenuAction) -> Option<&'static str> {
         MenuAction::OpenHealth => "open_health",
         MenuAction::OpenPowerSearch => "open_power_search",
         MenuAction::OpenQuickPlay => "open_quick_play",
+        MenuAction::OpenCommandPalette => "open_command_palette",
         MenuAction::OpenTasks => "open_tasks",
         MenuAction::OpenAddons => "open_addons",
         MenuAction::BrowseWorkspaces => "browse_workspaces",
@@ -689,6 +742,7 @@ pub(super) fn keymap_command(action: MenuAction) -> Option<&'static str> {
         MenuAction::BuildAcoustic => "build_acoustic",
         MenuAction::FillSortNames => "fill_sort_names",
         MenuAction::RomanizeLibrary => "romanize_library",
+        MenuAction::DownloadLyrics => "download_lyrics",
         MenuAction::FindDuplicates => "find_duplicates",
         MenuAction::TagGenres => "tag_genres",
         MenuAction::OpenConsole => "open_console",
@@ -698,7 +752,12 @@ pub(super) fn keymap_command(action: MenuAction) -> Option<&'static str> {
         MenuAction::Quit => "quit",
         MenuAction::TogglePostShader => "toggle_post_shader",
         MenuAction::Sleep(SleepPick::Off) => "sleep_off",
+        MenuAction::Sleep(pick) => {
+            let minutes = pick.minutes()?;
+            return crate::keymap::preset("sleep_timer", &minutes.to_string());
+        }
         MenuAction::ToggleKeepPitch => "toggle_keep_pitch",
+        MenuAction::Pitch(semitones) => return crate::keymap::preset("set_pitch", semitones),
         MenuAction::Speed(percent) => {
             return crate::keymap::speed_preset(f32::from(percent) / 100.);
         }
@@ -770,7 +829,7 @@ mod tests {
             })
         ));
         assert!(matches!(
-            entries[1],
+            entries[2],
             MenuEntry::Section("menu-section-built-in-panels")
         ));
 
@@ -782,7 +841,7 @@ mod tests {
         for (i, entry) in entries.iter().enumerate() {
             if let MenuEntry::Panels(section) = entry {
                 assert!(
-                    (2..addons).contains(&i),
+                    (3..addons).contains(&i),
                     "a built-in group sits outside its heading"
                 );
                 assert!(section.panels.iter().all(|def| def.name != "renderer"));

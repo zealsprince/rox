@@ -21,7 +21,7 @@ use crate::store;
 /// Shared by the scan and external opens. No video containers: a scan must not swallow films.
 pub const EXTENSIONS: &[&str] = &[
     "flac", "mp3", "wav", "ogg", "oga", "opus", "m4a", "m4b", "aac", "aif", "aiff", "aifc", "mka",
-    "caf", "wv", "ape",
+    "caf", "wv", "ape", "mpc",
 ];
 
 pub const CUE_EXTENSION: &str = "cue";
@@ -69,6 +69,20 @@ pub fn scan(
     exclude: &Exclusions,
     progress: impl Fn(usize, usize, &Path) -> bool + Sync,
 ) -> rusqlite::Result<ScanSummary> {
+    scan_with(conn, root, exclude, None, progress)
+}
+
+/// `lyrics_dir` is where rox keeps the lyrics it saves away from the files.
+///
+/// `progress` gets `(done, total, path)` for each file, and `(0, 0, folder)` for each folder while
+/// the files are still being listed. Returning false stops the scan at either point.
+pub fn scan_with(
+    conn: &mut Connection,
+    root: &Path,
+    exclude: &Exclusions,
+    lyrics_dir: Option<&Path>,
+    progress: impl Fn(usize, usize, &Path) -> bool + Sync,
+) -> rusqlite::Result<ScanSummary> {
     let mut summary = ScanSummary::default();
 
     // Nothing to walk and nothing a walk could tell apart from a deleted folder, so every row
@@ -85,7 +99,14 @@ pub fn scan(
     let mut stored_cues = store::cue_subs(conn)?;
     stored_cues.retain(|path, _| Path::new(path).starts_with(root));
     let mut walk = Walk::default();
-    collect(root, root, exclude, &mut walk);
+    let listed = collect(root, root, exclude, &mut walk, &|dir| progress(0, 0, dir));
+
+    // Half a listing can't tell which files are gone.
+    if !listed {
+        summary.aborted = true;
+        return Ok(summary);
+    }
+
     crate::writer::sweep_clones(root, &walk.clones);
     walk.audio
         .extend(crate::writer::restore_hops(root, &walk.clones));
@@ -116,6 +137,11 @@ pub fn scan(
         let outcomes: Vec<Outcome> = chunk
             .par_iter()
             .map(|path| {
+                // A stop skips the rest of the batch. Nothing is pruned after one.
+                if cancelled.load(Ordering::Relaxed) {
+                    return Outcome::Missing;
+                }
+
                 let outcome = process_file(path, &known, &unread);
                 let done = scanned.fetch_add(1, Ordering::Relaxed) + 1;
                 if !progress(done, total, path.as_path()) {
@@ -203,6 +229,7 @@ pub fn scan(
         }
 
         summary.removed = store::prune_missing(conn, root, &walk.audio)?;
+        crate::lyrics::held::settle_under(conn, root, &walk.sheets, lyrics_dir)?;
     }
 
     crate::playlists::reattach(conn)?;
@@ -343,6 +370,27 @@ fn process_file(
     }
 }
 
+/// Whether a local file is no longer the one the library last read. False for one it doesn't hold.
+pub fn is_stale(conn: &Connection, path: &Path) -> bool {
+    let known: rusqlite::Result<(i64, i64)> = conn.query_row(
+        "SELECT mtime, size FROM tracks WHERE source = 'local' AND path = ?1 LIMIT 1",
+        [path.to_string_lossy()],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    );
+    let (Ok(known), Ok(meta)) = (known, std::fs::metadata(path)) else {
+        return false;
+    };
+
+    known != (modified_secs(&meta), meta.len() as i64)
+}
+
+fn modified_secs(meta: &std::fs::Metadata) -> i64 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
 pub fn read_one(path: &Path) -> Option<TrackRow> {
     let meta = std::fs::metadata(path).ok()?;
     let size = meta.len();
@@ -367,7 +415,7 @@ pub fn audio_files(root: &Path, exclude: &Exclusions) -> Vec<PathBuf> {
 
 pub fn audio_files_in(root: &Path, dir: &Path, exclude: &Exclusions) -> Vec<PathBuf> {
     let mut walk = Walk::default();
-    collect(root, dir, exclude, &mut walk);
+    collect(root, dir, exclude, &mut walk, &|_| true);
     walk.audio
 }
 
@@ -422,17 +470,25 @@ pub fn is_relevant(path: &Path) -> bool {
 #[derive(Default)]
 struct Walk {
     audio: Vec<PathBuf>,
+    sheets: Vec<PathBuf>,
     cues: Vec<PathBuf>,
     clones: Vec<PathBuf>,
 }
 
-fn collect(root: &Path, dir: &Path, exclude: &Exclusions, out: &mut Walk) {
+/// Asks `keep_going` at every folder, and returns false when it was stopped.
+fn collect(
+    root: &Path,
+    dir: &Path,
+    exclude: &Exclusions,
+    out: &mut Walk,
+    keep_going: &dyn Fn(&Path) -> bool,
+) -> bool {
     let mut seen = HashSet::new();
 
     if let Ok(canon) = std::fs::canonicalize(dir) {
         seen.insert(canon);
     }
-    collect_into(root, dir, exclude, out, &mut seen);
+    collect_into(root, dir, exclude, out, &mut seen, keep_going)
 }
 
 fn collect_into(
@@ -441,9 +497,14 @@ fn collect_into(
     exclude: &Exclusions,
     out: &mut Walk,
     seen: &mut HashSet<PathBuf>,
-) {
+    keep_going: &dyn Fn(&Path) -> bool,
+) -> bool {
+    if !keep_going(dir) {
+        return false;
+    }
+
     let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
+        return true;
     };
     for entry in entries.flatten() {
         let path = entry.path();
@@ -476,15 +537,21 @@ fn collect_into(
             {
                 continue;
             }
-            collect_into(root, &path, exclude, out, seen);
+            if !collect_into(root, &path, exclude, out, seen, keep_going) {
+                return false;
+            }
         } else if is_audio(&path) {
             out.audio.push(path);
         } else if is_cue(&path) {
             out.cues.push(path);
+        } else if crate::lyrics::is_sidecar(&path) {
+            out.sheets.push(path);
         } else if crate::writer::is_clone_path(&path) {
             out.clones.push(path);
         }
     }
+
+    true
 }
 
 struct Claim {
@@ -773,6 +840,7 @@ fn cue_rows(
                 }),
                 size,
                 mtime,
+                lyrics: image_tags.lyrics,
             }
         })
         .collect()
@@ -782,12 +850,15 @@ fn cue_rows(
 #[derive(Default)]
 struct FormatReads {
     rating: Option<u8>,
-    r128: Option<crate::replaygain::ReplayGain>,
+    /// What an Opus or a Musepack file has instead of a tag's ReplayGain.
+    gain: Option<crate::replaygain::ReplayGain>,
     /// MP4 atoms holding several values, which lofty's tag cuts to the first.
     lists: Vec<(lofty::tag::ItemKey, Vec<String>)>,
     raw: crate::text_tags::RawValues,
     /// The text tags rox keeps no field for, as the format's own tag holds them.
     custom: Vec<(String, String)>,
+    /// What an MP3 in a WAV envelope is, when the tags are the envelope's.
+    mp3: Option<lofty::properties::FileProperties>,
 }
 
 /// By content first, so a mislabelled file still reads. The guess settles for the first bytes that
@@ -813,8 +884,9 @@ fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
         if content {
             probe = probe.guess_file_type().ok()?;
         }
-        let probe = probe.options(crate::parse_opts());
-        let opts = crate::parse_opts();
+        // A row holds nothing of the pictures, and they're most of what a tagged file's head weighs.
+        let opts = crate::parse_opts().read_cover_art(false);
+        let probe = probe.options(opts);
 
         let kind = probe
             .file_type()
@@ -854,7 +926,7 @@ fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
                 let comments = opus.vorbis_comments();
                 let reads = FormatReads {
                     rating: crate::rating::from_vorbis(comments),
-                    r128: crate::replaygain::read_r128(comments),
+                    gain: crate::replaygain::read_r128(comments),
                     raw: raw_vorbis(comments),
                     custom: custom_vorbis(comments),
                     ..FormatReads::default()
@@ -888,11 +960,16 @@ fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
                 Some((TaggedFile::from(mp4), reads))
             }
 
-            Some(kind @ (lofty::file::FileType::WavPack | lofty::file::FileType::Ape)) => {
+            Some(
+                kind @ (lofty::file::FileType::WavPack
+                | lofty::file::FileType::Ape
+                | lofty::file::FileType::Mpc),
+            ) => {
                 let mut reader = probe.into_inner();
                 let (file, tag) = crate::ape::read_file(&mut reader, kind, opts).ok()?;
                 let reads = FormatReads {
                     rating: tag.as_ref().and_then(crate::rating::from_ape),
+                    gain: crate::ape::musepack_gain(&mut reader),
                     raw: tag.as_ref().map(raw_ape).unwrap_or_default(),
                     custom: tag.as_ref().map(custom_ape).unwrap_or_default(),
                     ..FormatReads::default()
@@ -902,13 +979,24 @@ fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
 
             Some(lofty::file::FileType::Wav) => {
                 let mut reader = probe.into_inner();
-                let wav = WavFile::read_from(&mut reader, opts).ok()?;
-                let reads = FormatReads {
-                    raw: wav.id3v2().map(raw_id3v2).unwrap_or_default(),
-                    custom: wav.id3v2().map(custom_id3v2).unwrap_or_default(),
-                    ..FormatReads::default()
-                };
-                Some((TaggedFile::from(wav), reads))
+                let mp3 = crate::tag_source::read_mp3_in_wave(&mut reader, opts);
+
+                // lofty refuses a compressed one it finds no length for, and the MP3 has its own.
+                let mut opts = opts;
+                opts.read_properties(mp3.is_none());
+                match (WavFile::read_from(&mut reader, opts), mp3) {
+                    // The envelope's tags go before those behind the MP3.
+                    (Ok(wav), mp3) if mp3.is_none() || wav.contains_tag() => {
+                        let reads = FormatReads {
+                            raw: wav.id3v2().map(raw_id3v2).unwrap_or_default(),
+                            custom: wav.id3v2().map(custom_id3v2).unwrap_or_default(),
+                            mp3: mp3.map(|mp3| mp3.properties().clone()),
+                            ..FormatReads::default()
+                        };
+                        Some((TaggedFile::from(wav), reads))
+                    }
+                    (_, mp3) => mp3.map(|mp3| (mp3, FormatReads::default())),
+                }
             }
 
             Some(lofty::file::FileType::Aiff) => {
@@ -927,7 +1015,8 @@ fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
     }))
     .ok()??;
     let mut row = fallback_row(path);
-    row.duration_ms = file.properties().duration().as_millis() as u32;
+    let properties = reads.mp3.as_ref().unwrap_or_else(|| file.properties());
+    row.duration_ms = properties.duration().as_millis() as u32;
     // A fragmented MP4 has empty sample tables, so lofty says zero; read the movie header instead.
     if row.duration_ms == 0
         && let Some(secs) = crate::mp4::fragment_duration_secs(path)
@@ -935,6 +1024,7 @@ fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
         row.duration_ms = (secs * 1000.0).round() as u32;
     }
     if let Some(codec) = match file.file_type() {
+        _ if reads.mp3.is_some() => Some("mp3"),
         lofty::file::FileType::Flac => Some("flac"),
         lofty::file::FileType::Mpeg => Some("mp3"),
         lofty::file::FileType::Wav => Some("wav"),
@@ -944,18 +1034,18 @@ fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
         lofty::file::FileType::Aac => Some("aac"),
         lofty::file::FileType::WavPack => Some("wavpack"),
         lofty::file::FileType::Ape => Some("ape"),
+        lofty::file::FileType::Mpc => Some("musepack"),
         _ => None,
     } {
         row.codec = codec.to_string();
     }
-    row.bitrate_kbps = file
-        .properties()
+    row.bitrate_kbps = properties
         .audio_bitrate()
-        .or_else(|| file.properties().overall_bitrate())
+        .or_else(|| properties.overall_bitrate())
         .unwrap_or(0) as u16;
-    row.sample_rate_hz = file.properties().sample_rate().unwrap_or(0);
+    row.sample_rate_hz = properties.sample_rate().unwrap_or(0);
 
-    row.bit_depth = file.properties().bit_depth().unwrap_or(0);
+    row.bit_depth = properties.bit_depth().unwrap_or(0);
     // Cloned only for an MP4 with a list atom, since a clone copies the cover art too.
     let primary = file.primary_tag().or_else(|| file.first_tag()).map(|tag| {
         if reads.lists.is_empty() {
@@ -1041,12 +1131,13 @@ fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
     // Read across every tag: mp3gain writes to an APEv2 tag beside an ID3v2 primary that has none.
     row.replay_gain = replay_gain_across_tags(&file);
 
-    if let Some(r128) = reads.r128
+    if let Some(gain) = reads.gain
         && !row.replay_gain.any()
     {
-        row.replay_gain = r128;
+        row.replay_gain = gain;
     }
     row.rating = reads.rating.unwrap_or(0);
+    row.lyrics = crate::writer::holds_lyrics(&file);
     Some(row)
 }
 
@@ -1173,6 +1264,146 @@ mod tests {
         );
     }
 
+    fn intakes(conn: &Connection) -> Vec<(String, u16, i64)> {
+        conn.prepare("SELECT path, sub, intake FROM tracks ORDER BY path, sub")
+            .unwrap()
+            .query_map([], |r| {
+                let path: String = r.get(0)?;
+                let name = Path::new(&path).file_name().unwrap();
+                Ok((name.to_string_lossy().into_owned(), r.get(1)?, r.get(2)?))
+            })
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+
+    #[test]
+    fn a_track_keeps_its_intake_through_whatever_happens_to_its_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = writer::scratch(&tmp, "intake");
+        let track = writer::mp3_file(&root, "track.mp3");
+        aged(&track, 100);
+        let taken = modified_secs(&std::fs::metadata(&track).unwrap());
+
+        let mut conn = Connection::open_in_memory().unwrap();
+        store::init_schema(&conn).unwrap();
+        let rescan = |conn: &mut Connection| {
+            scan(conn, &root, &Exclusions::default(), |_, _, _| true).unwrap()
+        };
+        rescan(&mut conn);
+        assert_eq!(intakes(&conn), [("track.mp3".into(), 0, taken)]);
+
+        // Tagged, so the file is newer than the day it came in.
+        let title = Change {
+            field: Field::Title,
+            value: Some("Another".into()),
+        };
+        writer::commit(&track, &[title]).unwrap();
+        assert!(modified_secs(&std::fs::metadata(&track).unwrap()) > taken);
+        assert_eq!(rescan(&mut conn).indexed, 1);
+        assert_eq!(intakes(&conn), [("track.mp3".into(), 0, taken)]);
+
+        // Changed again, and read by the watcher's path.
+        aged(&track, 2);
+        reindex(&mut conn, std::slice::from_ref(&track)).unwrap();
+        assert_eq!(intakes(&conn), [("track.mp3".into(), 0, taken)]);
+
+        // Moved to another folder under another name.
+        std::fs::create_dir(root.join("Album")).unwrap();
+        let moved = root.join("Album").join("moved.mp3");
+        std::fs::rename(&track, &moved).unwrap();
+        store::rename_within(&mut conn, &track, &moved).unwrap();
+        rescan(&mut conn);
+        assert_eq!(intakes(&conn), [("moved.mp3".into(), 0, taken)]);
+
+        // Another file in its place, older than the first.
+        std::fs::remove_file(&moved).unwrap();
+        std::fs::rename(writer::mp3_file(&root, "other.mp3"), &moved).unwrap();
+        aged(&moved, 900);
+        assert_eq!(rescan(&mut conn).indexed, 1);
+        assert_eq!(intakes(&conn), [("moved.mp3".into(), 0, taken)]);
+    }
+
+    #[test]
+    fn a_new_file_is_dated_by_the_chain_and_never_ahead_of_today() {
+        use crate::intake::{Chain, Rule, Source};
+
+        let dated = |mtime: i64, chain: &Chain| {
+            let mut conn = Connection::open_in_memory().unwrap();
+            store::init_schema(&conn).unwrap();
+            let path = Path::new("/nowhere/a.mp3");
+            let row = TrackRow {
+                mtime,
+                path: path.to_string_lossy().into_owned(),
+                ..fallback_row(path)
+            };
+            store::insert_dated(&mut conn, &[row], chain).unwrap();
+            conn.query_row("SELECT intake, added FROM tracks", [], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
+            })
+            .unwrap()
+        };
+
+        let oldest = Chain::default();
+        assert_eq!(dated(500, &oldest).0, 500);
+        for bad in [0, 9_000_000_000] {
+            let (intake, added) = dated(bad, &oldest);
+            assert_eq!(intake, added, "{bad}");
+        }
+
+        let first = Chain {
+            rule: Rule::First,
+            sources: vec![Source::Created, Source::Scanned, Source::Modified],
+        };
+        let (intake, added) = dated(500, &first);
+        assert_eq!(intake, added, "no file to ask, so the scan's day is next");
+    }
+
+    #[test]
+    fn a_plugins_track_is_dated_by_the_day_it_came_and_keeps_that() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        store::init_schema(&conn).unwrap();
+        let picked = || TrackRow {
+            mtime: 500,
+            path: "picked".into(),
+            ..fallback_row(Path::new("picked"))
+        };
+        store::upsert_source_rows(&mut conn, "plugin:demo", &[picked()]).unwrap();
+        let read = |conn: &Connection| -> (i64, i64) {
+            conn.query_row("SELECT intake, added FROM tracks", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap()
+        };
+        let (intake, added) = read(&conn);
+        assert_eq!(intake, added, "its mtime is the pick's age");
+
+        conn.execute("UPDATE tracks SET intake = 77", []).unwrap();
+        store::upsert_source_rows(&mut conn, "plugin:demo", &[picked()]).unwrap();
+        assert_eq!(read(&conn).0, 77);
+    }
+
+    #[test]
+    fn a_cue_sheets_tracks_each_get_a_date_and_keep_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, mut conn) = cue_fixture(&tmp, "rox-scanner-cue-intake");
+        let cue = dir.join("disc.cue");
+        std::fs::write(&cue, SHEET).unwrap();
+        aged(&dir.join("disc.wav"), 30);
+        aged(&cue, 20);
+
+        let taken = modified_secs(&std::fs::metadata(&cue).unwrap());
+        let expected = [1, 2, 3].map(|sub| ("disc.wav".to_string(), sub, taken));
+        scan(&mut conn, &dir, &Exclusions::default(), |_, _, _| true).unwrap();
+        assert_eq!(intakes(&conn), expected);
+
+        std::fs::write(&cue, SHEET.replace("\"Two\"", "\"Second\"")).unwrap();
+        touch_ahead(&cue);
+        let summary = scan(&mut conn, &dir, &Exclusions::default(), |_, _, _| true).unwrap();
+        assert_eq!(summary.indexed, 3);
+        assert_eq!(intakes(&conn), expected);
+    }
+
     #[test]
     fn a_scan_puts_back_the_file_a_crashed_rename_left_parked() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1273,7 +1504,7 @@ mod tests {
         }
 
         let mut walk = Walk::default();
-        collect(&dir, &dir, &Exclusions::default(), &mut walk);
+        collect(&dir, &dir, &Exclusions::default(), &mut walk, &|_| true);
 
         assert_eq!(
             walk.audio,
@@ -1988,6 +2219,88 @@ mod tests {
         }
     }
 
+    /// The name of a WAV file's chunk and what it holds.
+    type Chunk<'a> = (&'a [u8], &'a [u8]);
+
+    /// A WAV file of those chunks, with something behind it.
+    fn wave(chunks: &[Chunk<'_>], behind: &[u8]) -> Vec<u8> {
+        let mut out = b"RIFF\0\0\0\0WAVE".to_vec();
+        for (id, body) in chunks {
+            out.extend(*id);
+            out.extend((body.len() as u32).to_le_bytes());
+            out.extend(*body);
+            out.resize(out.len().next_multiple_of(2), 0);
+        }
+        let len = out.len() as u32 - 8;
+        out[4..8].copy_from_slice(&len.to_le_bytes());
+        [&out, behind].concat()
+    }
+
+    #[test]
+    fn an_mp3_in_a_wav_envelope_reads_as_the_mp3_it_is() {
+        let audio = [&[0xFF, 0xFB, 0x90, 0x00][..], &[0x55; 413]]
+            .concat()
+            .repeat(40);
+        let mut id3v1 = b"TAGLa paloma".to_vec();
+        id3v1.resize(33, 0);
+        id3v1.extend(b"Serrat");
+        id3v1.resize(128, 0);
+
+        // The format chunk MP3 has in a WAV file: code 0x55, stereo, 44.1 kHz, 128 kbit/s.
+        let mut format = vec![0x55, 0, 2, 0];
+        format.extend(44_100u32.to_le_bytes());
+        format.extend(16_000u32.to_le_bytes());
+        format.extend([1, 0, 0, 0]);
+        // With the number of samples, lofty takes the file for a WAV.
+        let samples = 46_080u32.to_le_bytes();
+        let info = b"INFOINAM\x06\0\0\0Hello\0IART\x08\0\0\0Someone\0";
+        let text = |id: &[u8], text: &[u8]| {
+            let len = (text.len() as u32 + 1).to_be_bytes();
+            [id, &len, &[0; 3], text].concat()
+        };
+        let frames = [text(b"TIT2", b"Hello"), text(b"TPE1", b"Someone")].concat();
+        let id3v2 = [b"ID3\x03\0\0\0\0\0", &[frames.len() as u8][..], &frames].concat();
+
+        let tmp = tempfile::tempdir().unwrap();
+        let read = |name: &str, chunks: &[Chunk<'_>]| {
+            let path = tmp.path().join(name);
+            std::fs::write(&path, wave(chunks, &id3v1)).unwrap();
+            read_one(&path).unwrap()
+        };
+        let fmt: Chunk<'_> = (b"fmt ", &format);
+        let fact: Chunk<'_> = (b"fact", &samples);
+        let data: Chunk<'_> = (b"data", &audio);
+        for name in ["track.mp3", "track.wav"] {
+            for (own, chunks) in [
+                (false, &[fmt, fact, data][..]),
+                (false, &[fmt, data]),
+                (true, &[fmt, fact, (b"LIST", info), data]),
+                (true, &[fmt, (b"LIST", info), data]),
+                (true, &[fmt, fact, data, (b"id3 ", &id3v2)]),
+            ] {
+                let row = read(name, chunks);
+                let tags = match own {
+                    true => ("Hello", "Someone"),
+                    false => ("La paloma", "Serrat"),
+                };
+                assert_eq!((row.title.as_str(), row.artist.as_str()), tags);
+                assert_eq!((row.codec.as_str(), row.sample_rate_hz), ("mp3", 44_100));
+                assert!(
+                    (1_000..1_100).contains(&row.duration_ms),
+                    "{}",
+                    row.duration_ms
+                );
+            }
+        }
+
+        // Plain samples stay a WAV, whatever the name says.
+        let mut plain = format.clone();
+        plain[0] = 1;
+        plain[12..].copy_from_slice(&[4, 0, 16, 0]);
+        let row = read("plain.mp3", &[(b"fmt ", &plain), data]);
+        assert_eq!(row.codec, "wav");
+    }
+
     #[test]
     fn replaygain_reads_out_of_an_ape_tag_beside_id3v2() {
         use lofty::config::WriteOptions;
@@ -2242,6 +2555,35 @@ mod tests {
         let s = scan(&mut conn, &dir, &Exclusions::default(), |_, _, _| true).unwrap();
         assert_eq!(s.removed, 1);
         assert_eq!(store::count(&conn).unwrap(), 2);
+    }
+
+    #[test]
+    fn a_stop_while_listing_folders_ends_the_scan_there() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("music");
+        for album in ["a", "b", "c"] {
+            std::fs::create_dir_all(dir.join(album)).unwrap();
+            std::fs::write(dir.join(album).join("1.mp3"), b"not audio").unwrap();
+        }
+        let mut conn = store::open(&tmp.path().join("library.db")).unwrap();
+        store::init_schema(&conn).unwrap();
+        scan(&mut conn, &dir, &Exclusions::default(), |_, _, _| true).unwrap();
+        std::fs::remove_file(dir.join("a/1.mp3")).unwrap();
+
+        let calls = AtomicUsize::new(0);
+        let s = scan(&mut conn, &dir, &Exclusions::default(), |_, total, _| {
+            assert_eq!(total, 0, "no file is read after the stop");
+            calls.fetch_add(1, Ordering::Relaxed) < 1
+        })
+        .unwrap();
+
+        assert!(s.aborted);
+        assert_eq!(
+            calls.load(Ordering::Relaxed),
+            2,
+            "no folder after the stop is opened"
+        );
+        assert_eq!(store::count(&conn).unwrap(), 3, "nothing is pruned");
     }
 
     #[test]

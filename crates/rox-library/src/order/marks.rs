@@ -22,13 +22,13 @@ pub enum Mark {
 /// The most years a rail marks one by one. A longer span is marked by decade.
 const MOST_YEARS: usize = 30;
 
-/// The most years of dates added or played a rail marks by month.
+/// The most years of dates added, changed or played a rail marks by month.
 const MONTHS_WITHIN: usize = 2;
 
 impl Units {
     /// The marks of a jump rail over tiles in `order`, `units` being the tiles' units as
     /// they run: each mark with the place of its first tile. Names are marked by initial,
-    /// release dates by year, the dates a thing was added or played by year or month, and
+    /// release dates by year, the dates a thing was added, changed or played by year or month, and
     /// ratings by star. `local` gives the year and the month, 1 to 12, of unix seconds in
     /// the zone dates are shown in.
     ///
@@ -62,13 +62,13 @@ impl Units {
                 (at > 0).then(|| local(at))
             })),
 
-            SortKey::LastPlayed => {
-                let Some(played) = self.column(p, key) else {
+            SortKey::LastPlayed | SortKey::Modified | SortKey::Intake => {
+                let Some(latest) = self.column(p, key) else {
                     return Vec::new();
                 };
 
                 times(units.map(|unit| {
-                    let at = played[unit as usize];
+                    let at = latest[unit as usize];
 
                     (at != UNKNOWN).then(|| local(at as i64))
                 }))
@@ -85,6 +85,11 @@ impl Units {
                     (mean != UNKNOWN).then(|| (mean as f32 / RATING_SCALE as f32).round() as u8)
                 }))
             }
+
+            SortKey::Extra(tag) => letters(units.map(|unit| {
+                self.tagged(p, tag, unit)
+                    .map_or("", |row| p.extra(tag, row))
+            })),
 
             _ => Vec::new(),
         }

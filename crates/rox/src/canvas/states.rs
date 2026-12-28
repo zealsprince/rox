@@ -217,15 +217,17 @@ pub(crate) fn needs_views(canvas: &CanvasState) -> bool {
     any_followed(canvas, |spec| buttons::needs_views(spec.id))
 }
 
+pub(crate) fn needs_saved(canvas: &CanvasState) -> bool {
+    any_followed(canvas, |spec| buttons::needs_saved(spec.id))
+}
+
 pub(crate) fn needs_marks(canvas: &CanvasState) -> bool {
     any_followed(canvas, |spec| buttons::needs_marks(spec.id))
 }
 
 fn case_key(spec: &StateSpec, item: &CanvasItem) -> Cow<'static, str> {
     match (spec.id, keymap::split(&item.action).1) {
-        (buttons::LAYOUT_STATE | buttons::VIEW_STATE | buttons::SPEED_STATE, Some(arg)) => {
-            Cow::Owned(keymap::with_arg(spec.id, arg))
-        }
+        (id, Some(arg)) if buttons::is_own(spec) => Cow::Owned(keymap::with_arg(id, arg)),
         _ => Cow::Borrowed(spec.id),
     }
 }
@@ -698,6 +700,7 @@ fn shallow(item: &CanvasItem) -> CanvasItem {
         pressed: item.pressed.clone(),
         hit: item.hit,
         ease: item.ease,
+        visibility: item.visibility,
         stack: item.stack,
         content,
     }

@@ -1,20 +1,21 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Context, DismissEvent, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    MouseButton, Pixels, Point, Stateful, Subscription, WeakEntity, Window, anchored, canvas, div,
-    prelude::*, px, svg,
+    AnyElement, AnyWindowHandle, App, Context, DismissEvent, Div, Entity, EventEmitter,
+    FocusHandle, Focusable, MouseButton, Pixels, Point, Stateful, Subscription, WeakEntity, Window,
+    anchored, canvas, div, prelude::*, px, svg,
 };
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_component::{Icon, Side};
 use rox_design::palette::deferred;
 use rox_dock::{Panel, PanelEvent, TabPanel};
+use rox_panel_api::piece_actions::{ActionSlots, PieceActions, PiecePress, PieceSlot, tip_with};
 use rox_panel_api::spin::Spinner;
 use serde::{Deserialize, Serialize};
 
 use rox_playback::StreamState;
 use rox_playback::engine::LoopMode;
-pub use rox_playback::pace::is_speed;
+pub use rox_playback::pace::{is_pitch, is_speed};
 
 use crate::assets::icons;
 use crate::catalog::LibraryEvent;
@@ -31,6 +32,7 @@ use crate::rating_ui;
 use crate::settings::ShuffleMode;
 use crate::source::TrackSource;
 use rox_panel_api::actions::{PLAYBACK_TIP_SCOPE, TogglePlayback};
+use rox_services::player::Player;
 use rox_services::{plugin_favourites, plugins};
 
 use super::{default_true, transport_panel};
@@ -57,6 +59,35 @@ pub enum PlaybackItem {
     Rating,
     Spacer(GapLength),
     Divider(DividerStyle),
+}
+
+impl PlaybackItem {
+    /// How its action is saved.
+    fn action_slot(self) -> Option<PieceSlot> {
+        let name = match self {
+            PlaybackItem::Prev => "prev",
+            PlaybackItem::SeekBack => "seekback",
+            PlaybackItem::Play => "play",
+            PlaybackItem::SeekForward => "seekforward",
+            PlaybackItem::Next => "next",
+            PlaybackItem::Stop => "stop",
+            PlaybackItem::Volume => "volume",
+            PlaybackItem::Repeat => "repeat",
+            PlaybackItem::Shuffle => "shuffle",
+            PlaybackItem::Continue => "continue",
+            PlaybackItem::Crossfade => "crossfade",
+            PlaybackItem::Speed => "speed",
+            PlaybackItem::Random => "random",
+            PlaybackItem::StopAfter => "stopafter",
+            PlaybackItem::AbRepeat => "abrepeat",
+            PlaybackItem::Favourite => "favourite",
+            PlaybackItem::Rating => "rating",
+
+            PlaybackItem::Spacer(_) | PlaybackItem::Divider(_) => return None,
+        };
+
+        Some(PieceSlot::button(name))
+    }
 }
 
 impl panel::ArrangeItem for PlaybackItem {
@@ -200,6 +231,8 @@ pub struct TransportConfig {
     #[serde(serialize_with = "panel::serialize_items")]
     pub items: Vec<PlaybackItem>,
     pub random_mode: RandomMode,
+    #[serde(default, skip_serializing_if = "PieceActions::is_empty")]
+    pub piece_actions: PieceActions,
 }
 
 impl Default for TransportConfig {
@@ -218,6 +251,7 @@ impl Default for TransportConfig {
                 PlaybackItem::Shuffle,
             ],
             random_mode: RandomMode::default(),
+            piece_actions: PieceActions::default(),
         }
     }
 }
@@ -283,6 +317,8 @@ struct TransportConfigDump {
     items: Option<Vec<panel::SavedItem<PlaybackItem>>>,
     #[serde(default)]
     random_mode: RandomMode,
+    #[serde(default)]
+    piece_actions: PieceActions,
     #[serde(default = "default_true")]
     prev: bool,
     #[serde(default = "default_true")]
@@ -331,6 +367,7 @@ impl From<TransportConfigDump> for TransportConfig {
             play_highlight: dump.play_highlight,
             items,
             random_mode: dump.random_mode,
+            piece_actions: dump.piece_actions,
         }
     }
 }
@@ -378,6 +415,7 @@ pub struct TransportPanel {
     volume_at: Option<Point<Pixels>>,
     volume_scrub: ScrubState,
     marks: MarkCache,
+    window: Option<AnyWindowHandle>,
     _player_changed: Subscription,
     _library_changed: Subscription,
 }
@@ -446,6 +484,22 @@ fn length_label(secs: f32) -> String {
 
 pub const SPEEDS: [f32; 7] = [0.5, 0.75, 0.85, 1.0, 1.25, 1.5, 2.0];
 
+/// The pitch shifts on offer, in semitones, as the Set Pitch command's argument holds them.
+pub const PITCHES: [&str; 15] = [
+    "-12", "-7", "-5", "-4", "-3", "-2", "-1", "0", "1", "2", "3", "4", "5", "7", "12",
+];
+
+/// A shift in semitones with its sign, and a tenth only when it has one: +3, 0, -1.5.
+pub fn pitch_label(semitones: f32) -> String {
+    let places = u8::from(!is_pitch(semitones, semitones.round()));
+    let number = rox_i18n::format::format_float(f64::from(semitones), places);
+
+    match semitones > 0.0 {
+        true => format!("+{number}"),
+        false => number,
+    }
+}
+
 /// As few decimals as say it: 1x, 1.5x, 0.85x.
 pub fn speed_label(speed: f32) -> String {
     let speed = f64::from(speed);
@@ -458,6 +512,32 @@ pub fn speed_label(speed: f32) -> String {
 
     let speed = rox_i18n::format::fraction(speed, places);
     rox_i18n::t!("playback-speed-value", speed = speed).to_string()
+}
+
+fn pitch_rows(mut menu: PopupMenu, current: f32, player: &Entity<Player>) -> PopupMenu {
+    let mut shifts: Vec<f32> = PITCHES
+        .iter()
+        .filter_map(|held| held.parse().ok())
+        .collect();
+    if !shifts.iter().any(|shift| is_pitch(*shift, current)) {
+        shifts.push(current);
+        shifts.sort_by(f32::total_cmp);
+    }
+
+    menu = menu.check_side(Side::Right);
+    for shift in shifts {
+        let player = player.clone();
+        menu = menu.item(
+            PopupMenuItem::new(pitch_label(shift))
+                .icon(Icon::default().path(icons::MUSIC))
+                .checked(is_pitch(shift, current))
+                .on_click(move |_, _, cx| {
+                    player.update(cx, |player, cx| player.set_pitch(shift, cx));
+                }),
+        );
+    }
+
+    menu
 }
 
 const SHUFFLE_HOLD: Duration = Duration::from_millis(350);
@@ -502,6 +582,7 @@ impl TransportPanel {
             volume_at: None,
             volume_scrub: ScrubState::default(),
             marks: MarkCache::default(),
+            window: None,
             press_seq: 0,
             _player_changed,
             _library_changed,
@@ -526,6 +607,7 @@ impl TransportPanel {
         icon: &'static str,
         color: gpui::Rgba,
         tip: String,
+        press: Option<&PiecePress>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let key = match button {
@@ -539,7 +621,7 @@ impl TransportPanel {
             return panel::icon_control(
                 icon,
                 color,
-                panel::Tip::keyed(key, tip),
+                panel::Tip::keyed(key, tip_with(tip, press)),
                 |this: &mut Self, cx| this.play_draw(cx),
                 cx,
             );
@@ -547,14 +629,19 @@ impl TransportPanel {
 
         let tip = panel::Tip::keyed(
             key,
-            match button {
-                ModeButton::Shuffle => rox_i18n::t!("playback-hold-order", tip = tip).to_string(),
-                ModeButton::Crossfade => {
-                    rox_i18n::t!("playback-hold-length", tip = tip).to_string()
-                }
-                ModeButton::Speed => rox_i18n::t!("playback-hold-speed", tip = tip).to_string(),
-                ModeButton::Random => rox_i18n::t!("playback-hold-draw", tip = tip).to_string(),
-            },
+            tip_with(
+                match button {
+                    ModeButton::Shuffle => {
+                        rox_i18n::t!("playback-hold-order", tip = tip).to_string()
+                    }
+                    ModeButton::Crossfade => {
+                        rox_i18n::t!("playback-hold-length", tip = tip).to_string()
+                    }
+                    ModeButton::Speed => rox_i18n::t!("playback-hold-speed", tip = tip).to_string(),
+                    ModeButton::Random => rox_i18n::t!("playback-hold-draw", tip = tip).to_string(),
+                },
+                press,
+            ),
         );
         tip.apply(
             div()
@@ -668,6 +755,7 @@ impl TransportPanel {
 
     fn shuffle_menu(&self, window: &mut Window, cx: &mut Context<Self>) -> Entity<PopupMenu> {
         let current = self.state.player.read(cx).shuffle_mode();
+        let groupings = self.state.player.read(cx).keep_groupings();
         let player = self.state.player.clone();
         PopupMenu::build(window, cx, move |menu, _, _| {
             // A left check replaces the row's icon instead of joining it.
@@ -689,7 +777,24 @@ impl TransportPanel {
                         }),
                 );
             }
-            menu
+
+            let player = player.clone();
+            menu.separator().item(
+                PopupMenuItem::element(move |_, _| {
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap(tokens::SPACE_MD)
+                        .w_full()
+                        .child(rox_i18n::t!("settings-playback-keep-groupings"))
+                        .child(panel::toggle_face(groupings))
+                })
+                .on_click(move |_, _, cx| {
+                    player.update(cx, |player, cx| player.set_keep_groupings(!groupings, cx));
+                }),
+            )
         })
     }
 
@@ -769,6 +874,7 @@ impl TransportPanel {
         let player = self.state.player.read(cx);
         let current = player.speed();
         let keep_pitch = player.keep_pitch();
+        let pitch = player.pitch();
         let entity = self.state.player.clone();
 
         let mut speeds = SPEEDS.to_vec();
@@ -777,7 +883,7 @@ impl TransportPanel {
             speeds.sort_by(f32::total_cmp);
         }
 
-        PopupMenu::build(window, cx, move |menu, _, _| {
+        PopupMenu::build(window, cx, move |menu, window, cx| {
             let mut menu = menu.check_side(Side::Right);
             for speed in speeds.iter().copied() {
                 let player = entity.clone();
@@ -792,26 +898,39 @@ impl TransportPanel {
             }
 
             let player = entity.clone();
-            menu.separator().item(
-                PopupMenuItem::element(move |_, _| {
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap(tokens::SPACE_MD)
-                        .w_full()
-                        .child(rox_i18n::t!("playback-speed-keep-pitch"))
-                        .child(panel::toggle_face(keep_pitch))
-                })
-                .on_click(move |_, _, cx| {
-                    player.update(cx, |player, cx| player.set_keep_pitch(!keep_pitch, cx));
-                }),
-            )
+            menu.separator()
+                .item(
+                    PopupMenuItem::element(move |_, _| {
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap(tokens::SPACE_MD)
+                            .w_full()
+                            .child(rox_i18n::t!("playback-speed-keep-pitch"))
+                            .child(panel::toggle_face(keep_pitch))
+                    })
+                    .on_click(move |_, _, cx| {
+                        player.update(cx, |player, cx| player.set_keep_pitch(!keep_pitch, cx));
+                    }),
+                )
+                .submenu(
+                    rox_i18n::t!("playback-pitch", pitch = pitch_label(pitch)),
+                    window,
+                    cx,
+                    move |menu, _, _| pitch_rows(menu, pitch, &entity),
+                )
         })
     }
 
-    fn volume_control(&self, volume: f32, muted: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn volume_control(
+        &self,
+        volume: f32,
+        muted: bool,
+        press: Option<&PiecePress>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let (speaker, color) = if muted {
             (icons::VOLUME_X, palette::text_faint())
         } else if volume <= 0.5 {
@@ -826,7 +945,7 @@ impl TransportPanel {
         } else {
             rox_i18n::t!("playback-volume-tip-unmuted", percent = percent).to_string()
         };
-        panel::Tip::keyed("volume", tip).apply(
+        panel::Tip::keyed("volume", tip_with(tip, press)).apply(
             div()
                 .flex_none()
                 .p(tokens::ICON_PAD)
@@ -976,6 +1095,10 @@ impl TransportPanel {
         self.marks.resolve(&key, self.state.library.read(cx))
     }
 
+    fn press(&self, item: PlaybackItem) -> Option<PiecePress> {
+        self.config.piece_actions.press(item.action_slot()?)
+    }
+
     fn random_mode(&self) -> RandomMode {
         if self.config.random_mode == RandomMode::Similar && !crate::player::similar_ready() {
             return RandomMode::Random;
@@ -1047,6 +1170,9 @@ impl PanelSettings for TransportPanel {
         cx: &mut Context<Self>,
     ) -> PageBody {
         let has_play = self.config.items.contains(&PlaybackItem::Play);
+        let has_random = self.config.items.contains(&PlaybackItem::Random);
+        let draws = RandomMode::ALL.map(|mode| (gpui::SharedString::from(mode.label()), mode));
+
         PageBody::new().section(Section::bare(q, |rows| {
             align_rows(
                 rows,
@@ -1060,10 +1186,16 @@ impl PanelSettings for TransportPanel {
             .block(
                 "playback-buttons",
                 &["order", "reorder", "hide", "show"],
-                panel::arrange_editor(
+                panel::arrange_editor_with_actions(
                     "playback-items",
                     ITEMS,
                     &self.config.items,
+                    ActionSlots {
+                        slot: PlaybackItem::action_slot,
+                        actions: |this: &mut Self| &mut this.config.piece_actions,
+                        window: |this| this.window,
+                    },
+                    &self.config.piece_actions,
                     |this: &mut Self, items, cx| {
                         this.config.items = items;
                         cx.notify();
@@ -1071,6 +1203,21 @@ impl PanelSettings for TransportPanel {
                     cx,
                 ),
             )
+            .when(has_random, |rows| {
+                rows.keyed(
+                    "playback-random-draws",
+                    &["shuffle", "similar", "dice"],
+                    panel::choices_shared(
+                        &draws,
+                        self.random_mode(),
+                        |this: &mut Self, mode, cx| {
+                            this.config.random_mode = mode;
+                            cx.notify();
+                        },
+                        cx,
+                    ),
+                )
+            })
             .when(has_play, |rows| {
                 rows.keyed(
                     "playback-play-highlight",
@@ -1102,6 +1249,7 @@ impl PanelSettings for TransportPanel {
 
 impl Render for TransportPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.window = Some(window.window_handle());
         let chrome = self.config.chrome.clone();
         let focus = self.focus.clone();
         let body = panel::themed(&chrome, || self.body(window, cx).track_focus(&focus));
@@ -1196,16 +1344,21 @@ impl TransportPanel {
             rox_i18n::t!("playback-crossfade-off").to_string()
         };
 
-        let speed = player.speed();
-        let (speed_color, speed_tip) = match speed == 1.0 {
-            true => (
-                palette::text_faint(),
-                rox_i18n::t!("playback-speed-normal").to_string(),
+        let (speed, pitch) = (player.speed(), player.pitch());
+        let speed_tip = match (speed == 1.0, pitch == 0.0) {
+            (true, true) => rox_i18n::t!("playback-speed-normal"),
+            (false, true) => rox_i18n::t!("playback-speed-tip", speed = speed_label(speed)),
+            (true, false) => rox_i18n::t!("playback-pitch", pitch = pitch_label(pitch)),
+            (false, false) => rox_i18n::t!(
+                "playback-speed-pitch-tip",
+                speed = speed_label(speed),
+                pitch = pitch_label(pitch)
             ),
-            false => (
-                palette::accent(),
-                rox_i18n::t!("playback-speed-tip", speed = speed_label(speed)).to_string(),
-            ),
+        }
+        .to_string();
+        let speed_color = match speed == 1.0 && pitch == 0.0 {
+            true => palette::text_faint(),
+            false => palette::accent(),
         };
 
         let random_mode = self.random_mode();
@@ -1296,11 +1449,16 @@ impl TransportPanel {
         };
         let mut controls: Vec<AnyElement> = Vec::new();
         for item in self.config.items.clone() {
-            controls.push(match item {
+            let press = self.press(item);
+            let press = press.as_ref();
+            let control = match item {
                 PlaybackItem::Prev => panel::icon_control_fading(
                     icons::SKIP_BACK,
                     palette::text(),
-                    panel::Tip::keyed("prev", rox_i18n::t!("playback-item-previous")),
+                    panel::Tip::keyed(
+                        "prev",
+                        tip_with(rox_i18n::t!("playback-item-previous"), press),
+                    ),
                     fade.filter(|fade| fade.back),
                     outro
                         .filter(|(back, _)| *back)
@@ -1312,23 +1470,29 @@ impl TransportPanel {
                 PlaybackItem::SeekBack => panel::icon_control(
                     icons::REWIND,
                     palette::text(),
-                    panel::Tip::keyed("seek-back", rox_i18n::t!("playback-seek-back-tip")),
+                    panel::Tip::keyed(
+                        "seek-back",
+                        tip_with(rox_i18n::t!("playback-seek-back-tip"), press),
+                    ),
                     |this: &mut Self, cx| this.state.player.update(cx, |p, _| p.seek_by(-10.0)),
                     cx,
                 )
                 .into_any_element(),
                 PlaybackItem::Play => panel::Tip::keyed(
                     "play",
-                    match waiting {
-                        Some(StreamState::Reconnecting) => {
-                            rox_i18n::t!("transport-live-reconnecting")
-                        }
-                        Some(StreamState::Waiting) => rox_i18n::t!("transport-waiting-disk"),
-                        Some(_) => rox_i18n::t!("transport-live-opening"),
-                        None if opening => rox_i18n::t!("transport-opening-track"),
-                        None if playing => rox_i18n::t!("playback-pause"),
-                        None => rox_i18n::t!("playback-item-play"),
-                    },
+                    tip_with(
+                        match waiting {
+                            Some(StreamState::Reconnecting) => {
+                                rox_i18n::t!("transport-live-reconnecting")
+                            }
+                            Some(StreamState::Waiting) => rox_i18n::t!("transport-waiting-disk"),
+                            Some(_) => rox_i18n::t!("transport-live-opening"),
+                            None if opening => rox_i18n::t!("transport-opening-track"),
+                            None if playing => rox_i18n::t!("playback-pause"),
+                            None => rox_i18n::t!("playback-item-play"),
+                        },
+                        press,
+                    ),
                 )
                 .action(&TogglePlayback, PLAYBACK_TIP_SCOPE)
                 .apply(
@@ -1373,7 +1537,10 @@ impl TransportPanel {
                 PlaybackItem::SeekForward => panel::icon_control(
                     icons::FAST_FORWARD,
                     palette::text(),
-                    panel::Tip::keyed("seek-forward", rox_i18n::t!("playback-seek-forward-tip")),
+                    panel::Tip::keyed(
+                        "seek-forward",
+                        tip_with(rox_i18n::t!("playback-seek-forward-tip"), press),
+                    ),
                     |this: &mut Self, cx| this.state.player.update(cx, |p, _| p.seek_by(10.0)),
                     cx,
                 )
@@ -1381,7 +1548,7 @@ impl TransportPanel {
                 PlaybackItem::Next => panel::icon_control_fading(
                     icons::SKIP_FORWARD,
                     palette::text(),
-                    panel::Tip::keyed("next", rox_i18n::t!("playback-item-next")),
+                    panel::Tip::keyed("next", tip_with(rox_i18n::t!("playback-item-next"), press)),
                     fade.filter(|fade| !fade.back),
                     outro
                         .filter(|(back, _)| !*back)
@@ -1397,16 +1564,18 @@ impl TransportPanel {
                     } else {
                         palette::text_faint()
                     },
-                    panel::Tip::keyed("stop", rox_i18n::t!("playback-stop-tip")),
+                    panel::Tip::keyed("stop", tip_with(rox_i18n::t!("playback-stop-tip"), press)),
                     |this: &mut Self, cx| this.state.player.update(cx, |p, cx| p.stop(cx)),
                     cx,
                 )
                 .into_any_element(),
-                PlaybackItem::Volume => self.volume_control(volume, muted, cx).into_any_element(),
+                PlaybackItem::Volume => self
+                    .volume_control(volume, muted, press, cx)
+                    .into_any_element(),
                 PlaybackItem::Repeat => panel::icon_control(
                     loop_icon,
                     loop_color,
-                    panel::Tip::keyed("loop", loop_tip.clone()),
+                    panel::Tip::keyed("loop", tip_with(loop_tip.clone(), press)),
                     |this: &mut Self, cx| this.state.player.update(cx, |p, cx| p.cycle_loop(cx)),
                     cx,
                 )
@@ -1417,13 +1586,14 @@ impl TransportPanel {
                         mode_icon(shuffle_mode),
                         shuffle_color,
                         shuffle_tip.clone(),
+                        press,
                         cx,
                     )
                     .into_any_element(),
                 PlaybackItem::Continue => panel::icon_control(
                     icons::INFINITY,
                     continue_color,
-                    panel::Tip::keyed("continue", continue_tip.clone()),
+                    panel::Tip::keyed("continue", tip_with(continue_tip.clone(), press)),
                     |this: &mut Self, cx| {
                         this.state
                             .player
@@ -1438,6 +1608,7 @@ impl TransportPanel {
                         icons::BLEND,
                         crossfade_color,
                         crossfade_tip.clone(),
+                        press,
                         cx,
                     )
                     .into_any_element(),
@@ -1447,6 +1618,7 @@ impl TransportPanel {
                         icons::GAUGE,
                         speed_color,
                         speed_tip.clone(),
+                        press,
                         cx,
                     )
                     .into_any_element(),
@@ -1456,13 +1628,14 @@ impl TransportPanel {
                         draw_icon(random_mode),
                         palette::text(),
                         random_tip.to_string(),
+                        press,
                         cx,
                     )
                     .into_any_element(),
                 PlaybackItem::StopAfter => panel::icon_control(
                     icons::SQUARE_DASHED,
                     stop_after_color,
-                    panel::Tip::keyed("stop-after", stop_after_tip.clone()),
+                    panel::Tip::keyed("stop-after", tip_with(stop_after_tip.clone(), press)),
                     |this: &mut Self, cx| {
                         this.state
                             .player
@@ -1474,7 +1647,7 @@ impl TransportPanel {
                 PlaybackItem::AbRepeat => panel::icon_control(
                     icons::MOVE_HORIZONTAL,
                     ab_color,
-                    panel::Tip::keyed("ab-repeat", ab_tip.clone()),
+                    panel::Tip::keyed("ab-repeat", tip_with(ab_tip.clone(), press)),
                     |this: &mut Self, cx| this.state.player.update(cx, |p, cx| p.ab_mark(cx)),
                     cx,
                 )
@@ -1495,7 +1668,7 @@ impl TransportPanel {
                 .into_any_element(),
                 PlaybackItem::Favourite => {
                     let (glyph, lit) = heart.heart();
-                    panel::Tip::keyed("favourite", heart.heart_tip())
+                    panel::Tip::keyed("favourite", tip_with(heart.heart_tip(), press))
                         .apply(
                             div()
                                 .flex_none()
@@ -1535,19 +1708,37 @@ impl TransportPanel {
                             .library
                             .update(cx, |library, cx| library.rate(id, rating, cx));
                     });
-                    div()
+                    let stars = div()
                         .flex_none()
                         .flex()
                         .items_center()
                         .p(tokens::ICON_PAD)
                         .when(rating_id.is_none(), |d| d.opacity(0.4))
-                        .child(control)
-                        .into_any_element()
+                        .child(control);
+
+                    match press {
+                        Some(press) => panel::Tip::keyed("rating", press.tip.clone())
+                            .apply(stars)
+                            .into_any_element(),
+                        None => stars.into_any_element(),
+                    }
                 }
                 PlaybackItem::Spacer(length) => panel::spacer(length).into_any_element(),
                 PlaybackItem::Divider(style) => {
                     panel::divider(style, panel::bar_height(1.0)).into_any_element()
                 }
+            };
+
+            controls.push(match press {
+                Some(press) => press
+                    .listen(
+                        div()
+                            .id(("pressed", controls.len()))
+                            .flex_none()
+                            .child(control),
+                    )
+                    .into_any_element(),
+                None => control,
             });
         }
 
@@ -1590,10 +1781,33 @@ transport_panel!(
 
 #[cfg(test)]
 mod tests {
+    use rox_panel_api::piece_actions::PieceSlot;
+
     use super::{
         CROSSFADE_LENGTHS, DividerStyle, GapLength, PlaybackItem, RandomMode, SPEEDS,
-        TransportConfig, ab_pulses, is_length, is_speed, length_label, speed_label,
+        TransportConfig, ab_pulses, is_length, is_speed, length_label, pitch_label, speed_label,
     };
+
+    #[test]
+    fn a_button_saves_its_action_under_its_own_name() {
+        for spec in super::ITEMS {
+            if let Some(slot) = spec.value.action_slot() {
+                let saved = serde_json::to_value(spec.value).unwrap();
+                assert_eq!(saved.as_str(), Some(slot.name));
+            }
+        }
+
+        let mut config: TransportConfig = serde_json::from_str("{}").unwrap();
+        let saved = serde_json::to_value(&config).unwrap();
+        assert!(saved.get("piece_actions").is_none());
+
+        config
+            .piece_actions
+            .set_action(PieceSlot::button("next"), "stop".into());
+        let saved = serde_json::to_value(&config).unwrap();
+        let back: TransportConfig = serde_json::from_value(saved).unwrap();
+        assert!(back.piece_actions == config.piece_actions);
+    }
 
     #[test]
     fn a_speed_reads_as_a_multiple_and_one_between_presets_as_itself() {
@@ -1603,6 +1817,10 @@ mod tests {
         assert_eq!(speed_label(0.85), "0.85x");
         assert_eq!(speed_label(1.5), "1.5x");
         assert_eq!(speed_label(1.1), "1.1x");
+
+        assert_eq!(pitch_label(3.0), "+3");
+        assert_eq!(pitch_label(0.0), "0");
+        assert_eq!(pitch_label(-1.5), "-1.5");
 
         assert!(SPEEDS.iter().any(|preset| is_speed(*preset, 1.0)));
         assert!(!SPEEDS.iter().any(|preset| is_speed(*preset, 1.1)));

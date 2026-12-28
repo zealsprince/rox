@@ -109,8 +109,11 @@ jobs:
     # own env isn't visible to its `if`). Every one is optional: a fork or a
     # run without the secrets set builds fine, it just ships no built-in
     # identity, signs the macOS app ad-hoc and leaves Windows unsigned.
-    env:
+    env: &build-env
       VERSION: ${{ needs.check.outputs.version }}
+      # Cargo puts a cross build in a folder of its own. Only the Windows ARM
+      # leg sets a target.
+      WINDOWS_BIN: ${{ matrix.target && format('target\{0}\release', matrix.target) || 'target\release' }}
       # Not named AZURE_CLIENT_ID: the Azure SDK reads that name from the
       # environment and would try it as a managed identity. This one only
       # gates the steps.
@@ -125,7 +128,7 @@ jobs:
       LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
       DISCORD_APPLICATION_ID: ${{ secrets.DISCORD_APPLICATION_ID }}
       ACOUSTID_CLIENT_KEY: ${{ secrets.ACOUSTID_CLIENT_KEY }}
-    steps:
+    steps: &build-steps
       # Before the checkout, because the Ubuntu image is bare: without git
       # in it actions/checkout falls back to a REST tarball with no .git,
       # and the projectM vendoring needs a real clone. We're root in the container, so no sudo. git and curl serve
@@ -171,6 +174,10 @@ jobs:
       - name: Install Rust
         run: rustup toolchain install
 
+      - name: Add the cross target
+        if: matrix.target
+        run: rustup target add ${{ matrix.target }}
+
       - uses: Swatinem/rust-cache@v2
         with:
           # macOS packaging deletes target/ to fit the DMG, so there's nothing
@@ -192,7 +199,9 @@ jobs:
       # rox-mcp ships beside the app: the MCP settings page hands out a
       # config pointing at it, so every artifact has to carry it.
       - name: Build
-        run: cargo build --release --package rox --package rox-mcp
+        run: >-
+          cargo build --release --package rox --package rox-mcp
+          ${{ matrix.target && format('--target {0}', matrix.target) }}
 
       # codesign only finds an identity in a keychain, and the runner starts
       # with none, so import the Developer ID .p12 (stored base64-encoded in
@@ -346,8 +355,8 @@ jobs:
           signing-account-name: rox
           certificate-profile-name: rox-public
           files: |
-            ${{ github.workspace }}\target\release\rox.exe
-            ${{ github.workspace }}\target\release\rox-mcp.exe
+            ${{ github.workspace }}\${{ env.WINDOWS_BIN }}\rox.exe
+            ${{ github.workspace }}\${{ env.WINDOWS_BIN }}\rox-mcp.exe
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
@@ -356,7 +365,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          Compress-Archive -Path target/release/rox.exe, target/release/rox-mcp.exe, `
+          Compress-Archive -Path $env:WINDOWS_BIN\rox.exe, $env:WINDOWS_BIN\rox-mcp.exe, `
             scripts/dist/README.txt, LICENSE, licenses/THIRD-PARTY.txt `
             -DestinationPath "rox-$env:VERSION-${{ matrix.artifact }}.zip"
 
@@ -370,7 +379,8 @@ jobs:
         shell: pwsh
         run: |
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" `
-            /DVersion=$env:VERSION scripts\rox.iss
+            /DVersion=$env:VERSION /DArtifact=${{ matrix.artifact }} `
+            /DBin=$env:WINDOWS_BIN scripts\rox.iss
 
       - name: Sign installer (Windows)
         if: runner.os == 'Windows' && env.SIGNING_CLIENT_ID != ''
@@ -397,6 +407,35 @@ jobs:
             rox_*.deb
           if-no-files-found: error
 
+  # The ARM builds run the steps above in a job of their own, so that one
+  # failing leaves the release to go out without its files.
+  build-arm:
+    needs: check
+    if: needs.check.outputs.release == 'true'
+    # The release waits for this job, so a stuck runner can't hold it for the
+    # six hours a job gets by default.
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04-arm
+            artifact: linux-aarch64
+            container: ubuntu:22.04
+          # Cross-compiled on x64: azure/artifact-signing-action doesn't run
+          # on Windows ARM runners. The image has the ARM64 build tools, and
+          # the clang that ring needs for this target.
+          - os: windows-latest
+            artifact: windows-aarch64
+            target: aarch64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
+    permissions:
+      contents: write
+      id-token: write
+    env: *build-env
+    steps: *build-steps
+
   # The Flatpak leg sits before the release, unlike the AUR and Flathub
   # jobs below: a published release here is immutable, so the bundle has to
   # be in the set the release is created from. It builds the same vetted
@@ -413,11 +452,11 @@ jobs:
       commit: ${{ github.event.workflow_run.head_sha || github.sha }}
 
   release:
-    needs: [check, build, flatpak]
-    # always() so a Flatpak failure never holds the release: the other
-    # channels ship without the bundle, and once the leg is fixed a dispatch
-    # of flatpak.yml rebuilds it as a run artifact. The matrix stays
-    # required, and the version gate still applies.
+    needs: [check, build, build-arm, flatpak]
+    # always() so a Flatpak or ARM failure never holds the release: the
+    # other channels ship without those files. Once the Flatpak leg is fixed
+    # a dispatch of flatpak.yml rebuilds it as a run artifact. The build
+    # matrix stays required, and the version gate still applies.
     if: >-
       always() &&
       needs.check.outputs.release == 'true' &&
@@ -444,6 +483,17 @@ jobs:
             exit 1
           fi
           printf '{"from":"%s"}\n' "$from" > artifacts/bridge.json
+      # What Get Languages in the language picker leads to: every language file, under the name
+      # of its language, whether or not a build has it built in.
+      - name: Languages
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          mkdir "$RUNNER_TEMP/languages"
+          for file in crates/rox-i18n/locales/*/rox.ftl; do
+            cp "$file" "$RUNNER_TEMP/languages/$(basename "$(dirname "$file")").ftl"
+          done
+          (cd "$RUNNER_TEMP/languages" && zip -9 "$GITHUB_WORKSPACE/artifacts/rox-$VERSION-languages.zip" ./*.ftl)
       # One sha256sum line per artifact, published beside them. The in-app
       # updater downloads this first and refuses any artifact whose bytes
       # don't hash to its entry, so a truncated or tampered download never

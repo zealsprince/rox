@@ -18,6 +18,7 @@ pub mod latency;
 pub mod local;
 pub mod memory;
 pub mod mount;
+pub mod musepack;
 pub mod opus;
 pub mod output;
 pub mod pace;
@@ -30,6 +31,7 @@ mod stretch;
 mod rt;
 pub mod shared;
 pub mod tape;
+pub mod wave_mp3;
 pub mod wavpack;
 
 pub use icy::IcyTitle;

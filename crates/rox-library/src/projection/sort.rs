@@ -401,6 +401,12 @@ impl Projection {
 
             SortKey::Added => Level::number(|i| known(self.added[i].max(0) as u64)),
 
+            SortKey::Modified => Level::number(|i| known(self.modified[i].into())),
+
+            SortKey::Intake => Level::number(|i| known(self.intake[i].into())),
+
+            SortKey::Lyrics => Level::number(|i| self.lyrics_known(i).map_or(UNKNOWN, u64::from)),
+
             SortKey::TrackGain => Level::number(|i| gain(self.gain_key(i, false))),
 
             SortKey::AlbumGain => Level::number(|i| gain(self.gain_key(i, true))),

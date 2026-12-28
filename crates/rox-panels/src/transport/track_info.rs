@@ -1,20 +1,24 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Context, Div, EntityId, EventEmitter, FocusHandle, Focusable, MouseButton,
-    MouseDownEvent, Pixels, Rgba, ScrollHandle, SharedString, Stateful, Subscription, Task,
-    WeakEntity, Window, canvas, div, point, prelude::*, px, rems, svg,
+    AnyElement, AnyWindowHandle, App, Context, Div, ElementId, EntityId, EventEmitter, FocusHandle,
+    Focusable, Font, MouseButton, MouseDownEvent, Pixels, Rgba, ScrollHandle, SharedString,
+    Stateful, Subscription, Task, WeakEntity, Window, canvas, div, point, prelude::*, px, rems,
+    svg,
 };
 use gpui_component::menu::PopupMenu;
 use gpui_component::{Sizable, Size};
 use rox_dock::{Panel, PanelEvent, TabPanel};
-use rox_library::cue::{Origin, TrackKey};
+use rox_library::cue::{Origin, SourceId, TrackKey};
 use serde::{Deserialize, Serialize};
+use std::cell::Cell;
 use std::rc::Rc;
 
 use rox_core::fmt::fmt_track_no;
+use rox_panel_api::piece_actions::{PieceActions, PiecePress, PieceSlot, tip_with};
 use rox_panel_api::spin::{HOLD_BACK, Spinner};
 use rox_panel_kit::bar_control;
+use rox_services::play_error::Refusal;
 use rox_services::plugin_favourites;
 use rox_services::thumbs::Thumb;
 
@@ -29,11 +33,16 @@ use crate::panel::{
 };
 use crate::panel_settings;
 use crate::player::{fmt_time, observe_view};
-use crate::settings::ui as settings_ui;
+use crate::settings::ui::{self as settings_ui, SmallButton};
+use crate::source_browser::{open_link_button, open_plugins_button};
+use crate::track_ui::track_columns::SourceMark;
 
 use super::transport_panel;
 
 mod settings_pages;
+
+/// The settings page that lists the music servers.
+const SERVERS_PAGE: &str = "settings-page-library";
 
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -54,6 +63,7 @@ pub enum InfoPiece {
     Output,
     Favourite,
     Rating,
+    Source,
     Art,
     Spacer(GapLength),
     Divider(DividerStyle),
@@ -65,6 +75,32 @@ impl InfoPiece {
         match self {
             InfoPiece::ArtistScrobbles(style) | InfoPiece::TrackScrobbles(style) => Some(style),
             _ => None,
+        }
+    }
+
+    /// How its action is saved. The gaps aren't there to press.
+    fn action_slot(self) -> Option<PieceSlot> {
+        match self {
+            InfoPiece::TrackNo => Some(PieceSlot::readout("trackno")),
+            InfoPiece::Title => Some(PieceSlot::readout("title")),
+            InfoPiece::Duration => Some(PieceSlot::readout("duration")),
+            InfoPiece::Artist => Some(PieceSlot::readout("artist")),
+            InfoPiece::Album => Some(PieceSlot::readout("album")),
+            InfoPiece::Year => Some(PieceSlot::readout("year")),
+            InfoPiece::Genre => Some(PieceSlot::readout("genre")),
+            InfoPiece::Quality => Some(PieceSlot::readout("quality")),
+            InfoPiece::Next => Some(PieceSlot::readout("next")),
+            InfoPiece::Queued => Some(PieceSlot::readout("queued")),
+            InfoPiece::ArtistScrobbles(_) => Some(PieceSlot::readout("artistscrobbles")),
+            InfoPiece::TrackScrobbles(_) => Some(PieceSlot::readout("trackscrobbles")),
+            InfoPiece::Output => Some(PieceSlot::readout("output")),
+            InfoPiece::Source => Some(PieceSlot::readout("source")),
+            InfoPiece::Art => Some(PieceSlot::readout("art")),
+
+            InfoPiece::Favourite => Some(PieceSlot::button("favourite")),
+            InfoPiece::Rating => Some(PieceSlot::button("rating")),
+
+            InfoPiece::Spacer(_) | InfoPiece::Divider(_) | InfoPiece::Break => None,
         }
     }
 }
@@ -208,6 +244,13 @@ const ITEMS: &[panel::ArrangeSpec<InfoPiece>] = &[
         variants: &[],
     },
     panel::ArrangeSpec {
+        key: "source-icon",
+        icon: Some(icons::PLUG),
+        value: InfoPiece::Source,
+        repeats: false,
+        variants: &[],
+    },
+    panel::ArrangeSpec {
         key: "head-piece-art",
         icon: Some(icons::IMAGE),
         value: InfoPiece::Art,
@@ -261,6 +304,9 @@ pub struct TrackInfoConfig {
     pub items: Vec<InfoPiece>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub scales: Vec<f32>,
+    /// The command a double-click on each piece runs.
+    #[serde(default, skip_serializing_if = "PieceActions::is_empty")]
+    pub piece_actions: PieceActions,
 }
 
 impl Default for TrackInfoConfig {
@@ -276,6 +322,7 @@ impl Default for TrackInfoConfig {
             output_tint: default_output_tint(),
             items: stock_items(Align::default(), true),
             scales: Vec::new(),
+            piece_actions: PieceActions::default(),
         }
     }
 }
@@ -361,6 +408,8 @@ struct TrackInfoConfigDump {
     items: Option<Vec<panel::SavedItem<InfoPiece>>>,
     #[serde(default)]
     scales: Vec<f32>,
+    #[serde(default)]
+    piece_actions: PieceActions,
 }
 
 impl From<TrackInfoConfigDump> for TrackInfoConfig {
@@ -414,8 +463,123 @@ impl From<TrackInfoConfigDump> for TrackInfoConfig {
             output_tint: dump.output_tint,
             items,
             scales: dump.scales,
+            piece_actions: dump.piece_actions,
         }
     }
+}
+
+/// The text lines a refusal gets with its button under them, or None to keep both in one row.
+/// `unit` is the size of one unscaled pixel.
+fn refusal_lines(room: gpui::Size<Pixels>, unit: f32) -> Option<usize> {
+    const LINE: f32 = 22.;
+    const BUTTON: f32 = 32.;
+    const MOST: usize = 5;
+
+    let lines = (f32::from(room.height) / unit - BUTTON) / LINE;
+    (lines >= 1.).then(|| (lines as usize).min(MOST))
+}
+
+/// `text` in at most `lines` wrapped lines. GPUI's own clamp guesses the cut from the total width,
+/// so the rest a wrapped line leaves empty costs it the ellipsis.
+fn cut_to_lines(
+    text: SharedString,
+    lines: usize,
+    width: Pixels,
+    font: Font,
+    size: Pixels,
+    window: &Window,
+) -> SharedString {
+    let mut wrapper = window.text_system().line_wrapper(font, size);
+    let mut fits = |text: &str| {
+        let fragments = [gpui::LineFragment::text(text)];
+        wrapper.wrap_line(&fragments, width).count() < lines
+    };
+
+    if fits(&text) {
+        return text;
+    }
+
+    let ends: Vec<usize> = text.char_indices().map(|(at, _)| at).collect();
+    let cut = |end: usize| format!("{}…", text[..end].trim_end());
+    let kept = ends.partition_point(|&end| fits(&cut(end)));
+
+    cut(ends[kept.saturating_sub(1)]).into()
+}
+
+fn refusal_button(refusal: &Refusal) -> SmallButton {
+    if let Some(link) = refusal.link.clone() {
+        return open_link_button(link);
+    }
+
+    if refusal.off {
+        return open_plugins_button();
+    }
+
+    if Origin::of(&refusal.source) != Origin::Plugin {
+        return settings_ui::small_button(
+            rox_i18n::t!("track-info-open-library-settings"),
+            icons::SETTINGS,
+            false,
+            |_, window, cx| panel_settings::open_app_page(SERVERS_PAGE, window, cx),
+        );
+    }
+
+    let source = refusal.source.clone();
+    settings_ui::small_button(
+        rox_i18n::t!("track-info-open-source", source = refusal.name.to_string()),
+        icons::PLUG,
+        false,
+        move |_, _, cx| rox_panel_api::openers::open_source(source.clone(), cx),
+    )
+}
+
+fn refusal_face(
+    refusal: &Refusal,
+    short: SharedString,
+    full: SharedString,
+    lines: Option<usize>,
+    align: Align,
+) -> Div {
+    let text = panel::Tip::keyed("refusal", full).apply(
+        div()
+            .debug_selector(|| "refusal-text".into())
+            .min_w_0()
+            .max_w_full()
+            .text_color(palette::text_muted())
+            .map(|d| match lines {
+                Some(lines) => d.line_clamp(lines),
+
+                None => {
+                    // The button keeps its label for as long as the text has room to give.
+                    // An ellipsis always stays, since the full message is in its tooltip.
+                    let mut d = d.truncate().min_w(palette::scaled_px(16.));
+                    d.style().flex_shrink = Some(CUT_FROM_END);
+                    d
+                }
+            })
+            .child(short),
+    );
+    let button = bar_control(refusal_button(refusal).shrinks())
+        .debug_selector(|| "refusal-button".into())
+        .min_w_0()
+        .max_w_full();
+
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .gap(tokens::SPACE_SM)
+        .map(|d| match lines {
+            Some(_) => panel::items(d.flex_col(), align).map(|d| match align {
+                Align::Left => d,
+                Align::Center => d.text_center(),
+                Align::Right => d.text_right(),
+            }),
+
+            None => justify(d.items_center(), align),
+        })
+        .child(text)
+        .child(button)
 }
 
 struct OutputTooltip(SharedString);
@@ -733,20 +897,36 @@ struct ScrobbleCounts {
 static FETCHED: std::sync::Mutex<Option<(ScrobbleAsk, ScrobbleCounts)>> =
     std::sync::Mutex::new(None);
 
+/// Neighboring pieces in one color, which read as one text.
+struct Segment {
+    muted: bool,
+    /// Each piece with its text. The note at the end of a queue isn't one.
+    parts: Vec<(Option<InfoPiece>, String)>,
+}
+
+impl Segment {
+    fn joint(&self) -> &'static str {
+        if self.muted { " - " } else { " " }
+    }
+
+    fn text(&self) -> String {
+        let texts: Vec<&str> = self.parts.iter().map(|(_, text)| text.as_str()).collect();
+        texts.join(self.joint())
+    }
+}
+
 enum RowBit {
-    Run(Vec<(String, bool)>),
+    Run(Vec<Segment>),
     Fixed(InfoPiece),
-    Glyph(SharedString),
+    /// The icon of the track's source.
+    Glyph,
     Badge(InfoPiece, String),
 }
 
-fn row_bits(
-    pieces: &[InfoPiece],
-    texts: &PieceTexts,
-    glyph: Option<(InfoPiece, SharedString)>,
-) -> Vec<RowBit> {
+/// `glyph` is the piece the source's icon goes with, None for a track that has no icon.
+fn row_bits(pieces: &[InfoPiece], texts: &PieceTexts, glyph: Option<InfoPiece>) -> Vec<RowBit> {
     let mut bits = Vec::new();
-    let mut run: Vec<(String, bool)> = Vec::new();
+    let mut run: Vec<Segment> = Vec::new();
 
     let mut marked_at = None;
     for piece in pieces {
@@ -777,6 +957,18 @@ fn row_bits(
                 continue;
             }
 
+            InfoPiece::Source => {
+                if glyph != Some(InfoPiece::Source) {
+                    continue;
+                }
+
+                if !run.is_empty() {
+                    bits.push(RowBit::Run(std::mem::take(&mut run)));
+                }
+                bits.push(RowBit::Glyph);
+                continue;
+            }
+
             InfoPiece::Break => continue,
         };
         let Some((text, muted)) = text else { continue };
@@ -793,26 +985,25 @@ fn row_bits(
             continue;
         }
 
-        if glyph.as_ref().is_some_and(|(lead, _)| lead == piece) {
+        if glyph == Some(*piece) {
             marked_at = Some(bits.len());
         }
 
         match run.last_mut() {
-            Some((run_text, run_muted)) if *run_muted == muted => {
-                run_text.push_str(if muted { " - " } else { " " });
-                run_text.push_str(&text);
-            }
-            _ => run.push((text, muted)),
+            Some(segment) if segment.muted == muted => segment.parts.push((Some(*piece), text)),
+
+            _ => run.push(Segment {
+                muted,
+                parts: vec![(Some(*piece), text)],
+            }),
         }
     }
     if !run.is_empty() {
         bits.push(RowBit::Run(run));
     }
 
-    if let Some((_, path)) = glyph
-        && let Some(at) = marked_at
-    {
-        bits.insert(at + 1, RowBit::Glyph(path));
+    if let Some(at) = marked_at {
+        bits.insert(at + 1, RowBit::Glyph);
     }
 
     bits
@@ -840,6 +1031,8 @@ pub struct TrackInfoPanel {
     scrobbles: Option<(ScrobbleAsk, ScrobbleCounts)>,
     scrobbles_pending: Option<ScrobbleAsk>,
     marks: MarkCache,
+    /// The playing track's source, good until the plugins change or the library does.
+    source: Option<(SourceId, u64, SourceMark)>,
     marquees: Vec<MarqueeScroll>,
     cycle: RowCycle,
     marquee_key: Option<TrackKey>,
@@ -847,6 +1040,8 @@ pub struct TrackInfoPanel {
     opening: Option<Opening>,
     reveal: Option<Reveal>,
     opening_wake: Option<Task<()>>,
+    /// The room a refusal had when it was last drawn, which picks its layout.
+    refusal_room: Rc<Cell<gpui::Size<Pixels>>>,
     speed_scrub: ScrubState,
     delay_scrub: ScrubState,
     swap_scrub: ScrubState,
@@ -854,6 +1049,8 @@ pub struct TrackInfoPanel {
     value_edit: panel::ValueEdit,
     focus: FocusHandle,
     tab_panel: Option<WeakEntity<TabPanel>>,
+    /// The window the panel draws in, for its settings, which draw in a window of their own.
+    window: Option<AnyWindowHandle>,
     _player_changed: Subscription,
     _library_changed: Subscription,
 }
@@ -880,6 +1077,7 @@ impl TrackInfoPanel {
                 }
                 this.meta = None;
                 this.queue_info = None;
+                this.source = None;
                 this.marks.clear();
                 cx.notify();
             },
@@ -892,6 +1090,7 @@ impl TrackInfoPanel {
             scrobbles: None,
             scrobbles_pending: None,
             marks: MarkCache::default(),
+            source: None,
             marquees: Vec::new(),
             cycle: RowCycle::new(),
             marquee_key: None,
@@ -899,6 +1098,7 @@ impl TrackInfoPanel {
             opening: None,
             reveal: None,
             opening_wake: None,
+            refusal_room: Rc::default(),
             speed_scrub: ScrubState::default(),
             delay_scrub: ScrubState::default(),
             swap_scrub: ScrubState::default(),
@@ -906,6 +1106,7 @@ impl TrackInfoPanel {
             value_edit: panel::ValueEdit::default(),
             focus: cx.focus_handle().tab_stop(true),
             tab_panel: None,
+            window: None,
             _player_changed,
             _library_changed,
         }
@@ -1128,13 +1329,19 @@ impl TrackInfoPanel {
         self.marks.resolve(key, self.state.library.read(cx))
     }
 
-    fn favourite_heart(&self, marks: Marks, scale: f32, cx: &mut Context<Self>) -> AnyElement {
+    fn favourite_heart(
+        &self,
+        marks: Marks,
+        scale: f32,
+        press: Option<&PiecePress>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let toggle = marks.id.map(|id| {
             cx.listener(move |this: &mut Self, _: &MouseDownEvent, _, cx| {
                 plugin_favourites::toggle(&this.state.library, id, cx);
             })
         });
-        heart(marks, scale, &self.focus, toggle).into_any_element()
+        heart(marks, scale, &self.focus, press, toggle).into_any_element()
     }
 
     fn rating_stars(&self, id: Option<i64>, value: u8, _cx: &mut Context<Self>) -> AnyElement {
@@ -1161,11 +1368,12 @@ fn heart(
     marks: Marks,
     scale: f32,
     focus: &FocusHandle,
+    press: Option<&PiecePress>,
     toggle: Option<impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static>,
 ) -> Div {
     let (glyph, lit) = marks.heart();
     let focus = focus.clone();
-    let face = panel::Tip::keyed("favourite", marks.heart_tip()).apply(
+    let face = panel::Tip::keyed("favourite", tip_with(marks.heart_tip(), press)).apply(
         div()
             .flex_none()
             .size(palette::scaled_px(24.) * scale)
@@ -1192,11 +1400,16 @@ fn heart(
                     .on_mouse_down(MouseButton::Left, toggle)
             }),
     );
+    let face = match press {
+        Some(press) => press.listen(face),
+        None => face,
+    };
     bar_control(face).flex_none()
 }
 
 impl Render for TrackInfoPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.window = Some(window.window_handle());
         let chrome = self.config.chrome.clone();
         let focus = self.focus.clone();
         panel::themed_bar(&chrome, || self.body(window, cx).track_focus(&focus))
@@ -1204,7 +1417,13 @@ impl Render for TrackInfoPanel {
 }
 
 impl TrackInfoPanel {
-    fn output_chip(&self, ix: usize, live: bool, cx: &App) -> Option<Stateful<Div>> {
+    fn output_chip(
+        &self,
+        ix: usize,
+        live: bool,
+        press: Option<&PiecePress>,
+        cx: &App,
+    ) -> Option<Stateful<Div>> {
         let status = self.state.player.read(cx).output_status()?;
         let negotiated = &status.negotiated;
         let exclusive = negotiated.mode == rox_playback::output::Mode::Exclusive;
@@ -1255,6 +1474,11 @@ impl TrackInfoPanel {
         };
 
         let face = why.is_some() && !self.config.output_tint;
+        // An element has one tip, so a chip with a reason to give says both.
+        let tip = match (why, press.map(|press| press.tip.clone())) {
+            (Some(why), Some(press)) => Some(format!("{why}\n{press}").into()),
+            (why, press) => why.or(press),
+        };
         let color = if self.config.output_tint {
             color
         } else {
@@ -1285,10 +1509,28 @@ impl TrackInfoPanel {
                 .when(face, |d| {
                     d.child(svg().path(icons::ALERT).size_3().text_color(color))
                 })
-                .when_some(why, |d, why| {
-                    d.tooltip(move |_, cx| cx.new(|_| OutputTooltip(why.clone())).into())
+                .when_some(tip, |d, tip: SharedString| {
+                    d.tooltip(move |_, cx| cx.new(|_| OutputTooltip(tip.clone())).into())
+                })
+                .map(|d| match press {
+                    Some(press) => press.listen(d),
+                    None => d,
                 }),
         )
+    }
+
+    fn source_mark(&mut self, source: &SourceId) -> SourceMark {
+        let generation = rox_services::plugins::generation();
+        if let Some((held, at, mark)) = &self.source
+            && held == source
+            && *at == generation
+        {
+            return mark.clone();
+        }
+
+        let mark = SourceMark::resolve(source);
+        self.source = Some((source.clone(), generation, mark.clone()));
+        mark
     }
 
     fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -1315,7 +1557,7 @@ impl TrackInfoPanel {
             settings_ui::ceiling(SWAP_SECS_MIN, SWAP_SECS_MAX),
         );
 
-        let (now, opening, active, ended, error, playing) = {
+        let (now, opening, active, ended, error, refusal, playing) = {
             let player = self.state.player.read(cx);
             (
                 player.now_playing(),
@@ -1323,9 +1565,13 @@ impl TrackInfoPanel {
                 player.is_active(),
                 player.queue_ended(),
                 player.error(),
+                player.play_error().and_then(|error| error.refusal.clone()),
                 player.is_playing(),
             )
         };
+
+        // A queue that ends on a refused track says why, not what played before it.
+        let now = now.filter(|_| !(ended && refusal.is_some()));
 
         let shell = div()
             .relative()
@@ -1335,11 +1581,13 @@ impl TrackInfoPanel {
             .flex_col()
             .justify_center();
 
+        let presses = Presses::on(&items, &self.config.piece_actions);
+
         let Some(now) = now else {
             self.reveal = None;
             let chip = items
                 .contains(&InfoPiece::Output)
-                .then(|| self.output_chip(0, false, cx))
+                .then(|| self.output_chip(0, false, presses.get(Some(InfoPiece::Output)), cx))
                 .flatten();
 
             if error.is_none() && (opening.is_some() || (active && !ended)) {
@@ -1374,6 +1622,12 @@ impl TrackInfoPanel {
             }
 
             self.opening = None;
+
+            if let (Some(line), Some(refusal)) = (error.clone(), refusal) {
+                // Without the output chip: a narrow panel has room for one thing beside the text.
+                return shell.child(self.refusal_row(&refusal, line, window, cx));
+            }
+
             return shell.child(
                 div()
                     .flex()
@@ -1531,31 +1785,31 @@ impl TrackInfoPanel {
             .iter()
             .filter(|i| matches!(i, InfoPiece::Output))
             .count())
-            .map(|ix| self.output_chip(ix, now.live, cx))
+            .map(|ix| self.output_chip(ix, now.live, presses.get(Some(InfoPiece::Output)), cx))
             .collect();
 
-        let glyph = match now.origin {
-            Origin::Local | Origin::Unknown => None,
-            Origin::Radio => Some(icons::RADIO.into()),
-            Origin::Subsonic => Some(icons::DATABASE.into()),
-            Origin::Plugin => Some(
-                rox_services::plugins::icon(&now.key.source).unwrap_or_else(|| icons::PLUG.into()),
-            ),
-        }
-        .map(|path| match texts.album.is_some() {
-            true => (InfoPiece::Album, path),
-            false => (InfoPiece::Title, path),
-        });
+        let source = self.source_mark(&now.key.source);
+        let lead = match (items.contains(&InfoPiece::Source), texts.album.is_some()) {
+            (true, _) => InfoPiece::Source,
+
+            (false, true) => InfoPiece::Album,
+
+            (false, false) => InfoPiece::Title,
+        };
+        let glyph = source.glyph.is_some().then_some(lead);
 
         let mut plans: Vec<(usize, Vec<RowBit>)> = editor_rows(&items)
             .iter()
             .enumerate()
             .filter(|(_, row)| !row.is_empty())
-            .map(|(ix, row)| (ix, row_bits(row, &texts, glyph.clone())))
+            .map(|(ix, row)| (ix, row_bits(row, &texts, glyph)))
             .collect();
 
         if ended && let Some((_, bits)) = plans.first_mut() {
-            let note = (rox_i18n::t!("track-info-queue-finished").to_string(), true);
+            let note = Segment {
+                muted: true,
+                parts: vec![(None, rox_i18n::t!("track-info-queue-finished").to_string())],
+            };
             match bits.last_mut() {
                 Some(RowBit::Run(run)) => run.push(note),
                 _ => bits.push(RowBit::Run(vec![note])),
@@ -1605,7 +1859,10 @@ impl TrackInfoPanel {
                 .collect();
             hearts = heart_scales
                 .into_iter()
-                .map(|scale| self.favourite_heart(marks, scale, cx))
+                .map(|scale| {
+                    let press = presses.get(Some(InfoPiece::Favourite));
+                    self.favourite_heart(marks, scale, press, cx)
+                })
                 .collect();
         }
         let mut heart_iter = hearts.into_iter();
@@ -1643,7 +1900,7 @@ impl TrackInfoPanel {
                         RowBit::Fixed(InfoPiece::Rating) => {
                             star_iter.next();
                         }
-                        RowBit::Fixed(_) | RowBit::Glyph(_) | RowBit::Badge(..) => {}
+                        RowBit::Fixed(_) | RowBit::Glyph | RowBit::Badge(..) => {}
                     }
                 }
                 continue;
@@ -1679,10 +1936,13 @@ impl TrackInfoPanel {
 
                         marquee.cycling = cycling;
                         row = row.child(match mode {
-                            MarqueeMode::Off => run_line(&segments).into_any_element(),
+                            MarqueeMode::Off => {
+                                run_line(&segments, &presses, run_ix).into_any_element()
+                            }
                             MarqueeMode::Scroll | MarqueeMode::Loop => {
                                 let (line, needs) = marquee_line(
-                                    marquee, mode, speed, playing, &segments, run_ix, entity_id,
+                                    marquee, mode, speed, playing, &segments, &presses, run_ix,
+                                    entity_id,
                                 );
                                 motion = motion.and(needs);
                                 line.into_any_element()
@@ -1701,7 +1961,12 @@ impl TrackInfoPanel {
                     }
                     RowBit::Fixed(InfoPiece::Rating) => {
                         if let Some(control) = star_iter.next() {
-                            row = row.child(control);
+                            let control = div().flex_none().child(control);
+                            row = row.child(presses.over(
+                                InfoPiece::Rating,
+                                ("rating", scale_ix),
+                                control,
+                            ));
                         }
                     }
                     RowBit::Fixed(InfoPiece::Art) => {
@@ -1712,7 +1977,7 @@ impl TrackInfoPanel {
                                 true => icons::RADIO,
                                 false => icons::MUSIC,
                             };
-                            row = row.child(div().flex_none().w(side).h(side).child(match thumb {
+                            let art = div().flex_none().w(side).h(side).child(match thumb {
                                 Thumb::Ready(_) => group_head::art_content(
                                     thumb,
                                     f32::from(tokens::RADIUS),
@@ -1720,7 +1985,8 @@ impl TrackInfoPanel {
                                     false,
                                 ),
                                 _ => empty_cover(empty_glyph, 12. * scale),
-                            }));
+                            });
+                            row = row.child(presses.over(InfoPiece::Art, ("art", scale_ix), art));
                         }
                     }
                     RowBit::Fixed(InfoPiece::Spacer(length)) => {
@@ -1729,17 +1995,21 @@ impl TrackInfoPanel {
                     RowBit::Fixed(InfoPiece::Divider(style)) => {
                         row = row.child(panel::divider(style, panel::bar_height(scale)));
                     }
-                    RowBit::Glyph(path) => {
-                        row = row.child(
-                            svg()
-                                .path(path)
-                                .size(palette::scaled_px(13.) * scale)
-                                .flex_none()
-                                .text_color(palette::text_muted()),
-                        );
+                    RowBit::Glyph => {
+                        let badge = source.badge(palette::scaled_px(13.) * scale);
+                        let press = presses.get(Some(InfoPiece::Source));
+                        row = row.children(badge.map(|badge| match press {
+                            Some(press) => press.listen(badge),
+                            None => badge,
+                        }));
                     }
                     RowBit::Badge(piece, count) => {
-                        row = row.child(scrobble_badge(piece, count));
+                        let id = match piece {
+                            InfoPiece::ArtistScrobbles(_) => "artist-badge",
+                            _ => "track-badge",
+                        };
+                        let badge = scrobble_badge(piece, count);
+                        row = row.child(presses.over(piece, (id, scale_ix), badge));
                     }
                     RowBit::Fixed(_) => {}
                 }
@@ -1759,6 +2029,62 @@ impl TrackInfoPanel {
                     .child(self.opening_row(line, alpha))
             });
         shell.children(rows).children(leaving)
+    }
+
+    /// What a source said in place of a track, with a button for what to do about it. A bar holds
+    /// both in one row. A panel with the height for it puts the button under the text.
+    fn refusal_row(
+        &self,
+        refusal: &Refusal,
+        full: SharedString,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
+        let align = self.config.align;
+        let room = self.refusal_room.get();
+        let lines = refusal_lines(room, palette::scaled_px(1.).into());
+
+        let mut short = refusal.short();
+        if let Some(lines) = lines {
+            let theme = &self.config.chrome.theme;
+            let style = window.text_style();
+
+            let mut font = style.font();
+            if let Some(family) = &theme.font {
+                font.family = family.clone().into();
+            }
+            let case = theme
+                .letter_case
+                .map_or(style.text_case, |case| case.text_case());
+            short = case.apply(&short).into_owned().into();
+
+            // Kerning can shape a line slightly wider than the wrapper's sum.
+            let width = room.width - tokens::SPACE_MD * 2. - tokens::SPACE_XS;
+            let size = style.font_size.to_pixels(window.rem_size());
+            short = cut_to_lines(short, lines, width, font, size, window);
+        }
+
+        let held = self.refusal_room.clone();
+        let entity_id = cx.entity_id();
+        let probe = canvas(
+            move |bounds, window, _| {
+                if held.replace(bounds.size) != bounds.size {
+                    window.on_next_frame(move |_, cx| cx.notify(entity_id));
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0();
+
+        div()
+            .size_full()
+            .flex()
+            .items_center()
+            .gap(tokens::SPACE_SM)
+            .px(tokens::SPACE_MD)
+            .child(probe)
+            .child(refusal_face(refusal, short, full, lines, align))
     }
 
     /// Names the track being opened when the library or its file knows it.
@@ -1896,42 +2222,108 @@ fn scrobble_badge(piece: InfoPiece, count: String) -> Div {
         .child(div().text_color(palette::text()).child(count))
 }
 
-fn run_line(segments: &[(String, bool)]) -> Div {
+/// The press of each piece that has an action.
+#[derive(Default)]
+struct Presses(Vec<(&'static str, PiecePress)>);
+
+impl Presses {
+    fn on(items: &[InfoPiece], actions: &PieceActions) -> Self {
+        let mut presses: Vec<(&'static str, PiecePress)> = Vec::new();
+        for slot in items.iter().filter_map(|piece| piece.action_slot()) {
+            if presses.iter().any(|(held, _)| *held == slot.name) {
+                continue;
+            }
+            if let Some(press) = actions.press(slot) {
+                presses.push((slot.name, press));
+            }
+        }
+
+        Presses(presses)
+    }
+
+    fn get(&self, piece: Option<InfoPiece>) -> Option<&PiecePress> {
+        let name = piece?.action_slot()?.name;
+        self.0
+            .iter()
+            .find(|(held, _)| *held == name)
+            .map(|(_, press)| press)
+    }
+
+    fn over(&self, piece: InfoPiece, id: impl Into<ElementId>, face: Div) -> AnyElement {
+        match self.get(Some(piece)) {
+            Some(press) => press.apply(id, face),
+            None => face.into_any_element(),
+        }
+    }
+}
+
+/// How much sooner a piece gives up its room than the one before it, so a segment that's cut
+/// short loses its end, as one text would.
+const CUT_FROM_END: f32 = 1000.;
+
+/// A segment is one text until a piece in it has an action. Then each piece draws its own, for
+/// the press and the tip.
+fn segment_parts(segment: &Segment, presses: &Presses, id: &str) -> Option<Vec<AnyElement>> {
+    segment
+        .parts
+        .iter()
+        .find_map(|(piece, _)| presses.get(*piece))?;
+
+    let mut parts = Vec::with_capacity(segment.parts.len() * 2);
+    for (ix, (piece, text)) in segment.parts.iter().enumerate() {
+        if ix > 0 {
+            let joint = div().flex_none().whitespace_nowrap().child(segment.joint());
+            parts.push(joint.into_any_element());
+        }
+
+        let mut part = div()
+            .min_w_0()
+            .truncate()
+            .child(SharedString::from(text.clone()));
+        part.style().flex_shrink = Some(CUT_FROM_END.powi(ix.min(8) as i32));
+
+        parts.push(match presses.get(*piece) {
+            Some(press) => press.apply(SharedString::from(format!("{id}-{ix}")), part),
+            None => part.into_any_element(),
+        });
+    }
+
+    Some(parts)
+}
+
+fn run_line(segments: &[Segment], presses: &Presses, run_ix: usize) -> Div {
     div()
         .flex()
         .min_w_0()
         .items_center()
         .gap(tokens::SPACE_SM)
-        .children(segments.iter().map(|(text, muted)| {
-            if *muted {
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(palette::text_muted())
-                    .child(SharedString::from(text.clone()))
-            } else {
-                div()
-                    .flex_shrink_0()
-                    .max_w_full()
-                    .truncate()
-                    .child(SharedString::from(text.clone()))
+        .children(segments.iter().enumerate().map(|(ix, segment)| {
+            let face = match segment.muted {
+                true => div().min_w_0().text_color(palette::text_muted()),
+                false => div().flex_shrink_0().max_w_full(),
+            };
+
+            match segment_parts(segment, presses, &format!("piece-{run_ix}-{ix}")) {
+                Some(parts) => face.flex().overflow_hidden().children(parts),
+                None => face.truncate().child(SharedString::from(segment.text())),
             }
         }))
 }
 
-fn run_row(segments: &[(String, bool)]) -> Div {
+/// `copy` tells a looping line's two copies apart.
+fn run_row(segments: &[Segment], presses: &Presses, run_ix: usize, copy: usize) -> Div {
     div()
         .flex()
         .flex_none()
         .items_center()
         .gap(tokens::SPACE_SM)
         .whitespace_nowrap()
-        .children(segments.iter().map(|(text, muted)| {
-            let piece = div().child(SharedString::from(text.clone()));
-            if *muted {
-                piece.text_color(palette::text_muted())
-            } else {
-                piece
+        .children(segments.iter().enumerate().map(|(ix, segment)| {
+            let face = div().when(segment.muted, |d| d.text_color(palette::text_muted()));
+
+            match segment_parts(segment, presses, &format!("piece-{run_ix}-{copy}-{ix}")) {
+                Some(parts) => face.flex().flex_none().children(parts),
+                None => face.child(SharedString::from(segment.text())),
             }
         }))
 }
@@ -1942,7 +2334,8 @@ fn marquee_line(
     mode: MarqueeMode,
     speed: f32,
     playing: bool,
-    segments: &[(String, bool)],
+    segments: &[Segment],
+    presses: &Presses,
     run_ix: usize,
     entity_id: EntityId,
 ) -> (Stateful<Div>, Motion) {
@@ -2006,10 +2399,10 @@ fn marquee_line(
             .flex_none()
             .items_center()
             .gap(px(MARQUEE_GAP))
-            .child(run_row(segments))
-            .child(run_row(segments))
+            .child(run_row(segments, presses, run_ix, 0))
+            .child(run_row(segments, presses, run_ix, 1))
     } else {
-        run_row(segments)
+        run_row(segments, presses, run_ix, 0)
     };
 
     // Lose min_w_0 or the max-content child row and there's no overflow to crawl.

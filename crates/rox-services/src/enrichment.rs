@@ -1,7 +1,8 @@
 use std::borrow::Cow;
 
 use rox_net::providers::{
-    self, LyricsCandidate, LyricsProvider, MetadataCandidate, MetadataProvider, TrackQuery,
+    self, LookupFailure, LyricsAnswer, LyricsCandidate, LyricsProvider, MetadataCandidate,
+    MetadataProvider, TrackQuery,
 };
 use rox_plugins::manifest::ProviderDomain;
 
@@ -31,11 +32,33 @@ impl MetadataProvider for PluginMetadataProvider {
     }
 }
 
-pub fn search_lyrics(query: &TrackQuery) -> Result<Vec<LyricsCandidate>, String> {
-    let plugins: Vec<PluginLyricsProvider> = plugins::providers_on(ProviderDomain::Lyrics)
+fn lyrics_plugins() -> Vec<PluginLyricsProvider> {
+    plugins::providers_on(ProviderDomain::Lyrics)
         .into_iter()
         .map(PluginLyricsProvider)
-        .collect();
+        .collect()
+}
+
+/// The providers a pass over the library asks, by name: LRCLIB and the plugins switched on.
+pub fn lyrics_providers() -> Vec<String> {
+    let lrclib = providers::lyrics_online().then(|| providers::lrclib::Lrclib.name().into_owned());
+
+    lrclib
+        .into_iter()
+        .chain(lyrics_plugins().iter().map(|p| p.name().into_owned()))
+        .collect()
+}
+
+pub fn sweep_lyrics(query: &TrackQuery) -> Result<LyricsAnswer, LookupFailure> {
+    let lrclib = providers::lyrics_online().then_some(providers::lrclib::API);
+    let plugins = lyrics_plugins();
+    let extra: Vec<&dyn LyricsProvider> = plugins.iter().map(|p| p as _).collect();
+
+    providers::sweep_lyrics(query, lrclib, &extra)
+}
+
+pub fn search_lyrics(query: &TrackQuery) -> Result<Vec<LyricsCandidate>, String> {
+    let plugins = lyrics_plugins();
     let extra: Vec<&dyn LyricsProvider> = plugins.iter().map(|p| p as _).collect();
 
     providers::search_lyrics(query, &extra)

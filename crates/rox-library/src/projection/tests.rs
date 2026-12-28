@@ -248,9 +248,15 @@ fn the_control_docs_list_every_field_a_search_takes() {
             .split(|c: char| !c.is_alphanumeric())
             .filter(|word| !word.is_empty() && *word != "and")
             .collect();
-        let known: Vec<&str> = QUERY_FIELDS.iter().map(|(field, _)| *field).collect();
+        let known: Vec<&str> = QUERY_FIELDS
+            .iter()
+            .filter(|(_, field)| *field != QueryField::Lyrics)
+            .map(|(field, _)| *field)
+            .collect();
 
         assert_eq!(listed, known, "{name}");
+        // Takes no pin, so it has a sentence of its own.
+        assert!(text.contains("has:lyrics"), "{name}");
     }
 }
 
@@ -479,6 +485,126 @@ fn absence_terms_find_the_missing_values() {
     for query in ["-folder", "-codec", "-added"] {
         assert!(titles_for(&p, query).is_empty(), "{query}");
     }
+}
+
+/// Dated 3 and 40 days before `NOW`, and one that isn't a file.
+fn dated_rows() -> Projection {
+    let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+    store::init_schema(&conn).unwrap();
+    let mut fresh = track("/m/1.mp3", "Fresh", "A", 0);
+    fresh.mtime = NOW - 3 * 86_400;
+    fresh.lyrics = true;
+    let mut old = track("/m/2.mp3", "Old", "A", 0);
+    old.mtime = NOW - 40 * 86_400;
+    store::insert_batch(&mut conn, &[fresh, old]).unwrap();
+
+    let mut plugin = track("p", "Plugin", "A", 0);
+    plugin.mtime = NOW;
+    store::upsert_source_rows(&mut conn, "plugin:demo", &[plugin]).unwrap();
+    Projection::load_serial(&conn, false).unwrap()
+}
+
+const NOW: i64 = 1_800_000_000;
+
+#[test]
+fn a_modified_date_compares_in_days_and_only_a_file_has_one() {
+    let p = dated_rows();
+    let titles = |query: &str| -> Vec<String> {
+        p.search_at(query, NOW)
+            .into_iter()
+            .map(|row| p.resolve(row).title.to_string())
+            .collect()
+    };
+
+    assert_eq!(titles("modified:<7d"), ["Fresh"]);
+    assert_eq!(titles("modified:>7d"), ["Old"]);
+    assert_eq!(titles("-modified:<7d"), ["Old", "Plugin"]);
+    assert_eq!(titles("-modified"), ["Plugin"]);
+    assert_eq!(titles("has:modified"), ["Fresh", "Old"]);
+}
+
+/// Files taken in 3 and 40 days before `NOW` and on no known day, all changed since.
+fn taken_in() -> Projection {
+    let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+    store::init_schema(&conn).unwrap();
+    for (title, days) in [("Fresh", 3), ("Old", 40), ("Undated", 0)] {
+        let mut file = track(&format!("/m/{title}.mp3"), title, "A", 0);
+        file.mtime = NOW - 86_400;
+        store::insert_batch(&mut conn, &[file]).unwrap();
+
+        let at = if days == 0 { 0 } else { NOW - days * 86_400 };
+        conn.execute(
+            "UPDATE tracks SET intake = ?1 WHERE title = ?2",
+            rusqlite::params![at, title],
+        )
+        .unwrap();
+    }
+    Projection::load_serial(&conn, false).unwrap()
+}
+
+#[test]
+fn intake_is_searched_in_days_and_sorts_apart_from_the_modified_date() {
+    let p = taken_in();
+    let titles = |rows: Vec<u32>| -> Vec<String> {
+        rows.into_iter()
+            .map(|row| p.resolve(row).title.to_string())
+            .collect()
+    };
+    let found = |query: &str| titles(p.search_at(query, NOW));
+
+    assert_eq!(found("intake:<30d"), ["Fresh"]);
+    assert_eq!(found("intake:>30d"), ["Old"]);
+    assert_eq!(found("-intake:<30d"), ["Old", "Undated"]);
+    assert_eq!(found("-intake"), ["Undated"]);
+    assert_eq!(found("has:intake"), ["Fresh", "Old"]);
+    assert_eq!(found("modified:<7d").len(), 3);
+
+    let sorted = |descending| {
+        let rows: Vec<u32> = (0..p.len() as u32).collect();
+        titles(p.sort_view(&rows, SortKey::Intake, descending))
+    };
+    assert_eq!(sorted(false), ["Old", "Fresh", "Undated"]);
+    assert_eq!(sorted(true), ["Fresh", "Old", "Undated"]);
+}
+
+#[test]
+fn a_presence_term_is_the_opposite_of_an_absence() {
+    let p = dated_rows();
+    assert_eq!(titles_for(&p, "has:lyrics"), ["Fresh"]);
+    assert_eq!(titles_for(&p, "HAS:Lyrics"), ["Fresh"]);
+    assert_eq!(titles_for(&p, "-lyrics"), ["Old", "Plugin"]);
+    assert_eq!(titles_for(&p, "-has:lyrics"), ["Old", "Plugin"]);
+
+    let p = hyphen_rows();
+    for field in ["year", "genre", "artist", "album", "title", "rating"] {
+        let mut both = titles_for(&p, &format!("has:{field}"));
+        let without = titles_for(&p, &format!("-{field}"));
+        assert!(both.iter().all(|title| !without.contains(title)), "{field}");
+        both.extend(without);
+        assert_eq!(both.len(), 3, "{field}");
+    }
+
+    for text in ["has:folder", "has:nothing", "lyrics:love", "lyrics:"] {
+        let terms = parse_query(text);
+        assert_eq!((terms.len(), terms[0].field), (1, None), "{text} is text");
+    }
+}
+
+#[test]
+fn tracks_with_no_file_sort_last_by_date_both_ways() {
+    let p = dated_rows();
+    let titles = |key, descending| -> Vec<String> {
+        let rows: Vec<u32> = (0..p.len() as u32).collect();
+        p.sort_view(&rows, key, descending)
+            .into_iter()
+            .map(|row| p.resolve(row).title.to_string())
+            .collect()
+    };
+
+    assert_eq!(titles(SortKey::Modified, false), ["Old", "Fresh", "Plugin"]);
+    assert_eq!(titles(SortKey::Modified, true), ["Fresh", "Old", "Plugin"]);
+    assert_eq!(titles(SortKey::Lyrics, false), ["Old", "Fresh", "Plugin"]);
+    assert_eq!(titles(SortKey::Lyrics, true), ["Fresh", "Old", "Plugin"]);
 }
 
 #[test]
@@ -1939,6 +2065,151 @@ fn search_surfaces_albums_and_artists() {
     assert!(p.search_albums("-year").is_empty());
 }
 
+/// A projection of one track per genre tag.
+fn tagged(genres: &[&str], fold: bool) -> Projection {
+    let rows: Vec<TrackRow> = genres
+        .iter()
+        .enumerate()
+        .map(|(ix, genre)| {
+            let mut row = track(&format!("/m/{ix}.mp3"), "Rock Song", "Rock Band", 2000);
+            row.genre = (*genre).into();
+            row
+        })
+        .collect();
+    let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+    store::init_schema(&conn).unwrap();
+    store::insert_batch(&mut conn, &rows).unwrap();
+
+    Projection::load_serial(&conn, fold).unwrap()
+}
+
+fn found_genres(p: &Projection, query: &str) -> Vec<(String, u32)> {
+    p.search_genres(query)
+        .iter()
+        .map(|hit| {
+            let name = p.genre_terms().strings[hit.genre as usize].clone();
+            (name, hit.tracks)
+        })
+        .collect()
+}
+
+fn genre_names(p: &Projection, query: &str) -> Vec<String> {
+    let found = found_genres(p, query);
+    found.into_iter().map(|(name, _)| name).collect()
+}
+
+#[test]
+fn search_puts_the_exact_genre_first_then_the_biggest() {
+    let p = tagged(
+        &[
+            "Punk Rock",
+            "Punk Rock; Indie Rock",
+            "Punk Rock",
+            "Indie Rock; Rock",
+            "Drum & Bass",
+            "Bass; Drum & Bass; Drum & Bass",
+            "",
+        ],
+        false,
+    );
+
+    assert_eq!(
+        found_genres(&p, "rock"),
+        [
+            ("Rock".to_string(), 1),
+            ("Punk Rock".to_string(), 3),
+            ("Indie Rock".to_string(), 2),
+        ]
+    );
+    assert_eq!(genre_names(&p, "ROCK ind"), ["Indie Rock"]);
+    assert_eq!(genre_names(&p, "bass"), ["Bass", "Drum & Bass"]);
+    assert_eq!(
+        found_genres(&p, "drum & bass"),
+        [("Drum & Bass".to_string(), 2)],
+        "a tag naming a genre twice counts its track once"
+    );
+
+    assert!(p.search_genres("").is_empty());
+    assert!(p.search_genres("song").is_empty(), "a title isn't a genre");
+    for hit in p.search_genres("rock") {
+        let name = &p.genre_terms().strings[hit.genre as usize];
+        assert_eq!(p.filter_genre(name).len(), hit.tracks as usize, "{name}");
+    }
+}
+
+#[test]
+fn search_genres_reads_terms_as_the_artists_do() {
+    let p = tagged(&["Rock", "Punk Rock", "Jazz"], false);
+
+    assert_eq!(genre_names(&p, "genre:rock"), ["Rock", "Punk Rock"]);
+    assert_eq!(genre_names(&p, "genre:\"punk rock\""), ["Punk Rock"]);
+    assert_eq!(genre_names(&p, "-genre:rock"), ["Jazz"]);
+    assert_eq!(genre_names(&p, "rock -genre:punk"), ["Rock"]);
+
+    assert!(p.search_genres("artist:rock").is_empty());
+    assert!(p.search_genres("rock artist:rock").is_empty());
+    assert!(p.search_genres("-artist:rock").is_empty());
+    assert!(p.search_genres("-genre").is_empty());
+    assert!(p.search_genres("rock has:lyrics").is_empty());
+}
+
+#[test]
+fn a_genre_is_found_by_any_casing_only_when_they_are_one() {
+    let tags = ["Rock; Jazz", "rock", "Rock"];
+
+    let p = tagged(&tags, true);
+    assert_eq!(p.genre_named("ROCK"), Some("Rock"));
+    assert_eq!(p.genre_named("Rock; Jazz"), None);
+
+    let p = tagged(&tags, false);
+    assert_eq!(p.genre_named("rock"), Some("rock"));
+    assert_eq!(p.genre_named("ROCK"), None);
+}
+
+#[test]
+fn a_genre_leads_when_the_query_is_its_name_or_asks_for_genres_alone() {
+    let p = tagged(&["Metal", "Heavy Metal", "Drum & Bass"], false);
+    let leading = |query: &str| -> Vec<String> {
+        p.search_genres(query)
+            .iter()
+            .filter(|hit| hit.leads)
+            .map(|hit| p.genre_terms().strings[hit.genre as usize].clone())
+            .collect()
+    };
+
+    assert_eq!(leading("METAL"), ["Metal"]);
+    assert!(leading("met").is_empty());
+    assert!(leading("heavy").is_empty());
+    assert_eq!(leading("drum & bass"), ["Drum & Bass"]);
+    assert!(leading("bass & drum").is_empty(), "its words, not its name");
+
+    assert_eq!(leading("genre:met"), ["Heavy Metal", "Metal"]);
+    assert_eq!(leading("-genre:drum"), ["Heavy Metal", "Metal"]);
+    assert!(leading("heavy genre:met").is_empty());
+}
+
+#[test]
+fn search_genres_follows_the_case_setting_and_the_library() {
+    let tags = ["Rock", "rock", "rock", "rock; Pop"];
+
+    assert_eq!(
+        found_genres(&tagged(&tags, false), "rock"),
+        [("rock".to_string(), 3), ("Rock".to_string(), 1)]
+    );
+
+    let mut p = tagged(&tags, true);
+    assert_eq!(found_genres(&p, "ROCK"), [("rock".to_string(), 4)]);
+
+    let index: HashMap<i64, u32> = (0..p.len() as u32)
+        .map(|row| (p.db_id[row as usize], row))
+        .collect();
+    let popped = p.filter_genre("Pop")[0];
+    p.remove_ids(&[p.db_id[popped as usize]], &index);
+
+    assert_eq!(found_genres(&p, "rock"), [("rock".to_string(), 3)]);
+    assert!(p.search_genres("pop").is_empty());
+}
+
 #[test]
 fn filter_mask_matches_exact_values() {
     let mut conn = rusqlite::Connection::open_in_memory().unwrap();
@@ -2457,7 +2728,7 @@ fn row_snapshot(p: &Projection, row: u32) -> String {
     let v = p.resolve(row);
     format!(
         "{id} {title:?} {artist:?} {album_artist:?} {album:?} {genre:?} {year} {disc}/{track} \
-             {duration} {codec:?} {bitrate} {rate}/{depth} r{rating} p{plays} a{added} \
+             {duration} {codec:?} {bitrate} {rate}/{depth} r{rating} p{plays} a{added} m{modified} i{intake} l{lyrics:?} \
              {track_gain:?}/{album_gain:?} {bpm:?} {bpm_source:?} {source:?} {folder:?} sub{sub} \
              sorts {title_sort:?}/{artist_sort:?}/{aa_sort:?}/{album_sort:?} \
              keys {title_key:?}/{artist_key:?}/{aa_key:?}/{album_key:?}/{genre_key:?} \
@@ -2479,6 +2750,9 @@ fn row_snapshot(p: &Projection, row: u32) -> String {
         rating = v.rating,
         plays = v.plays,
         added = v.added,
+        modified = v.modified,
+        intake = v.intake,
+        lyrics = v.lyrics,
         track_gain = v.track_gain_db,
         album_gain = v.album_gain_db,
         bpm = v.bpm,
@@ -4315,6 +4589,51 @@ fn a_custom_tag_is_searched_and_sorted_by() {
             .collect();
         assert_eq!(sorted[..2], ["Calm", "Warm"]);
     }
+}
+
+#[test]
+fn a_custom_tag_narrows_to_its_picks() {
+    use crate::extra_tags::ExtraTag;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let (_db, conn) = sorted_library(
+        &tmp,
+        "custom-picks",
+        &[
+            moody("/m/1.flac", "Bare", &[]),
+            moody("/m/2.flac", "Warm", &[("MOOD", "Warm")]),
+            moody("/m/3.flac", "Both", &[("Mood", "calm; warm")]),
+            moody("/m/4.flac", "Comma", &[("Mood", "calm, slow")]),
+        ],
+    );
+    let p = Projection::load_serial(&conn, true).unwrap();
+    let mood = FilterField::Extra(ExtraTag::of_key("tag:mood").unwrap());
+    let era = FilterField::Extra(ExtraTag::of_key("tag:era").unwrap());
+
+    let picked = |field: FilterField, picks: &[&str]| -> Vec<String> {
+        let mut filter = FilterSet::default();
+        for pick in picks {
+            filter.toggle(field, pick);
+        }
+
+        let saved = serde_json::to_string(&filter).unwrap();
+        let filter: FilterSet = serde_json::from_str(&saved).unwrap();
+        let mask = p.filter_mask(&filter).unwrap();
+        let mut titles: Vec<String> = (0..p.len())
+            .filter(|&row| mask[row])
+            .map(|row| p.title.get(row).to_string())
+            .collect();
+        titles.sort();
+        titles
+    };
+
+    assert_eq!(picked(mood, &["warm"]), ["Both", "Warm"]);
+    assert_eq!(picked(mood, &["calm"]), ["Both"], "a comma is in the value");
+    assert_eq!(picked(mood, &["Warm", "calm, slow"]).len(), 3);
+    assert_eq!(picked(mood, &[""]), ["Bare"]);
+    assert_eq!(picked(mood, &["", "calm"]), ["Bare", "Both"]);
+    assert!(picked(era, &["1990s"]).is_empty());
+    assert_eq!(picked(era, &[""]).len(), 4, "no track has the tag");
 }
 
 #[test]

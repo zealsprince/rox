@@ -1,7 +1,6 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use gpui::{
     AnyElement, Context, Div, ElementId, Entity, Focusable, KeyContext, MouseButton, Pixels,
@@ -19,7 +18,7 @@ use rox_panel_api::buttons::{StateCase, StateSpec};
 use rox_panel_api::panel::{self, ScrubState, ValueEdit, setting_block, setting_row};
 use rox_panel_api::signal_ui::{self, bindable_row};
 use rox_panel_kit::ui as settings_ui;
-use rox_panel_kit::{PickRow, Tip, search_picker};
+use rox_panel_kit::{Tip, search_picker};
 
 use crate::canvas::shader::RowState;
 use crate::canvas::states::Pick;
@@ -40,6 +39,7 @@ mod stack_rows;
 mod target_rows;
 mod text_rows;
 mod tree_rows;
+mod visibility_rows;
 
 use image_rows::image_rows;
 pub(crate) use objects_ui::{dialog_layer, object_dialog, objects_menu};
@@ -49,6 +49,8 @@ use target_rows::target_rows;
 pub(crate) use text_rows::text_roles;
 use text_rows::{sync_pattern, text_rows};
 use tree_rows::{tree, weight};
+use visibility_rows::visibility_section;
+pub(crate) use visibility_rows::{mode_label, set_mode};
 
 const WIDTH: f32 = 340.;
 
@@ -742,6 +744,7 @@ fn item_rows(
             rox_i18n::t!("canvas-section-look"),
             look,
         ))
+        .child(visibility_section(panel, std::slice::from_ref(item), cx))
         .when(!pointer.is_empty(), |d| {
             d.child(section(
                 icons::POINTER,
@@ -825,28 +828,13 @@ fn side_rows(
     (rows, limits)
 }
 
-fn command_choices() -> Arc<Vec<PickRow>> {
-    static ROWS: rox_i18n::LocaleCache<Arc<Vec<PickRow>>> = rox_i18n::LocaleCache::new();
-
-    ROWS.get(|| {
-        let mut rows = vec![PickRow {
-            label: rox_i18n::t!("canvas-item-on-click-none"),
-            value: None,
-            terms: Vec::new(),
-            icon: None,
-        }];
-        rows.extend(controls::command_rows().iter().cloned());
-        Arc::new(rows)
-    })
-}
-
 fn command_row(
     panel: &CanvasPanel,
     item: &CanvasItem,
     window: &Window,
     cx: &mut Context<CanvasPanel>,
 ) -> AnyElement {
-    let (id_part, arg) = keymap::split(&item.action);
+    let (id_part, _) = keymap::split(&item.action);
     let command = keymap::global_commands().find(|command| command.id == id_part);
     let label = command.map_or_else(
         || rox_i18n::t!("canvas-item-on-click-none"),
@@ -857,7 +845,7 @@ fn command_row(
     let id = item.id.clone();
     let picker = search_picker(
         "canvas-item-action",
-        command_choices(),
+        controls::click_rows(),
         label,
         current,
         rox_i18n::t!("button-editor-action-search"),
@@ -885,48 +873,21 @@ fn command_row(
         Some(rox_i18n::t!("canvas-item-on-click.description")),
         picker,
     );
-    let (key, label, description, options) = if controls::takes_layout(&item.action) {
-        (
-            "canvas-item-layout",
-            rox_i18n::t!("button-editor-layout"),
-            rox_i18n::t!("button-editor-layout.description"),
-            controls::layout_options(arg),
-        )
-    } else if controls::takes_view(&item.action) {
+    let argument = controls::argument(&item.action, || {
         let here = panel.here(cx);
-        let names =
-            crate::panels::navigation::steer::view_names(window.window_handle(), cx, Some(&here));
-        (
-            "canvas-item-view",
-            rox_i18n::t!("button-editor-view"),
-            rox_i18n::t!("button-editor-view.description"),
-            controls::view_options(arg, &names),
-        )
-    } else if controls::takes_plugin_action(&item.action) {
-        (
-            "canvas-item-plugin-action",
-            rox_i18n::t!("button-editor-plugin-action"),
-            rox_i18n::t!("button-editor-plugin-action.description"),
-            crate::plugin_buttons::options(arg),
-        )
-    } else if controls::takes_speed(&item.action) {
-        (
-            "canvas-item-speed",
-            rox_i18n::t!("button-editor-speed"),
-            rox_i18n::t!("button-editor-speed.description"),
-            controls::speed_options(arg),
-        )
-    } else {
+        crate::panels::navigation::steer::view_names(window.window_handle(), cx, Some(&here))
+    });
+    let Some(argument) = argument else {
         return row.into_any_element();
     };
 
     let id = item.id.clone();
     let command = id_part.to_string();
-    let named = rox_panel_kit::picker(
-        key,
-        arg.unwrap_or_default().to_string(),
-        options,
-        false,
+    crate::commands::prepare(&item.action, cx);
+    let named = controls::argument_picker(
+        "canvas-item-argument",
+        &item.action,
+        argument.options,
         move |this: &mut CanvasPanel, name: String, cx| {
             let id = id.clone();
             let action = match name.is_empty() {
@@ -951,7 +912,11 @@ fn command_row(
         .flex_col()
         .gap(tokens::SPACE_SM)
         .child(row)
-        .child(setting_row(label, Some(description), named))
+        .child(setting_row(
+            argument.label,
+            Some(argument.description),
+            named,
+        ))
         .into_any_element()
 }
 

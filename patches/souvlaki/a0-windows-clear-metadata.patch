@@ -1,0 +1,101 @@
+The Windows media popup drops a cover, title, artist or album the new track doesn't have.
+
+SMTC's display updater keeps each value until it's written again. 0.8.3
+writes only the ones it's given, so a track without a cover showed the
+cover of the one before it. It also returned as soon as a cover failed to
+open, ahead of `Update`, which kept the whole previous track on show.
+
+Missing text is written as empty and a missing or unreadable cover as a
+null thumbnail, which is how Chromium takes one away. `Update` runs before
+the timeline, so an error there can't hold the metadata back.
+
+--- a/src/platform/windows/mod.rs
++++ b/src/platform/windows/mod.rs
+@@ -2,7 +2,7 @@
+ 
+ use std::sync::{Arc, Mutex};
+ use std::time::Duration;
+-use windows::core::{Error as WindowsError, HSTRING};
++use windows::core::{Error as WindowsError, Vtable, HSTRING};
+ use windows::Foundation::{EventRegistrationToken, TimeSpan, TypedEventHandler, Uri};
+ use windows::Media::*;
+ use windows::Storage::Streams::RandomAccessStreamReference;
+@@ -179,30 +179,22 @@
+     pub fn set_metadata(&mut self, metadata: MediaMetadata) -> Result<(), Error> {
+         let properties = self.display_updater.MusicProperties()?;
+ 
+-        if let Some(title) = metadata.title {
+-            properties.SetTitle(&HSTRING::from(title))?;
+-        }
+-        if let Some(artist) = metadata.artist {
+-            properties.SetArtist(&HSTRING::from(artist))?;
+-        }
+-        if let Some(album) = metadata.album {
+-            properties.SetAlbumTitle(&HSTRING::from(album))?;
+-        }
+-        if let Some(url) = metadata.cover_url {
+-            let stream = if url.starts_with("file://") {
+-                // url is a file, load it manually
+-                let path = url.trim_start_matches("file://");
+-                let loader =
+-                    windows::Storage::StorageFile::GetFileFromPathAsync(&HSTRING::from(path))?;
+-                let results = loader.get()?;
+-                loader.Close()?;
+-
+-                RandomAccessStreamReference::CreateFromFile(&results)?
+-            } else {
+-                RandomAccessStreamReference::CreateFromUri(&Uri::CreateUri(&HSTRING::from(url))?)?
+-            };
+-            self.display_updater.SetThumbnail(&stream)?;
++        // rox patch: the updater keeps every value it was last given, so a missing one is written
++        // as empty.
++        let text = |value: Option<&str>| HSTRING::from(value.unwrap_or_default());
++        properties.SetTitle(&text(metadata.title))?;
++        properties.SetArtist(&text(metadata.artist))?;
++        properties.SetAlbumTitle(&text(metadata.album))?;
++
++        // rox patch: a cover that can't be opened leaves the track without one. Returning its
++        // error here would skip Update and keep the last track on show.
++        let cover = metadata.cover_url.and_then(|url| open_cover(url).ok());
++        match cover {
++            Some(stream) => self.display_updater.SetThumbnail(&stream)?,
++            None => clear_thumbnail(&self.display_updater)?,
+         }
++        self.display_updater.Update()?;
++
+         let duration = metadata.duration.unwrap_or_default();
+         self.timeline_properties.SetStartTime(TimeSpan::default())?;
+         self.timeline_properties
+@@ -214,7 +206,31 @@
+ 
+         self.controls
+             .UpdateTimelineProperties(&self.timeline_properties)?;
+-        self.display_updater.Update()?;
+         Ok(())
+     }
+ }
++
++fn open_cover(url: &str) -> Result<RandomAccessStreamReference, WindowsError> {
++    if !url.starts_with("file://") {
++        return RandomAccessStreamReference::CreateFromUri(&Uri::CreateUri(&HSTRING::from(url))?);
++    }
++
++    // url is a file, load it manually
++    let path = url.trim_start_matches("file://");
++    let loader = windows::Storage::StorageFile::GetFileFromPathAsync(&HSTRING::from(path))?;
++    let results = loader.get()?;
++    loader.Close()?;
++
++    RandomAccessStreamReference::CreateFromFile(&results)
++}
++
++/// rox patch: windows 0.44 generates SetThumbnail without a way to pass null, which is what takes
++/// a thumbnail away.
++fn clear_thumbnail(
++    updater: &SystemMediaTransportControlsDisplayUpdater,
++) -> Result<(), WindowsError> {
++    // SAFETY: `updater` is a live interface pointer, and put_Thumbnail takes a null reference.
++    unsafe {
++        (Vtable::vtable(updater).SetThumbnail)(Vtable::as_raw(updater), std::ptr::null_mut()).ok()
++    }
++}

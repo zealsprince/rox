@@ -997,6 +997,7 @@ fn writable_extensions_match_the_writer() {
             "opus" => crate::writer::opus_file(&dir, &format!("track.{ext}")),
             "wv" => crate::writer::wavpack_file(&dir, &format!("track.{ext}")),
             "ape" => crate::writer::ape_file(&dir, &format!("track.{ext}")),
+            "mpc" => crate::writer::musepack_file(&dir, &format!("track.{ext}")),
             _ => crate::writer::m4a_file(&dir, &format!("track.{ext}")),
         };
         assert!(
@@ -2284,6 +2285,59 @@ fn schema_41() -> serde_json::Value {
     schema
 }
 
+/// The schema at 42: 41 plus what each track has for lyrics.
+fn schema_42() -> serde_json::Value {
+    let mut schema = schema_41();
+    schema["user_version"] = 42.into();
+
+    let master = schema["master"].as_array_mut().unwrap();
+    let tracks = master
+        .iter_mut()
+        .find(|row| row[0] == "table" && row[1] == "tracks")
+        .unwrap();
+    let last = "mb_disc_id TEXT NOT NULL DEFAULT ''";
+    let sql = tracks[3].as_str().unwrap();
+    assert_eq!(sql.matches(last).count(), 1);
+    tracks[3] = sql
+        .replace(last, &format!("{last}, lyrics INTEGER NOT NULL DEFAULT 0"))
+        .into();
+
+    let columns = schema["tables"]["tracks"].as_array_mut().unwrap();
+    let next = columns.len();
+    columns.push(serde_json::json!([next, "lyrics", "INTEGER", 1, "0", 0, 0]));
+    schema
+}
+
+/// The schema at 43: 42 plus the day each track came in.
+fn schema_43() -> serde_json::Value {
+    let mut schema = schema_42();
+    schema["user_version"] = 43.into();
+
+    let master = schema["master"].as_array_mut().unwrap();
+    let tracks = master
+        .iter_mut()
+        .find(|row| row[0] == "table" && row[1] == "tracks")
+        .unwrap();
+    let last = "lyrics INTEGER NOT NULL DEFAULT 0";
+    let sql = tracks[3].as_str().unwrap();
+    assert_eq!(sql.matches(last).count(), 1);
+    tracks[3] = sql
+        .replace(last, &format!("{last}, intake INTEGER NOT NULL DEFAULT 0"))
+        .into();
+
+    let columns = schema["tables"]["tracks"].as_array_mut().unwrap();
+    let next = columns.len();
+    columns.push(serde_json::json!([next, "intake", "INTEGER", 1, "0", 0, 0]));
+    schema
+}
+
+/// The schema at 44: that of 43. The step only asks for a reread.
+fn schema_44() -> serde_json::Value {
+    let mut schema = schema_43();
+    schema["user_version"] = 44.into();
+    schema
+}
+
 #[test]
 fn every_text_tag_has_a_column_the_ladder_made() {
     let names: Vec<&str> = MORE_TAGS_COLUMNS.iter().map(|(name, ..)| *name).collect();
@@ -2309,7 +2363,7 @@ fn the_more_tags_step_owes_local_files_a_reread() {
 
     init_schema(&conn).unwrap();
 
-    assert_eq!(schema_of(&conn), schema_41());
+    assert_eq!(schema_of(&conn), schema_44());
     let rows: Vec<(String, i64, i64, Option<bool>, String)> = conn
         .prepare(
             "SELECT source, mtime, original_year, compilation, label
@@ -2325,7 +2379,7 @@ fn the_more_tags_step_owes_local_files_a_reread() {
     assert_eq!(
         rows,
         [
-            ("local".into(), 0, 0, None, String::new()),
+            ("local".into(), -500, 0, None, String::new()),
             ("plugin:demo".into(), 600, 0, None, String::new()),
         ],
         "the local file is owed a re-read for its tags"
@@ -2411,7 +2465,7 @@ fn the_listen_time_step_stamps_when_it_ran_and_keeps_every_listen() {
     init_schema(&conn).unwrap();
     let after = now();
 
-    assert_eq!(schema_of(&conn), schema_41());
+    assert_eq!(schema_of(&conn), schema_44());
     let began = crate::listen_time::began(&conn).unwrap();
     assert!(
         (before..=after).contains(&began),
@@ -2429,14 +2483,85 @@ fn the_listen_time_step_stamps_when_it_ran_and_keeps_every_listen() {
 }
 
 #[test]
-fn a_fresh_library_ends_at_41_with_every_step_run() {
+fn a_fresh_library_ends_at_the_latest_with_every_step_run() {
     let tmp = tempfile::tempdir().unwrap();
     let conn = Connection::open(tmp.path().join("library.db")).unwrap();
     init_schema(&conn).unwrap();
 
-    assert_eq!(latest_version(), 41);
+    assert_eq!(latest_version(), 44);
     assert_eq!(LAST_V1_VERSION, 31);
-    assert_eq!(schema_of(&conn), schema_41());
+    assert_eq!(schema_of(&conn), schema_44());
+}
+
+#[test]
+fn the_intake_step_dates_each_track_and_changes_nothing_else() {
+    let tmp = tempfile::tempdir().unwrap();
+    let conn = Connection::open(tmp.path().join("library.db")).unwrap();
+    let steps = super::schema::MIGRATIONS;
+    let before = steps.iter().position(|step| step.name == "intake").unwrap();
+    run_ladder(&conn, &steps[..before]).unwrap();
+    assert_eq!(schema_of(&conn), schema_42());
+
+    let ahead = 9_000_000_000i64;
+    let tracks = [
+        ("local", "older-file", 500, 900, 500),
+        ("local", "older-scan", 900, 500, 500),
+        ("local", "owed-a-reread", -400, 900, 400),
+        ("local", "no-file-date", 0, 900, 900),
+        ("local", "file-ahead", ahead, 900, 900),
+        ("local", "scan-ahead", 700, ahead, 700),
+        ("local", "neither", 0, 0, 0),
+        ("plugin:demo", "picked", 300, 900, 900),
+    ];
+    for (source, path, mtime, added, _) in tracks {
+        conn.execute(
+            "INSERT INTO tracks (source, path, title, artist, album_artist, album, genre, year,
+                                 track_no, duration_ms, size, mtime, added)
+             VALUES (?1, ?2, 'T', 'A', 'A', 'B', '', 0, 0, 0, 1, ?3, ?4)",
+            rusqlite::params![source, path, mtime, added],
+        )
+        .unwrap();
+    }
+
+    run_ladder(&conn, &steps[..=before]).unwrap();
+
+    let read: Vec<(String, i64, i64, i64)> = conn
+        .prepare("SELECT path, mtime, added, intake FROM tracks ORDER BY id")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    let expected = tracks.map(|(_, path, mtime, added, date)| (path.into(), mtime, added, date));
+    assert_eq!(read, expected);
+}
+
+/// A step that dies halfway, as a full drive or a kill would leave it.
+#[test]
+fn an_intake_step_that_stops_leaves_the_library_as_it_was() {
+    let tmp = tempfile::tempdir().unwrap();
+    let conn = Connection::open(tmp.path().join("library.db")).unwrap();
+    let steps = super::schema::MIGRATIONS;
+    let before = steps.iter().position(|step| step.name == "intake").unwrap();
+    run_ladder(&conn, &steps[..before]).unwrap();
+    for n in 0..500 {
+        test_track(&conn, &format!("/m/{n}.flac"));
+    }
+
+    // The trigger fails the step's update after hundreds of rows have been written.
+    conn.execute_batch(
+        "CREATE TRIGGER stop BEFORE UPDATE ON tracks WHEN OLD.id = 400
+         BEGIN SELECT RAISE(ABORT, 'no room'); END",
+    )
+    .unwrap();
+    assert!(init_schema(&conn).is_err());
+    conn.execute_batch("DROP TRIGGER stop").unwrap();
+
+    assert_eq!(schema_of(&conn), schema_42());
+    assert_eq!(count(&conn).unwrap(), 500);
+
+    init_schema(&conn).unwrap();
+    assert_eq!(schema_of(&conn), schema_44());
 }
 
 #[test]
@@ -2502,7 +2627,7 @@ fn the_folders_step_keeps_the_folders_a_library_at_37_already_has() {
 
     init_schema(&conn).unwrap();
 
-    assert_eq!(schema_of(&conn), schema_41());
+    assert_eq!(schema_of(&conn), schema_44());
     let folders = playlist_folders::load(&conn).unwrap();
     assert_eq!(folders.playlist_path(rain, "Rain"), "Mood / Rain");
 }
@@ -2575,7 +2700,7 @@ fn the_playlists_step_keeps_every_playlist_and_member_and_never_hands_out_their_
 
     init_schema(&conn).unwrap();
 
-    assert_eq!(schema_of(&conn), schema_41());
+    assert_eq!(schema_of(&conn), schema_44());
     assert_eq!(dump(&conn, playlists_sql), playlists_before);
     assert_eq!(dump(&conn, members_sql), members_before);
 
@@ -2633,7 +2758,7 @@ fn a_library_1_36_4_left_runs_only_the_steps_after_it() {
     // The baseline would fail on its first CREATE TABLE, so a clean run means it was skipped.
     init_schema(&conn).unwrap();
 
-    assert_eq!(schema_of(&conn), schema_41());
+    assert_eq!(schema_of(&conn), schema_44());
     let rows: Vec<(String, i64, String)> = conn
         .prepare("SELECT source, mtime, composer FROM tracks ORDER BY source")
         .unwrap()
@@ -2644,7 +2769,7 @@ fn a_library_1_36_4_left_runs_only_the_steps_after_it() {
     assert_eq!(
         rows,
         [
-            ("local".into(), 0, String::new()),
+            ("local".into(), -500, String::new()),
             ("plugin:demo".into(), 600, String::new()),
         ],
         "the local file is owed a re-read for its composer"
@@ -2670,7 +2795,7 @@ fn a_library_at_the_latest_step_runs_nothing() {
         .query_row("SELECT mtime FROM tracks", [], |r| r.get(0))
         .unwrap();
     assert_eq!(mtime, 500, "no step ran, so nothing was owed a re-read");
-    assert_eq!(schema_of(&conn), schema_41());
+    assert_eq!(schema_of(&conn), schema_44());
 }
 
 #[test]
@@ -2794,7 +2919,11 @@ fn a_rescan_step_leaves_a_plugin_picks_age_and_the_pick_survives_expiry() {
         )
         .unwrap()
     };
-    assert_eq!(mtime("local"), 0, "the local file is owed a re-read");
+    assert_eq!(
+        mtime("local"),
+        -now,
+        "the local file is owed a re-read and keeps its date"
+    );
     assert_eq!(mtime("plugin:demo"), now, "the pick keeps its age");
 
     let cutoff = now - crate::members::PICK_KEEP_SECS;
@@ -3263,4 +3392,28 @@ fn a_tracks_custom_tags_are_replaced_with_it_and_go_with_it() {
 
     conn.execute("DELETE FROM tracks", []).unwrap();
     assert!(kept(&conn).is_empty());
+}
+
+#[test]
+fn a_file_owed_a_reread_keeps_the_date_it_shows() {
+    let tmp = tempfile::tempdir().unwrap();
+    let conn = Connection::open(tmp.path().join("library.db")).unwrap();
+    run_ladder(&conn, &super::schema::MIGRATIONS[..6]).unwrap();
+    conn.execute(
+        "INSERT INTO tracks (source, path, title, artist, album_artist, album, genre, year,
+                             track_no, duration_ms, size, mtime)
+         VALUES ('local', '/m/a.flac', 'L', 'A', 'A', 'B', '', 0, 0, 0, 10, 500),
+                ('plugin:demo', 'p', 'P', 'A', 'A', 'B', '', 0, 0, 0, 0, 600)",
+        [],
+    )
+    .unwrap();
+
+    init_schema(&conn).unwrap();
+
+    let known = local_files(&conn).unwrap();
+    assert_ne!(known["/m/a.flac"], (500, 10), "the scan reads it again");
+
+    let mut dates = Vec::new();
+    scan_range(&conn, 0, i64::MAX, |row| dates.push(row.modified)).unwrap();
+    assert_eq!(dates, [500, 0], "a plugin's track has no file to date");
 }

@@ -398,7 +398,8 @@ impl ArtistGridPanel {
             },
         );
         let selection_ids = state.selection.read(cx).tracks().to_vec();
-        let _jumps = panel::follow_jumps(&state, Self::jump_to_playing, cx);
+        let _jumps =
+            panel::follow_jumps_opening(&state, Self::jump_to_playing, Self::open_on_playing, cx);
         let _selection_changed = cx.subscribe(
             &state.selection,
             |this: &mut Self, _, event: &SelectionEvent, cx| {
@@ -496,6 +497,11 @@ impl ArtistGridPanel {
         self.core.select_only(cell_ix);
         self.publish(cx);
         self.follow_playing(cx);
+    }
+
+    fn open_on_playing(&mut self, cx: &mut Context<Self>) {
+        self.jump_to_playing(cx);
+        self.core.open_on_playing();
     }
 
     /// Picks the playing artist when Select Playing has one due. Runs from a render, so a grid
@@ -1087,11 +1093,13 @@ impl ArtistGridPanel {
     }
 
     fn play_many(&mut self, ixs: Vec<usize>, cx: &mut Context<Self>) {
-        let ids: Vec<i64> = ixs
+        let rows: Vec<u32> = ixs
             .iter()
-            .flat_map(|&ix| self.ids_for(ix, cx))
-            .take(QUEUE_CAP)
+            .filter_map(|&ix| self.cells.get(ix))
+            .flat_map(|cell| &self.view[cell.start..cell.start + cell.len as usize])
+            .copied()
             .collect();
+        let ids = panel::whole_ids(&self.state, &rows, cx);
         let name = match ixs[..] {
             [ix] => Some(self.cell_name(ix, cx)),
             _ => None,
@@ -2006,6 +2014,8 @@ impl ArtistGridPanel {
             library_wait::shared_wait(&self.wait).into_any_element()
         } else if let Face::Prompt { folders } = face {
             library_wait::prompt(folders, &self.state.library).into_any_element()
+        } else if face == Face::Unopened {
+            library_wait::unopened(&self.state.library, cx).into_any_element()
         } else if face != Face::Rows {
             div()
                 .flex_1()

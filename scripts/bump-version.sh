@@ -52,6 +52,15 @@ case "$version" in
         ' "$metainfo" > "$metainfo.tmp"
         mv "$metainfo.tmp" "$metainfo"
         echo "metainfo: added $version"
+
+        # Flathub wants screenshot links on a commit, and one that's on origin by the release.
+        shots=$(git -C "$root" log -1 --format=%H -- docs/screenshots)
+        if [ -z "$shots" ]; then
+            echo "$0: no commit touches docs/screenshots" >&2
+            exit 1
+        fi
+        sed -i "s|/rox/[^/]*/docs/screenshots/|/rox/$shots/docs/screenshots/|" "$metainfo"
+        echo "metainfo: screenshots from $shots"
         ;;
 esac
 

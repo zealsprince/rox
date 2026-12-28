@@ -63,6 +63,17 @@ fn the_updates_tab_hides_when_there_are_none() {
     assert!(!in_tab(&tones, Tab::Updates, &HashSet::new()));
 }
 
+#[test]
+fn a_window_opens_on_the_tab_it_was_asked_for() {
+    assert_eq!(first_tab(None), Tab::All);
+    assert_eq!(first_tab(Some(Tab::Workspaces)), Tab::Workspaces);
+    assert_eq!(
+        first_tab(Some(Tab::Updates)),
+        Tab::All,
+        "nothing is listed yet, so Updates has no tab"
+    );
+}
+
 fn named(link: &str) -> Option<String> {
     install_name(link)
 }

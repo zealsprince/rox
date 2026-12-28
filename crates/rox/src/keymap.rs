@@ -3,48 +3,56 @@
 use std::collections::BTreeMap;
 use std::sync::{LazyLock, PoisonError, RwLock};
 
-use gpui::{Action, App, Global, KeyBinding, Keystroke, SharedString, Window};
+use gpui::{Action, App, Global, KeyBinding, Keystroke, Modifiers, SharedString, Window};
 
 use rox_core::settings::Settings;
 
 use rox_dock::{NextTab, OpenPanelSettings, PrevTab, ToggleZoom};
 use rox_panel_api::actions::{
     CloseWindow, CutPlaylistItem, FocusSearch, JumpToPlaying, PLAYLISTS_UNDO_CONTEXT,
-    PastePlaylistItem, PickOrder, SeekBackward, SeekForward, StampWord, TogglePlayback,
+    PastePlaylistItem, PickColor, PickOrder, SeekBackward, SeekForward, StampWord, TogglePlayback,
     TypeAheadNext, TypeAheadPrev,
 };
 use rox_panel_api::buttons::speed_arg;
 use rox_panels::lyrics::StampLine;
 use rox_panels::transport::{SPEEDS, speed_label};
 
+use crate::commands::{
+    self as extra, AddPlayingToPlaylist, CopyPlaying, Daycore, EditPlayingTags, EqPreset,
+    Nightcore, NormalSpeed, OpenSettingsPage, OpenWorkspace, OutputDevice, PitchDown, PitchUp,
+    PlayGenre, PlayPlaylist, RatePlaying, ResetPitch, RestartTrack, RevealPlaying, SetPitch,
+    SetTheme, SetVolume, ShowPlayingAlbum, ShowPlayingArtist, ShuffleBy, SleepTimer, UndoQueue,
+};
 use crate::panels::canvas::{
     DeleteItem, GroupItem, NudgeDown, NudgeDownFar, NudgeLeft, NudgeLeftFar, NudgeRight,
     NudgeRightFar, NudgeUp, NudgeUpFar, Redo, SelectAllItems, StepOut, Undo, UngroupItem,
 };
 use crate::panels::navigation::steer::{
-    NextView, PrevView, ShowView, ToggleNavigationFold, ViewBack, ViewForward,
+    JumpToPlayingIn, NextView, PrevView, ShowView, ToggleNavigationFold, ViewBack, ViewForward,
 };
+use crate::panels::navigation::tabs;
 
 use crate::workspace::{
     AbClear, AbRepeat, AbortScan, AddBookmark, AddNamedBookmark, AddToQueue, AnalyzeTempo,
     BrowseWorkspaces, BuildAcoustic, ClearQueue, ClosePanelAction, ConvertLayoutToCanvas, Cue,
     CueClear, CueNext, CuePrev, CycleLoop, CycleReplayGainMode, CycleShuffleMode, DecreaseFontSize,
-    EditTags, ExportListens, FillSortNames, FindDuplicates, FlattenEq, HideApp, ImportWorkspace,
-    IncreaseFontSize, MeasureReplayGain, NewEmptyWindow, NewWindow, NextBookmark, NextTrack,
-    OpenAbout, OpenAddons, OpenChat, OpenComposition, OpenConsole, OpenDiscord, OpenEqualizer,
-    OpenGoTo, OpenHealth, OpenPowerSearch, OpenPresetPicker, OpenQuickPlay, OpenRecap,
-    OpenSettings, OpenSignals, OpenStats, OpenTasks, OpenWelcome, PlayNext, PlayRandom,
-    PlaySimilar, PrevBookmark, PreviousTrack, Quit, RandomMilkdropPreset, RenameTrack,
-    ReopenClosedPanel, ReportIssue, RescanLibrary, ResetFontSize, RomanizeLibrary, RunPluginAction,
-    SaveLayout, SaveWorkspace, SetSpeed, SleepOff, SpeedDown, SpeedUp, StepBackward, StepForward,
-    StopPlayback, SwitchLayout, TagGenres, ToggleArtTheming, ToggleArtTint,
-    ToggleBackdropAllWindows, ToggleBackdropShader, ToggleBroadcast, ToggleCapture,
+    DownloadLyrics, EditTags, ExportListens, FillSortNames, FindDuplicates, FlattenEq, HideApp,
+    ImportWorkspace, IncreaseFontSize, MeasureReplayGain, NewEmptyWindow, NewWindow, NextBookmark,
+    NextTrack, OpenAbout, OpenAddons, OpenChat, OpenCommandPalette, OpenComposition, OpenConsole,
+    OpenDiscord, OpenEqualizer, OpenGoTo, OpenHealth, OpenPowerSearch, OpenPresetPicker,
+    OpenQuickPlay, OpenRecap, OpenSettings, OpenSignals, OpenStats, OpenTasks, OpenWelcome,
+    PlayNext, PlayRandom, PlaySimilar, PrevBookmark, PreviousTrack, Quit, RandomMilkdropPreset,
+    RenameTrack, ReopenClosedPanel, ReportIssue, RescanLibrary, ResetFontSize, RomanizeLibrary,
+    RunPluginAction, SaveLayout, SaveWorkspace, SetSpeed, SleepOff, SpeedDown, SpeedUp,
+    StepBackward, StepForward, StopPlayback, SwitchLayout, TagGenres, ToggleArtTheming,
+    ToggleArtTint, ToggleBackdropAllWindows, ToggleBackdropShader, ToggleBroadcast, ToggleCapture,
     ToggleContinuation, ToggleCrossfade, ToggleCrossfadeAlbums, ToggleDecorations,
-    ToggleDesignMode, ToggleDiscord, ToggleEq, ToggleExclusiveOutput, ToggleFavourite,
-    ToggleKeepPitch, ToggleMenubar, ToggleMilkdropBackdrop, ToggleMilkdropHardCuts,
-    ToggleMilkdropLock, ToggleMini, ToggleMute, TogglePostShader, ToggleQuitToTray, ToggleReadings,
-    ToggleResizeLock, ToggleScrobbling, ToggleSeams, ToggleShuffle, ToggleSpeed, ToggleStopAfter,
-    ToggleTheme, ToggleWatchFolders, TrashSelection, VolumeDown, VolumeUp,
+    ToggleDesignMode, ToggleDiscord, ToggleDoubleSize, ToggleEq, ToggleExclusiveOutput,
+    ToggleFavourite, ToggleKeepGroupings, ToggleKeepPitch, ToggleMenubar, ToggleMilkdropBackdrop,
+    ToggleMilkdropHardCuts, ToggleMilkdropLock, ToggleMini, ToggleMute, TogglePostShader,
+    ToggleQuitToTray, ToggleReadings, ToggleResizeLock, ToggleScrobbling, ToggleSeams,
+    ToggleShuffle, ToggleSpeed, ToggleStopAfter, ToggleTheme, ToggleWatchFolders, TrashSelection,
+    VolumeDown, VolumeUp,
 };
 
 const PLAYBACK: Option<&str> =
@@ -134,8 +142,12 @@ pub struct Command {
     /// What the command's argument names. None for a command that takes none.
     pub takes: Option<Takes>,
     carry: Option<Carry>,
+    /// Whether it runs with no argument.
+    bare: bool,
     /// Whether a button held on it runs it over and over.
     repeats: bool,
+    /// Whether its default keys give way to one a keymap file has on another command.
+    yields: bool,
 }
 
 /// The kind of thing a command's argument names, which decides how an editor picks it.
@@ -148,6 +160,27 @@ pub enum Takes {
     PluginAction,
     /// A multiple of normal speed, as [`speed_arg`] reads it.
     Speed,
+    /// A shift in semitones, as [`rox_panel_api::buttons::pitch_arg`] reads it.
+    Pitch,
+    /// In percent.
+    Volume,
+    /// A saved equalizer preset, by its name.
+    EqPreset,
+    /// An output device by the id its list gives it, or the system's default.
+    OutputDevice,
+    /// A playlist by its id in the library, which a rename leaves alone.
+    Playlist,
+    /// As `Playlist`, one that tracks can be added to.
+    OwnPlaylist,
+    Genre,
+    Minutes,
+    ShuffleOrder,
+    /// In whole stars, 0 for none.
+    Rating,
+    SettingsPage,
+    /// A workspace, by its name.
+    Workspace,
+    Theme,
 }
 
 /// Builds a command's action around its argument, for a press and for a key.
@@ -185,8 +218,15 @@ pub fn action_label(action: &str) -> SharedString {
             rox_i18n::t!("keymap-switch-layout-to", name = name.to_string())
         }
 
+        (Some(Takes::View), Some(name)) if id == JUMP_TO_PLAYING => {
+            rox_i18n::t!(
+                "keymap-jump-to-playing-in",
+                name = tabs::label(name).to_string()
+            )
+        }
+
         (Some(Takes::View), Some(name)) => {
-            rox_i18n::t!("keymap-show-view-to", name = name.to_string())
+            rox_i18n::t!("keymap-show-view-to", name = tabs::label(name).to_string())
         }
 
         (Some(Takes::PluginAction), Some(name)) => crate::plugin_buttons::label(name)
@@ -196,6 +236,12 @@ pub fn action_label(action: &str) -> SharedString {
             let speed = speed_arg(speed).map_or_else(|| speed.to_string(), speed_label);
             rox_i18n::t!("keymap-set-speed-to", speed = speed)
         }
+
+        (Some(takes), Some(arg)) => rox_i18n::t!(
+            "keymap-with-argument",
+            command = command.label().to_string(),
+            name = extra::named(takes, arg).to_string()
+        ),
 
         _ => command.label(),
     }
@@ -217,7 +263,133 @@ impl Command {
         }
     }
 
+    fn yielding(self) -> Self {
+        Command {
+            yields: true,
+            ..self
+        }
+    }
+
+    /// The glyph the command palette draws. A command with a state has that state's own.
+    pub fn icon(&self) -> &'static str {
+        use rox_design::assets::icons;
+
+        match self.id {
+            // ── Playback ──
+            "seek_backward" => icons::REWIND,
+            "seek_forward" => icons::FAST_FORWARD,
+            "step_backward" => icons::STEP_BACK,
+            "step_forward" => icons::STEP_FORWARD,
+            "previous_track" => icons::SKIP_BACK,
+            "next_track" => icons::SKIP_FORWARD,
+            "go_to_time" => icons::CLOCK,
+            "ab_clear" | "cue_clear" | "flatten_eq" => icons::RESET,
+            "bookmark" | "bookmark_named" | "prev_bookmark" | "next_bookmark" => icons::BOOKMARK,
+            "cue" | "cue_prev" | "cue_next" => icons::FLAG,
+            "play_random" => icons::DICE,
+            "play_similar" => icons::WAND_SPARKLES,
+            "clear_queue" => icons::LIST_X,
+            "volume_up" => icons::VOLUME_2,
+            "volume_down" => icons::VOLUME_1,
+            "speed_up" | "speed_down" => icons::GAUGE,
+            "pitch_up" | "pitch_down" => icons::MUSIC,
+            "play_playlist" => icons::LIST_MUSIC,
+            "play_genre" => icons::DISC,
+            "restart_track" => icons::SEEK_BACK,
+            "undo_queue" => icons::HISTORY,
+
+            // ── Library ──
+            "rename_track" => icons::PENCIL,
+            "trash_selection" => icons::TRASH,
+            "edit_tags" | "tag_genres" | "edit_playing_tags" => icons::TAG,
+            "add_playing_to_playlist" => icons::LIST_MUSIC,
+            "copy_playing" => icons::COPY,
+            "reveal_playing" => icons::FOLDER,
+            "play_next" | "add_to_queue" => icons::LIST_MUSIC,
+            "rescan_library" => icons::REFRESH_CW,
+            "abort_scan" => icons::BAN,
+            "measure_replaygain" => icons::GAUGE,
+            "analyze_tempo" | "open_health" => icons::ACTIVITY,
+            "build_acoustic" => icons::AUDIO_WAVEFORM,
+            "fill_sort_names" => icons::ALIGN_LEFT,
+            "romanize_library" => icons::GLOBE,
+            "download_lyrics" => icons::MIC,
+            "find_duplicates" => icons::COPY,
+            "open_power_search" | "open_quick_play" | "focus_search" => icons::SEARCH,
+            "export_listens" => icons::UPLOAD,
+            "open_command_palette" | "open_console" => icons::SQUARE_TERMINAL,
+            "run_plugin_action" => icons::PLUG,
+
+            // ── Browsing ──
+            "reopen_closed_panel" => icons::HISTORY,
+            "jump_to_playing" => icons::LOCATE,
+            "pick_order" => icons::LIST_ORDERED,
+            "show_playing_album" => icons::DISC,
+            "show_playing_artist" => icons::USER,
+
+            // ── Windows ──
+            "new_window" => icons::PLUS,
+            "new_empty_window" => icons::SQUARE_DASHED,
+            "open_tasks" => icons::LIST_CHECKS,
+            "open_addons" => icons::GALLERY,
+            "open_equalizer" => icons::AUDIO_LINES,
+            "open_preset_picker" | "random_milkdrop_preset" => icons::SPARKLES,
+            "open_welcome" => icons::INFO,
+            "open_about" => icons::LOGO,
+            "report_issue" => icons::BUG,
+            "open_chat" => icons::HASH,
+            "open_discord" => icons::DISCORD,
+            "open_settings" | "open_panel_settings" | "open_settings_page" => icons::SETTINGS,
+            "open_stats" => icons::CHART_PIE,
+            "open_recap" => icons::CALENDAR,
+            "open_signals" => icons::AUDIO_WAVEFORM,
+            "open_composition" => icons::LAYERS,
+            "import_workspace" => icons::DOWNLOAD,
+            "save_layout" | "save_workspace" => icons::SAVE,
+            "close_window" => icons::CLOSE,
+            "quit" => icons::POWER,
+            "hide_app" => icons::EYE_OFF,
+
+            // ── View ──
+            "toggle_zoom" => icons::MAXIMIZE,
+            "increase_font_size" | "decrease_font_size" | "reset_font_size" => icons::A_LARGE_SMALL,
+            "pick_color" | "toggle_art_tint" => icons::PALETTE,
+            "convert_layout_to_canvas" | "switch_layout" => icons::LAYOUT_DASHBOARD,
+            "view_back" | "prev_view" => icons::CHEVRON_LEFT,
+            "view_forward" | "next_view" => icons::CHEVRON_RIGHT,
+            "toggle_navigation_fold" => icons::PANEL_LEFT,
+
+            _ => rox_panel_api::buttons::STATES
+                .iter()
+                .find(|spec| spec.action == self.id)
+                .and_then(|spec| spec.cases.first())
+                .map_or(self.group.icon(), |case| case.icon),
+        }
+    }
+
+    pub fn runs_bare(&self) -> bool {
+        self.bare
+    }
+
+    /// Lets a command that runs on its own carry an argument too.
+    fn taking(self, takes: Takes, carry: Carry) -> Self {
+        Command {
+            takes: Some(takes),
+            carry: Some(carry),
+            ..self
+        }
+    }
+
+    /// Whether it takes modifiers alone, held for as long as it's wanted.
+    pub fn holds(&self) -> bool {
+        self.id == PICK_COLOR
+    }
+
     fn binding(&self, chord: &str) -> Option<KeyBinding> {
+        if self.holds() && held_modifiers(chord).is_some() {
+            return None;
+        }
+
         let context = bound_context(chord, self.scope(chord));
         parses(chord).then(|| (self.build)(chord, context.as_deref()))
     }
@@ -231,13 +403,17 @@ impl Command {
     }
 }
 
-/// The command a stored action runs, when it's global and carries exactly the argument it
-/// takes.
+/// The command a stored action runs, when it's global and carries the argument it needs, or
+/// one it can do without.
 fn runnable(action: &str) -> Option<(&'static Command, Option<&str>)> {
     let (id, arg) = split(action);
     let command = command(id).filter(|command| command.reach == Reach::Global)?;
 
-    (command.carry.is_some() == arg.is_some()).then_some((command, arg))
+    let runs = match arg {
+        Some(_) => command.carry.is_some(),
+        None => command.bare,
+    };
+    runs.then_some((command, arg))
 }
 
 pub fn dispatch(action: &str, window: &mut Window, cx: &mut App) -> bool {
@@ -305,6 +481,51 @@ fn bound_context(chord: &str, scope: Option<&str>) -> Option<String> {
     }
 }
 
+const PICK_COLOR: &str = "pick_color";
+
+/// The modifiers a chord is made of when it has no key. gpui parses one of those with its last
+/// modifier as the key, which no press ever sends.
+pub fn held_modifiers(chord: &str) -> Option<Modifiers> {
+    let mut held = Modifiers::default();
+
+    for part in chord.split('-') {
+        match part {
+            "ctrl" => held.control = true,
+
+            "alt" => held.alt = true,
+
+            "shift" => held.shift = true,
+
+            "cmd" => held.platform = true,
+
+            "fn" => held.function = true,
+
+            _ => return None,
+        }
+    }
+
+    // One alone goes down on the way to any other shortcut.
+    (held.number_of_modifiers() > 1).then_some(held)
+}
+
+/// Those modifiers as the keymap file writes them.
+pub fn held_chord(held: Modifiers) -> Option<String> {
+    let parts = [
+        (held.control, "ctrl"),
+        (held.alt, "alt"),
+        (held.shift, "shift"),
+        (held.platform, "cmd"),
+        (held.function, "fn"),
+    ];
+    let chord = parts
+        .iter()
+        .filter_map(|(down, name)| down.then_some(*name))
+        .collect::<Vec<_>>()
+        .join("-");
+
+    held_modifiers(&chord).map(|_| chord)
+}
+
 fn modified(chord: &str) -> bool {
     chord
         .split_whitespace()
@@ -314,6 +535,29 @@ fn modified(chord: &str) -> bool {
             let m = key.modifiers;
             m.control || m.alt || m.platform || m.function
         })
+}
+
+/// A command that runs only with its argument, over an action that holds it as `arg`.
+macro_rules! carrying {
+    ($id:literal, $label:expr, $group:expr, $action:ident, $takes:expr, $desc:expr) => {
+        Command {
+            takes: Some($takes),
+            carry: Some(Carry {
+                action: |arg| Box::new($action { arg }),
+                bind: |keys, ctx, arg| KeyBinding::new(keys, $action { arg }, ctx),
+            }),
+            bare: false,
+            ..command!(
+                $id,
+                $label,
+                $group,
+                WORKSPACE,
+                &[],
+                $action::default(),
+                $desc
+            )
+        }
+    };
 }
 
 macro_rules! command {
@@ -331,7 +575,9 @@ macro_rules! command {
             build: |keys, ctx| KeyBinding::new(keys, $action, ctx),
             takes: None,
             carry: None,
+            bare: true,
             repeats: false,
+            yields: false,
         }
     };
 
@@ -356,7 +602,8 @@ mod defaults {
     pub const STATS: &[&str] = &["cmd-shift-s"];
     pub const HEALTH: &[&str] = &["cmd-shift-h"];
     pub const POWER_SEARCH: &[&str] = &["cmd-shift-f"];
-    pub const QUICK_PLAY: &[&str] = &["cmd-f", "cmd-p"];
+    pub const QUICK_PLAY: &[&str] = &["cmd-f"];
+    pub const COMMAND_PALETTE: &[&str] = &["cmd-p"];
     pub const FOCUS_SEARCH: &[&str] = &["cmd-l"];
     pub const ZOOM_IN: &[&str] = &["cmd-=", "cmd-+"];
     pub const ZOOM_OUT: &[&str] = &["cmd--"];
@@ -381,6 +628,7 @@ mod defaults {
     pub const PLAY_RANDOM: &[&str] = &["cmd-r"];
     pub const MUTE: &[&str] = &["cmd-shift-m"];
     pub const DESIGN_MODE: &[&str] = &["cmd-shift-d"];
+    pub const PICK_COLOR: &[&str] = &["alt-shift-cmd"];
     pub const THEME: &[&str] = &["cmd-shift-t"];
     pub const CANVAS_UNDO: &[&str] = &["cmd-z"];
     pub const CANVAS_REDO: &[&str] = &["cmd-shift-z"];
@@ -400,7 +648,8 @@ mod defaults {
     pub const STATS: &[&str] = &["ctrl-shift-s"];
     pub const HEALTH: &[&str] = &["ctrl-shift-h"];
     pub const POWER_SEARCH: &[&str] = &["ctrl-shift-f"];
-    pub const QUICK_PLAY: &[&str] = &["ctrl-f", "ctrl-p"];
+    pub const QUICK_PLAY: &[&str] = &["ctrl-f"];
+    pub const COMMAND_PALETTE: &[&str] = &["ctrl-p"];
     pub const FOCUS_SEARCH: &[&str] = &["ctrl-l"];
     pub const ZOOM_IN: &[&str] = &["ctrl-=", "ctrl-+"];
     pub const ZOOM_OUT: &[&str] = &["ctrl--"];
@@ -425,6 +674,7 @@ mod defaults {
     pub const PLAY_RANDOM: &[&str] = &["ctrl-r"];
     pub const MUTE: &[&str] = &["ctrl-shift-m"];
     pub const DESIGN_MODE: &[&str] = &["ctrl-shift-d"];
+    pub const PICK_COLOR: &[&str] = &["ctrl-alt-shift"];
     pub const THEME: &[&str] = &["ctrl-shift-t"];
     pub const CANVAS_UNDO: &[&str] = &["ctrl-z"];
     pub const CANVAS_REDO: &[&str] = &["ctrl-shift-z", "ctrl-y"];
@@ -660,6 +910,15 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             "keymap-cycle-shuffle-mode.description"
         ),
         command!(
+            "toggle_keep_groupings",
+            "keymap-toggle-keep-groupings",
+            Group::Playback,
+            WORKSPACE,
+            &[],
+            ToggleKeepGroupings,
+            "keymap-toggle-keep-groupings.description"
+        ),
+        command!(
             "cycle_loop",
             "keymap-cycle-loop",
             Group::Playback,
@@ -686,6 +945,22 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             ToggleContinuation,
             "keymap-toggle-continuation.description"
         ),
+        carrying!(
+            "shuffle_by",
+            "keymap-shuffle-by",
+            Group::Playback,
+            ShuffleBy,
+            Takes::ShuffleOrder,
+            "keymap-shuffle-by.description"
+        ),
+        carrying!(
+            "sleep_timer",
+            "keymap-sleep-timer",
+            Group::Playback,
+            SleepTimer,
+            Takes::Minutes,
+            "keymap-sleep-timer.description"
+        ),
         command!(
             "sleep_off",
             "keymap-sleep-off",
@@ -694,6 +969,15 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             &[],
             SleepOff,
             "keymap-sleep-off.description"
+        ),
+        command!(
+            "undo_queue",
+            "keymap-undo-queue",
+            Group::Playback,
+            WORKSPACE,
+            &[],
+            UndoQueue,
+            "keymap-undo-queue.description"
         ),
         command!(
             "clear_queue",
@@ -795,8 +1079,37 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
                 action: |speed| Box::new(SetSpeed { speed }),
                 bind: |keys, ctx, speed| KeyBinding::new(keys, SetSpeed { speed }, ctx),
             }),
+            bare: false,
             repeats: false,
+            yields: false,
         },
+        command!(
+            "nightcore",
+            "keymap-nightcore",
+            Group::Playback,
+            WORKSPACE,
+            &[],
+            Nightcore,
+            "keymap-nightcore.description"
+        ),
+        command!(
+            "daycore",
+            "keymap-daycore",
+            Group::Playback,
+            WORKSPACE,
+            &[],
+            Daycore,
+            "keymap-daycore.description"
+        ),
+        command!(
+            "normal_speed",
+            "keymap-normal-speed",
+            Group::Playback,
+            WORKSPACE,
+            &[],
+            NormalSpeed,
+            "keymap-normal-speed.description"
+        ),
         command!(
             "toggle_keep_pitch",
             "keymap-toggle-keep-pitch",
@@ -805,6 +1118,92 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             &[],
             ToggleKeepPitch,
             "keymap-toggle-keep-pitch.description"
+        ),
+        command!(
+            "pitch_up",
+            "keymap-pitch-up",
+            Group::Playback,
+            WORKSPACE,
+            &[],
+            PitchUp,
+            "keymap-pitch-up.description"
+        )
+        .repeating(),
+        command!(
+            "pitch_down",
+            "keymap-pitch-down",
+            Group::Playback,
+            WORKSPACE,
+            &[],
+            PitchDown,
+            "keymap-pitch-down.description"
+        )
+        .repeating(),
+        command!(
+            "reset_pitch",
+            "keymap-reset-pitch",
+            Group::Playback,
+            WORKSPACE,
+            &[],
+            ResetPitch,
+            "keymap-reset-pitch.description"
+        ),
+        carrying!(
+            "set_pitch",
+            "keymap-set-pitch",
+            Group::Playback,
+            SetPitch,
+            Takes::Pitch,
+            "keymap-set-pitch.description"
+        ),
+        carrying!(
+            "set_volume",
+            "keymap-set-volume",
+            Group::Playback,
+            SetVolume,
+            Takes::Volume,
+            "keymap-set-volume.description"
+        ),
+        carrying!(
+            "eq_preset",
+            "keymap-eq-preset",
+            Group::Playback,
+            EqPreset,
+            Takes::EqPreset,
+            "keymap-eq-preset.description"
+        ),
+        carrying!(
+            "output_device",
+            "keymap-output-device",
+            Group::Playback,
+            OutputDevice,
+            Takes::OutputDevice,
+            "keymap-output-device.description"
+        ),
+        carrying!(
+            "play_playlist",
+            "keymap-play-playlist",
+            Group::Playback,
+            PlayPlaylist,
+            Takes::Playlist,
+            "keymap-play-playlist.description"
+        ),
+        carrying!(
+            "play_genre",
+            "keymap-play-genre",
+            Group::Playback,
+            PlayGenre,
+            Takes::Genre,
+            "keymap-play-genre.description"
+        ),
+        command!(
+            "restart_track",
+            "keymap-restart-track",
+            Group::Playback,
+            WORKSPACE,
+            &[],
+            RestartTrack,
+            "keymap-restart-track.description"
         ),
         command!(
             "cycle_replaygain_mode",
@@ -895,6 +1294,49 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             &[],
             TrashSelection,
             "keymap-trash-selection.description"
+        ),
+        command!(
+            "edit_playing_tags",
+            "keymap-edit-playing-tags",
+            Group::Library,
+            WORKSPACE,
+            &[],
+            EditPlayingTags,
+            "keymap-edit-playing-tags.description"
+        ),
+        carrying!(
+            "rate_playing",
+            "keymap-rate-playing",
+            Group::Library,
+            RatePlaying,
+            Takes::Rating,
+            "keymap-rate-playing.description"
+        ),
+        carrying!(
+            "add_playing_to_playlist",
+            "keymap-add-playing-to-playlist",
+            Group::Library,
+            AddPlayingToPlaylist,
+            Takes::OwnPlaylist,
+            "keymap-add-playing-to-playlist.description"
+        ),
+        command!(
+            "copy_playing",
+            "keymap-copy-playing",
+            Group::Library,
+            WORKSPACE,
+            &[],
+            CopyPlaying,
+            "keymap-copy-playing.description"
+        ),
+        command!(
+            "reveal_playing",
+            "keymap-reveal-playing",
+            Group::Library,
+            WORKSPACE,
+            &[],
+            RevealPlaying,
+            "keymap-reveal-playing.description"
         ),
         command!(
             "edit_tags",
@@ -994,6 +1436,15 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             &[],
             RomanizeLibrary,
             "keymap-romanize-library.description"
+        ),
+        command!(
+            "download_lyrics",
+            "keymap-download-lyrics",
+            Group::Library,
+            WORKSPACE,
+            &[],
+            DownloadLyrics,
+            "keymap-download-lyrics.description"
         ),
         command!(
             "find_duplicates",
@@ -1098,6 +1549,31 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             &[],
             JumpToPlaying,
             "keymap-jump-to-playing.description"
+        )
+        .taking(
+            Takes::View,
+            Carry {
+                action: |view| Box::new(JumpToPlayingIn { view }),
+                bind: |keys, ctx, view| KeyBinding::new(keys, JumpToPlayingIn { view }, ctx),
+            },
+        ),
+        command!(
+            "show_playing_album",
+            "keymap-show-playing-album",
+            Group::Browsing,
+            WORKSPACE,
+            &[],
+            ShowPlayingAlbum,
+            "keymap-show-playing-album.description"
+        ),
+        command!(
+            "show_playing_artist",
+            "keymap-show-playing-artist",
+            Group::Browsing,
+            WORKSPACE,
+            &[],
+            ShowPlayingArtist,
+            "keymap-show-playing-artist.description"
         ),
         command!(
             "pick_order",
@@ -1143,6 +1619,22 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             &[],
             OpenAddons,
             "keymap-open-addons.description"
+        ),
+        carrying!(
+            "open_settings_page",
+            "keymap-open-settings-page",
+            Group::Windows,
+            OpenSettingsPage,
+            Takes::SettingsPage,
+            "keymap-open-settings-page.description"
+        ),
+        carrying!(
+            "open_workspace",
+            "keymap-open-workspace",
+            Group::Windows,
+            OpenWorkspace,
+            Takes::Workspace,
+            "keymap-open-workspace.description"
         ),
         command!(
             "browse_workspaces",
@@ -1280,6 +1772,16 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             OpenQuickPlay,
             "keymap-open-quick-play.description"
         ),
+        command!(
+            "open_command_palette",
+            "keymap-open-command-palette",
+            Group::Library,
+            WORKSPACE,
+            defaults::COMMAND_PALETTE,
+            OpenCommandPalette,
+            "keymap-open-command-palette.description"
+        )
+        .yielding(),
         command!(
             "open_signals",
             "keymap-open-signals",
@@ -1425,6 +1927,14 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             ToggleBackdropAllWindows,
             "keymap-toggle-backdrop-all-windows.description"
         ),
+        carrying!(
+            "set_theme",
+            "keymap-set-theme",
+            Group::View,
+            SetTheme,
+            Takes::Theme,
+            "keymap-set-theme.description"
+        ),
         command!(
             "toggle_theme",
             "keymap-toggle-theme",
@@ -1442,6 +1952,16 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             defaults::DESIGN_MODE,
             ToggleDesignMode,
             "keymap-toggle-design-mode.description"
+        ),
+        command!(
+            "pick_color",
+            "keymap-pick-color",
+            Group::View,
+            WORKSPACE,
+            defaults::PICK_COLOR,
+            PickColor,
+            "keymap-pick-color.description",
+            Reach::Panel
         ),
         command!(
             "convert_layout_to_canvas",
@@ -1496,6 +2016,15 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             &[],
             ToggleArtTint,
             "keymap-toggle-art-tint.description"
+        ),
+        command!(
+            "toggle_double_size",
+            "keymap-toggle-double-size",
+            Group::View,
+            WORKSPACE,
+            &[],
+            ToggleDoubleSize,
+            "keymap-toggle-double-size.description"
         ),
         command!(
             "toggle_seams",
@@ -1575,7 +2104,9 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
                 action: |name| Box::new(SwitchLayout { name }),
                 bind: |keys, ctx, name| KeyBinding::new(keys, SwitchLayout { name }, ctx),
             }),
+            bare: false,
             repeats: false,
+            yields: false,
         },
         command!(
             "view_back",
@@ -1637,7 +2168,9 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
                 action: |name| Box::new(ShowView { name }),
                 bind: |keys, ctx, name| KeyBinding::new(keys, ShowView { name }, ctx),
             }),
+            bare: false,
             repeats: false,
+            yields: false,
         },
         Command {
             id: "run_plugin_action",
@@ -1654,7 +2187,9 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
                 action: |name| Box::new(RunPluginAction { name }),
                 bind: |keys, ctx, name| KeyBinding::new(keys, RunPluginAction { name }, ctx),
             }),
+            bare: false,
             repeats: false,
+            yields: false,
         },
         command!(
             "stamp_line",
@@ -1866,36 +2401,51 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
 
 const SET_SPEED: &str = "set_speed";
 
-/// The Speed menu's presets, each `set_speed` with its argument as a command of its own, so
-/// each gets a row to bind a key on.
-static SPEED_PRESETS: LazyLock<Vec<Command>> = LazyLock::new(|| {
-    let set = command(SET_SPEED).expect("the keymap has it");
+pub(crate) const JUMP_TO_PLAYING: &str = "jump_to_playing";
 
-    SPEEDS
+/// Each command whose arguments are known ahead of time, with each argument as a command of its
+/// own, so each gets a row to bind a key on.
+static PRESETS: LazyLock<Vec<Command>> = LazyLock::new(|| {
+    COMMANDS
         .iter()
-        .map(|speed| Command {
-            id: with_arg(SET_SPEED, &speed.to_string()).leak(),
-            ..*set
+        .filter_map(|command| Some((command, command.takes?)))
+        .flat_map(|(command, takes)| {
+            let args: Vec<String> = match takes {
+                Takes::Speed => SPEEDS.iter().map(f32::to_string).collect(),
+                _ => extra::fixed(takes).into_iter().map(String::from).collect(),
+            };
+
+            args.into_iter().map(|arg| Command {
+                id: with_arg(command.id, &arg).leak(),
+                ..*command
+            })
         })
         .collect()
 });
 
-/// The id of the preset that plays at a speed.
-pub fn speed_preset(speed: f32) -> Option<&'static str> {
-    SPEED_PRESETS
+/// The id of the preset that runs a command with an argument.
+pub fn preset(id: &str, arg: &str) -> Option<&'static str> {
+    PRESETS
         .iter()
-        .zip(SPEEDS)
-        .find(|(_, preset)| *preset == speed)
-        .map(|(command, _)| command.id)
+        .find(|preset| split(preset.id) == (id, Some(arg)))
+        .map(|preset| preset.id)
 }
 
-/// The commands the Keymap page can bind. One that takes an argument is left out, except for
+/// The id of the preset that plays at a speed.
+pub fn speed_preset(speed: f32) -> Option<&'static str> {
+    preset(SET_SPEED, &speed.to_string())
+}
+
+/// The commands the Keymap page can bind. One that needs an argument is left out, except for
 /// the arguments known ahead of time.
 pub fn bindable() -> impl Iterator<Item = &'static Command> {
-    COMMANDS.iter().flat_map(|command| match command.takes {
-        None => std::slice::from_ref(command),
-        Some(Takes::Speed) => SPEED_PRESETS.as_slice(),
-        Some(_) => &[],
+    COMMANDS.iter().flat_map(|command| {
+        let itself = command.bare.then_some(command);
+        let presets = PRESETS
+            .iter()
+            .filter(|preset| command.takes.is_some() && split(preset.id).0 == command.id);
+
+        itself.into_iter().chain(presets)
     })
 }
 
@@ -1912,8 +2462,36 @@ pub fn parses(chord: &str) -> bool {
 pub fn chords(command: &Command, overrides: &BTreeMap<String, Vec<String>>) -> Vec<String> {
     match overrides.get(command.id) {
         Some(chords) => chords.clone(),
-        None => command.defaults.iter().map(|s| s.to_string()).collect(),
+
+        None => command
+            .defaults
+            .iter()
+            .filter(|chord| !command.yields || !taken(command, chord, overrides))
+            .map(|s| s.to_string())
+            .collect(),
     }
+}
+
+/// Whether a keymap file has `chord` on a command other than `command`, where both would hear it.
+fn taken(command: &Command, chord: &str, overrides: &BTreeMap<String, Vec<String>>) -> bool {
+    let strokes = |chord: &str| -> Vec<Keystroke> {
+        chord
+            .split_whitespace()
+            .filter_map(|key| Keystroke::parse(key).ok())
+            .collect()
+    };
+    let wanted = strokes(chord);
+    let scope = command.scope(chord);
+
+    overrides.iter().any(|(action, held)| {
+        let Some(other) = self::command(split(action).0).filter(|other| other.id != command.id)
+        else {
+            return false;
+        };
+
+        held.iter()
+            .any(|held| strokes(held) == wanted && overlaps(other.scope(held), scope))
+    })
 }
 
 pub fn is_default(command: &Command, overrides: &BTreeMap<String, Vec<String>>) -> bool {
@@ -1936,7 +2514,7 @@ pub fn clash(
     let scope = command.scope(chord);
     COMMANDS
         .iter()
-        .chain(SPEED_PRESETS.iter())
+        .chain(PRESETS.iter())
         .filter(|other| other.id != command.id)
         .find(|other| {
             chords(other, overrides)
@@ -1965,6 +2543,7 @@ fn fixed() -> Vec<KeyBinding> {
         crate::bookmark_dialog::bindings(),
         crate::bake_dialog::bindings(),
         crate::convert_dialog::bindings(),
+        crate::ffmpeg_setup::bindings(),
         crate::lyrics::edit::bindings(),
         crate::shader_editor::bindings(),
         crate::cover::editor::bindings(),
@@ -2014,7 +2593,7 @@ fn seed(cx: &mut App) {
     });
 }
 
-static SHORTCUTS: RwLock<BTreeMap<&'static str, String>> = RwLock::new(BTreeMap::new());
+static SHORTCUTS: RwLock<BTreeMap<String, String>> = RwLock::new(BTreeMap::new());
 
 pub fn shortcut(id: &str) -> Option<String> {
     SHORTCUTS
@@ -2036,11 +2615,16 @@ fn rebuild(overrides: &BTreeMap<String, Vec<String>>, cx: &mut App) {
     let mut bindings = layers.library.clone();
     bindings.extend(fixed());
 
-    for command in COMMANDS.iter().filter(|command| command.carry.is_none()) {
+    for command in COMMANDS.iter().filter(|command| command.bare) {
         let chords = chords(command, overrides);
         bindings.extend(chords.iter().filter_map(|chord| command.binding(chord)));
     }
     bindings.extend(carried_bindings(overrides));
+
+    let picker = command(PICK_COLOR).map(|command| chords(command, overrides));
+    let held = picker.iter().flatten();
+    rox_panel_api::picker::set_held(held.filter_map(|chord| held_modifiers(chord)).collect());
+
     *SHORTCUTS.write().unwrap_or_else(PoisonError::into_inner) = shown(overrides);
 
     bindings.extend(layers.strays.iter().cloned());
@@ -2050,16 +2634,26 @@ fn rebuild(overrides: &BTreeMap<String, Vec<String>>, cx: &mut App) {
     cx.bind_keys(bindings);
 }
 
-/// The first key of each command that has one, as a menu row shows it.
-fn shown(overrides: &BTreeMap<String, Vec<String>>) -> BTreeMap<&'static str, String> {
-    let plain = COMMANDS.iter().filter(|command| command.carry.is_none());
+/// The first key of each command that has one, as a menu row shows it. One bound with its
+/// argument is there as the keymap file writes it.
+fn shown(overrides: &BTreeMap<String, Vec<String>>) -> BTreeMap<String, String> {
+    let carried = overrides
+        .iter()
+        .filter(|(action, _)| split(action).1.is_some() && dispatches(action))
+        .filter_map(|(action, chords)| {
+            let chord = chords.iter().find(|chord| parses(chord))?;
+            Some((action.clone(), display(chord)))
+        });
 
-    plain
-        .chain(SPEED_PRESETS.iter())
+    COMMANDS
+        .iter()
+        .filter(|command| command.bare)
+        .chain(PRESETS.iter())
         .filter_map(|command| {
             let chords = chords(command, overrides);
-            Some((command.id, display(chords.first()?)))
+            Some((command.id.to_string(), display(chords.first()?)))
         })
+        .chain(carried)
         .collect()
 }
 
@@ -2143,10 +2737,10 @@ pub fn restore(map: BTreeMap<String, Vec<String>>, cx: &mut App) {
 }
 
 fn edit(id: &str, cx: &mut App, change: impl FnOnce(&mut Vec<String>) + Send + 'static) {
-    let id = id.to_string();
-    let defaults: Vec<String> = command(&id)
-        .map(|command| command.defaults.iter().map(|s| s.to_string()).collect())
+    let defaults: Vec<String> = command(id)
+        .map(|command| chords(command, &Settings::load().keymap))
         .unwrap_or_default();
+    let id = id.to_string();
     Settings::update(move |settings| {
         let chords = settings.keymap.entry(id).or_insert(defaults);
         change(chords);
@@ -2155,6 +2749,10 @@ fn edit(id: &str, cx: &mut App, change: impl FnOnce(&mut Vec<String>) + Send + '
 }
 
 pub fn display(chord: &str) -> String {
+    if let Some(held) = held_modifiers(chord) {
+        return modifier_labels(held).join("+");
+    }
+
     chord
         .split_whitespace()
         .map(|key| match Keystroke::parse(key) {
@@ -2165,9 +2763,8 @@ pub fn display(chord: &str) -> String {
         .join(" ")
 }
 
-fn display_keystroke(keystroke: &Keystroke) -> String {
-    let mut parts: Vec<&str> = Vec::new();
-    let modifiers = keystroke.modifiers;
+fn modifier_labels(modifiers: Modifiers) -> Vec<&'static str> {
+    let mut parts = Vec::new();
     if modifiers.control {
         parts.push(rox_i18n::t_static("keymap-mod-ctrl"));
     }
@@ -2191,6 +2788,11 @@ fn display_keystroke(keystroke: &Keystroke) -> String {
     if modifiers.function {
         parts.push(rox_i18n::t_static("keymap-mod-fn"));
     }
+    parts
+}
+
+fn display_keystroke(keystroke: &Keystroke) -> String {
+    let mut parts = modifier_labels(keystroke.modifiers);
     let key = key_label(&keystroke.key);
     parts.push(&key);
     parts.join("+")
@@ -2473,6 +3075,7 @@ mod tests {
         "prev_tab",
         "close_panel",
         "open_panel_settings",
+        "pick_color",
         "toggle_zoom",
         "stamp_line",
         "stamp_word",
@@ -2690,6 +3293,59 @@ mod tests {
     }
 
     #[test]
+    fn a_jump_runs_with_a_view_and_without_one() {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+
+        assert!(dispatches("jump_to_playing"));
+        assert!(dispatches("jump_to_playing:Songs"));
+        assert!(bindable().any(|command| command.id == JUMP_TO_PLAYING));
+        assert_eq!(action_label("jump_to_playing").as_ref(), "Jump to Playing");
+        assert_eq!(
+            action_label("jump_to_playing:Songs").as_ref(),
+            "Jump to Playing in Songs"
+        );
+    }
+
+    #[gpui::test]
+    fn a_saved_jump_key_stays_and_one_with_a_view_binds_beside_it(cx: &mut TestAppContext) {
+        let mut overrides = BTreeMap::new();
+        overrides.insert(
+            "jump_to_playing".to_string(),
+            vec!["ctrl-alt-j".to_string()],
+        );
+        overrides.insert(
+            "jump_to_playing:Songs".to_string(),
+            vec!["ctrl-alt-k".to_string()],
+        );
+
+        cx.update(|cx| {
+            seed(cx);
+            rebuild(&overrides, cx);
+
+            let bound = |chord: &str| {
+                let typed = [Keystroke::parse(chord).unwrap()];
+                cx.key_bindings()
+                    .borrow()
+                    .bindings()
+                    .filter(|binding| binding.match_keystrokes(&typed) == Some(false))
+                    .map(|binding| binding.action().boxed_clone())
+                    .collect::<Vec<_>>()
+            };
+
+            let bare = bound("ctrl-alt-j");
+            assert!(bare.len() == 1 && bare[0].partial_eq(&JumpToPlaying));
+
+            let named = bound("ctrl-alt-k");
+            assert!(
+                named.len() == 1
+                    && named[0].partial_eq(&JumpToPlayingIn {
+                        view: "Songs".to_string()
+                    })
+            );
+        });
+    }
+
+    #[test]
     fn a_view_switch_is_labelled_by_its_view() {
         rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
 
@@ -2772,6 +3428,8 @@ mod tests {
     #[test]
     fn only_the_small_steps_repeat_while_held() {
         let steps = [
+            "pitch_down",
+            "pitch_up",
             "seek_backward",
             "seek_forward",
             "speed_down",
@@ -2794,6 +3452,54 @@ mod tests {
         assert!(!repeats("speed_up:x"), "an action that can't run");
         assert!(!repeats("set_speed:1.5"));
         assert!(!repeats(""));
+    }
+
+    #[test]
+    fn a_command_with_known_arguments_has_a_row_for_each() {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+
+        let rows: Vec<&str> = bindable().map(|command| command.id).collect();
+        for id in [
+            "set_volume:50",
+            "sleep_timer:30",
+            "shuffle_by:albums",
+            "rate_playing:0",
+            "open_settings_page:audio",
+            "set_theme:system",
+            "nightcore",
+            "undo_queue",
+        ] {
+            assert!(rows.contains(&id), "{id} has no row");
+            assert!(dispatches(id), "{id} runs nothing");
+        }
+
+        // These depend on what's saved, connected or in the library.
+        for id in ["set_volume", "play_playlist", "play_genre", "output_device"] {
+            assert!(!rows.contains(&id), "{id} has a row");
+            assert!(!dispatches(id), "{id} runs with nothing picked");
+        }
+
+        assert_eq!(action_label("set_volume:50").as_ref(), "Set Volume: 50%");
+        assert_eq!(
+            action_label("play_genre:Drum: Bass").as_ref(),
+            "Play Genre: Drum: Bass"
+        );
+        assert_eq!(preset("sleep_timer", "30"), Some("sleep_timer:30"));
+        assert_eq!(preset("sleep_timer", "31"), None);
+    }
+
+    #[test]
+    fn a_key_binds_a_playlist_by_id() {
+        let mut overrides = BTreeMap::new();
+        overrides.insert("play_playlist:7".to_string(), vec!["ctrl-alt-c".into()]);
+
+        let bound = carried_bindings(&overrides);
+        assert_eq!(bound.len(), 1);
+        assert!(
+            bound[0]
+                .action()
+                .partial_eq(&PlayPlaylist { arg: "7".into() })
+        );
     }
 
     #[test]
@@ -2886,6 +3592,112 @@ mod tests {
         });
     }
 
+    /// The palette's key was the search's second one. A keymap file that has it on any command
+    /// keeps it there, and the palette goes without until someone gives it a key.
+    #[test]
+    fn a_key_someone_uses_is_not_taken_by_the_palette() {
+        let palette = command("open_command_palette").unwrap();
+        let search = command("open_quick_play").unwrap();
+        let key = defaults::COMMAND_PALETTE[0];
+        let find = defaults::QUICK_PLAY[0];
+
+        let saved = |id: &str, keys: &[&str]| {
+            BTreeMap::from([(id.to_string(), keys.iter().map(|k| k.to_string()).collect())])
+        };
+
+        let untouched = BTreeMap::new();
+        assert_eq!(chords(palette, &untouched), [key]);
+        assert_eq!(chords(search, &untouched), [find]);
+
+        let kept = [
+            saved("open_quick_play", &[find, key, "f3"]),
+            saved("seek_backward", &[key]),
+            saved("switch_layout:Cinema", &[key]),
+        ];
+        for overrides in &kept {
+            assert!(chords(palette, overrides).is_empty(), "{overrides:?}");
+        }
+        assert_eq!(chords(search, &kept[0]), [find, key, "f3"]);
+
+        for overrides in [
+            saved("open_quick_play", &["f3"]),
+            saved("open_quick_play", &[]),
+            saved("gone_command", &[key]),
+        ] {
+            assert_eq!(chords(palette, &overrides), [key], "{overrides:?}");
+        }
+
+        let mut asked = saved("open_quick_play", &[find, key]);
+        asked.insert(palette.id.to_string(), vec![key.to_string()]);
+        assert_eq!(chords(palette, &asked), [key], "a key set by hand stays");
+    }
+
+    #[gpui::test]
+    fn a_kept_search_key_still_opens_the_search(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            seed(cx);
+            let key = defaults::COMMAND_PALETTE[0];
+            let workspace = [KeyContext::parse("Workspace").unwrap()];
+            let bound = |cx: &App| -> Vec<Box<dyn Action>> {
+                let stroke = Keystroke::parse(key).unwrap();
+                cx.key_bindings()
+                    .borrow()
+                    .bindings_for_input(std::slice::from_ref(&stroke), &workspace)
+                    .0
+                    .iter()
+                    .map(|binding| binding.action().boxed_clone())
+                    .collect()
+            };
+
+            rebuild(&BTreeMap::new(), cx);
+            assert!(bound(cx).iter().all(|a| a.partial_eq(&OpenCommandPalette)));
+            assert!(!bound(cx).is_empty());
+
+            let saved = BTreeMap::from([(
+                "open_quick_play".to_string(),
+                vec![defaults::QUICK_PLAY[0].to_string(), key.to_string()],
+            )]);
+            rebuild(&saved, cx);
+            assert!(bound(cx).iter().all(|a| a.partial_eq(&OpenQuickPlay)));
+            assert!(!bound(cx).is_empty());
+        });
+    }
+
+    #[test]
+    fn a_layout_switch_shows_its_own_key() {
+        let overrides = BTreeMap::from([(
+            "switch_layout:Cinema".to_string(),
+            vec!["ctrl-alt-c".to_string()],
+        )]);
+
+        let shown = shown(&overrides);
+        assert_eq!(
+            shown.get("switch_layout:Cinema"),
+            Some(&display("ctrl-alt-c"))
+        );
+        assert!(!shown.contains_key("switch_layout"));
+    }
+
+    /// A new global command would show its group's glyph and look like every other one in it.
+    #[test]
+    fn every_command_the_palette_lists_has_a_glyph_of_its_own() {
+        // These are what their group's glyph shows.
+        const PLAIN: &[&str] = &[
+            "browse_workspaces",
+            "show_view",
+            "toggle_menubar",
+            "toggle_playback",
+        ];
+
+        let plain: Vec<&str> = global_commands()
+            .filter(|command| command.icon() == command.group.icon())
+            .map(|command| command.id)
+            .filter(|id| !PLAIN.contains(id))
+            .collect();
+
+        assert!(plain.is_empty(), "{plain:?}");
+    }
+
     #[test]
     fn dispatch_refuses_an_unknown_id() {
         assert!(
@@ -2938,7 +3750,48 @@ mod tests {
     }
 
     #[test]
+    fn a_chord_of_modifiers_alone_is_held() {
+        let held = held_modifiers("ctrl-alt-shift").unwrap();
+        assert!(held.control && held.alt && held.shift && !held.platform);
+        assert_eq!(held_chord(held).as_deref(), Some("ctrl-alt-shift"));
+
+        for chord in [
+            "ctrl-shift-a",
+            "shift",
+            "ctrl",
+            "",
+            "ctrl--",
+            "ctrl-shift-,",
+        ] {
+            assert_eq!(held_modifiers(chord), None, "{chord:?}");
+        }
+        assert_eq!(held_chord(Modifiers::shift()), None);
+
+        // Reset is offered by comparing with these, so they're written as a recording is.
+        for chord in defaults::PICK_COLOR {
+            let held = held_modifiers(chord).unwrap();
+            assert_eq!(held_chord(held).as_deref(), Some(*chord));
+        }
+    }
+
+    /// Ctrl and Alt together is what Windows says for AltGr on layouts that have it.
+    #[test]
+    fn the_color_picker_takes_more_than_alt_gr() {
+        for chord in defaults::PICK_COLOR {
+            assert_eq!(held_modifiers(chord).unwrap().number_of_modifiers(), 3);
+        }
+    }
+
+    #[test]
     fn display_reads_as_keycaps() {
+        assert_eq!(
+            display("ctrl-shift"),
+            format!(
+                "{}+{}",
+                rox_i18n::t_static("keymap-mod-ctrl"),
+                rox_i18n::t_static("keymap-mod-shift")
+            )
+        );
         assert_eq!(
             display("ctrl-shift-s"),
             format!(

@@ -137,6 +137,12 @@ pub struct CanvasItem {
     pub hit: Hit,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ease: Option<u32>,
+    /// When it's there at all outside design mode. None is always.
+    #[serde(
+        deserialize_with = "lenient_visibility",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub visibility: Option<Visibility>,
     #[serde(
         deserialize_with = "crate::stack::lenient_stack",
         skip_serializing_if = "Option::is_none"
@@ -163,6 +169,7 @@ impl Default for CanvasItem {
             pressed: None,
             hit: Hit::Box,
             ease: None,
+            visibility: None,
             stack: None,
             content: Content::default(),
         }
@@ -396,6 +403,99 @@ fn lenient_look<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Loo
         Ok(look) => Ok(Some(look)),
         Err(e) => {
             log::warn!("canvas: dropping a hover or pressed look that doesn't parse: {e}");
+            Ok(None)
+        }
+    }
+}
+
+/// Keeps an item hidden or dimmed until the pointer calls it up.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Visibility {
+    pub show: Show,
+    /// Read only while `show` is `Hovered`.
+    #[serde(skip_serializing_if = "HoverArea::is_item")]
+    pub area: HoverArea,
+    /// What's left of its opacity while hidden. Read it through `Visibility::floor`.
+    #[serde(skip_serializing_if = "is_nothing")]
+    pub hidden: f32,
+    /// In milliseconds, as are the two under it. None is the default for `show`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fade_in: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fade_out: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hide_after: Option<u32>,
+    #[serde(skip_serializing_if = "Effect::is_fade")]
+    pub effect: Effect,
+}
+
+impl Visibility {
+    pub fn floor(&self) -> f32 {
+        if self.hidden.is_finite() {
+            self.hidden.clamp(0., 1.)
+        } else {
+            0.
+        }
+    }
+}
+
+fn is_nothing(value: &f32) -> bool {
+    *value == 0.
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Show {
+    /// While the pointer is in its hover area.
+    #[default]
+    Hovered,
+    /// While the pointer moves over the canvas, and until it has rested a while.
+    Moving,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HoverArea {
+    #[default]
+    Item,
+    Canvas,
+}
+
+impl HoverArea {
+    pub fn is_item(&self) -> bool {
+        *self == HoverArea::Item
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Effect {
+    #[default]
+    Fade,
+    /// Fades and moves towards the nearest edge of the canvas.
+    Slide,
+}
+
+impl Effect {
+    pub fn is_fade(&self) -> bool {
+        *self == Effect::Fade
+    }
+}
+
+/// One that doesn't parse leaves the item always shown.
+fn lenient_visibility<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Visibility>, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    if value.is_null() {
+        return Ok(None);
+    }
+
+    match Visibility::deserialize(value) {
+        Ok(visibility) => Ok(Some(visibility)),
+        Err(e) => {
+            log::warn!("canvas: dropping a visibility that doesn't parse: {e}");
             Ok(None)
         }
     }
@@ -1559,6 +1659,50 @@ mod tests {
         .unwrap();
         assert_eq!(odd.cases[0].asset, "a");
         assert!(odd.cases[0].hover.is_none());
+    }
+
+    #[test]
+    fn a_visibility_round_trips_and_an_item_without_one_writes_nothing() {
+        let plain = r#"{"id":"a","content":{"kind":"image","asset":"x"}}"#;
+        let item: CanvasItem = serde_json::from_str(plain).unwrap();
+        assert_eq!(item.visibility, None);
+        assert!(!serde_json::to_string(&item).unwrap().contains("visibility"));
+
+        let short = json!({ "show": "hovered" });
+        let read = |raw: &Value| -> CanvasItem {
+            serde_json::from_value(json!({ "id": "a", "visibility": raw })).unwrap()
+        };
+        assert_eq!(read(&short).visibility, Some(Visibility::default()));
+        assert_eq!(
+            serde_json::to_value(read(&short)).unwrap()["visibility"],
+            short,
+            "only what was chosen is written"
+        );
+
+        let full = json!({
+            "show": "moving", "area": "canvas", "hidden": 0.5,
+            "fade_in": 0, "fade_out": 900, "hide_after": 1200, "effect": "slide",
+        });
+        assert_eq!(
+            serde_json::to_value(read(&full)).unwrap()["visibility"],
+            full
+        );
+    }
+
+    #[test]
+    fn a_visibility_that_doesnt_parse_leaves_the_item_shown() {
+        for raw in [json!({ "show": "at_dusk" }), json!(7), json!(null)] {
+            let item: CanvasItem =
+                serde_json::from_value(json!({ "id": "a", "opacity": 0.5, "visibility": raw }))
+                    .unwrap();
+            assert_eq!((item.visibility, item.opacity), (None, 0.5), "{raw}");
+        }
+
+        let odd = Visibility {
+            hidden: f32::NAN,
+            ..Visibility::default()
+        };
+        assert_eq!(odd.floor(), 0.);
     }
 
     #[test]

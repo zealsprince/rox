@@ -1341,6 +1341,8 @@ impl TabPanel {
             return Empty {}.into_any_element();
         };
 
+        crate::note_shown(active_panel, cx);
+
         let is_render_in_tabs = self.panels.len() > 1 && self.inner_padding(cx);
 
         let droppable = state.droppable && !crate::hosts_docks(active_panel.view().entity_id(), cx);

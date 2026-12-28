@@ -399,6 +399,47 @@ impl Base<'_> {
     }
 }
 
+const HIDE_MENUBAR: &str = "appearance/hide_menubar";
+
+/// Whether every layout of the look has a menu panel where the shipped one does. The menu bar
+/// can't go from a layout the user kept without one: nothing would open the menu or close the
+/// window.
+fn has_its_menu(look: &LookState, shipped: &WorkspaceBundle) -> bool {
+    let has_menu = |dump: &Value| {
+        let mut found = false;
+        walk(dump, &mut |panel| {
+            found |= panel_name(panel) == Some("menu");
+        });
+        found
+    };
+
+    let does_without = |name: Option<&str>| {
+        shipped
+            .layouts
+            .iter()
+            .any(|layout| Some(layout.name.as_str()) == name && !has_menu(&layout.dump))
+    };
+
+    let saved = look
+        .bundle
+        .layouts
+        .iter()
+        .map(|layout| (Some(layout.name.as_str()), &layout.dump));
+    let edited = look
+        .layout_edits
+        .iter()
+        .map(|(name, edit)| (Some(name.as_str()), &edit.dump));
+    let live = look
+        .layout
+        .iter()
+        .map(|dump| (look.active_layout.as_deref(), dump));
+
+    saved
+        .chain(edited)
+        .chain(live)
+        .all(|(name, dump)| has_menu(dump) || does_without(name))
+}
+
 fn refresh_parts(
     look: &mut LookState,
     post: &mut PostShaderConfig,
@@ -420,6 +461,11 @@ fn refresh_parts(
 
         let print = left.map_or_else(String::new, print_of);
         if !base.shipped_as(key, &print) {
+            continue;
+        }
+
+        if key == HIDE_MENUBAR && right == Some(&Value::Bool(true)) && !has_its_menu(look, shipped)
+        {
             continue;
         }
 
@@ -660,7 +706,10 @@ pub(crate) fn merge_dump(base: &Value, ours: &Value, theirs: &Value) -> Value {
 /// so a value an older shipped layout left out looks like the user's own without these.
 fn defaults_of(panel: &str) -> Option<&'static Map<String, Value>> {
     static LYRICS: LazyLock<Value> = LazyLock::new(|| {
-        let config = rox_panels::lyrics::LyricsConfig::default();
+        // A new panel's defaults differ from what a left out key means, so read them from an
+        // empty config.
+        let config: rox_panels::lyrics::LyricsConfig =
+            serde_json::from_str("{}").unwrap_or_default();
 
         // Through text, as a saved file is: a Value made straight from an f32 holds other digits.
         let text = serde_json::to_string(&config).unwrap_or_default();
@@ -897,6 +946,12 @@ fn carry_into(node: &mut Value, base: &Keyed, ours: &Keyed, seen: &mut HashMap<S
         let at = seen.entry(name.clone()).or_insert(0);
         let key = (name, *at);
         *at += 1;
+
+        // An update adds a popover with its contents. Counted, they'd take the settings of the
+        // user's panels of the same kind.
+        if key.0 == "popover" && !base.contains_key(&key) {
+            return;
+        }
 
         if let (Some(was), Some(left)) = (base.get(&key), ours.get(&key)) {
             merge_info(node, was.get("info"), left.get("info"));

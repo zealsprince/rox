@@ -462,7 +462,14 @@ impl PlaylistsPanel {
                 self.row_height,
                 self.compact_plays,
             ) {
-                row = row.child(c);
+                let mark = self
+                    .sources
+                    .get(&t.source)
+                    .filter(|_| col.key == "name" && self.config.source_icon);
+                row = row.child(match mark {
+                    Some(mark) => track_columns::title_with_source(c, Some(mark)).flex_1(),
+                    None => c,
+                });
             } else if col.key == "source" {
                 row = row.child(
                     track_columns::source_cell(self.sources.get(&t.source))

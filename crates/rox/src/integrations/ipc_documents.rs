@@ -176,10 +176,12 @@ pub fn export_workspace(request: Request, cx: &mut App) {
         let count = pictures.len();
 
         let target = out.clone();
-        let written = cx
-            .background_executor()
-            .spawn(async move { crate::workspaces::export_to(&name, &origin, &target, pictures) })
-            .await;
+        let written =
+            cx.background_executor()
+                .spawn(async move {
+                    crate::workspaces::export_to(&name, &origin, &target, None, pictures)
+                })
+                .await;
 
         responder.respond(
             written

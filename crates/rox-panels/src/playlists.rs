@@ -53,7 +53,7 @@ use rox_library::playlist_folders::{Folders, Item};
 use rox_library::playlists::{Playlist, PlaylistKind, PlaylistTrack, Stored};
 use rox_library::projection::{FilterSet, Filterable, Term, parse_query};
 use rox_panel_kit::EdgeScroll;
-use rox_panel_kit::config::default_true;
+use rox_panel_kit::config::{default_true, is_false};
 use rox_services::catalog::MirrorEdit;
 use rox_services::plugin_playlists::Edits;
 
@@ -209,6 +209,8 @@ pub struct PlaylistsConfig {
     pub header_meta_line: Vec<HeadPiece>,
     #[serde(default)]
     pub compact_plays: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub source_icon: bool,
     #[serde(default = "default_true")]
     pub stripes: bool,
     #[serde(default = "default_true")]
@@ -250,6 +252,7 @@ impl Default for PlaylistsConfig {
             header_name_line: Vec::new(),
             header_meta_line: Vec::new(),
             compact_plays: false,
+            source_icon: false,
             stripes: true,
             row_borders: true,
             follow_playing: false,

@@ -1,3 +1,5 @@
+use rox_panel_api::piece_actions::ActionSlots;
+
 use super::*;
 
 impl PanelSettings for TrackInfoPanel {
@@ -33,11 +35,17 @@ impl PanelSettings for TrackInfoPanel {
         let item_rows = editor_rows(&self.config.items);
         self.scale_scrubs
             .resize_with(item_rows.len(), ScrubState::default);
-        let editor = panel::arrange_rows_editor(
+        let editor = panel::arrange_rows_editor_with_actions(
             "track-info-items",
             ITEMS,
             &item_rows,
             None,
+            ActionSlots {
+                slot: InfoPiece::action_slot,
+                actions: |this: &mut Self| &mut this.config.piece_actions,
+                window: |this| this.window,
+            },
+            &self.config.piece_actions,
             |this: &mut Self, rows, cx| {
                 let items = rows.join(&InfoPiece::Break);
 

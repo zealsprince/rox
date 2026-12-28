@@ -2,11 +2,12 @@ use std::collections::HashSet;
 use std::sync::atomic::Ordering;
 
 use gpui::{
-    AnyElement, AnyView, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Pixels,
-    SharedString, Subscription, WeakEntity, Window, div, prelude::*, px,
+    AnyElement, AnyView, AnyWindowHandle, App, Context, Div, Entity, EventEmitter, FocusHandle,
+    Focusable, Pixels, SharedString, Subscription, WeakEntity, Window, div, prelude::*, px,
 };
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use rox_dock::{Panel, PanelEvent, TabPanel};
+use rox_panel_api::piece_actions::{ActionSlots, PieceActions, PieceSlot};
 use serde::{Deserialize, Serialize};
 
 use crate::assets::icons;
@@ -31,6 +32,20 @@ pub enum StatusItem {
     Plays,
     Spacer(GapLength),
     Divider(DividerStyle),
+}
+
+impl StatusItem {
+    /// How its action is saved.
+    fn action_slot(self) -> Option<PieceSlot> {
+        match self {
+            StatusItem::Count => Some(PieceSlot::readout("count")),
+            StatusItem::Time => Some(PieceSlot::readout("time")),
+            StatusItem::Albums => Some(PieceSlot::readout("albums")),
+            StatusItem::Artists => Some(PieceSlot::readout("artists")),
+            StatusItem::Plays => Some(PieceSlot::readout("plays")),
+            StatusItem::Spacer(_) | StatusItem::Divider(_) => None,
+        }
+    }
 }
 
 impl panel::ArrangeItem for StatusItem {
@@ -91,6 +106,9 @@ pub struct StatusConfig {
     pub align: Align,
     #[serde(serialize_with = "panel::serialize_items")]
     pub items: Vec<StatusItem>,
+    /// The command a double-click on each piece runs.
+    #[serde(default, skip_serializing_if = "PieceActions::is_empty")]
+    pub piece_actions: PieceActions,
 }
 
 impl Default for StatusConfig {
@@ -99,6 +117,7 @@ impl Default for StatusConfig {
             chrome: PanelChrome::default(),
             align: Align::default(),
             items: stock_items(),
+            piece_actions: PieceActions::default(),
         }
     }
 }
@@ -111,6 +130,8 @@ struct StatusConfigDump {
     align: Align,
     #[serde(default = "stock_items", deserialize_with = "panel::deserialize_items")]
     items: Vec<StatusItem>,
+    #[serde(default)]
+    piece_actions: PieceActions,
 }
 
 impl From<StatusConfigDump> for StatusConfig {
@@ -119,6 +140,7 @@ impl From<StatusConfigDump> for StatusConfig {
             chrome: dump.chrome,
             align: dump.align,
             items: panel::dedup(ITEMS, dump.items),
+            piece_actions: dump.piece_actions,
         }
     }
 }
@@ -142,6 +164,8 @@ pub struct StatusPanel {
     focus: FocusHandle,
     tab_panel: Option<WeakEntity<TabPanel>>,
     items_stash: Option<Vec<StatusItem>>,
+    /// The window the panel draws in, since its settings draw in one of their own.
+    window: Option<AnyWindowHandle>,
     _selection_changed: Subscription,
     _library_changed: Subscription,
 }
@@ -173,6 +197,7 @@ impl StatusPanel {
             focus: cx.focus_handle(),
             tab_panel: None,
             items_stash: None,
+            window: None,
             _selection_changed,
             _library_changed,
         }
@@ -427,6 +452,7 @@ pub fn library_tooltip(library: &Entity<Library>, cx: &mut App) -> AnyView {
     cx.new(|_| TotalsTooltip {
         scope: rox_i18n::t!("panel-title-library"),
         rows,
+        note: None,
     })
     .into()
 }
@@ -440,6 +466,7 @@ pub fn selection_tooltip(
     cx.new(|_| TotalsTooltip {
         scope: rox_i18n::t!("status-scope-selection"),
         rows,
+        note: None,
     })
     .into()
 }
@@ -462,6 +489,8 @@ pub fn selection_summary(
 struct TotalsTooltip {
     scope: SharedString,
     rows: Vec<(SharedString, SharedString)>,
+    /// What a double-click runs.
+    note: Option<SharedString>,
 }
 
 impl Render for TotalsTooltip {
@@ -495,6 +524,7 @@ impl Render for TotalsTooltip {
                     .child(div().min_w_0().truncate().child(label.clone()))
                     .child(div().flex_none().child(value.clone()))
             }))
+            .children(self.note.clone())
     }
 }
 
@@ -541,10 +571,16 @@ impl PanelSettings for StatusPanel {
             .block(
                 "status-readouts",
                 &["order", "reorder", "hide", "show"],
-                panel::arrange_editor(
+                panel::arrange_editor_with_actions(
                     "status-items",
                     ITEMS,
                     &self.config.items,
+                    ActionSlots {
+                        slot: StatusItem::action_slot,
+                        actions: |this: &mut Self| &mut this.config.piece_actions,
+                        window: |this| this.window,
+                    },
+                    &self.config.piece_actions,
                     |this: &mut Self, items, cx| {
                         this.config.items = items;
                         cx.notify();
@@ -557,7 +593,9 @@ impl PanelSettings for StatusPanel {
 }
 
 impl Render for StatusPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.window = Some(window.window_handle());
+
         let chrome = self.config.chrome.clone();
         panel::themed(&chrome, || self.body(cx))
     }
@@ -584,13 +622,18 @@ impl StatusPanel {
         };
 
         let live_only = totals.selection && totals.tracks == 0;
-        let stat = |text: SharedString| {
-            div()
+        let press = |item: StatusItem| self.config.piece_actions.press(item.action_slot()?);
+        let stat = |item: StatusItem, text: SharedString| {
+            let stat = div()
                 .min_w_0()
                 .truncate()
                 .text_color(palette::text_muted())
-                .child(text)
-                .into_any_element()
+                .child(text);
+
+            match item.action_slot().zip(press(item)) {
+                Some((slot, press)) => press.apply(slot.name, stat),
+                None => stat.into_any_element(),
+            }
         };
         let weak = cx.entity().downgrade();
         let pieces: Vec<AnyElement> = self
@@ -615,6 +658,8 @@ impl StatusPanel {
                         rox_i18n::t!("panel-title-library")
                     };
                     let weak = weak.clone();
+                    let press = press(*item);
+                    let note = press.as_ref().map(|press| press.tip.clone());
                     div()
                         .id("status-count")
                         .min_w_0()
@@ -626,20 +671,28 @@ impl StatusPanel {
                                 .map(|this| this.read(cx).tooltip_rows())
                                 .unwrap_or_default();
                             let scope = scope.clone();
-                            cx.new(|_| TotalsTooltip { scope, rows }).into()
+                            let note = note.clone();
+                            cx.new(|_| TotalsTooltip { scope, rows, note }).into()
+                        })
+                        .map(|count| match &press {
+                            Some(press) => press.listen(count),
+                            None => count,
                         })
                         .into_any_element()
                 }
-                StatusItem::Time => stat(group_head::fmt_total(totals.total_ms).into()),
-                StatusItem::Albums => stat(rox_i18n::t!(
-                    "status-count-albums",
-                    count = totals.albums as u64
-                )),
-                StatusItem::Artists => stat(rox_i18n::t!(
-                    "status-count-artists",
-                    count = totals.artists as u64
-                )),
-                StatusItem::Plays => stat(rox_i18n::t!("status-count-plays", count = totals.plays)),
+                StatusItem::Time => stat(*item, group_head::fmt_total(totals.total_ms).into()),
+                StatusItem::Albums => stat(
+                    *item,
+                    rox_i18n::t!("status-count-albums", count = totals.albums as u64),
+                ),
+                StatusItem::Artists => stat(
+                    *item,
+                    rox_i18n::t!("status-count-artists", count = totals.artists as u64),
+                ),
+                StatusItem::Plays => stat(
+                    *item,
+                    rox_i18n::t!("status-count-plays", count = totals.plays),
+                ),
                 StatusItem::Spacer(length) => panel::spacer(*length).into_any_element(),
                 StatusItem::Divider(style) => {
                     panel::divider(*style, panel::bar_height(1.0)).into_any_element()
@@ -708,5 +761,15 @@ mod tests {
                 ]
         );
         assert_eq!(serde_json::to_value(&config).unwrap()["items"], saved);
+    }
+
+    #[test]
+    fn a_piece_saves_its_action_under_its_own_name() {
+        for spec in super::ITEMS {
+            if let Some(slot) = spec.value.action_slot() {
+                let saved = serde_json::to_value(spec.value).unwrap();
+                assert_eq!(saved.as_str(), Some(slot.name));
+            }
+        }
     }
 }

@@ -27,6 +27,7 @@ mod closed;
 mod dock;
 mod invalid_panel;
 mod panel;
+mod picking;
 mod stack_panel;
 mod state;
 mod tab_panel;
@@ -55,6 +56,7 @@ pub use arranged::{HeldIn, Reveal, on_arranged};
 pub use closed::*;
 pub use dock::*;
 pub use panel::*;
+pub use picking::*;
 pub use stack_panel::*;
 pub use state::*;
 pub use tab_panel::*;
@@ -1603,6 +1605,22 @@ impl DockArea {
         self.remove_panel(panel.clone(), DockPlacement::Bottom, window, cx);
     }
 
+    /// Whether [`Self::focus_panel_named`] has a panel by that name to go to.
+    pub fn holds_panel_named(&self, name: &str, cx: &App) -> bool {
+        let mut roots = vec![self.items.view()];
+        for dock in [&self.left_dock, &self.bottom_dock, &self.right_dock]
+            .into_iter()
+            .flatten()
+        {
+            roots.push(dock.read(cx).panel.view());
+        }
+
+        roots.iter().any(|root| {
+            Self::find_panel_named(root, name, cx).is_some()
+                || Self::find_arranged(root, name, cx).is_some()
+        })
+    }
+
     pub fn focus_panel_named(
         &self,
         name: &str,
@@ -1872,12 +1890,15 @@ impl DockArea {
         true
     }
 
-    fn render_items(&self, _window: &mut Window, _cx: &mut Context<Self>) -> AnyElement {
+    fn render_items(&self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match &self.items {
             DockItem::Split { view, .. } => view.clone().into_any_element(),
             DockItem::Tabs { view, .. } => view.clone().into_any_element(),
             DockItem::Tiles { view, .. } => view.clone().into_any_element(),
-            DockItem::Panel { view, .. } => view.clone().view().into_any_element(),
+            DockItem::Panel { view, .. } => {
+                note_shown(view, cx);
+                view.view().into_any_element()
+            }
         }
     }
 

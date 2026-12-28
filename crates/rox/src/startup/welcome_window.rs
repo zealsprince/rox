@@ -1,4 +1,5 @@
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 use gpui::{
     AnyElement, App, Bounds, Context, Div, FocusHandle, Global, ImageSource, KeyDownEvent,
@@ -9,7 +10,7 @@ use gpui_component::Root;
 use gpui_component::scroll::{Scrollbar, ScrollbarShow};
 
 use crate::startup::desktop_integration::{self, Status as MenuStatus};
-use rox_core::settings::{Settings, app_font, set_language};
+use rox_core::settings::{LanguageSwitch, Settings, app_font, set_language};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_panel_api::panel::{self, AppState};
@@ -17,7 +18,7 @@ use rox_panel_kit::plate::{self, Baseline, Face};
 use rox_panel_kit::ui::{SECTION_GAP, Seg, chord, kbd_line, small_button};
 use rox_services::backdrop::WindowBackdrop;
 
-use crate::workspaces_window::tile;
+use crate::workspaces_window::{hover, tile};
 
 struct OpenWelcome(WindowHandle<Root>);
 
@@ -86,6 +87,7 @@ struct WelcomeWindow {
     backdrop: WindowBackdrop,
     workspaces: Vec<Tile>,
     hovered_tile: Option<usize>,
+    hovers: hover::Hovers,
     tiles_width: f32,
     stage: usize,
     language: Option<String>,
@@ -95,12 +97,17 @@ struct WelcomeWindow {
     scroll: ScrollHandle,
     focus: FocusHandle,
     _backdrop_changed: Subscription,
+    _language_changed: Subscription,
 }
 
 impl WelcomeWindow {
     fn new(state: AppState, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let settings = Settings::load();
         let _backdrop_changed = cx.observe(&state.now_art, |_, _, cx| cx.notify());
+        let _language_changed = cx.observe_global::<LanguageSwitch>(|this: &mut Self, cx| {
+            this.language = Settings::load().language;
+            cx.notify();
+        });
         let focus = cx.focus_handle();
         window.focus(&focus);
 
@@ -125,6 +132,7 @@ impl WelcomeWindow {
             backdrop: WindowBackdrop::default(),
             workspaces,
             hovered_tile: None,
+            hovers: hover::Hovers::default(),
             tiles_width: 458.,
             stage: 0,
             language: settings.language.clone(),
@@ -134,6 +142,7 @@ impl WelcomeWindow {
             scroll: ScrollHandle::new(),
             focus,
             _backdrop_changed,
+            _language_changed,
         }
     }
 
@@ -347,7 +356,12 @@ impl TilePreviews {
 }
 
 impl WelcomeWindow {
-    fn stage_body(&self, stage: Stage, cx: &mut Context<Self>) -> AnyElement {
+    fn stage_body(
+        &mut self,
+        stage: Stage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         match stage {
             // A tighter leading than the window's lets all six cards show at the default size.
             Stage::Welcome => div()
@@ -438,7 +452,14 @@ impl WelcomeWindow {
                             .flex_col()
                             .gap(tokens::SPACE_SM)
                             .child(line(rox_i18n::t!("welcome-panels-note")))
-                            .child(line(rox_i18n::t!("welcome-design-mode-note"))),
+                            .child(line(rox_i18n::t!("welcome-design-mode-note")))
+                            .when_some(crate::keymap::shortcut("pick_color"), |d, chord| {
+                                d.child(kbd_line([
+                                    Seg::Text(rox_i18n::t!("welcome-pick-color-before")),
+                                    Seg::Key(chord.into()),
+                                    Seg::Text(rox_i18n::t!("welcome-pick-color-after")),
+                                ]))
+                            }),
                     ),
                     card(
                         4,
@@ -473,11 +494,11 @@ impl WelcomeWindow {
                     ),
                 ]))
                 .into_any_element(),
-            Stage::Workspaces => self.shelf(cx),
+            Stage::Workspaces => self.shelf(window, cx),
         }
     }
 
-    fn shelf(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn shelf(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let tiles_width = self.tiles_width;
         let entity = cx.entity().downgrade();
         let probe = canvas(
@@ -505,6 +526,32 @@ impl WelcomeWindow {
 
         let grid_width = tile_width * columns + gap * (columns - 1.);
 
+        let now = Instant::now();
+        let still = rox_core::settings::reduce_motion();
+        let looks: Vec<_> = self
+            .workspaces
+            .iter()
+            .enumerate()
+            .map(|(i, tile)| {
+                let picture = tile.previews.pick(palette::mode());
+                let aspect = picture
+                    .as_ref()
+                    .map_or(tile::FRAME_ASPECT, |(_, aspect)| *aspect);
+                let cycle = tile::pan_cycle(tile_width, aspect);
+                let on = self.hovered_tile == Some(i);
+
+                tile::Tile {
+                    author: tile.author.clone(),
+                    picture,
+                    stand: self.hovers.step(&tile.name, on, cycle, still, now),
+                    ..tile::Tile::new(i, tile.title.clone(), tile_width)
+                }
+            })
+            .collect();
+        if self.hovers.settle(now) {
+            window.request_animation_frame();
+        }
+
         div()
             .flex()
             .flex_col()
@@ -523,14 +570,8 @@ impl WelcomeWindow {
                             .content_start()
                             .w(px(grid_width))
                             .gap(tokens::SPACE_SM)
-                            .children(self.workspaces.iter().enumerate().map(|(i, tile)| {
-                                let apply = tile.name.clone();
-                                let look = tile::Tile {
-                                    author: tile.author.clone(),
-                                    picture: tile.previews.pick(palette::mode()),
-                                    hovered: self.hovered_tile == Some(i),
-                                    ..tile::Tile::new(i, tile.title.clone(), tile_width)
-                                };
+                            .children(looks.into_iter().enumerate().map(|(i, look)| {
+                                let apply = self.workspaces[i].name.clone();
                                 tile::workspace_tile(
                                     look,
                                     cx.listener(move |_, _, window, cx| {
@@ -635,6 +676,7 @@ impl Render for WelcomeWindow {
                 .child(panel::language_picker(
                     "welcome-language",
                     self.language.clone(),
+                    crate::languages::picker_actions(),
                     Self::set_language,
                     cx,
                 ));
@@ -665,7 +707,7 @@ impl Render for WelcomeWindow {
                 .overflow_y_scroll()
                 .track_scroll(&self.scroll)
                 .pr(px(SCROLL_LANE))
-                .child(self.stage_body(stage, cx));
+                .child(self.stage_body(stage, window, cx));
 
             let buttons = div()
                 .flex()

@@ -19,6 +19,7 @@ pub mod genre_meta;
 pub mod genre_suggest;
 pub mod hash;
 pub mod health;
+pub mod intake;
 pub mod links;
 pub mod listen_reach;
 pub mod listen_scope;
@@ -28,6 +29,7 @@ pub mod listens;
 pub mod locator;
 pub mod lyrics;
 pub mod m3u;
+pub mod medley;
 pub mod members;
 pub mod migrate;
 pub mod mp4;
@@ -138,4 +140,6 @@ pub struct TrackRow {
     pub custom_tags: Vec<(String, String)>,
     pub size: u64,
     pub mtime: i64,
+    /// Whether the file's tag holds lyrics.
+    pub lyrics: bool,
 }

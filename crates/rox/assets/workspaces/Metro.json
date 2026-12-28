@@ -503,7 +503,13 @@
                                 "album",
                                 "spacer",
                                 "output"
-                              ]
+                              ],
+                              "piece_actions": {
+                                "title": {
+                                  "action": "jump_to_playing:Albums",
+                                  "click": "single"
+                                }
+                              }
                             }
                           }
                         }

@@ -21,6 +21,9 @@ mod souvlaki_controls;
 #[cfg(not(target_os = "linux"))]
 use souvlaki_controls::Controls;
 
+#[cfg(any(target_os = "windows", test))]
+mod thumb_bar;
+
 // Some of these only ever come from the MPRIS backend, and only it reads the options.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub enum MediaCommand {
@@ -76,6 +79,8 @@ const SEEK_EPSILON: Duration = Duration::from_millis(1000);
 
 pub struct MediaKeys {
     controls: Controls,
+    #[cfg(target_os = "windows")]
+    buttons: Option<thumb_bar::ThumbBar>,
     events: async_channel::Receiver<MediaCommand>,
     state: Option<bool>,
     force: bool,
@@ -105,10 +110,14 @@ pub struct NowPlayingMeta {
 impl MediaKeys {
     pub fn new(window: &Window, cx: &mut App) -> Option<MediaKeys> {
         let (sender, events) = async_channel::unbounded();
+        #[cfg(target_os = "windows")]
+        let buttons = thumb_bar::ThumbBar::new(window, sender.clone(), cx);
         let controls = Controls::new(window, sender, cx)?;
 
         Some(MediaKeys {
             controls,
+            #[cfg(target_os = "windows")]
+            buttons,
             events,
             state: None,
             force: false,
@@ -126,8 +135,14 @@ impl MediaKeys {
     }
 
     pub fn set_track(&mut self, track: Option<(TrackKey, NowPlayingMeta)>) {
-        (self.track, self.meta) = track.unzip();
-        self.cover = None;
+        let (key, meta) = track.unzip();
+
+        // A station's next song, or a track that finished opening, comes in under the same key,
+        // and its cover isn't read again.
+        if key != self.track {
+            self.cover = None;
+        }
+        (self.track, self.meta) = (key, meta);
         self.emit();
         self.force = true;
     }
@@ -340,6 +355,11 @@ impl MediaSession {
         self.keys
             .set_playing(key.is_some(), playing, position, rate);
 
+        #[cfg(target_os = "windows")]
+        if let Some(buttons) = &self.keys.buttons {
+            buttons.set_playing(key.is_some().then_some(playing), cx);
+        }
+
         let volume = if player.muted() {
             0.0
         } else {
@@ -383,6 +403,9 @@ impl MediaSession {
             this.update(cx, |this, cx| {
                 if this.track.as_ref() != Some(&track) {
                     return;
+                }
+                if let Some(cover) = &cover {
+                    prune_now_playing_art(cover);
                 }
                 this.keys.set_cover(cover.clone());
 
@@ -437,7 +460,7 @@ impl MediaSession {
     }
 }
 
-pub fn cache_now_playing_art(track: &Path, bytes: &[u8], mime: &str) -> Option<String> {
+fn cache_now_playing_art(track: &Path, bytes: &[u8], mime: &str) -> Option<String> {
     let dir = rox_core::settings::data_dir().join("nowplaying");
     std::fs::create_dir_all(&dir).ok()?;
     let name = format!(
@@ -447,12 +470,30 @@ pub fn cache_now_playing_art(track: &Path, bytes: &[u8], mime: &str) -> Option<S
     );
     let file = dir.join(&name);
     std::fs::write(&file, bytes).ok()?;
-    for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+    url::Url::from_file_path(&file).ok().map(|u| u.to_string())
+}
+
+/// Only for the cover of the track that's playing. Skipping quickly has several covers being
+/// written at once, and the last to finish can be an earlier track's.
+fn prune_now_playing_art(cover: &str) {
+    let Some(file) = url::Url::parse(cover)
+        .ok()
+        .and_then(|url| url.to_file_path().ok())
+    else {
+        return;
+    };
+
+    for entry in file
+        .parent()
+        .and_then(|dir| std::fs::read_dir(dir).ok())
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
         if entry.path() != file {
             let _ = std::fs::remove_file(entry.path());
         }
     }
-    url::Url::from_file_path(&file).ok().map(|u| u.to_string())
 }
 
 fn mime_ext(mime: &str) -> &'static str {

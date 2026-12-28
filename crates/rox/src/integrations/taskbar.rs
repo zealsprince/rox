@@ -216,13 +216,15 @@ fn publish(percent: Option<u8>, cx: &mut App) {
 }
 
 #[cfg(target_os = "windows")]
-fn create_list() -> Option<windows::Win32::UI::Shell::ITaskbarList3> {
+pub(crate) fn create_list() -> Option<windows::Win32::UI::Shell::ITaskbarList3> {
     use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
     use windows::Win32::UI::Shell::{ITaskbarList3, TaskbarList};
 
     unsafe {
         let list: ITaskbarList3 = CoCreateInstance(&TaskbarList, None, CLSCTX_ALL)
-            .inspect_err(|err| log::warn!("taskbar: no taskbar list, no progress bar: {err}"))
+            .inspect_err(|err| {
+                log::warn!("taskbar: no taskbar list, no progress bar or preview buttons: {err}")
+            })
             .ok()?;
         // ITaskbarList needs this before any other call.
         list.HrInit().ok()?;
@@ -231,7 +233,7 @@ fn create_list() -> Option<windows::Win32::UI::Shell::ITaskbarList3> {
 }
 
 #[cfg(target_os = "windows")]
-fn window_hwnd(window: &gpui::Window) -> Option<windows::Win32::Foundation::HWND> {
+pub(crate) fn window_hwnd(window: &gpui::Window) -> Option<windows::Win32::Foundation::HWND> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     // gpui's inherent window_handle() shadows the trait method.
     match HasWindowHandle::window_handle(window).ok()?.as_raw() {

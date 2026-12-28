@@ -13,10 +13,24 @@ APP_ID="com.zealsprince.rox"
 ASSETS="crates/rox/assets/app"
 TOOLS="${RUNNER_TEMP:-/tmp}"
 
-APPIMAGETOOL_URL="https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"
-APPIMAGETOOL_SHA="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
-RUNTIME_URL="https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64"
-RUNTIME_SHA="2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
+# The binaries and the libraries bundled beside them are this machine's own.
+ARCH=$(uname -m)
+case "$ARCH" in
+    x86_64)
+        APPIMAGETOOL_SHA="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
+        RUNTIME_SHA="2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
+        ;;
+    aarch64)
+        APPIMAGETOOL_SHA="f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158"
+        RUNTIME_SHA="00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444"
+        ;;
+    *)
+        echo "no AppImage runtime pinned for $ARCH" >&2
+        exit 1
+        ;;
+esac
+APPIMAGETOOL_URL="https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-$ARCH.AppImage"
+RUNTIME_URL="https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-$ARCH"
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -91,8 +105,8 @@ patchelf --set-rpath '$ORIGIN/../lib' "$APPDIR/usr/bin/rox"
 
 # For hosts with no Vulkan driver, where gpui can't open a window. Its deps go in a dir of their
 # own so they never shadow what rox resolves from the host.
-LVP_SRC=/usr/lib/x86_64-linux-gnu/libvulkan_lvp.so
-LVP_MANIFEST=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
+LVP_SRC=/usr/lib/$ARCH-linux-gnu/libvulkan_lvp.so
+LVP_MANIFEST=/usr/share/vulkan/icd.d/lvp_icd.$ARCH.json
 LVP_DIR="$APPDIR/usr/lib/lavapipe"
 if [ ! -f "$LVP_SRC" ] || [ ! -f "$LVP_MANIFEST" ]; then
     echo "lavapipe is missing; install mesa-vulkan-drivers" >&2
@@ -155,9 +169,9 @@ cp "$ASSETS/$APP_ID.xml" "$APPDIR/usr/share/mime/packages/"
 
 cp LICENSE scripts/dist/README.txt "$APPDIR/"
 
-fetch "$APPIMAGETOOL_URL" "$APPIMAGETOOL_SHA" "$TOOLS/appimagetool-x86_64.AppImage"
-fetch "$RUNTIME_URL" "$RUNTIME_SHA" "$TOOLS/runtime-x86_64"
-chmod +x "$TOOLS/appimagetool-x86_64.AppImage"
+fetch "$APPIMAGETOOL_URL" "$APPIMAGETOOL_SHA" "$TOOLS/appimagetool-$ARCH.AppImage"
+fetch "$RUNTIME_URL" "$RUNTIME_SHA" "$TOOLS/runtime-$ARCH"
+chmod +x "$TOOLS/appimagetool-$ARCH.AppImage"
 
 # "latest" resolves through GitHub's latest endpoint, which skips prereleases, so a candidate would
 # be offered the previous stable. Candidates take "latest-all".
@@ -167,15 +181,15 @@ case "$VERSION" in
 esac
 # The major is part of the pattern, so AppImageUpdate never crosses into the next one. Every 1.x
 # asked for rox-v*, which no 2.x name matches.
-UPDATE_INFO="gh-releases-zsync|zealsprince|rox|$CHANNEL|rox-${VERSION%%.*}.*-linux-x86_64.AppImage.zsync"
+UPDATE_INFO="gh-releases-zsync|zealsprince|rox|$CHANNEL|rox-${VERSION%%.*}.*-linux-$ARCH.AppImage.zsync"
 
 # --appimage-extract-and-run because the build container has no FUSE. -u writes the .zsync into the
 # working directory, so it runs from the output dir to keep the pair together.
-NAME="rox-$VERSION-linux-x86_64.AppImage"
+NAME="rox-$VERSION-linux-$ARCH.AppImage"
 (
     cd "$OUT"
-    ARCH=x86_64 "$TOOLS/appimagetool-x86_64.AppImage" --appimage-extract-and-run \
-        --runtime-file "$TOOLS/runtime-x86_64" --comp zstd \
+    ARCH=$ARCH "$TOOLS/appimagetool-$ARCH.AppImage" --appimage-extract-and-run \
+        --runtime-file "$TOOLS/runtime-$ARCH" --comp zstd \
         -u "$UPDATE_INFO" "$APPDIR" "$NAME"
 )
 

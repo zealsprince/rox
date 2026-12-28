@@ -7,15 +7,16 @@ use std::time::Instant;
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, Corners, CursorStyle, Div, EventEmitter, FocusHandle,
-    Focusable, HitboxBehavior, Image, ImageFormat, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ObjectFit, Pixels, Point, RenderImage, SharedString, Size, Stateful,
-    Subscription, Task, Transformation, WeakEntity, Window, canvas, div, img, prelude::*, px,
-    radians, relative, svg,
+    Focusable, HitboxBehavior, Image, ImageFormat, ImageSource, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels, Point, RenderImage, SharedString, Size,
+    Stateful, Subscription, Task, Transformation, WeakEntity, Window, canvas, div, img, prelude::*,
+    px, radians, relative, svg,
 };
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_component::tooltip::Tooltip;
 use image::Frame;
 use rox_dock::{Panel, PanelEvent, TabPanel};
+use rox_library::art::AnimatedCover;
 use rox_library::cue::{Origin, SourceId, TrackKey};
 use rox_net::providers;
 use rox_services::album_cover::{self, Album, Picture};
@@ -30,6 +31,7 @@ use crate::panel::{
     ValueEdit, align_rows, justify,
 };
 use crate::panel_settings;
+use crate::reel::{self, Face, Found as Moving, Reel, Screen};
 use crate::selection::SelectionEvent;
 use crate::source::{self, ResolvedTrack, TrackSource};
 
@@ -171,6 +173,13 @@ pub struct CoverConfig {
     pub spin_ramp: f32,
     #[serde(default)]
     pub disc_style: DiscStyle,
+
+    #[serde(default = "default_animated")]
+    pub animated: bool,
+}
+
+fn default_animated() -> bool {
+    true
 }
 
 fn default_spin_rpm() -> f32 {
@@ -197,6 +206,7 @@ impl Default for CoverConfig {
             spin_rpm: SPIN_RPM_DEFAULT,
             spin_ramp: SPIN_RAMP_DEFAULT,
             disc_style: DiscStyle::Off,
+            animated: true,
         }
     }
 }
@@ -257,6 +267,8 @@ enum Slide {
     /// Found online for an album without a cover, and in none of its files.
     Suggested(Arc<Image>, f32),
     Art(Arc<Image>, f32, Option<Arc<RenderImage>>),
+    /// The album's moving cover. Whatever else asks for the cover gets the still beside it.
+    Moving(Rc<Face>),
 }
 
 impl Slide {
@@ -276,12 +288,13 @@ impl Slide {
                         _ => false,
                     }
             }
+            (Slide::Moving(a), Slide::Moving(b)) => Rc::ptr_eq(a, b),
             _ => false,
         }
     }
 
     fn inspectable(&self) -> bool {
-        matches!(self, Slide::Art(..) | Slide::Live(..))
+        matches!(self, Slide::Art(..) | Slide::Live(..) | Slide::Moving(_))
     }
 
     /// The image this panel decoded for itself, and so has to drop.
@@ -436,6 +449,9 @@ pub struct CoverArtPanel {
     config: CoverConfig,
     art: Option<(PathBuf, LoadedArt)>,
     pending: Option<PathBuf>,
+    /// What the folder of the track in `art` has to play.
+    moving: Moving,
+    reel: Option<Reel>,
     live_ratio: Option<(u64, f32)>,
     resolved: ResolvedTrack,
     offer: Option<Offer>,
@@ -503,9 +519,14 @@ impl CoverArtPanel {
                     image.clone().remove_asset(cx);
                 }
 
-                if let Slide::Art(_, _, Some(disc)) = slide {
-                    cx.drop_image(disc, None);
+                match slide {
+                    Slide::Art(_, _, Some(disc)) => cx.drop_image(disc, None),
+                    Slide::Moving(face) => face.clear(cx),
+                    _ => {}
                 }
+            }
+            if let Some(reel) = this.reel.take() {
+                reel.face().clear(cx);
             }
         });
         CoverArtPanel {
@@ -513,6 +534,8 @@ impl CoverArtPanel {
             config,
             art: None,
             pending: None,
+            moving: Moving::default(),
+            reel: None,
             live_ratio: None,
             resolved: ResolvedTrack::default(),
             offer: None,
@@ -578,6 +601,7 @@ impl CoverArtPanel {
         let kind = self.config.art.kind();
         let disc = self.disc_mode();
         let remote = source.is_some();
+        let may_move = !remote && self.can_move();
         // A sent copy shows the stored thumbnail and leaves the full cover to the panel it was
         // sent from, so a source is never asked twice.
         let source = source.filter(|_| !rox_panel_api::share::mirrored(cx.entity_id()));
@@ -598,10 +622,18 @@ impl CoverArtPanel {
                             None if remote => None,
                             None => rox_library::art::cover_art_of(&path, kind),
                         };
-                        art.and_then(|(bytes, mime)| decode_art(bytes, &mime, disc))
+                        let moving = match may_move {
+                            true => Moving::beside(&path),
+                            false => Moving::Nothing,
+                        };
+                        (
+                            art.and_then(|(bytes, mime)| decode_art(bytes, &mime, disc)),
+                            moving,
+                        )
                     }
                 })
                 .await;
+            let (loaded, moving) = loaded;
             let landed = this
                 .update(cx, |this, cx| {
                     if this.generation != generation {
@@ -609,6 +641,7 @@ impl CoverArtPanel {
                     }
                     this.pending = None;
                     this.art = Some((path.clone(), loaded));
+                    this.moving = moving;
                     cx.notify();
                     true
                 })
@@ -645,17 +678,140 @@ impl CoverArtPanel {
         .detach();
     }
 
+    fn still(&self) -> Option<&Arc<Image>> {
+        let (_, art) = self.art.as_ref()?;
+        art.as_ref().map(|(image, ..)| image)
+    }
+
+    /// Whether the panel is set to a picture that could move. A disc turns the still, and only
+    /// the front cover has a moving one.
+    fn can_move(&self) -> bool {
+        self.config.art == ArtPick::Front && self.disc_mode().is_none()
+    }
+
+    /// Whether the cover on show has a moving one, whatever the switch says.
+    fn shows_mover(&self) -> bool {
+        let of_a_file = matches!(
+            self.to,
+            Slide::Art(..) | Slide::Moving(_) | Slide::Disc | Slide::Suggested(..)
+        );
+        of_a_file && self.moving != Moving::Nothing
+    }
+
+    fn set_animated(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.config.animated = on;
+        cx.notify();
+    }
+
+    /// Whether the music playing comes from this track's folder. A track that's only selected
+    /// shows its still.
+    fn album_playing(&self, track: &Path, cx: &App) -> bool {
+        let player = self.state.player.read(cx);
+
+        player.is_playing()
+            && player
+                .now_playing()
+                .is_some_and(|now| now.key.is_local() && now.key.path.parent() == track.parent())
+    }
+
+    /// The side in pixels a moving cover is worth decoding at, from the art's box as last laid
+    /// out.
+    fn moving_side(&self, window: &Window) -> u32 {
+        let Some(art) = self.art_size.get() else {
+            return reel::SIDE_UNKNOWN;
+        };
+        let (width, height) = (f32::from(art.width), f32::from(art.height));
+
+        let longest = match (&self.reel, self.config.fit) {
+            // Cropped, the picture runs past the box on one side.
+            (Some(reel), CoverFit::Crop) if reel.face().ratio() > 0. => {
+                let ratio = reel.face().ratio();
+                let wide = width.max(height * ratio);
+                wide.max(wide / ratio)
+            }
+            _ => width.max(height),
+        };
+
+        let density = rox_core::settings::visuals::density(window.scale_factor());
+        reel::side_for(longest * density)
+    }
+
+    /// Keeps the reel in step with the track on show, and answers the slide it has to show, once
+    /// it has one. Call it from render only: each call lets the next frame come.
+    fn turn_reel(
+        &mut self,
+        track: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Slide> {
+        if matches!(self.moving, Moving::NeedsFfmpeg(_)) && rox_services::ffmpeg::available() {
+            self.moving = Moving::Nothing;
+            self.reload_art(cx);
+        }
+
+        let landed = self.art.as_ref().is_some_and(|(shown, _)| shown == track);
+        let still = !self.config.animated || rox_core::settings::reduce_motion();
+        let cover = match still {
+            true => None,
+            false => self.moving.plays().cloned(),
+        };
+        // The next track's folder hasn't been read yet, and it may well be the same album.
+        if landed
+            && self
+                .reel
+                .as_ref()
+                .is_some_and(|reel| Some(reel.cover()) != cover.as_ref())
+        {
+            self.stop_reel(cx);
+        }
+
+        let playing = self.album_playing(track, cx);
+        let side = self.moving_side(window);
+        // A still is laid out before there's a box to size the clip for.
+        let measured = self.art_size.get().is_some() || self.still().is_none();
+        match (&self.reel, cover) {
+            (Some(reel), _) => reel.drew(playing, side),
+            (None, Some(cover)) if landed && playing && measured => {
+                self.reel = Some(Reel::new(cover, side, cx.entity_id(), cx));
+            }
+            (None, _) => {}
+        }
+
+        let face = self.reel.as_ref()?.face();
+        face.shown()?;
+        let slide = Slide::Moving(face.clone());
+        // A still that's fading in finishes first, or the picture under it would jump.
+        let faded = rox_core::settings::motion_progress(self.fade_at, tokens::EASE_SECS) >= 1.0;
+        (faded || self.to.same(&slide)).then_some(slide)
+    }
+
+    /// The last frame stays while its slide is on show.
+    fn stop_reel(&mut self, cx: &mut App) {
+        let Some(reel) = self.reel.take() else {
+            return;
+        };
+
+        let slide = Slide::Moving(reel.face().clone());
+        if !self.from.same(&slide) && !self.to.same(&slide) {
+            reel.face().clear(cx);
+        }
+    }
+
     /// A stand-in slide holds no image, so it opens nothing.
     fn inspect(&mut self, cx: &mut Context<Self>) {
-        let image = match &self.to {
-            Slide::Art(image, ..) | Slide::Live(image, _) => image.clone(),
+        let shown = match &self.to {
+            Slide::Art(image, ..) | Slide::Live(image, _) => inspector::Shown::Still(image.clone()),
+            Slide::Moving(_) => match &self.reel {
+                Some(reel) => inspector::Shown::Clip(reel.cover().clone()),
+                None => return,
+            },
             Slide::Blank | Slide::Empty | Slide::Disc | Slide::Radio | Slide::Suggested(..) => {
                 return;
             }
         };
 
         let track = match (&self.to, &self.art) {
-            (Slide::Art(..), Some((path, _))) => self
+            (Slide::Art(..) | Slide::Moving(_), Some((path, _))) => self
                 .resolved
                 .get(self.config.source, &self.state, cx)
                 .filter(|key| key.is_local() && key.path == *path)
@@ -663,7 +819,7 @@ impl CoverArtPanel {
             _ => None,
         };
         let player = self.state.player.entity_id();
-        cx.defer(move |cx| inspector::open(player, image, track, cx));
+        cx.defer(move |cx| inspector::open(player, shown, track, cx));
     }
 
     /// Keeps the offer in step with a local track that turned out to have no cover.
@@ -833,6 +989,17 @@ impl CoverArtPanel {
 
     /// gpui's asset cache never evicts, so without this each album played pins a full-size bitmap.
     fn retire(&self, slide: Slide, cx: &mut App) {
+        if let Slide::Moving(face) = &slide {
+            let playing = self
+                .reel
+                .as_ref()
+                .is_some_and(|reel| Rc::ptr_eq(reel.face(), face));
+            if !playing && !self.from.same(&slide) && !self.to.same(&slide) {
+                face.clear(cx);
+            }
+            return;
+        }
+
         let Some(image) = slide.owned().cloned() else {
             return;
         };
@@ -841,7 +1008,7 @@ impl CoverArtPanel {
             let showing =
                 |s: &Slide| matches!(s, Slide::Art(_, _, Some(d)) if Arc::ptr_eq(d, &disc));
             if !showing(&self.from) && !showing(&self.to) {
-                cx.drop_image(disc, None);
+                reel::drop_after_draw(disc, cx);
             }
         }
         let id = image.id();
@@ -1117,6 +1284,16 @@ impl CoverArtPanel {
         });
         let menu = menu.item(PopupMenuItem::submenu(rox_i18n::t!("cover-fit"), submenu));
 
+        let menu = menu.when(self.shows_mover(), |menu| {
+            menu.item(panel::check_row(
+                rox_i18n::t!("cover-animated"),
+                None,
+                |this: &Self| this.config.animated,
+                |this, cx| this.set_animated(!this.config.animated, cx),
+                &cx.entity(),
+            ))
+        });
+
         // Spin turns a disc, so it's offered only where the cover is one: a disc style, or the
         // disc artwork it crops to a disc.
         if !self.can_spin() {
@@ -1131,6 +1308,15 @@ impl CoverArtPanel {
             |this, cx| this.set_spin(!this.config.spin, cx),
             &panel,
         ))
+    }
+}
+
+impl Screen for CoverArtPanel {
+    fn reel_failed(&mut self, cover: &AnimatedCover, cx: &mut Context<Self>) {
+        if self.moving.plays() == Some(cover) {
+            self.moving = Moving::Nothing;
+        }
+        cx.notify();
     }
 }
 
@@ -1167,6 +1353,9 @@ impl PanelSettings for CoverArtPanel {
         // Spin and its rows are a disc's, as in the context menu.
         let can_spin = self.can_spin();
         let spin = can_spin && self.config.spin;
+        let can_move = self.can_move();
+        let needs_ffmpeg = (self.config.animated && matches!(self.moving, Moving::NeedsFfmpeg(_)))
+            .then(reel::ffmpeg_note);
         PageBody::new().section(Section::bare(q, |rows| {
             let rows = source::source_rows(
                 rows,
@@ -1232,6 +1421,20 @@ impl PanelSettings for CoverArtPanel {
                     cx,
                 ),
             );
+
+            let rows = rows.when(can_move, |rows| {
+                rows.keyed_noted(
+                    "cover-animated",
+                    reel::SWITCH_KEYWORDS,
+                    panel::toggle(
+                        self.config.animated,
+                        |this: &mut Self, on, cx| this.set_animated(on, cx),
+                        cx,
+                    ),
+                    needs_ffmpeg.into_iter().collect(),
+                    |lines| reel::setup_note(lines).into_any_element(),
+                )
+            });
 
             let rows = rows.when(can_spin, |rows| {
                 rows.keyed(
@@ -1413,6 +1616,29 @@ fn stand_in(icon: &'static str, rounding: Option<f32>) -> Div {
     )
 }
 
+fn picture(
+    base: Div,
+    image: ImageSource,
+    ratio: f32,
+    strength: f32,
+    rounding: Option<f32>,
+    fit: CoverFit,
+    overlay: Option<AnyElement>,
+) -> Div {
+    let art = img(image)
+        .object_fit(fit.object_fit())
+        .size_full()
+        .opacity(strength)
+        .when_some(rounding, |d, radius| d.rounded(px(radius)));
+    if fit != CoverFit::Letterbox {
+        return base.child(art).children(overlay);
+    }
+
+    let mut frame = div().w_full().max_h_full().relative();
+    frame.style().aspect_ratio = Some(ratio);
+    base.child(frame.child(art).children(overlay))
+}
+
 /// gpui content masks stay rectangular, so the art applies the theme's rounding itself.
 /// `overlay` lands over the art's own box, not the panel's.
 fn layer(
@@ -1468,30 +1694,15 @@ fn layer(
                 .children(overlay),
         ),
         Slide::Radio => base.child(stand_in(crate::assets::icons::RADIO, rounding)),
-        Slide::Live(image, _) | Slide::Suggested(image, _) if fit != CoverFit::Letterbox => base
-            .child(
-                img(image.clone())
-                    .object_fit(fit.object_fit())
-                    .size_full()
-                    .opacity(strength)
-                    .when_some(rounding, |d, radius| d.rounded(px(radius))),
-            )
-            .children(overlay),
-        Slide::Live(image, ratio) | Slide::Suggested(image, ratio) => {
-            let mut frame = div().w_full().max_h_full().relative();
-            frame.style().aspect_ratio = Some(*ratio);
-            base.child(
-                frame
-                    .child(
-                        img(image.clone())
-                            .object_fit(ObjectFit::Contain)
-                            .size_full()
-                            .opacity(strength)
-                            .when_some(rounding, |d, radius| d.rounded(px(radius))),
-                    )
-                    .children(overlay),
-            )
-        }
+        Slide::Live(image, ratio) | Slide::Suggested(image, ratio) => picture(
+            base,
+            image.clone().into(),
+            *ratio,
+            strength,
+            rounding,
+            fit,
+            overlay,
+        ),
 
         Slide::Art(_, _, Some(disc)) => {
             let disc = disc.clone();
@@ -1519,28 +1730,28 @@ fn layer(
             )
         }
 
-        Slide::Art(image, _, None) if fit != CoverFit::Letterbox => base
-            .child(
-                img(image.clone())
-                    .object_fit(fit.object_fit())
-                    .size_full()
-                    .when_some(rounding, |d, radius| d.rounded(px(radius))),
-            )
-            .children(overlay),
-        Slide::Art(image, ratio, None) => {
-            let mut frame = div().w_full().max_h_full().relative();
-            frame.style().aspect_ratio = Some(*ratio);
-            base.child(
-                frame
-                    .child(
-                        img(image.clone())
-                            .object_fit(ObjectFit::Contain)
-                            .size_full()
-                            .when_some(rounding, |d, radius| d.rounded(px(radius))),
-                    )
-                    .children(overlay),
-            )
-        }
+        Slide::Art(image, ratio, None) => picture(
+            base,
+            image.clone().into(),
+            *ratio,
+            strength,
+            rounding,
+            fit,
+            overlay,
+        ),
+
+        Slide::Moving(face) => match face.shown() {
+            Some(frame) => picture(
+                base,
+                frame.into(),
+                face.ratio(),
+                strength,
+                rounding,
+                fit,
+                overlay,
+            ),
+            None => base,
+        },
     }
     .into_any_element()
 }
@@ -1586,11 +1797,13 @@ impl CoverArtPanel {
         match self.resolved.get(self.config.source, &self.state, cx) {
             None => {
                 self.drop_offer();
+                self.stop_reel(cx);
                 self.retarget(Slide::Empty, cx);
             }
 
             Some(key) if self.on_air(&key, cx) => {
                 self.drop_offer();
+                self.stop_reel(cx);
                 let target = match self.state.now_art.read(cx).live_art() {
                     Some(image) => {
                         let ratio = self.live_ratio(&image);
@@ -1637,6 +1850,7 @@ impl CoverArtPanel {
                     }),
                     _ => None,
                 };
+                let target = self.turn_reel(&path, window, cx).or(target);
                 if let Some(target) = target {
                     self.retarget(target, cx);
                 }
@@ -1646,7 +1860,7 @@ impl CoverArtPanel {
         let shape = match &self.to {
             Slide::Blank => 0.0,
             Slide::Empty | Slide::Disc | Slide::Radio | Slide::Art(_, _, Some(_)) => 1.0,
-            Slide::Art(_, _, None) | Slide::Live(..) | Slide::Suggested(..)
+            Slide::Art(_, _, None) | Slide::Live(..) | Slide::Suggested(..) | Slide::Moving(_)
                 if self.config.fit != CoverFit::Letterbox =>
             {
                 -1.0
@@ -1654,6 +1868,7 @@ impl CoverArtPanel {
             Slide::Art(_, ratio, None) | Slide::Live(_, ratio) | Slide::Suggested(_, ratio) => {
                 *ratio
             }
+            Slide::Moving(face) => face.ratio(),
         };
         panel::shader::note_content_shape(cx.entity().entity_id(), shape);
 
@@ -1740,7 +1955,7 @@ impl CoverArtPanel {
         let inner = if u >= 1.0 {
             inner.child(layer(&self.to, angle, 1.0, align, rounding, fit, overlay))
         } else {
-            let floor = if matches!(self.to, Slide::Art(_, _, None)) {
+            let floor = if matches!(self.to, Slide::Art(_, _, None) | Slide::Moving(_)) {
                 1.0
             } else {
                 1.0 - u
@@ -1965,6 +2180,7 @@ mod tests {
             assert_eq!(back.spin_rpm, config.spin_rpm, "{key}");
             assert_eq!(back.spin_ramp, config.spin_ramp, "{key}");
             assert!(back.disc_style == config.disc_style, "{key}");
+            assert_eq!(back.animated, config.animated, "{key}");
             assert!(back.chrome.title.is_none(), "{key}");
         }
     }
@@ -2011,6 +2227,31 @@ mod tests {
             load(serde_json::to_value(&crop).unwrap()).fit,
             CoverFit::Crop
         );
+    }
+
+    #[test]
+    fn a_panel_saved_without_the_animated_setting_has_it_on() {
+        let load = |value: serde_json::Value| -> CoverConfig {
+            panel::config_from_info(&rox_dock::PanelInfo::panel(value))
+        };
+        assert!(load(serde_json::json!({ "fit": "crop" })).animated);
+
+        let off = CoverConfig {
+            animated: false,
+            ..CoverConfig::default()
+        };
+        assert!(!load(serde_json::to_value(&off).unwrap()).animated);
+    }
+
+    #[test]
+    fn a_moving_slide_is_the_same_for_as_long_as_its_reel_is() {
+        let face = Rc::new(Face::default());
+        let slide = Slide::Moving(face.clone());
+
+        assert!(slide.same(&Slide::Moving(face)));
+        assert!(!slide.same(&Slide::Moving(Rc::default())));
+        assert!(!slide.same(&Slide::Blank));
+        assert!(slide.owned().is_none(), "its frames are the face's to drop");
     }
 
     #[test]

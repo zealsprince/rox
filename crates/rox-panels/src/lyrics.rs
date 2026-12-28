@@ -1,17 +1,19 @@
 use std::ops::Range;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, Axis, Bounds, Context, Div, EventEmitter, FocusHandle, Focusable, FontWeight,
     MouseButton, Pixels, Rgba, ScrollDelta, ScrollHandle, ScrollWheelEvent, SharedString, Size,
-    Subscription, WeakEntity, Window, canvas, div, prelude::*, px,
+    Subscription, Task, WeakEntity, Window, canvas, div, prelude::*, px,
 };
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_component::{Icon, Side, Sizable};
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_library::cue::TrackKey;
-use rox_library::lyrics::{self, Line, Lyrics, Subject, active_line, weave_rests};
+use rox_library::lyrics::{
+    self, Backing, Line, Lyrics, Singing, Subject, active_line, weave_rests,
+};
 use rox_panel_api::spin::Spinner;
 use rox_services::lyrics::LyricsTarget;
 use rox_services::player::song_clock;
@@ -45,12 +47,22 @@ const FADE_FLOOR: f32 = 0.15;
 
 const WORD_RISE_SECS: f32 = 0.25;
 
+/// How long an accented word takes to settle into the text color once it has risen.
+const WORD_SETTLE_SECS: f32 = 0.7;
+
 const WORD_RISE: f32 = 0.35;
 
 const OVERSCAN: f32 = 0.5;
 
 /// A wheel notch arrives as three lines.
 const SCROLL_STEP_LINES: f32 = 3.0;
+
+/// How long after the last scroll a browsed sheet goes back to the line being sung.
+const BROWSE_HOLD: Duration = Duration::from_secs(5);
+
+/// A seek reaches the clock a moment after the click. Following again before then would glide
+/// back to the line the song is leaving.
+const SEEK_SETTLE: Duration = Duration::from_millis(500);
 
 const GAP_MIN: f32 = 1.0;
 const GAP_MAX: f32 = 20.0;
@@ -71,6 +83,10 @@ const STACK_LINE: f32 = 1.15;
 
 const TRANSLATION_SIZE: f32 = 0.72;
 const TRANSLATION_SPACING: f32 = 1.4;
+
+/// Background vocals against the line they back.
+const BACKING_SIZE: f32 = 0.75;
+const BACKING_SPACING: f32 = 1.4;
 
 /// How far a voice's colour pulls a line's text toward its hue.
 const VOICE_TINT: f32 = 0.4;
@@ -174,6 +190,22 @@ impl FollowWords {
     }
 }
 
+/// What the wheel does over a synced sheet that follows playback.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WheelAction {
+    #[default]
+    Browse,
+    Seek,
+}
+
+impl WheelAction {
+    /// A saved panel without the key seeks, while a new panel browses.
+    fn unsaved() -> Self {
+        WheelAction::Seek
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LyricsConfig {
@@ -188,10 +220,18 @@ pub struct LyricsConfig {
     pub font_size: f32,
     pub line_spacing: f32,
     pub follow: bool,
+    #[serde(default = "WheelAction::unsaved")]
+    pub wheel: WheelAction,
     pub pre_scroll: bool,
     pub fade_lines: bool,
     pub word_by_word: FollowWords,
     pub word_style: WordStyle,
+    /// The line being sung takes the accent color.
+    #[serde(skip_serializing_if = "is_false")]
+    pub line_accent: bool,
+    /// Build brings each word up in the accent color.
+    #[serde(skip_serializing_if = "is_false")]
+    pub word_accent: bool,
     pub word_dim: f32,
     pub hide_upcoming: bool,
     pub one_line: bool,
@@ -230,10 +270,13 @@ impl Default for LyricsConfig {
             font_size: 18.0,
             line_spacing: 1.9,
             follow: true,
+            wheel: WheelAction::default(),
             pre_scroll: true,
             fade_lines: false,
             word_by_word: FollowWords::default(),
             word_style: WordStyle::default(),
+            line_accent: false,
+            word_accent: false,
             word_dim: 0.6,
             hide_upcoming: false,
             one_line: false,
@@ -346,12 +389,8 @@ pub struct LyricsPanel {
     active_line: Option<usize>,
     asked: Option<Ask>,
     drawn: bool,
-    faded_line: Option<usize>,
-    active_fade: f32,
+    sung: Vec<Sung>,
     turn: Turn,
-    head: Option<usize>,
-    risen: Vec<Option<Instant>>,
-    rise_line: Option<usize>,
     positioned: bool,
     pad: Pixels,
     wrap_scroll: ScrollHandle,
@@ -360,6 +399,8 @@ pub struct LyricsPanel {
     glide_to: Option<usize>,
     last_tick: Instant,
     scroll_accum: f32,
+    /// Set while the view is where the user scrolled it, and follows again when it runs out.
+    browsing: Option<Task<()>>,
     text_scroll: ScrollHandle,
     size_scrub: ScrubState,
     spacing_scrub: ScrubState,
@@ -424,12 +465,8 @@ impl LyricsPanel {
             active_line: None,
             asked: None,
             drawn: false,
-            faded_line: None,
-            active_fade: 1.0,
+            sung: Vec::new(),
             turn: Turn::default(),
-            head: None,
-            risen: Vec::new(),
-            rise_line: None,
             positioned: false,
             pad: px(0.),
             wrap_scroll: ScrollHandle::new(),
@@ -438,6 +475,7 @@ impl LyricsPanel {
             glide_to: None,
             last_tick: Instant::now(),
             scroll_accum: 0.0,
+            browsing: None,
             text_scroll: ScrollHandle::new(),
             size_scrub: ScrubState::default(),
             spacing_scrub: ScrubState::default(),
@@ -557,6 +595,7 @@ impl LyricsPanel {
         self.wrap_scroll.set_offset(Default::default());
         self.text_scroll.set_offset(Default::default());
         self.glide_to = None;
+        self.browsing = None;
     }
 
     fn lyrics_for(&self, subject: &Subject) -> Option<&Arc<Lyrics>> {
@@ -653,6 +692,30 @@ impl LyricsPanel {
         rox_panel_api::openers::lyrics_edit(self.state.clone(), target, cx);
     }
 
+    /// A strip too short for two lines has nothing to read ahead in.
+    fn browsable(&self) -> bool {
+        let line_h = line_height(self.config.font_size, self.config.line_spacing);
+        let rows = fitting_rows(self.wrap_scroll.bounds().size.height, line_h);
+
+        !self.config.one_line && rows.is_some_and(|rows| rows > 1)
+    }
+
+    fn browse(&mut self, hold: Duration, cx: &mut Context<Self>) {
+        self.browsing = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(hold).await;
+            this.update(cx, |this, cx| this.stop_browsing(cx)).ok();
+        }));
+        cx.notify();
+    }
+
+    fn stop_browsing(&mut self, cx: &mut Context<Self>) {
+        self.browsing = None;
+        if self.config.follow {
+            self.glide_to = Some(self.active_line.unwrap_or(0));
+        }
+        cx.notify();
+    }
+
     fn walk_lines(&self, steps: i32) -> Option<f64> {
         let lyrics = self.display_arc()?;
         let timed: Vec<f64> = lyrics.lines.iter().filter_map(|line| line.at).collect();
@@ -692,18 +755,19 @@ impl LyricsPanel {
     }
 
     fn tick_wants(&mut self, cx: &mut Context<Self>) -> Option<Ask> {
+        let blank = || (None, Vec::new(), Vec::new());
         let Some(key) = self.resolved.get(self.config.source, &self.state, cx) else {
-            return (self.loaded.is_some() || self.pending.is_some()).then_some((None, None, None));
+            return (self.loaded.is_some() || self.pending.is_some()).then_some(blank());
         };
         let Some(subject) = self.target(&key, cx).map(|t| t.subject.clone()) else {
-            return (self.loaded.is_some() || self.pending.is_some()).then_some((None, None, None));
+            return (self.loaded.is_some() || self.pending.is_some()).then_some(blank());
         };
 
         if self.loaded.as_ref().map(|(s, ..)| s) != Some(&subject) {
             return (self.pending.as_ref() != Some(&subject)).then_some((
                 Some(subject),
-                None,
-                None,
+                Vec::new(),
+                Vec::new(),
             ));
         }
         let lyrics = self.lyrics_for(&subject).cloned()?;
@@ -713,30 +777,66 @@ impl LyricsPanel {
 
         let lyrics = self.display_lyrics(&lyrics);
         let position = self.playback_position(&key, cx);
-        let active = position.and_then(|secs| active_line(&lyrics, secs));
+        let singing = self.singing(&lyrics, position);
 
         // A paused sheet asks for no frames, so a resume or a seek inside the line wakes the head here.
-        let head = self.head_at(&lyrics.lines, position, active);
-        let behind = active != self.active_line || (head.is_some() && head != self.head);
+        let heads = self.heads_at(&lyrics.lines, position, &singing);
+        let drawn = self.sung.iter().flat_map(Sung::heads);
+        let moved = heads
+            .iter()
+            .zip(drawn)
+            .any(|(head, drawn)| head.is_some() && *head != drawn);
+        let behind = moved || !self.sung.iter().map(|sung| &sung.at).eq(&singing);
 
-        behind.then_some((Some(subject), active, head))
+        behind.then_some((Some(subject), singing, heads))
     }
 
-    /// How far into the active line the singing is, for a line the head follows.
-    fn head_at(
-        &self,
-        lines: &[lyrics::Line],
-        position: Option<f64>,
-        active: Option<usize>,
-    ) -> Option<usize> {
-        let (pos, ix) = (position?, active?);
-        let line = &lines[ix];
-        if !self.config.word_by_word.follows(line) {
-            return None;
+    /// The lines being sung, as far as this panel shows them: One Line at a Time keeps to the
+    /// newest, with no background vocals.
+    fn singing(&self, lyrics: &Lyrics, position: Option<f64>) -> Vec<Singing> {
+        let Some(position) = position else {
+            return Vec::new();
+        };
+
+        let mut singing = lyrics::singing(lyrics, position);
+        if self.config.one_line {
+            let active = active_line(lyrics, position);
+            singing.retain(|now| Some(now.line) == active);
         }
 
-        let until = lines[ix + 1..].iter().find_map(|line| line.at);
-        Some(lyrics::read_head(line, pos, until))
+        if self.config.one_line || !self.extras().backing {
+            singing.retain(|now| now.lit);
+            for now in &mut singing {
+                now.background.clear();
+            }
+        }
+
+        singing
+    }
+
+    /// How far into its words each sung line is, then each of its background rows, for those
+    /// the head follows.
+    fn heads_at(
+        &self,
+        lines: &[Line],
+        position: Option<f64>,
+        singing: &[Singing],
+    ) -> Vec<Option<usize>> {
+        let mut heads = Vec::new();
+        for now in singing {
+            let line = &lines[now.line];
+            let until = lyrics::sung_until(lines, now.line);
+            let head = |row: &Line, sung: bool, until: Option<f64>| {
+                let position = position.filter(|_| sung && self.config.word_by_word.follows(row));
+                position.map(|position| lyrics::read_head(row, position, until))
+            };
+
+            heads.push(head(line, now.lit, until));
+            for (row, state) in line.background.iter().zip(&now.background) {
+                heads.push(head(row, *state != Backing::Off, line.end.or(until)));
+            }
+        }
+        heads
     }
 
     /// Nothing is written until the user confirms a pick.
@@ -801,7 +901,7 @@ impl LyricsPanel {
 
             // An unmark that fails stays quiet, as it always has. Only a failed wipe gets a line.
             cx.update(|cx| match done {
-                Ok(()) => rox_panel_api::openers::lyrics_saved(&subject, cx),
+                Ok(()) => rox_panel_api::openers::lyrics_saved(&subject, &library, cx),
                 Err(_) if !on => {}
                 Err(e) => {
                     let reason = rox_services::tag_errors::describe_lyrics(&e).to_string();
@@ -875,6 +975,7 @@ impl PanelSettings for LyricsPanel {
         cx: &mut Context<Self>,
     ) -> PageBody {
         let rest_on = self.config.intro_rest || self.config.gap_rest;
+        let follow = self.config.follow;
         let (one_line, valign) = (self.config.one_line, self.config.valign);
         PageBody::new().section(Section::bare(q, |rows| {
             let rows = source::source_rows(
@@ -907,6 +1008,24 @@ impl PanelSettings for LyricsPanel {
                     cx,
                 ),
             )
+            .when(follow, |rows| {
+                rows.keyed(
+                    "lyrics-wheel",
+                    &["scroll", "mouse", "seek", "browse", "read ahead"],
+                    panel::choices_shared(
+                        &[
+                            (rox_i18n::t!("lyrics-wheel-browse"), WheelAction::Browse),
+                            (rox_i18n::t!("lyrics-wheel-seek"), WheelAction::Seek),
+                        ],
+                        self.config.wheel,
+                        |this: &mut Self, wheel, cx| {
+                            this.config.wheel = wheel;
+                            cx.notify();
+                        },
+                        cx,
+                    ),
+                )
+            })
             .keyed(
                 "lyrics-always-centered",
                 &["scroll", "pad", "middle"],
@@ -965,6 +1084,30 @@ impl PanelSettings for LyricsPanel {
                     self.config.word_style,
                     |this: &mut Self, style, cx| {
                         this.config.word_style = style;
+                        cx.notify();
+                    },
+                    cx,
+                ),
+            )
+            .keyed(
+                "lyrics-line-accent",
+                &["color", "highlight", "active"],
+                panel::toggle(
+                    self.config.line_accent,
+                    |this: &mut Self, on, cx| {
+                        this.config.line_accent = on;
+                        cx.notify();
+                    },
+                    cx,
+                ),
+            )
+            .keyed(
+                "lyrics-word-accent",
+                &["build", "color", "highlight", "karaoke"],
+                panel::toggle(
+                    self.config.word_accent,
+                    |this: &mut Self, on, cx| {
+                        this.config.word_accent = on;
                         cx.notify();
                     },
                     cx,
@@ -1517,7 +1660,7 @@ impl Panel for LyricsPanel {
     }
 }
 
-type Ask = (Option<Subject>, Option<usize>, Option<usize>);
+type Ask = (Option<Subject>, Vec<Singing>, Vec<Option<usize>>);
 
 fn ask_once(asked: &mut Option<Ask>, drawn: &mut bool, want: Option<Ask>) -> bool {
     let Some(want) = want else {
@@ -1525,8 +1668,8 @@ fn ask_once(asked: &mut Option<Ask>, drawn: &mut bool, want: Option<Ask>) -> boo
         return false;
     };
     let fresh = match asked {
-        Some((subject, line, head)) if *subject == want.0 && *line == want.1 => {
-            *head != want.2 && *drawn
+        Some((subject, singing, heads)) if *subject == want.0 && *singing == want.1 => {
+            *heads != want.2 && *drawn
         }
         _ => true,
     };
@@ -1765,34 +1908,14 @@ impl LyricsPanel {
         let one_line = self.config.one_line;
 
         let still = rox_core::settings::reduce_motion();
-        let fades = self.config.fade_lines && !still;
-        if fades {
-            if self.faded_line != active {
-                self.faded_line = active;
-                self.active_fade = 0.0;
-            }
-            if self.active_fade < 1.0 {
-                self.active_fade = (self.active_fade + dt / FADE_SECS).min(1.0);
-                animating |= self.active_fade < 1.0;
-            }
-        } else {
-            self.active_fade = 1.0;
-        }
-
-        self.head = self.head_at(&lyrics.lines, position, active);
-
-        animating |= self.state.player.read(cx).is_playing()
-            && match (self.head, active) {
-                (Some(head), Some(ix)) => head < lyrics.lines[ix].text.len(),
-                _ => false,
-            };
-        animating |= self.track_rise(&lyrics, active, still);
+        animating |= self.follow_singing(&lyrics, position, dt, still, cx);
 
         self.pad = self.pad_height(line_height(self.config.font_size, self.config.line_spacing));
 
         if one_line {
             self.glide_to = None;
         } else if self.config.follow
+            && self.browsing.is_none()
             && let Some(active) = active
         {
             self.glide_to = Some(active);
@@ -1836,6 +1959,10 @@ impl LyricsPanel {
 
         let only = one_line.then(|| self.turn.shown.map_or(0..0, |ix| ix..ix + 1));
         let rows = self.line_rows(only, false, cx);
+        let wheel_rests = self.config.follow
+            && self.positioned
+            && self.config.wheel == WheelAction::Browse
+            && !self.browsable();
         let lines = if one_line {
             // A new line rises into place and fades in while the last one rises out, by the
             // distance and on the curve the scrolling list moves a line.
@@ -1877,6 +2004,7 @@ impl LyricsPanel {
                 .id("lyrics-lines")
                 .size_full()
                 .overflow_y_scroll()
+                .when(wheel_rests, |d| d.overflow_hidden())
                 .track_scroll(&self.wrap_scroll)
                 .flex()
                 .flex_col()
@@ -1897,6 +2025,15 @@ impl LyricsPanel {
                     ScrollDelta::Pixels(pixels) => f32::from(pixels.y) / 20.0,
                 };
                 if lines == 0.0 {
+                    return;
+                }
+
+                // The list scrolls itself ahead of this handler, so a glide in progress lets go of it.
+                if this.config.wheel == WheelAction::Browse {
+                    if this.browsable() {
+                        this.glide_to = None;
+                        this.browse(BROWSE_HOLD, cx);
+                    }
                     return;
                 }
 
@@ -1921,21 +2058,69 @@ impl LyricsPanel {
             .child(lines)
     }
 
-    fn track_rise(&mut self, lyrics: &Lyrics, active: Option<usize>, still: bool) -> bool {
-        let (Some(head), Some(ix), WordStyle::Build) = (self.head, active, self.config.word_style)
-        else {
-            self.rise_line = None;
-            self.risen.clear();
-            return false;
+    /// Moves every sung line's fade, heads and rising words on, and says whether any of them
+    /// still needs frames.
+    fn follow_singing(
+        &mut self,
+        lyrics: &Lyrics,
+        position: Option<f64>,
+        dt: f32,
+        still: bool,
+        cx: &App,
+    ) -> bool {
+        let singing = self.singing(lyrics, position);
+        let mut heads = self.heads_at(&lyrics.lines, position, &singing).into_iter();
+
+        let playing = self.state.player.read(cx).is_playing();
+        let fades = self.config.fade_lines && !still;
+        let build = self.config.word_style == WordStyle::Build;
+        let ruby = self.extras().ruby && !self.config.one_line;
+        let lasting = match self.config.word_accent {
+            true => WORD_RISE_SECS + WORD_SETTLE_SECS,
+            false => WORD_RISE_SECS,
         };
 
-        let pieces = rise_pieces(&lyrics.lines[ix], self.extras().0 && !self.config.one_line);
-        if self.rise_line != Some(ix) || self.risen.len() != pieces.len() {
-            self.rise_line = Some(ix);
-            self.risen = vec![None; pieces.len()];
+        let mut animating = false;
+        let mut last = std::mem::take(&mut self.sung);
+        for now in singing {
+            let line = &lyrics.lines[now.line];
+            let mut sung = match last.iter().position(|sung| sung.at.line == now.line) {
+                Some(ix) => last.swap_remove(ix),
+                None => Sung::default(),
+            };
+
+            if !fades {
+                sung.fade = 1.0;
+            } else if !now.lit {
+                sung.fade = 0.0;
+            } else if sung.fade < 1.0 {
+                sung.fade = (sung.fade + dt / FADE_SECS).min(1.0);
+                animating |= sung.fade < 1.0;
+            }
+
+            // A background row that hasn't come in yet has nothing to move until the clock
+            // says it's sung.
+            let states = now.background.iter().map(|state| *state == Backing::Sung);
+            let rows = line.background.iter().zip(states);
+
+            sung.rows
+                .resize_with(1 + now.background.len(), Default::default);
+            for (words, (row, moves)) in sung
+                .rows
+                .iter_mut()
+                .zip(std::iter::once((line, true)).chain(rows))
+            {
+                words.head = heads.next().flatten();
+                animating |=
+                    playing && moves && words.head.is_some_and(|head| head < row.text.len());
+                animating |= words.track_rise(row, build, ruby, lasting) && !still;
+            }
+
+            sung.at = now;
+            self.sung.push(sung);
         }
 
-        stamp_rise(&mut self.risen, &pieces, head, Instant::now()) && !still
+        animating
     }
 
     /// The handle records bounds during prepaint, before the scroll offset applies. Don't
@@ -1948,19 +2133,20 @@ impl LyricsPanel {
         panel::glide_target_at(&self.wrap_scroll, Axis::Vertical, origin, item.size.height)
     }
 
-    /// Readings and translations on the scrolling face, each dropped where the panel is too
-    /// short to hold one whole row with it, as in a strip beside the transport.
-    fn extras(&self) -> (bool, bool) {
-        let (ruby, translation) = extras_fit(
+    /// Readings, translations and background vocals on the scrolling face, each dropped where
+    /// the panel is too short to hold one whole row with it, as in a strip beside the transport.
+    fn extras(&self) -> Extras {
+        let fit = extras_fit(
             f32::from(self.wrap_scroll.bounds().size.height),
             self.config.font_size,
             self.config.line_spacing,
         );
 
-        (
-            self.config.furigana && ruby,
-            self.config.translations && translation,
-        )
+        Extras {
+            ruby: self.config.furigana && fit.ruby,
+            translation: self.config.translations && fit.translation,
+            backing: fit.backing,
+        }
     }
 
     fn pad_height(&self, line_h: f32) -> Pixels {
@@ -2067,14 +2253,16 @@ impl LyricsPanel {
             true => Some(range.start),
             false => self.active_line,
         };
+        let sung_rows = match outgoing {
+            true => Vec::new(),
+            false => self.sung.clone(),
+        };
         let align = self.config.align;
         let text_align = text_align(align);
         let font = self.config.font_size;
         let line_h = line_height(font, spacing);
         let clamp = line_box.and_then(|height| fitting_rows(height, line_h));
-        let fade = if outgoing { 1.0 } else { self.active_fade };
         let fade_lines = self.config.fade_lines;
-        let head = if outgoing { None } else { self.head };
         let word_style = self.config.word_style;
         let word_dim = self.config.word_dim;
         let wrap = self.config.wrap_lines;
@@ -2084,10 +2272,10 @@ impl LyricsPanel {
         let rest_mark = self.config.rest_mark.str();
 
         // One Line at a Time shows the base text alone.
-        let (ruby_on, translations_on) = self.extras();
-        let ruby_on = rich && ruby_on;
+        let extras = self.extras();
+        let ruby_on = rich && extras.ruby;
         let languages = lyrics.languages();
-        let lang = match rich && translations_on {
+        let lang = match rich && extras.translation {
             true => shown_language(&languages, self.config.translation.as_deref()),
             false => None,
         };
@@ -2096,7 +2284,18 @@ impl LyricsPanel {
             false => Vec::new(),
         };
 
-        let falloff_from = active.or_else(|| {
+        // Read from the middle of the view, a line scrolled to isn't dimmed for its distance from
+        // the one being sung.
+        let browsed = self.browsing.as_ref().and_then(|_| {
+            let view = self.wrap_scroll.bounds().size.height;
+            middle_line(
+                &self.heights,
+                self.pad,
+                view / 2.0 - self.wrap_scroll.offset().y,
+            )
+        });
+        let browsing = self.browsing.is_some();
+        let falloff_from = browsed.or(active).or_else(|| {
             positioned.then(|| {
                 lyrics
                     .lines
@@ -2108,7 +2307,7 @@ impl LyricsPanel {
 
         let now = Instant::now();
         let still = rox_core::settings::reduce_motion();
-        let lifts: Vec<f32> = self.risen.iter().map(|at| lift(*at, now, still)).collect();
+        let glowing = self.config.word_accent && !still;
 
         let heights = std::mem::take(&mut self.heights);
         let rows = range
@@ -2122,122 +2321,123 @@ impl LyricsPanel {
                 let line = &lyrics.lines[ix];
                 let at = line.at;
                 let is_active = Some(ix) == active;
-                let text = &line.text;
-                let running = is_active && !text.is_empty();
+                let sung_now = sung_rows.iter().find(|sung| sung.at.line == ix);
+                let is_lit = outgoing || sung_now.is_some_and(|sung| sung.at.lit);
 
                 let tint = voice_tint(&voices, line.voice.as_deref());
                 let tinted =
                     |color: Rgba| tint.map_or(color, |hue| palette::mix(color, hue, VOICE_TINT));
-                let unsung = palette::mix(
-                    tinted(palette::text_bright()),
-                    palette::text_muted_opaque(),
-                    word_dim,
-                );
+                let sung = tinted(match self.config.line_accent {
+                    true => palette::accent(),
+                    false => palette::text_bright(),
+                });
+                let unsung = palette::mix(sung, palette::text_muted_opaque(), word_dim);
                 let with_ruby = ruby_on && !line.ruby.is_empty();
                 let translation = lang
                     .and_then(|lang| line.translation(lang))
                     .filter(|translation| !translation.text.is_empty());
 
-                let content: AnyElement = match (running.then_some(head).flatten(), word_style) {
-                    (head, style) if with_ruby => ruby_line(
-                        line,
-                        head,
-                        style,
-                        &lifts,
-                        &RubyLook {
-                            font,
-                            wrap,
-                            align,
-                            unsung,
-                        },
-                    ),
-
-                    // Bare in the flex row the text takes its unwrapped width and runs past the panel.
-                    (Some(head), WordStyle::Fill) => div()
-                        .max_w_full()
-                        .when(!wrap, |d| d.truncate())
-                        .child(gpui::StyledText::new(text.clone()).with_highlights([(
-                            head..text.len(),
-                            gpui::HighlightStyle {
-                                color: Some(unsung.into()),
-                                ..Default::default()
-                            },
-                        )]))
-                        .into_any_element(),
-
-                    (Some(_), WordStyle::Build) => {
-                        let rise = font * WORD_RISE;
-                        // The words are flex items, so text_align can't reach them. Justify aligns each line.
-                        justify(div().max_w_full().flex().flex_row().flex_wrap(), align)
-                            .children({
-                                let lifts = &lifts;
-                                let mut p = 0;
-                                let words = word_pieces(text, &line.words);
-                                let final_word = words.len().saturating_sub(1);
-                                words.into_iter().enumerate().map(move |(w, pieces)| {
-                                    let last = pieces.len() - 1;
-                                    let row: Vec<_> = pieces
-                                        .into_iter()
-                                        .enumerate()
-                                        .map(|(ix, piece)| {
-                                            let opacity = lifts.get(p).copied().unwrap_or(1.0);
-                                            p += 1;
-
-                                            let gap = if ix == last && w != final_word {
-                                                "\u{a0}"
-                                            } else {
-                                                ""
-                                            };
-                                            div()
-                                                .relative()
-                                                .top(px((1.0 - opacity) * rise))
-                                                .opacity(opacity)
-                                                .child(SharedString::from(format!(
-                                                    "{}{gap}",
-                                                    &text[piece]
-                                                )))
-                                        })
-                                        .collect();
-                                    div().flex().flex_row().children(row)
-                                })
-                            })
-                            .into_any_element()
-                    }
-
-                    _ => div()
-                        .max_w_full()
-                        .when(!wrap, |d| d.truncate())
-                        .child(if text.is_empty() {
-                            SharedString::from(rest_mark)
-                        } else {
-                            SharedString::from(text.clone())
-                        })
-                        .into_any_element(),
+                let look = LineLook {
+                    font,
+                    wrap,
+                    align,
+                    style: word_style,
+                    sung,
+                    unsung,
                 };
-                let under = tinted(match is_active {
+
+                let backing: &[Line] = match rich && extras.backing {
+                    true => &line.background,
+                    false => &[],
+                };
+                let backed = sung_now
+                    .is_some_and(|sung| sung.at.background.iter().any(|row| *row != Backing::Off));
+
+                // Dims the line alone when only its background vocals are still being sung.
+                let away = falloff(dim, dim_edge, falloff_from, ix);
+                let aside = match backed && !is_lit {
+                    true => away,
+                    false => 1.0,
+                };
+
+                let words = sung_now
+                    .and_then(|sung| sung.rows.first())
+                    .map(|words| words.look(now, still, glowing))
+                    .unwrap_or_default();
+                let mark = match backing.is_empty() {
+                    true => rest_mark,
+                    false => "",
+                };
+                let content = line_text(line, &words, with_ruby, mark, &look);
+                let content = match aside < 1.0 {
+                    true => div()
+                        .max_w_full()
+                        .opacity(aside)
+                        .child(content)
+                        .into_any_element(),
+                    false => content,
+                };
+
+                let mut under = tinted(match is_lit {
                     true => palette::text_muted(),
                     false => palette::text_faint(),
                 });
-                let content = match with_ruby || translation.is_some() {
-                    true => stacked(content, translation, font, line_h, wrap, align, under),
+                under.a *= aside;
+
+                let backing_h: f32 = backing
+                    .iter()
+                    .map(|row| backing_height(font, ruby_on && !row.ruby.is_empty()))
+                    .sum();
+                let backing: Vec<AnyElement> = backing
+                    .iter()
+                    .enumerate()
+                    .map(|(row_ix, row)| {
+                        let state = sung_now
+                            .and_then(|sung| sung.at.background.get(row_ix).copied())
+                            .unwrap_or(Backing::Off);
+                        let words = sung_now
+                            .and_then(|sung| sung.rows.get(row_ix + 1))
+                            .map(|words| words.look(now, still, glowing))
+                            .unwrap_or_default();
+                        backing_row(row, state, &words, ruby_on, &look)
+                    })
+                    .collect();
+
+                let content = match with_ruby || translation.is_some() || !backing.is_empty() {
+                    true => stacked(
+                        content,
+                        translation,
+                        backing,
+                        font,
+                        line_h,
+                        wrap,
+                        align,
+                        under,
+                    ),
                     false => content,
                 };
-                let fixed_h = row_height(font, line_h, with_ruby, translation.is_some());
+                let fixed_h =
+                    row_height(font, line_h, with_ruby, translation.is_some()) + backing_h;
 
+                // Browsing shows the lines ahead: they're what it's for.
                 let upcoming = self.config.hide_upcoming
+                    && !browsing
                     && positioned
                     && active.is_none_or(|active| ix > active);
 
                 let opacity = if upcoming {
                     0.0
-                } else if is_active {
+                } else if is_lit {
                     if fade_lines {
+                        let fade = sung_now.map_or(1.0, |sung| sung.fade);
                         FADE_FLOOR + (1.0 - FADE_FLOOR) * fade
                     } else {
                         1.0
                     }
+                } else if backed {
+                    1.0
                 } else {
-                    falloff(dim, dim_edge, falloff_from, ix)
+                    away
                 };
 
                 let row = justify(
@@ -2262,11 +2462,11 @@ impl LyricsPanel {
                     d.text_ellipsis()
                 })
                 .opacity(opacity)
-                .text_color(tinted(if is_active {
-                    palette::text_bright()
+                .text_color(if is_lit {
+                    sung
                 } else {
-                    palette::text_muted()
-                }))
+                    tinted(palette::text_muted())
+                })
                 .child(content);
 
                 let row = row.when_some(at.filter(|_| !is_active), |d, at| {
@@ -2282,9 +2482,19 @@ impl LyricsPanel {
                             MouseButton::Left,
                             cx.listener(move |this, _, _, cx| {
                                 this.state.player.read(cx).seek_to(at);
+                                if this.browsing.is_some() {
+                                    this.glide_to = Some(ix);
+                                    this.browse(SEEK_SETTLE, cx);
+                                }
                                 cx.notify();
                             }),
                         )
+                });
+                let row = row.when(is_active && browsing, |d| {
+                    d.on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| this.stop_browsing(cx)),
+                    )
                 });
                 row.into_any_element()
             })
@@ -2330,13 +2540,19 @@ impl LyricsPanel {
             .line_height(px(font * spacing))
             .text_color(palette::text())
             .children(lyrics.lines.iter().map(|line| {
-                if line.text.is_empty() {
+                if line.text.is_empty() && line.background.is_empty() {
                     div().h(px(font * spacing * 0.5))
                 } else {
                     div()
                         .w_full()
                         .text_align(text_align)
                         .child(SharedString::from(line.text.clone()))
+                        .children(line.background.iter().map(|row| {
+                            div()
+                                .text_size(px(font * BACKING_SIZE))
+                                .text_color(palette::text_muted())
+                                .child(SharedString::from(row.text.clone()))
+                        }))
                 }
             }));
         let title = self.config.show_title.then(|| self.track_name(key, cx));
@@ -2380,6 +2596,61 @@ impl LyricsPanel {
     }
 }
 
+/// One row's words as they're drawn: how far the head has come and when each piece rose.
+#[derive(Clone, Default)]
+struct Words {
+    head: Option<usize>,
+    risen: Vec<Option<Instant>>,
+}
+
+impl Words {
+    fn track_rise(&mut self, row: &Line, build: bool, ruby: bool, lasting: f32) -> bool {
+        let Some(head) = self.head.filter(|_| build) else {
+            self.risen.clear();
+            return false;
+        };
+
+        let pieces = rise_pieces(row, ruby);
+        if self.risen.len() != pieces.len() {
+            self.risen = vec![None; pieces.len()];
+        }
+
+        stamp_rise(&mut self.risen, &pieces, head, Instant::now(), lasting)
+    }
+
+    fn look(&self, now: Instant, still: bool, glowing: bool) -> WordsLook {
+        WordsLook {
+            head: self.head,
+            lifts: self.risen.iter().map(|at| lift(*at, now, still)).collect(),
+            glows: match glowing {
+                true => self.risen.iter().map(|at| glow(*at, now)).collect(),
+                false => Vec::new(),
+            },
+        }
+    }
+}
+
+#[derive(Default)]
+struct WordsLook {
+    head: Option<usize>,
+    lifts: Vec<f32>,
+    glows: Vec<f32>,
+}
+
+/// A line being sung as it's drawn. `rows` is the line's own words, then each background row's.
+#[derive(Clone, Default)]
+struct Sung {
+    at: Singing,
+    fade: f32,
+    rows: Vec<Words>,
+}
+
+impl Sung {
+    fn heads(&self) -> impl Iterator<Item = Option<usize>> {
+        self.rows.iter().map(|words| words.head)
+    }
+}
+
 fn falloff(dim: f32, edge: DimEdge, active: Option<usize>, ix: usize) -> f32 {
     let Some(active) = active else {
         return 1.0;
@@ -2388,6 +2659,18 @@ fn falloff(dim: f32, edge: DimEdge, active: Option<usize>, ix: usize) -> f32 {
         return 1.0;
     }
     curve::falloff(dim, ix.abs_diff(active) as u32)
+}
+
+/// The line `at` falls on, down a sheet of these row heights under `pad`.
+fn middle_line(heights: &[Pixels], pad: Pixels, at: Pixels) -> Option<usize> {
+    let mut bottom = pad;
+    heights
+        .iter()
+        .position(|height| {
+            bottom += *height;
+            bottom > at
+        })
+        .or(heights.len().checked_sub(1))
 }
 
 // A line wrapped taller than the panel ends in an ellipsis rather than in cut glyphs.
@@ -2552,22 +2835,131 @@ fn ruby_runs(text: &str, ruby: &[lyrics::Ruby]) -> Vec<(Range<usize>, Option<usi
         .collect()
 }
 
-struct RubyLook {
+struct LineLook {
     font: f32,
     wrap: bool,
     align: Align,
+    style: WordStyle,
+    sung: Rgba,
     unsung: Rgba,
+}
+
+/// A row's words, with the head running through them when it follows the row.
+fn line_text(
+    line: &Line,
+    words: &WordsLook,
+    with_ruby: bool,
+    mark: &'static str,
+    look: &LineLook,
+) -> AnyElement {
+    if with_ruby {
+        return ruby_line(line, words, look);
+    }
+
+    let text = &line.text;
+    match (words.head.filter(|_| !text.is_empty()), look.style) {
+        // Bare in the flex row the text takes its unwrapped width and runs past the panel.
+        (Some(head), WordStyle::Fill) => div()
+            .max_w_full()
+            .when(!look.wrap, |d| d.truncate())
+            .child(gpui::StyledText::new(text.clone()).with_highlights([(
+                head..text.len(),
+                gpui::HighlightStyle {
+                    color: Some(look.unsung.into()),
+                    ..Default::default()
+                },
+            )]))
+            .into_any_element(),
+
+        (Some(_), WordStyle::Build) => {
+            let rise = look.font * WORD_RISE;
+            // The words are flex items, so text_align can't reach them. Justify aligns each line.
+            justify(div().max_w_full().flex().flex_row().flex_wrap(), look.align)
+                .children({
+                    let (lifts, glows) = (&words.lifts, &words.glows);
+                    let mut p = 0;
+                    let spans = word_pieces(text, &line.words);
+                    let final_word = spans.len().saturating_sub(1);
+                    spans.into_iter().enumerate().map(move |(w, pieces)| {
+                        let last = pieces.len() - 1;
+                        let row: Vec<_> = pieces
+                            .into_iter()
+                            .enumerate()
+                            .map(|(ix, piece)| {
+                                let opacity = lifts.get(p).copied().unwrap_or(1.0);
+                                let color = word_color(glows, p, look.sung);
+                                p += 1;
+
+                                let gap = if ix == last && w != final_word {
+                                    "\u{a0}"
+                                } else {
+                                    ""
+                                };
+                                div()
+                                    .relative()
+                                    .top(px((1.0 - opacity) * rise))
+                                    .opacity(opacity)
+                                    .when_some(color, |d, color| d.text_color(color))
+                                    .child(SharedString::from(format!("{}{gap}", &text[piece])))
+                            })
+                            .collect();
+                        div().flex().flex_row().children(row)
+                    })
+                })
+                .into_any_element()
+        }
+
+        _ => div()
+            .max_w_full()
+            .when(!look.wrap, |d| d.truncate())
+            .child(if text.is_empty() {
+                SharedString::from(mark)
+            } else {
+                SharedString::from(text.clone())
+            })
+            .into_any_element(),
+    }
+}
+
+/// A background row under its line, smaller, and lit by its own times.
+fn backing_row(
+    row: &Line,
+    state: Backing,
+    words: &WordsLook,
+    ruby_on: bool,
+    look: &LineLook,
+) -> AnyElement {
+    let look = LineLook {
+        font: look.font * BACKING_SIZE,
+        ..*look
+    };
+
+    // The head paints what it hasn't reached yet itself.
+    let color = match state {
+        Backing::Off => None,
+        Backing::Waiting if words.head.is_none() => Some(look.unsung),
+        Backing::Waiting | Backing::Sung => Some(look.sung),
+    };
+
+    div()
+        .max_w_full()
+        .text_size(px(look.font))
+        .line_height(px(look.font * BACKING_SPACING))
+        .when_some(color, |d, color| d.text_color(color))
+        .child(line_text(
+            row,
+            words,
+            ruby_on && !row.ruby.is_empty(),
+            "",
+            &look,
+        ))
+        .into_any_element()
 }
 
 /// Every piece keeps a reading row, empty or not, so the bases share a baseline however the
 /// line wraps.
-fn ruby_line(
-    line: &Line,
-    head: Option<usize>,
-    style: WordStyle,
-    lifts: &[f32],
-    look: &RubyLook,
-) -> AnyElement {
+fn ruby_line(line: &Line, words: &WordsLook, look: &LineLook) -> AnyElement {
+    let (head, style) = (words.head, look.style);
     let reading_h = look.font * RUBY_ROW;
     let base_h = look.font * STACK_LINE;
     let rise = look.font * WORD_RISE;
@@ -2585,11 +2977,11 @@ fn ruby_line(
 
             // Fill dims what the head hasn't reached; Build hides it until it rises.
             let filling = style == WordStyle::Fill && head.is_some();
-            let sung = head.map_or(range.len(), |head| {
+            let reached = head.map_or(range.len(), |head| {
                 head.saturating_sub(range.start).min(range.len())
             });
-            let base = if filling && sung > 0 && sung < range.len() {
-                let cut = shown(&text[range.start..range.start + sung]).len();
+            let base = if filling && reached > 0 && reached < range.len() {
+                let cut = shown(&text[range.start..range.start + reached]).len();
                 let len = piece.len();
                 gpui::StyledText::new(piece)
                     .with_highlights([(
@@ -2608,7 +3000,7 @@ fn ruby_line(
                 .flex()
                 .flex_col()
                 .items_center()
-                .when(filling && sung == 0, |d| d.text_color(look.unsung))
+                .when(filling && reached == 0, |d| d.text_color(look.unsung))
                 .child(
                     div()
                         .h(px(reading_h))
@@ -2626,11 +3018,14 @@ fn ruby_line(
 
             match (head, style) {
                 (Some(_), WordStyle::Build) => {
-                    let opacity = lifts.get(ix).copied().unwrap_or(1.0);
+                    let opacity = words.lifts.get(ix).copied().unwrap_or(1.0);
                     column
                         .relative()
                         .top(px((1.0 - opacity) * rise))
                         .opacity(opacity)
+                        .when_some(word_color(&words.glows, ix, look.sung), |d, color| {
+                            d.text_color(color)
+                        })
                 }
                 _ => column,
             }
@@ -2654,9 +3049,11 @@ fn stack_pad(font: f32, line_h: f32) -> f32 {
     ((line_h - font * STACK_LINE) / 2.0).max(0.0)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn stacked(
     content: AnyElement,
     translation: Option<&lyrics::Translation>,
+    backing: Vec<AnyElement>,
     font: f32,
     line_h: f32,
     wrap: bool,
@@ -2667,22 +3064,32 @@ fn stacked(
         .py(px(stack_pad(font, line_h)))
         .line_height(px(font * STACK_LINE))
         .child(content);
-    let Some(translation) = translation else {
-        return column.into_any_element();
+    let size = font * TRANSLATION_SIZE;
+
+    column
+        .when_some(translation, |d, translation| {
+            d.child(
+                div()
+                    .max_w_full()
+                    .text_size(px(size))
+                    .line_height(px(size * TRANSLATION_SPACING))
+                    .text_color(color)
+                    .when(!wrap, |d| d.truncate())
+                    .child(SharedString::from(translation.text.clone())),
+            )
+        })
+        .children(backing)
+        .into_any_element()
+}
+
+/// What a background row adds under its line.
+fn backing_height(font: f32, ruby: bool) -> f32 {
+    let spacing = match ruby {
+        true => RUBY_ROW + STACK_LINE,
+        false => BACKING_SPACING,
     };
 
-    let size = font * TRANSLATION_SIZE;
-    column
-        .child(
-            div()
-                .max_w_full()
-                .text_size(px(size))
-                .line_height(px(size * TRANSLATION_SPACING))
-                .text_color(color)
-                .when(!wrap, |d| d.truncate())
-                .child(SharedString::from(translation.text.clone())),
-        )
-        .into_any_element()
+    font * BACKING_SIZE * spacing
 }
 
 /// A row's height with Wrap Lines off, where it can't grow to fit what it holds. A stacked
@@ -2701,14 +3108,25 @@ fn row_height(font: f32, line_h: f32, ruby: bool, translation: bool) -> f32 {
     line_h.max(font * STACK_LINE) + reading + under
 }
 
-/// Whether readings and translations each fit a panel this tall. Before the first layout
-/// there's no height to go on, so both show.
-fn extras_fit(room: f32, font: f32, spacing: f32) -> (bool, bool) {
-    let line_h = line_height(font, spacing);
-    let fits =
-        |ruby, translation| room <= 0.0 || row_height(font, line_h, ruby, translation) <= room;
+/// What a line shows besides its words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct Extras {
+    ruby: bool,
+    translation: bool,
+    backing: bool,
+}
 
-    (fits(true, false), fits(false, true))
+/// Whether readings, translations and background vocals each fit a panel this tall. Before the
+/// first layout there's no height to go on, so all of them show.
+fn extras_fit(room: f32, font: f32, spacing: f32) -> Extras {
+    let line_h = line_height(font, spacing);
+    let fits = |height: f32| room <= 0.0 || height <= room;
+
+    Extras {
+        ruby: fits(row_height(font, line_h, true, false)),
+        translation: fits(row_height(font, line_h, false, true)),
+        backing: fits(row_height(font, line_h, false, false) + backing_height(font, false)),
+    }
 }
 
 /// The translation a sheet shows: the one picked when it carries it, else its first.
@@ -2803,6 +3221,7 @@ fn stamp_rise(
     spans: &[Range<usize>],
     head: usize,
     now: Instant,
+    lasting: f32,
 ) -> bool {
     let mut moving = false;
     for (span, at) in spans.iter().zip(risen.iter_mut()) {
@@ -2812,7 +3231,7 @@ fn stamp_rise(
         }
 
         let since = *at.get_or_insert(now);
-        moving |= rise(now.duration_since(since).as_secs_f32()) < 1.0;
+        moving |= now.duration_since(since).as_secs_f32() < lasting;
     }
     moving
 }
@@ -2828,6 +3247,24 @@ fn lift(at: Option<Instant>, now: Instant, still: bool) -> f32 {
 fn rise(elapsed: f32) -> f32 {
     let t = (elapsed / WORD_RISE_SECS).clamp(0.0, 1.0);
     1.0 - (1.0 - t).powi(3)
+}
+
+/// How much of the accent a word still shows: all of it while it rises, then easing away.
+fn glow(at: Option<Instant>, now: Instant) -> f32 {
+    let Some(at) = at else {
+        return 1.0;
+    };
+
+    let settling = now.duration_since(at).as_secs_f32() - WORD_RISE_SECS;
+    let t = (settling / WORD_SETTLE_SECS).clamp(0.0, 1.0);
+    1.0 - t * t * (3.0 - 2.0 * t)
+}
+
+/// None where a word has settled, which leaves it the line's color.
+fn word_color(glows: &[f32], ix: usize, settled: Rgba) -> Option<Rgba> {
+    let glow = glows.get(ix).copied().filter(|glow| *glow > 0.0)?;
+
+    Some(palette::mix(settled, palette::accent(), glow))
 }
 
 fn sheet(text: String) -> Lyrics {
@@ -2861,9 +3298,17 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
+    fn lit(line: usize) -> Singing {
+        Singing {
+            line,
+            lit: true,
+            background: Vec::new(),
+        }
+    }
+
     #[test]
     fn a_panel_that_never_draws_asks_once_per_change() {
-        let line = |ix| Some((None, Some(ix), None));
+        let line = |ix| Some((None, vec![lit(ix)], vec![None]));
         let (mut asked, mut drawn) = (None, false);
 
         assert!(ask_once(&mut asked, &mut drawn, line(1)));
@@ -2881,7 +3326,7 @@ mod tests {
 
     #[test]
     fn a_hidden_panel_asks_once_per_line_not_per_character() {
-        let at = |line, head| Some((None, Some(line), Some(head)));
+        let at = |line, head| Some((None, vec![lit(line)], vec![Some(head)]));
         let (mut asked, mut drawn) = (None, false);
 
         assert!(ask_once(&mut asked, &mut drawn, at(1, 0)));
@@ -2968,6 +3413,38 @@ mod tests {
     }
 
     #[test]
+    fn a_new_panel_browses_and_one_saved_without_the_wheel_seeks() {
+        assert_eq!(LyricsConfig::default().wheel, WheelAction::Browse);
+
+        let saved: LyricsConfig =
+            serde_json::from_value(serde_json::json!({ "follow": true })).unwrap();
+        assert_eq!(saved.wheel, WheelAction::Seek);
+
+        for wheel in [WheelAction::Browse, WheelAction::Seek] {
+            let dump = serde_json::to_value(LyricsConfig {
+                wheel,
+                ..LyricsConfig::default()
+            })
+            .unwrap();
+            let read: LyricsConfig = serde_json::from_value(dump).unwrap();
+            assert_eq!(read.wheel, wheel);
+        }
+    }
+
+    #[test]
+    fn the_middle_line_is_the_one_under_the_point() {
+        let heights = [px(20.), px(40.), px(20.)];
+        let at = |y: f32| middle_line(&heights, px(100.), px(y));
+
+        assert_eq!(at(0.), Some(0));
+        assert_eq!(at(119.), Some(0));
+        assert_eq!(at(120.), Some(1));
+        assert_eq!(at(165.), Some(2));
+        assert_eq!(at(500.), Some(2));
+        assert_eq!(middle_line(&[], px(100.), px(0.)), None);
+    }
+
+    #[test]
     fn the_search_button_starts_off_and_a_saved_choice_survives() {
         assert!(!LyricsConfig::default().search_button);
 
@@ -3034,7 +3511,7 @@ mod tests {
         let spans = word_spans("slow sung line");
         let mut risen = vec![None; spans.len()];
         assert!(
-            stamp_rise(&mut risen, &spans, 1, now),
+            stamp_rise(&mut risen, &spans, 1, now, WORD_RISE_SECS),
             "still moving with motion on"
         );
     }
@@ -3143,18 +3620,40 @@ mod tests {
         let mut risen = vec![None; spans.len()];
         let start = Instant::now();
 
-        assert!(stamp_rise(&mut risen, &spans, 1, start));
+        assert!(stamp_rise(&mut risen, &spans, 1, start, WORD_RISE_SECS));
         assert_eq!(risen[0], Some(start));
         assert!(risen[1..].iter().all(Option::is_none));
 
         let later = start + std::time::Duration::from_secs_f32(WORD_RISE_SECS * 2.0);
-        assert!(!stamp_rise(&mut risen, &spans, 1, later));
+        assert!(!stamp_rise(&mut risen, &spans, 1, later, WORD_RISE_SECS));
         assert_eq!(risen[0], Some(start));
 
-        assert!(stamp_rise(&mut risen, &spans, 6, later));
+        assert!(stamp_rise(&mut risen, &spans, 6, later, WORD_RISE_SECS));
         assert_eq!(risen[1], Some(later));
-        assert!(!stamp_rise(&mut risen, &spans, 0, later));
+        assert!(!stamp_rise(&mut risen, &spans, 0, later, WORD_RISE_SECS));
         assert!(risen.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn each_sung_row_builds_its_own_words() {
+        let (lines, _) = lyrics::parse(
+            "[00:01.00]<00:01.00>one <00:02.00>two<00:05.00>\n[bg:<00:03.00>ooh <00:04.00>ahh<00:06.00>]\n",
+        );
+        let (line, row) = (&lines[0], &lines[0].background[0]);
+        let mut words = [Words::default(), Words::default()];
+        words[0].head = Some(lyrics::read_head(line, 3.5, None));
+        words[1].head = Some(lyrics::read_head(row, 3.5, None));
+
+        assert!(words[0].track_rise(line, true, false, WORD_RISE_SECS));
+        assert!(words[1].track_rise(row, true, false, WORD_RISE_SECS));
+        let risen =
+            |words: &Words| -> Vec<bool> { words.risen.iter().map(Option::is_some).collect() };
+        assert_eq!(risen(&words[0]), [true, true]);
+        assert_eq!(risen(&words[1]), [true, false]);
+
+        // Fill keeps no words waiting to rise.
+        assert!(!words[1].track_rise(row, false, false, WORD_RISE_SECS));
+        assert!(words[1].risen.is_empty());
     }
 
     fn pieces_of(sheet: &str) -> (String, Vec<Vec<String>>) {
@@ -3186,7 +3685,13 @@ mod tests {
             .flatten()
             .collect();
         let mut risen = vec![None; flat.len()];
-        assert!(stamp_rise(&mut risen, &flat, 3, Instant::now()));
+        assert!(stamp_rise(
+            &mut risen,
+            &flat,
+            3,
+            Instant::now(),
+            WORD_RISE_SECS
+        ));
         assert!(risen[0].is_some());
         assert!(risen[1..].iter().all(Option::is_none));
     }
@@ -3342,12 +3847,37 @@ mod tests {
     #[test]
     fn a_short_panel_drops_the_rows_it_cant_hold() {
         // The Default layout's Now Playing strip: 40 px, 12.92 px text at spacing 3.
-        assert_eq!(extras_fit(40.0, 12.92, 3.0), (false, false));
-        assert_eq!(extras_fit(500.0, 22.0, 2.2), (true, true));
-        assert_eq!(extras_fit(0.0, 12.92, 3.0), (true, true), "no layout yet");
+        let fit = |room, font, spacing| {
+            let fit = extras_fit(room, font, spacing);
+            (fit.ruby, fit.translation, fit.backing)
+        };
+        assert_eq!(fit(40.0, 12.92, 3.0), (false, false, false));
+        assert_eq!(fit(500.0, 22.0, 2.2), (true, true, true));
+        assert_eq!(fit(0.0, 12.92, 3.0), (true, true, true), "no layout yet");
 
         let line_h = line_height(20.0, 2.0);
         let ruby_only = row_height(20.0, line_h, true, false);
-        assert_eq!(extras_fit(ruby_only, 20.0, 2.0), (true, false));
+        assert_eq!(fit(ruby_only, 20.0, 2.0), (true, false, false));
+    }
+
+    #[test]
+    fn a_new_word_holds_the_accent_while_it_rises_and_then_settles() {
+        let start = Instant::now();
+        let after = |secs: f32| {
+            glow(
+                Some(start),
+                start + std::time::Duration::from_secs_f32(secs),
+            )
+        };
+
+        assert_eq!(after(0.0), 1.0);
+        assert_eq!(after(WORD_RISE_SECS * 0.9), 1.0);
+
+        let halfway = after(WORD_RISE_SECS + WORD_SETTLE_SECS / 2.0);
+        assert!((halfway - 0.5).abs() < 0.01);
+
+        assert_eq!(after(WORD_RISE_SECS + WORD_SETTLE_SECS * 1.1), 0.0);
+        assert!(word_color(&[0.0], 0, palette::text_bright()).is_none());
+        assert!(word_color(&[], 0, palette::text_bright()).is_none());
     }
 }

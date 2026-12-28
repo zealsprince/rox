@@ -493,7 +493,13 @@ fn an_untouched_default_takes_the_new_lyrics_line() {
             .map(|panel| panel["info"]["panel"].clone());
         config.unwrap()
     };
-    let keys = ["word_style", "word_dim", "hide_upcoming", "one_line"];
+    let keys = [
+        "wheel",
+        "word_style",
+        "word_dim",
+        "hide_upcoming",
+        "one_line",
+    ];
 
     let mut base = shipped.dump.clone();
     let mut ours = shipped.dump.clone();
@@ -516,6 +522,188 @@ fn an_untouched_default_takes_the_new_lyrics_line() {
     for key in keys {
         assert_eq!(merged[key], line(&shipped.dump)[key], "{key}");
     }
+}
+
+/// Works on a copy of Evergreen without the title's action, so it holds whatever else a later
+/// version changes.
+#[test]
+fn an_evergreen_in_use_gains_the_titles_jump() {
+    fn strip_title(value: &mut Value) {
+        if panel_name(value) == Some("track info")
+            && let Some(config) = value["info"]["panel"].as_object_mut()
+        {
+            config.remove("piece_actions");
+        }
+
+        match value {
+            Value::Object(map) => map.values_mut().for_each(strip_title),
+            Value::Array(items) => items.iter_mut().for_each(strip_title),
+            _ => {}
+        }
+    }
+
+    let shipped = shipped_bundle("Evergreen").expect("Evergreen ships").0;
+    let mut before = shipped.clone();
+    for layout in &mut before.layouts {
+        strip_title(&mut layout.dump);
+    }
+    let past = [revision_of(&before)];
+
+    // In use, with the side column's bigger title turned down by the user.
+    let mut live = before.layouts[0].dump.clone();
+    let title = panel_mut(&mut live, "track info").unwrap();
+    title["info"]["panel"]["scales"] = json!([1.0, 1.0]);
+    let mut look = LookState {
+        active_layout: Some("Evergreen".into()),
+        layout: Some(live),
+        bundle: before,
+        ..LookState::default()
+    };
+
+    let done = refresh(
+        &mut look,
+        &mut PostShaderConfig::default(),
+        &shipped,
+        &past,
+        None,
+    );
+    assert_eq!(done.replaced, ["Evergreen"]);
+
+    let live = look.layout.as_ref().unwrap();
+    let titles = panels(live, "track info");
+    assert_eq!(titles[0]["info"]["panel"]["scales"], json!([1.0, 1.0]));
+    for title in titles {
+        assert_eq!(
+            title["info"]["panel"]["piece_actions"],
+            json!({ "title": { "action": "jump_to_playing:Songs", "click": "single" } })
+        );
+    }
+}
+
+/// Works on a copy of Evergreen without the source icons, so it holds whatever else a later
+/// version changes.
+#[test]
+fn an_evergreen_in_use_gains_the_source_icons() {
+    fn strip_icons(value: &mut Value) {
+        if let Some(config) = value
+            .pointer_mut("/info/panel")
+            .and_then(Value::as_object_mut)
+        {
+            config.remove("source_icon");
+            if let Some(Value::Array(items)) = config.get_mut("items") {
+                items.retain(|item| *item != "source");
+            }
+        }
+
+        match value {
+            Value::Object(map) => map.values_mut().for_each(strip_icons),
+            Value::Array(items) => items.iter_mut().for_each(strip_icons),
+            _ => {}
+        }
+    }
+
+    let shipped = shipped_bundle("Evergreen").expect("Evergreen ships").0;
+    let mut before = shipped.clone();
+    for layout in &mut before.layouts {
+        strip_icons(&mut layout.dump);
+    }
+    let past = [revision_of(&before)];
+
+    // In use, with the Albums view's tiles and the side column's pieces changed by the user.
+    let mut live = before.layouts[0].dump.clone();
+    let grid = panel_mut(&mut live, "album grid").unwrap();
+    grid["info"]["panel"]["tile"] = json!(120.0);
+    let info = panel_mut(&mut live, "track info").unwrap();
+    info["info"]["panel"]["items"] = json!(["title"]);
+    let mut look = LookState {
+        active_layout: Some("Evergreen".into()),
+        layout: Some(live),
+        bundle: before,
+        ..LookState::default()
+    };
+
+    refresh(
+        &mut look,
+        &mut PostShaderConfig::default(),
+        &shipped,
+        &past,
+        None,
+    );
+
+    let live = look.layout.as_ref().unwrap();
+    for name in ["album grid", "library", "playlists", "queue"] {
+        let found = panels(live, name);
+        assert!(!found.is_empty(), "{name}");
+        for panel in found {
+            assert_eq!(panel["info"]["panel"]["source_icon"], true, "{name}");
+        }
+    }
+    assert_eq!(
+        panels(live, "album grid")[0]["info"]["panel"]["tile"],
+        json!(120.0)
+    );
+
+    let infos = panels(live, "track info");
+    assert_eq!(infos[0]["info"]["panel"]["items"], json!(["title"]));
+    assert_eq!(
+        infos[1]["info"]["panel"]["items"],
+        json!(["title", "favourite", "break", "artist", "source"])
+    );
+}
+
+/// Works on a copy of Evergreen without the Speed button, so it holds whatever else a later
+/// version changes.
+#[test]
+fn an_evergreen_with_its_own_view_buttons_gains_the_speed_button() {
+    fn strip_button(value: &mut Value) {
+        if panel_name(value) == Some("group")
+            && child_names(value) == [Some("popover"), Some("custom controls")]
+        {
+            let mut buttons = value["children"][1].take();
+            buttons["info"]["panel"]["max_width"] = json!(248.0);
+            *value = buttons;
+        }
+
+        match value {
+            Value::Object(map) => map.values_mut().for_each(strip_button),
+            Value::Array(items) => items.iter_mut().for_each(strip_button),
+            _ => {}
+        }
+    }
+
+    let shipped = shipped_bundle("Evergreen").expect("Evergreen ships").0;
+    let mut before = shipped.clone();
+    for layout in &mut before.layouts {
+        strip_button(&mut layout.dump);
+    }
+    let past = [revision_of(&before)];
+
+    let mut live = before.layouts[0].dump.clone();
+    assert!(panels(&live, "popover").is_empty());
+    let buttons = panel_mut(&mut live, "custom controls").unwrap();
+    buttons["info"]["panel"]["items"] = json!([3, 1]);
+    let mut look = LookState {
+        active_layout: Some("Evergreen".into()),
+        layout: Some(live),
+        bundle: before,
+        ..LookState::default()
+    };
+
+    refresh(
+        &mut look,
+        &mut PostShaderConfig::default(),
+        &shipped,
+        &past,
+        None,
+    );
+
+    let live = look.layout.as_ref().unwrap();
+    assert_eq!(
+        panels(live, "popover"),
+        panels(&shipped.layouts[0].dump, "popover")
+    );
+    let buttons = panels(live, "custom controls")[1];
+    assert_eq!(buttons["info"]["panel"]["items"], json!([3, 1]));
 }
 
 /// Runs `change` on the settings of Default's one-line lyrics panel.
@@ -571,10 +759,12 @@ fn a_refreshed_layout_keeps_its_window_size_and_place() {
     let own = LayoutSize {
         width: 1402.0,
         height: 1011.0,
+        ..Default::default()
     };
     let left = LayoutSize {
         width: 1333.0,
         height: 777.0,
+        ..Default::default()
     };
     s.look.bundle.layouts[0].size = Some(own);
     s.look.bundle.layouts[1].size = None;
@@ -593,6 +783,7 @@ fn a_refreshed_layout_keeps_its_window_size_and_place() {
         height: 1011.0,
         maximized: false,
         pinned: false,
+        display: None,
     });
     let windows = serde_json::to_value(&s.windows).unwrap();
 
@@ -753,4 +944,64 @@ fn colours_settings_and_shaders_the_user_changed_stay() {
             "shaders/Extra"
         ]
     );
+}
+
+/// Diffuse as 2.3.0 shipped it, with a menu bar and no menu panel, in use.
+fn diffuse_with_a_menu_bar() -> LookState {
+    let bundle: WorkspaceBundle =
+        serde_json::from_str(include_str!("../../../tests/fixtures/Diffuse-2.3.0.json")).unwrap();
+    let bundle = as_read(bundle);
+
+    LookState {
+        layout: Some(bundle.layouts[0].dump.clone()),
+        active_layout: Some("Diffuse".into()),
+        bundle,
+        ..LookState::default()
+    }
+}
+
+#[test]
+fn an_untouched_diffuse_becomes_the_canvas_one_without_a_menu_bar() {
+    let mut look = diffuse_with_a_menu_bar();
+    assert!(!look.bundle.appearance.hide_menubar);
+
+    let done = refreshed(&mut look);
+
+    assert_eq!(done.replaced, ["Diffuse"]);
+    assert!(look.bundle.appearance.hide_menubar);
+    assert_eq!(panels(look.layout.as_ref().unwrap(), "menu").len(), 1);
+}
+
+#[test]
+fn a_changed_diffuse_keeps_its_menu_bar() {
+    // Changed and saved.
+    let mut look = diffuse_with_a_menu_bar();
+    let spare = json!({ "panel_name": "group", "children": [] });
+    let widen = |dump: &mut Value| {
+        let card = panel_mut(dump, "drawer").unwrap();
+        card["children"].as_array_mut().unwrap().push(spare.clone());
+    };
+    widen(&mut look.bundle.layouts[0].dump);
+    look.layout = Some(look.bundle.layouts[0].dump.clone());
+
+    let done = refreshed(&mut look);
+    assert_eq!(done.kept, ["Diffuse"]);
+    assert!(!look.bundle.appearance.hide_menubar);
+
+    // Changed on screen only.
+    let mut look = diffuse_with_a_menu_bar();
+    widen(look.layout.as_mut().unwrap());
+
+    refreshed(&mut look);
+    assert!(panels(look.layout.as_ref().unwrap(), "menu").is_empty());
+    assert!(!look.bundle.appearance.hide_menubar);
+
+    // A layout of the user's own beside an untouched Diffuse.
+    let mut look = diffuse_with_a_menu_bar();
+    let mut own = look.bundle.layouts[0].clone();
+    own.name = "Mine".into();
+    look.bundle.layouts.push(own);
+
+    refreshed(&mut look);
+    assert!(!look.bundle.appearance.hide_menubar);
 }

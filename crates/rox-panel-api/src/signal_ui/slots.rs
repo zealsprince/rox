@@ -52,7 +52,7 @@ impl<P: 'static> SlotList<'_, P> {
                 }
                 _ => readout(value),
             };
-            list = list.child(panel::setting_row_dyn(
+            list = list.child(panel::setting_row_noted(
                 slot_label(self.labels, slot),
                 Some(slot_accessor(slot).into()),
                 control,

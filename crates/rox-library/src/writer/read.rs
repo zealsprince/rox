@@ -453,6 +453,7 @@ fn named_fields(generic: Tag, out: &mut Vec<(Field, String)>) {
                 let values = generic.get_strings(item.key());
                 let value = match field {
                     Field::Composer => crate::text_tags::join(values),
+                    Field::Artist | Field::AlbumArtist => super::artist_text(&generic, item.key()),
                     _ => crate::text_tags::whole_or_joined(values),
                 };
                 out.push((field, value));

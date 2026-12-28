@@ -552,11 +552,72 @@ pub(crate) fn list_key(key: ItemKey) -> bool {
         ItemKey::Composer
             | ItemKey::TrackArtist
             | ItemKey::AlbumArtist
+            | ItemKey::TrackArtists
+            | ItemKey::AlbumArtists
             | ItemKey::TrackArtistSortOrder
             | ItemKey::AlbumArtistSortOrder
     ) || crate::text_tags::TextTag::SHOWN
         .into_iter()
         .any(|tag| tag.is_list() && tag.keys().contains(&key))
+}
+
+/// The key that lists a field's artists one by one, beside the value shown for them all.
+fn credits_key(key: ItemKey) -> Option<ItemKey> {
+    match key {
+        ItemKey::TrackArtist => Some(ItemKey::TrackArtists),
+        ItemKey::AlbumArtist => Some(ItemKey::AlbumArtists),
+        _ => None,
+    }
+}
+
+/// What a tag's artist field reads as: its own values joined, or the names the file lists for a
+/// lone value that credits several.
+pub(crate) fn artist_text(tag: &Tag, key: ItemKey) -> String {
+    let whole = crate::text_tags::whole_or_joined(tag.get_strings(key));
+    let lone = tag.get_strings(key).filter(|v| !v.is_empty()).count() == 1;
+
+    credits_key(key)
+        .filter(|_| lone)
+        .and_then(|credits| crate::text_tags::credited(&whole, tag.get_strings(credits)))
+        .unwrap_or(whole)
+}
+
+/// Clears the list of names beside an artist field being saved, which would go on naming the
+/// old ones. A row of its own in the same save wins.
+fn drop_stale_credits(
+    path: &Path,
+    tag_type: lofty::tag::TagType,
+    mut changes: Vec<Change>,
+) -> Result<Vec<Change>, String> {
+    let credits: Vec<ItemKey> = changes
+        .iter()
+        .filter_map(|change| item_key(&change.field).and_then(credits_key))
+        .collect();
+    if credits.is_empty() {
+        return Ok(changes);
+    }
+
+    let mapped = |key: &str| match tag_type {
+        lofty::tag::TagType::Ape => crate::ape::mapped(key),
+        _ => mapped_key(tag_type, key),
+    };
+
+    for (key, _) in read_unknown_inner(path)? {
+        let stale = mapped(&key).is_some_and(|item| credits.contains(&item));
+        let edited = changes.iter().any(|change| match &change.field {
+            Field::Custom(row) | Field::Unknown(row) => row.eq_ignore_ascii_case(&key),
+            _ => false,
+        });
+
+        if stale && !edited {
+            changes.push(Change {
+                field: Field::Unknown(key),
+                value: None,
+            });
+        }
+    }
+
+    Ok(changes)
 }
 
 /// A list field's names, or None where the value writes as the one string it is.

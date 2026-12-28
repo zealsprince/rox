@@ -18,8 +18,8 @@ use super::opus::{opus_stream, verify_opus};
 use super::pictures::{expected_pictures, kinds_for, verify_pictures};
 use super::vorbis::{flac_comments, flac_id3_prefix, verify_comments};
 use super::{
-    Change, Edit, Field, PicChange, Touched, expand_rating, file_type, r128_changes,
-    replay_gain_changes, resolve_tempo, verify_fields, write_tags,
+    Change, Edit, Field, PicChange, Touched, drop_stale_credits, expand_rating, file_type,
+    r128_changes, replay_gain_changes, resolve_tempo, verify_fields, write_tags,
 };
 use crate::replaygain::ReplayGain;
 use crate::{art, embed_tag};
@@ -517,6 +517,7 @@ fn commit_inner(
     }
 
     let changes = resolve_tempo(kind, expand_rating(changes))?;
+    let changes = drop_stale_credits(path, kind.primary_tag_type(), changes)?;
     super::text::refuse_homeless(kind, &changes)?;
     let numbers_before = numbers(path)?;
     let changes = changes.as_slice();

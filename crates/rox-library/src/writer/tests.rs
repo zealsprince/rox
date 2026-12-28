@@ -5102,3 +5102,84 @@ fn a_slash_in_an_old_mp3_tag_is_part_of_the_name() {
     commit(&mp3, &[set(Field::Title, "Thunderstruck")]).unwrap();
     assert_eq!(values_in(&mp3, ItemKey::TrackArtist), ["AC/DC"]);
 }
+
+/// Picard's pair: one value that credits everyone, and the names on their own.
+fn picard_files(dir: &Path) -> Vec<(&'static str, PathBuf)> {
+    let artist = "Lord Huron feat. Allison Ponthier";
+    let mut files = Vec::new();
+
+    for (format, path) in each_format(dir) {
+        let row = match format {
+            "wv" | "ape" | "mpc" => "Artists",
+            _ => "ARTISTS",
+        };
+        commit(
+            &path,
+            &[
+                set(Field::Artist, artist),
+                set(Field::AlbumArtist, "Lord Huron"),
+                set(Field::Unknown(row.into()), "Lord Huron; Allison Ponthier"),
+            ],
+        )
+        .unwrap_or_else(|e| panic!("{format}: {e:?}"));
+        files.push((format, path));
+    }
+
+    // A comment per name, as Picard writes them.
+    files.push((
+        "flac, one each",
+        flac_with(
+            dir,
+            "picard.flac",
+            b"rox",
+            &[
+                format!("ARTIST={artist}").as_bytes(),
+                b"ALBUMARTIST=Lord Huron",
+                b"ARTISTS=Lord Huron",
+                b"ARTISTS=Allison Ponthier",
+            ],
+        ),
+    ));
+    files
+}
+
+#[test]
+fn a_list_of_credited_artists_is_read_and_goes_when_the_artist_is_saved() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "credits");
+    let shown = |path: &Path, field: Field| {
+        let rows = read(path).unwrap();
+        rows.into_iter().find(|(f, _)| *f == field).map(|(_, v)| v)
+    };
+
+    for (format, path) in picard_files(&dir) {
+        let both = Some("Lord Huron; Allison Ponthier".to_string());
+        assert_eq!(shown(&path, Field::Artist), both, "{format}");
+        assert_eq!(
+            shown(&path, Field::AlbumArtist).as_deref(),
+            Some("Lord Huron"),
+            "{format}"
+        );
+        if !path.ends_with("track.m4a") {
+            let row = crate::scanner::read_one(&path).unwrap();
+            assert_eq!(Some(row.artist), both, "{format}");
+        }
+
+        // An edit elsewhere keeps the list.
+        commit(&path, &[set(Field::Title, "I Lied")]).unwrap();
+        assert_eq!(shown(&path, Field::Artist), both, "{format}");
+
+        // A save that credits the same two as one name is what the file reads as after.
+        let one = "Allison Ponthier with Lord Huron";
+        commit(&path, &[set(Field::Artist, one)]).unwrap();
+        assert_eq!(
+            shown(&path, Field::Artist).as_deref(),
+            Some(one),
+            "{format}"
+        );
+        assert!(
+            values_in(&path, ItemKey::TrackArtists).is_empty(),
+            "{format}"
+        );
+    }
+}

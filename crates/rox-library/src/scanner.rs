@@ -1064,9 +1064,9 @@ fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
         }
         // A file can hold several artists, each with a sort name of its own.
         let listed = |key| crate::text_tags::whole_or_joined(tag.get_strings(key));
-        row.artist = listed(lofty::tag::ItemKey::TrackArtist);
+        row.artist = crate::writer::artist_text(tag, lofty::tag::ItemKey::TrackArtist);
 
-        row.album_artist = match listed(lofty::tag::ItemKey::AlbumArtist) {
+        row.album_artist = match crate::writer::artist_text(tag, lofty::tag::ItemKey::AlbumArtist) {
             none if none.is_empty() => row.artist.clone(),
             named => named,
         };

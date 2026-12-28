@@ -516,6 +516,46 @@ pub(crate) fn whole_or_joined<'a>(values: impl Iterator<Item = &'a str>) -> Stri
     }
 }
 
+/// Every name in an artist value whose file also lists the names one by one, the way Picard's
+/// `ARTISTS` does beside an `ARTIST` of "A feat. B". None unless the value has each of them, so a
+/// list another tagger left behind can't replace a newer value.
+pub(crate) fn credited<'a>(value: &str, listed: impl Iterator<Item = &'a str>) -> Option<String> {
+    let within = value.to_lowercase();
+    let named = |name: &str| !name.is_empty() && within.contains(&name.to_lowercase());
+
+    let listed: Vec<&str> = listed
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .collect();
+
+    let names = match listed.as_slice() {
+        [only] => split_credited(only, &named)?,
+        _ => listed,
+    };
+
+    (names.len() > 1 && names.iter().all(|name| named(name))).then(|| join(names.into_iter()))
+}
+
+/// The names in a list some taggers write as one value, "A / B" or "A; B". The longest part the
+/// artist value has comes first, so the slash in AC/DC stays in the name.
+fn split_credited<'a>(list: &'a str, named: &impl Fn(&str) -> bool) -> Option<Vec<&'a str>> {
+    let mut names = Vec::new();
+    let mut rest = list;
+
+    while !rest.is_empty() {
+        let ends = rest
+            .match_indices(['/', ';'])
+            .map(|(at, _)| at)
+            .chain([rest.len()]);
+        let end = ends.filter(|end| named(rest[..*end].trim())).max()?;
+
+        names.push(rest[..end].trim());
+        rest = rest[end..].get(1..).unwrap_or_default();
+    }
+
+    Some(names)
+}
+
 /// No splitting: a name can hold the commas and slashes genres split on.
 pub(crate) fn join<'a>(values: impl Iterator<Item = &'a str>) -> String {
     let mut out: Vec<&str> = Vec::new();
@@ -554,6 +594,34 @@ pub(crate) fn movement_number(tag: &Tag) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn credited_names_split_only_when_the_artist_value_has_them_all() {
+        let read = |value: &str, listed: &[&str]| credited(value, listed.iter().copied());
+        let both = Some("Lord Huron; Allison Ponthier".to_string());
+
+        for listed in [
+            &["Lord Huron", "Allison Ponthier"][..],
+            &["Lord Huron / Allison Ponthier"],
+            &["Lord Huron/Allison Ponthier"],
+            &["Lord Huron; Allison Ponthier"],
+        ] {
+            assert_eq!(read("lord huron, Allison Ponthier", listed), both);
+        }
+
+        assert_eq!(
+            read("AC/DC feat. Bo", &["AC/DC/Bo"]).as_deref(),
+            Some("AC/DC; Bo")
+        );
+        assert_eq!(read("AC/DC", &["AC/DC"]), None);
+
+        // Names the value doesn't have are from before it was edited.
+        assert_eq!(read("Ann", &["Ann", "Bo"]), None);
+        assert_eq!(read("Ann & Cy", &["Ann/Bo"]), None);
+        assert_eq!(read("Ann & Bo", &[]), None);
+        assert_eq!(read("Ann & Bo", &["Ann;;Bo"]), None);
+    }
+
     use lofty::mp4::Atom;
     use lofty::tag::TagType;
 

@@ -63,8 +63,8 @@ SERBIAN = str.maketrans("abvgdđežzijklmnoprstćufhcčš", "абвгдђежз�
 # The letters old systems had for these.
 ROMANIAN = str.maketrans("șț", "şţ")
 PERSIAN = str.maketrans("ی", "ي")
-# It leaves signs out, and Spanish has these in front of a word.
-EXTRA = {"es": "¡¿"}
+# It leaves signs out, and Spanish has these in front of a word. It also writes ß as ss.
+EXTRA = {"es": "¡¿", "de": "ß"}
 
 
 def leaves(value):
@@ -128,7 +128,7 @@ def main():
             west[letter] += share / len(WEST)
 
     print("LATIN")
-    row("WINDOWS_1252", "The West", west, LEAST / len(WEST))
+    row("WINDOWS_1252", "The West", west, LEAST / len(WEST), extra=EXTRA["de"])
     for encoding, code, name in LATIN:
         row(encoding, name, latin[code], extra=EXTRA.get(code, ""))
 

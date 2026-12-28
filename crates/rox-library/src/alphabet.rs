@@ -16,12 +16,12 @@ type Language = (&'static Encoding, &'static str);
 /// Written with ASCII letters and a few others.
 #[rustfmt::skip]
 const LATIN: [Language; 24] = [
-    (WINDOWS_1252, "eainrtsoldumcgpkvhfbjyäzéwöðóxåæqíáøçúàèüãþêòýñõâôïëîûìùœ"), // The West
+    (WINDOWS_1252, "eainrtsoldumcgpkvhfbjyäzéwöðóxåæqíáøçúàèüãþêòýñõâôïëîûìùœß"), // The West
     (WINDOWS_1252, "eirasntoulcémpdvgfbhqxyèjzkêwçôâîàûïœ"), // French
     (WINDOWS_1252, "aeoirsnctdlumpbgvfóhjízáyqéxñkúw¡¿"), // Spanish
     (WINDOWS_1252, "aeorisntdcmlupvgbfhçãáqzjxíéóyêkõwúâôà"), // Portuguese
     (WINDOWS_1252, "iaeotrnsclmpdugvfbzhqàykwòjxèéìù"), // Italian
-    (WINDOWS_1252, "enrtisahlgucodmbfkpwzväüöyjxq"), // German
+    (WINDOWS_1252, "enrtisahlgucodmbfkpwzväüöyjxqß"), // German
     (WINDOWS_1252, "aerntsildkogmvpäufböhåcyjxwzéq"), // Swedish
     (WINDOWS_1252, "aitenslkuoämrvphyjdögbcfwxz"), // Finnish
     (WINDOWS_1252, "erntsialdogkmvfubphæyøjcåwxzéq"), // Danish
@@ -132,18 +132,25 @@ const APART: f32 = 18.0;
 const VOTE: f32 = 14.0;
 /// How many bytes of a long text are enough to tell.
 const ENOUGH: usize = 400;
+/// How many of a tag's texts are enough to tell. The rest take the encoding of the whole tag.
+const TEXTS: usize = 64;
 
 /// The encoding of each of a tag's texts that aren't UTF-8. `known` are its other ones, which tell
 /// the language too: an edit writes UTF-8 beside what it leaves alone.
 pub(crate) fn guess(texts: &[&[u8]], known: &[&str]) -> Vec<&'static Encoding> {
+    if texts.is_empty() {
+        return Vec::new();
+    }
+
+    let count = texts.len();
     let languages: Vec<(&'static Encoding, f32)> = languages().collect();
-    let texts = texts.iter().map(|text| {
+    let texts = texts.iter().take(TEXTS).map(|text| {
         let text = start(text);
         let read = |encoding: &'static Encoding| encoding.decode_without_bom_handling(text).0;
         costs(read, |_| text.into())
     });
     let texts: Vec<Vec<f32>> = texts.collect();
-    let known: Vec<Vec<f32>> = known.iter().map(|text| votes(text)).collect();
+    let known: Vec<Vec<f32>> = known.iter().take(TEXTS).map(|text| votes(text)).collect();
     let whole = |language: &usize| {
         let bits = texts.iter().chain(&known).map(|text| text[*language]);
         bits.sum::<f32>() + languages[*language].1
@@ -160,9 +167,14 @@ pub(crate) fn guess(texts: &[&[u8]], known: &[&str]) -> Vec<&'static Encoding> {
         Some(languages[found].0)
     };
     let encodings = texts.iter().map(encoding);
-    encodings
+    let mut encodings: Vec<_> = encodings
         .map(|found| found.unwrap_or(WINDOWS_1252))
-        .collect()
+        .collect();
+    encodings.resize(
+        count,
+        shared.map_or(WINDOWS_1252, |shared| languages[shared].0),
+    );
+    encodings
 }
 
 /// Each language's encoding, and what it has to make up for.
@@ -330,6 +342,9 @@ mod tests {
         (WINDOWS_1252, &["Où sont les cœurs ?"]),
         (WINDOWS_1252, &["Die Ärzte", "Männer sind Schweine"]),
         (WINDOWS_1252, &["Größenwahn", "Übermut"]),
+        (WINDOWS_1252, &["Weiß", "Fuß"]),
+        (WINDOWS_1252, &["Spaß"]),
+        (WINDOWS_1252, &["Rosenstolz", "Blaue Flecken", "Heiß"]),
         (
             WINDOWS_1252,
             &["Joan Manuel Serrat", "Mediterráneo", "Señora"],
@@ -482,6 +497,13 @@ mod tests {
                 assert_eq!(guess(&[&long], &[]), [encoding], "{text}");
             }
         }
+    }
+
+    #[test]
+    fn a_tag_of_many_texts_takes_the_encoding_of_its_first_ones() {
+        let (stored, ..) = WINDOWS_1251.encode("Группа крови");
+        let texts = vec![&*stored; TEXTS * 50];
+        assert_eq!(guess(&texts, &[]), vec![WINDOWS_1251; TEXTS * 50]);
     }
 
     #[test]

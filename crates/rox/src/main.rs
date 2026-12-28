@@ -332,6 +332,7 @@ fn install_openers() {
         confirm_close_locked,
         task_started: tasks_window::repaint_while_running,
         go_to_source: workspace::go_to_source,
+        open_source: workspace::open_source,
         dock_back_home: workspace::dock_back_home,
         panel_window_closed: workspace::closed::window_closed,
         pin_item: panels::navigation::pins::pin_item,

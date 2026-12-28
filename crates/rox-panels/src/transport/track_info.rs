@@ -2,20 +2,23 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, Context, Div, ElementId, EntityId, EventEmitter, FocusHandle,
-    Focusable, MouseButton, MouseDownEvent, Pixels, Rgba, ScrollHandle, SharedString, Stateful,
-    Subscription, Task, WeakEntity, Window, canvas, div, point, prelude::*, px, rems, svg,
+    Focusable, Font, MouseButton, MouseDownEvent, Pixels, Rgba, ScrollHandle, SharedString,
+    Stateful, Subscription, Task, WeakEntity, Window, canvas, div, point, prelude::*, px, rems,
+    svg,
 };
 use gpui_component::menu::PopupMenu;
 use gpui_component::{Sizable, Size};
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_library::cue::{Origin, SourceId, TrackKey};
 use serde::{Deserialize, Serialize};
+use std::cell::Cell;
 use std::rc::Rc;
 
 use rox_core::fmt::fmt_track_no;
 use rox_panel_api::piece_actions::{PieceActions, PiecePress, PieceSlot, tip_with};
 use rox_panel_api::spin::{HOLD_BACK, Spinner};
 use rox_panel_kit::bar_control;
+use rox_services::play_error::Refusal;
 use rox_services::plugin_favourites;
 use rox_services::thumbs::Thumb;
 
@@ -30,12 +33,16 @@ use crate::panel::{
 };
 use crate::panel_settings;
 use crate::player::{fmt_time, observe_view};
-use crate::settings::ui as settings_ui;
+use crate::settings::ui::{self as settings_ui, SmallButton};
+use crate::source_browser::open_link_button;
 use crate::track_ui::track_columns::SourceMark;
 
 use super::transport_panel;
 
 mod settings_pages;
+
+/// The settings page that lists the music servers.
+const SERVERS_PAGE: &str = "settings-page-library";
 
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -459,6 +466,116 @@ impl From<TrackInfoConfigDump> for TrackInfoConfig {
             piece_actions: dump.piece_actions,
         }
     }
+}
+
+/// The text lines a refusal gets with its button under them, or None to keep both in one row.
+/// `unit` is the size of one unscaled pixel.
+fn refusal_lines(room: gpui::Size<Pixels>, unit: f32) -> Option<usize> {
+    const LINE: f32 = 22.;
+    const BUTTON: f32 = 32.;
+    const MOST: usize = 5;
+
+    let lines = (f32::from(room.height) / unit - BUTTON) / LINE;
+    (lines >= 1.).then(|| (lines as usize).min(MOST))
+}
+
+/// `text` in at most `lines` wrapped lines. GPUI's own clamp guesses the cut from the total width,
+/// so the rest a wrapped line leaves empty costs it the ellipsis.
+fn cut_to_lines(
+    text: SharedString,
+    lines: usize,
+    width: Pixels,
+    font: Font,
+    size: Pixels,
+    window: &Window,
+) -> SharedString {
+    let mut wrapper = window.text_system().line_wrapper(font, size);
+    let mut fits = |text: &str| {
+        let fragments = [gpui::LineFragment::text(text)];
+        wrapper.wrap_line(&fragments, width).count() < lines
+    };
+
+    if fits(&text) {
+        return text;
+    }
+
+    let ends: Vec<usize> = text.char_indices().map(|(at, _)| at).collect();
+    let cut = |end: usize| format!("{}…", text[..end].trim_end());
+    let kept = ends.partition_point(|&end| fits(&cut(end)));
+
+    cut(ends[kept.saturating_sub(1)]).into()
+}
+
+fn refusal_button(refusal: &Refusal) -> SmallButton {
+    if let Some(link) = refusal.link.clone() {
+        return open_link_button(link);
+    }
+
+    if Origin::of(&refusal.source) != Origin::Plugin {
+        return settings_ui::small_button(
+            rox_i18n::t!("track-info-open-library-settings"),
+            icons::SETTINGS,
+            false,
+            |_, window, cx| panel_settings::open_app_page(SERVERS_PAGE, window, cx),
+        );
+    }
+
+    let source = refusal.source.clone();
+    settings_ui::small_button(
+        rox_i18n::t!("track-info-open-source", source = refusal.name.to_string()),
+        icons::PLUG,
+        false,
+        move |_, _, cx| rox_panel_api::openers::open_source(source.clone(), cx),
+    )
+}
+
+fn refusal_face(
+    refusal: &Refusal,
+    short: SharedString,
+    full: SharedString,
+    lines: Option<usize>,
+    align: Align,
+) -> Div {
+    let text = panel::Tip::keyed("refusal", full).apply(
+        div()
+            .debug_selector(|| "refusal-text".into())
+            .min_w_0()
+            .max_w_full()
+            .text_color(palette::text_muted())
+            .map(|d| match lines {
+                Some(lines) => d.line_clamp(lines),
+
+                None => {
+                    // The button keeps its label for as long as the text has room to give.
+                    // An ellipsis always stays, since the full message is in its tooltip.
+                    let mut d = d.truncate().min_w(palette::scaled_px(16.));
+                    d.style().flex_shrink = Some(CUT_FROM_END);
+                    d
+                }
+            })
+            .child(short),
+    );
+    let button = bar_control(refusal_button(refusal).shrinks())
+        .debug_selector(|| "refusal-button".into())
+        .min_w_0()
+        .max_w_full();
+
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .gap(tokens::SPACE_SM)
+        .map(|d| match lines {
+            Some(_) => panel::items(d.flex_col(), align).map(|d| match align {
+                Align::Left => d,
+                Align::Center => d.text_center(),
+                Align::Right => d.text_right(),
+            }),
+
+            None => justify(d.items_center(), align),
+        })
+        .child(text)
+        .child(button)
 }
 
 struct OutputTooltip(SharedString);
@@ -919,6 +1036,8 @@ pub struct TrackInfoPanel {
     opening: Option<Opening>,
     reveal: Option<Reveal>,
     opening_wake: Option<Task<()>>,
+    /// The room a refusal had when it was last drawn, which picks its layout.
+    refusal_room: Rc<Cell<gpui::Size<Pixels>>>,
     speed_scrub: ScrubState,
     delay_scrub: ScrubState,
     swap_scrub: ScrubState,
@@ -975,6 +1094,7 @@ impl TrackInfoPanel {
             opening: None,
             reveal: None,
             opening_wake: None,
+            refusal_room: Rc::default(),
             speed_scrub: ScrubState::default(),
             delay_scrub: ScrubState::default(),
             swap_scrub: ScrubState::default(),
@@ -1433,7 +1553,7 @@ impl TrackInfoPanel {
             settings_ui::ceiling(SWAP_SECS_MIN, SWAP_SECS_MAX),
         );
 
-        let (now, opening, active, ended, error, playing) = {
+        let (now, opening, active, ended, error, refusal, playing) = {
             let player = self.state.player.read(cx);
             (
                 player.now_playing(),
@@ -1441,9 +1561,13 @@ impl TrackInfoPanel {
                 player.is_active(),
                 player.queue_ended(),
                 player.error(),
+                player.play_error().and_then(|error| error.refusal.clone()),
                 player.is_playing(),
             )
         };
+
+        // A queue that ends on a refused track says why, not what played before it.
+        let now = now.filter(|_| !(ended && refusal.is_some()));
 
         let shell = div()
             .relative()
@@ -1494,6 +1618,12 @@ impl TrackInfoPanel {
             }
 
             self.opening = None;
+
+            if let (Some(line), Some(refusal)) = (error.clone(), refusal) {
+                // Without the output chip: a narrow panel has room for one thing beside the text.
+                return shell.child(self.refusal_row(&refusal, line, window, cx));
+            }
+
             return shell.child(
                 div()
                     .flex()
@@ -1895,6 +2025,62 @@ impl TrackInfoPanel {
                     .child(self.opening_row(line, alpha))
             });
         shell.children(rows).children(leaving)
+    }
+
+    /// What a source said in place of a track, with a button for what to do about it. A bar holds
+    /// both in one row. A panel with the height for it puts the button under the text.
+    fn refusal_row(
+        &self,
+        refusal: &Refusal,
+        full: SharedString,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
+        let align = self.config.align;
+        let room = self.refusal_room.get();
+        let lines = refusal_lines(room, palette::scaled_px(1.).into());
+
+        let mut short = refusal.short();
+        if let Some(lines) = lines {
+            let theme = &self.config.chrome.theme;
+            let style = window.text_style();
+
+            let mut font = style.font();
+            if let Some(family) = &theme.font {
+                font.family = family.clone().into();
+            }
+            let case = theme
+                .letter_case
+                .map_or(style.text_case, |case| case.text_case());
+            short = case.apply(&short).into_owned().into();
+
+            // Kerning can shape a line slightly wider than the wrapper's sum.
+            let width = room.width - tokens::SPACE_MD * 2. - tokens::SPACE_XS;
+            let size = style.font_size.to_pixels(window.rem_size());
+            short = cut_to_lines(short, lines, width, font, size, window);
+        }
+
+        let held = self.refusal_room.clone();
+        let entity_id = cx.entity_id();
+        let probe = canvas(
+            move |bounds, window, _| {
+                if held.replace(bounds.size) != bounds.size {
+                    window.on_next_frame(move |_, cx| cx.notify(entity_id));
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0();
+
+        div()
+            .size_full()
+            .flex()
+            .items_center()
+            .gap(tokens::SPACE_SM)
+            .px(tokens::SPACE_MD)
+            .child(probe)
+            .child(refusal_face(refusal, short, full, lines, align))
     }
 
     /// Names the track being opened when the library or its file knows it.

@@ -5911,6 +5911,8 @@ track-info-marquee = Scritta scorrevole
     .description = Cosa fa una riga troppo lunga per il pannello: striscia e torna, o cicla senza fine
 track-info-next = Prossimo: { $line }
 track-info-opening = Apertura di { $title }
+track-info-open-source = Apri { $source }
+track-info-open-library-settings = Apri le impostazioni della libreria
 track-info-output-fallback = L'uscita esclusiva è stata rifiutata dal dispositivo, quindi la riproduzione passa dal mixer condiviso. Il dispositivo ha riferito: { $reason }
 track-info-output-exclusive = Esclusiva { $rate } kHz { $format }
 track-info-queue-finished = (coda finita)
@@ -5948,6 +5950,8 @@ track-info-preset-rotating = A rotazione
 ## Playback failures
 
 player-stream-refused = Traccia saltata: { $reason }
+player-stream-refused-by = Traccia di { $source } saltata: { $reason }
+player-refusal-short = { $source }: { $reason }
 player-failed-skipped = Traccia saltata: { $track }
 player-failed-run = { $count ->
     [one] Impossibile aprire { $count } traccia

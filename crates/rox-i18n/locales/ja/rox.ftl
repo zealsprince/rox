@@ -5661,6 +5661,8 @@ track-info-marquee = 流れる文字
     .description = パネルに収まらない行の扱い。行き来させるか、途切れず回すか
 track-info-next = 次: { $line }
 track-info-opening = { $title } を開いています
+track-info-open-source = { $source } を開く
+track-info-open-library-settings = ライブラリの設定を開く
 track-info-output-fallback = 排他出力がデバイスに拒否されたため、共有ミキサー経由で再生しています。デバイスの応答: { $reason }
 track-info-output-exclusive = 排他 { $rate } kHz { $format }
 track-info-queue-finished = (キュー終了)
@@ -5698,6 +5700,8 @@ track-info-preset-rotating = 切り替え
 ## Playback failures
 
 player-stream-refused = トラックをスキップしました: { $reason }
+player-stream-refused-by = { $source } のトラックをスキップしました: { $reason }
+player-refusal-short = { $source }: { $reason }
 player-failed-skipped = { $track } をスキップしました
 player-failed-run = 連続 { $count } 曲を開けませんでした
 player-failed-run-last = { $track } で停止しました。{ $reason }

@@ -6003,6 +6003,8 @@ track-info-marquee = Біжучий рядок
     .description = Що робить рядок, задовгий для панелі: повзе й вертається або крутиться без кінця
 track-info-next = Далі: { $line }
 track-info-opening = Відкриваємо { $title }
+track-info-open-source = Відкрити { $source }
+track-info-open-library-settings = Відкрити налаштування бібліотеки
 track-info-output-fallback = Пристрій відмовив ексклюзивному виходу, тож відтворення йде через спільний мікшер. Пристрій повідомив: { $reason }
 track-info-output-exclusive = Ексклюзивний { $rate } кГц { $format }
 track-info-queue-finished = (черга скінчилася)
@@ -6040,6 +6042,8 @@ track-info-preset-rotating = Чергування
 ## Playback failures
 
 player-stream-refused = Трек пропущено: { $reason }
+player-stream-refused-by = Трек пропущено ({ $source }): { $reason }
+player-refusal-short = { $source }: { $reason }
 player-failed-skipped = Пропущено: { $track }
 player-failed-run = Не відкрилося треків поспіль: { $count }
 player-failed-run-last = Зупинено на { $track }. { $reason }

@@ -2589,7 +2589,7 @@ pub fn unavailable_banner(reason: Unavailable, source: &str) -> Div {
     panel::banner(Tone::Warn, headline, Vec::new()).child(open_plugins_button())
 }
 
-fn open_link_button(link: NoticeLink) -> SmallButton {
+pub(crate) fn open_link_button(link: NoticeLink) -> SmallButton {
     let label: SharedString = match link.label.trim().is_empty() {
         true => rox_i18n::t!("source-browser-open-link"),
         false => link.label.into(),

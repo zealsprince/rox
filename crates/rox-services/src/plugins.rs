@@ -21,6 +21,7 @@ use rox_library::source_plays::Counted;
 use rox_library::store;
 use rox_net::providers::{LyricsCandidate, MetadataCandidate, TrackQuery};
 use rox_playback::continuation::{self, Pick};
+use rox_playback::failure::{Link, Refused};
 use rox_playback::plugin::{Opened, ReadAt};
 use rox_plugins::load_error::Holder;
 use rox_plugins::manifest::{Capabilities, Manifest, ProviderDomain, RendererCap, SourceCap};
@@ -140,7 +141,7 @@ pub struct Notice {
     pub link: Option<NoticeLink>,
 }
 
-/// A web page a notice offers to open. The host has checked it's http or https.
+/// A web page a notice or a playback error offers to open. The host has checked it's http or https.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NoticeLink {
     pub url: String,
@@ -1789,7 +1790,17 @@ pub fn chapters(source: &str, key: &str) -> Arc<[Chapter]> {
         .unwrap_or_else(|| Arc::from([]))
 }
 
-fn open(stream: &PluginStream) -> Result<Opened, String> {
+fn refusal(refused: wire::Refused) -> Refused {
+    Refused {
+        message: refused.message,
+        link: refused.link.map(|link| Link {
+            url: link.url,
+            label: link.label,
+        }),
+    }
+}
+
+fn open(stream: &PluginStream) -> Result<Opened, Refused> {
     await_first_apply(&stream.source);
 
     let host = host_for(&stream.source)?;
@@ -1811,7 +1822,7 @@ fn open(stream: &PluginStream) -> Result<Opened, String> {
         None => {
             OPENED_COLD.fetch_add(1, Ordering::Relaxed);
             (
-                Stream::open(&host, &stream.key, Options::default())?,
+                Stream::open(&host, &stream.key, Options::default()).map_err(refusal)?,
                 "cold",
             )
         }
@@ -1846,7 +1857,7 @@ fn open(stream: &PluginStream) -> Result<Opened, String> {
     })
 }
 
-type Slot = Arc<(Mutex<Option<Result<Stream, String>>>, Condvar)>;
+type Slot = Arc<(Mutex<Option<Result<Stream, wire::Refused>>>, Condvar)>;
 
 struct Preopen {
     since: Instant,

@@ -5981,6 +5981,8 @@ track-info-marquee = Бегущая строка
     .description = Что делает строка, которая не влезает в панель: ползёт и возвращается или идёт по кругу без конца
 track-info-next = Далее: { $line }
 track-info-opening = Открываем { $title }
+track-info-open-source = Открыть { $source }
+track-info-open-library-settings = Открыть настройки библиотеки
 track-info-output-fallback = Устройство отказало в монопольном выводе, поэтому воспроизведение идёт через общий микшер. Устройство сообщило: { $reason }
 track-info-output-exclusive = Монопольный { $rate } кГц { $format }
 track-info-queue-finished = (очередь закончилась)
@@ -6018,6 +6020,8 @@ track-info-preset-rotating = Чередование
 ## Playback failures
 
 player-stream-refused = Трек пропущен: { $reason }
+player-stream-refused-by = Трек пропущен ({ $source }): { $reason }
+player-refusal-short = { $source }: { $reason }
 player-failed-skipped = Пропущен: { $track }
 player-failed-run = Не открылось треков подряд: { $count }
 player-failed-run-last = Остановлено на { $track }. { $reason }

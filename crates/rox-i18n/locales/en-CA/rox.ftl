@@ -5950,6 +5950,8 @@ track-info-marquee = Marquee
     .description = What a line too long for the panel does: crawl and return, or loop without end
 track-info-next = Next: { $line }
 track-info-opening = Opening { $title }
+track-info-open-source = Open { $source }
+track-info-open-library-settings = Open Library Settings
 track-info-output-fallback = Exclusive output was refused by the device, so playback is running through the shared mixer. The device reported: { $reason }
 track-info-output-exclusive = Exclusive { $rate } kHz { $format }
 track-info-queue-finished = (queue finished)
@@ -5991,6 +5993,8 @@ track-info-preset-rotating = Rotating
 # is the far end's own words, so it arrives in the server's language rather
 # than this file's.
 player-stream-refused = Skipped a track: { $reason }
+player-stream-refused-by = Skipped a track from { $source }: { $reason }
+player-refusal-short = { $source }: { $reason }
 
 # A local track that wouldn't play, toasted by the workspace. The headline names
 # the track or the folder and the line under it says why, so a long file name

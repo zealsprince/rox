@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64};
 use rox_library::locator::Locator;
 
 use crate::download::Buffered;
-use crate::failure::Failure;
+use crate::failure::{Failure, Refused};
 use crate::http::StationInfo;
 use crate::icy::IcyTitle;
 use crate::output::Rest;
@@ -32,7 +32,7 @@ pub fn no_stream() -> StreamSink {
     Arc::new(|_| {})
 }
 
-pub type RefusalSink = Arc<dyn Fn(String) + Send + Sync>;
+pub type RefusalSink = Arc<dyn Fn(Refused) + Send + Sync>;
 
 pub fn no_refusal() -> RefusalSink {
     Arc::new(|_| {})
@@ -187,7 +187,8 @@ pub struct Shared {
     pub shift_song_len: AtomicU64,
     pub live_marks: Mutex<Vec<LiveMark>>,
     pub live_gaps: Mutex<Vec<LiveGap>>,
-    pub refusal: Mutex<Option<String>>,
+    /// The queue index refused, and what its source answered.
+    pub refusal: Mutex<Option<(usize, Refused)>>,
     pub refusal_pending: AtomicBool,
     pub failure: Mutex<Option<Failure>>,
     pub failure_pending: AtomicBool,
@@ -270,8 +271,8 @@ impl Shared {
         self.buffered.lock().unwrap().get(&idx)?.upgrade()
     }
 
-    pub fn publish_refusal(&self, reason: String) {
-        *self.refusal.lock().unwrap() = Some(reason);
+    pub fn publish_refusal(&self, idx: usize, refused: Refused) {
+        *self.refusal.lock().unwrap() = Some((idx, refused));
         self.refusal_pending
             .store(true, std::sync::atomic::Ordering::Release);
     }
@@ -281,7 +282,7 @@ impl Shared {
             .swap(false, std::sync::atomic::Ordering::AcqRel)
     }
 
-    pub fn take_refusal(&self) -> Option<String> {
+    pub fn take_refusal(&self) -> Option<(usize, Refused)> {
         if !self
             .refusal_pending
             .swap(false, std::sync::atomic::Ordering::Acquire)
@@ -617,10 +618,10 @@ mod tests {
         let shared = Shared::new(2);
         assert_eq!(shared.take_refusal(), None);
 
-        shared.publish_refusal("the server refused the stream: nope".into());
+        shared.publish_refusal(1, "the server refused the stream: nope".into());
         assert_eq!(
             shared.take_refusal(),
-            Some("the server refused the stream: nope".to_string())
+            Some((1, "the server refused the stream: nope".into()))
         );
         assert_eq!(shared.take_refusal(), None);
     }
@@ -628,10 +629,10 @@ mod tests {
     #[test]
     fn the_newest_refusal_wins() {
         let shared = Shared::new(2);
-        shared.publish_refusal("first".into());
-        shared.publish_refusal("second".into());
+        shared.publish_refusal(0, "first".into());
+        shared.publish_refusal(1, "second".into());
 
-        assert_eq!(shared.take_refusal(), Some("second".to_string()));
+        assert_eq!(shared.take_refusal(), Some((1, "second".into())));
     }
 
     fn push_segment(shared: &Shared, at_frame: u64, track: usize, track_frame: u64) {

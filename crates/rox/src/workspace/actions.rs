@@ -450,6 +450,55 @@ pub(crate) fn go_to_source(
     });
 }
 
+/// Brings up the panel already on `source` in the front window, in a Navigation, a tab or
+/// anywhere else it sits, and leaves it on the place it's at.
+pub(crate) fn open_source(source: String, cx: &mut App) {
+    cx.defer(move |cx| {
+        let Some((handle, _)) = rox_panel_api::windows::front_workspace(cx) else {
+            return;
+        };
+
+        let shown = handle.update(cx, |_, window, cx| {
+            let browses = |panel: &Arc<dyn PanelView>, cx: &App| {
+                panel
+                    .view()
+                    .downcast::<SourceBrowserPanel>()
+                    .is_ok_and(|browser| browser.read(cx).source() == source)
+            };
+            if crate::panels::navigation::tabs::raise_where(browses, window, cx) {
+                window.activate_window();
+                return true;
+            }
+
+            if rox_services::plugins::unavailable(&source).is_some() {
+                rox_panel_api::panel_settings::open_app_page(
+                    crate::needs::PLUGINS_PAGE,
+                    window,
+                    cx,
+                );
+                return true;
+            }
+
+            false
+        });
+        if !matches!(shown, Ok(false)) {
+            return;
+        }
+
+        with_front_workspace(cx, move |ws, window, cx| {
+            let config = SourceBrowserConfig {
+                source,
+                ..SourceBrowserConfig::default()
+            };
+            let state = ws.state.clone();
+            let browser = cx.new(|cx| SourceBrowserPanel::new(state, config, window, cx));
+
+            ws.add_center(Arc::new(browser), window, cx);
+            window.activate_window();
+        });
+    });
+}
+
 pub(super) fn run_menu_command(command: &str, cx: &mut App) {
     let Some((kind, name)) = command.split_once(':') else {
         match command {

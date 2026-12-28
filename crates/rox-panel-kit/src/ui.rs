@@ -1159,6 +1159,7 @@ fn small_button_with(
         label,
         icon,
         inert,
+        shrinks: false,
         on_click,
     }
 }
@@ -1170,10 +1171,18 @@ pub struct SmallButton {
     label: SharedString,
     icon: &'static str,
     inert: bool,
+    shrinks: bool,
     on_click: OnPress,
 }
 
 impl SmallButton {
+    /// Where there's too little room the label ends in an ellipsis.
+    pub fn shrinks(mut self) -> Self {
+        self.shrinks = true;
+        self.base = self.base.flex_initial().min_w_0();
+        self
+    }
+
     pub fn keyed(mut self, id: impl Into<ElementId>) -> Self {
         self.id = id.into();
         self
@@ -1218,7 +1227,10 @@ impl RenderOnce for SmallButton {
                     .flex_none()
                     .text_color(palette::text()),
             )
-            .child(self.label)
+            .map(|d| match self.shrinks {
+                true => d.child(div().min_w_0().truncate().child(self.label)),
+                false => d.child(self.label),
+            })
             .children(control_edge(tokens::RADIUS))
             .children(focus_ring(focused, tokens::RADIUS, cx))
     }

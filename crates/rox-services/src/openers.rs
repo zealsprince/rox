@@ -31,7 +31,7 @@ mod tests {
     #[test]
     fn the_slot_hands_back_what_was_installed_until_cleared() {
         install(Arc::new(|stream: &PluginStream| {
-            Err(format!("asked for {}", stream.key))
+            Err(format!("asked for {}", stream.key).into())
         }));
 
         let stream = PluginStream {
@@ -41,7 +41,7 @@ mod tests {
             duration_ms: None,
         };
         let opener = current().expect("installed");
-        assert_eq!(opener(&stream).err().as_deref(), Some("asked for a.flac"));
+        assert_eq!(opener(&stream).err(), Some("asked for a.flac".into()));
 
         clear();
         assert!(current().is_none());

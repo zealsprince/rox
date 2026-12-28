@@ -12,6 +12,7 @@ so each test sets its own:
   quiet_tokens   answer playlist edits without the playlist's token
   crash_on       a method that makes it exit without answering
   refuse         a method that answers an error, "read only"
+  refuse_data    the error's data, sent only when hello listed error-link
   rate_null      answer source.rate with null instead of the ratings kept
   cover_size     answer source.cover only when it asks for this size
   hello_crash    exit during hello instead
@@ -283,7 +284,10 @@ def answer(rid, method, params):
         time.sleep(config.get("linger", {}).get(method, 0))
         send({"jsonrpc": "2.0", "id": rid, "result": result})
     except Exception as e:
-        send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": f"{type(e).__name__}: {e}"}})
+        error = {"code": -32000, "message": f"{type(e).__name__}: {e}"}
+        if "refuse_data" in config and "error-link" in hello.get("features", []):
+            error["data"] = config["refuse_data"]
+        send({"jsonrpc": "2.0", "id": rid, "error": error})
 
 
 def flood(how):

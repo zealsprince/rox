@@ -23,7 +23,7 @@ use symphonia::core::units::{Time, TimeBase, Timestamp};
 
 use crate::chain::{Chain, Node};
 use crate::codecs::LeadIn;
-use crate::failure::{Failure, OpenError, RUN_STOPS_AT};
+use crate::failure::{Failure, OpenError, RUN_STOPS_AT, Refused};
 use crate::gain;
 use crate::http::StationInfo;
 use crate::icy::TitleSink;
@@ -1027,7 +1027,8 @@ impl Engine {
             let on_stream: StreamSink = Arc::new(move |state| shared.publish_stream(i, state));
 
             let shared = Arc::clone(&self.shared);
-            let on_refusal: RefusalSink = Arc::new(move |reason| shared.publish_refusal(reason));
+            let on_refusal: RefusalSink =
+                Arc::new(move |refused| shared.publish_refusal(i, refused));
 
             let shared = Arc::clone(&self.shared);
             let on_buffer: BufferSink =
@@ -1068,9 +1069,15 @@ impl Engine {
                 Err(e) if streamed => {
                     self.shared.publish_stream(i, StreamState::Dropped);
 
-                    self.shared.publish_refusal(e.detail.clone());
+                    log::warn!("skipping {}: {e}", logged(&self.queue[i]));
 
-                    log::warn!("skipping {}: {e}", self.queue[i].label());
+                    self.shared.publish_refusal(
+                        i,
+                        Refused {
+                            message: e.detail,
+                            link: e.link,
+                        },
+                    );
                     p += 1;
                 }
 
@@ -2813,6 +2820,14 @@ pub fn decode_window(
     Ok(out)
 }
 
+/// A track's name in the log. A plugin's comes with the source it's from.
+fn logged(locator: &Locator) -> String {
+    match locator {
+        Locator::Plugin(stream) => format!("{} {}", stream.source, stream.key),
+        _ => locator.label(),
+    }
+}
+
 impl Source {
     fn open(
         locator: &Locator,
@@ -2916,10 +2931,9 @@ impl Source {
             Locator::Placeholder => return Err("a placeholder has nothing to open".into()),
 
             Locator::Plugin(stream) => {
-                let opener =
-                    opener.ok_or_else(|| format!("{}: no plugin opener", stream.source))?;
+                let opener = opener.ok_or("no plugin opener")?;
 
-                let opened = opener(stream).map_err(|e| format!("{}: {e}", stream.source))?;
+                let opened = opener(stream)?;
                 let hint = opened.hint.clone();
 
                 log::info!(
@@ -4992,8 +5006,8 @@ mod tests {
         assert!(e.open_at(0).is_some(), "the local file after them opens");
         assert_eq!((e.pos, e.halt), (4, None));
         assert_eq!(
-            e.shared.take_refusal().as_deref(),
-            Some("plugin:test: no plugin opener")
+            e.shared.take_refusal(),
+            Some((3, "no plugin opener".into()))
         );
         assert_eq!(
             e.shared.take_failure(),
@@ -7000,11 +7014,20 @@ mod tests {
         let fx = Fixtures::new("plugin-refuses");
         fx.wav("b.wav", 0.25);
 
+        let refused = Refused {
+            message: "the service said no".into(),
+            link: Some(crate::failure::Link {
+                url: "https://example.com".into(),
+                label: "Sign In".into(),
+            }),
+        };
+        let said = refused.clone();
+
         let serves = fixture_opener(&fx, Default::default());
         let mut e = engine_over(vec![plugin("a.wav"), plugin("b.wav")]);
         e.opener = Some(Arc::new(move |stream| {
             if stream.key == "a.wav" {
-                return Err("the service said no".into());
+                return Err(said.clone());
             }
 
             serves(stream)
@@ -7012,10 +7035,7 @@ mod tests {
 
         assert!(e.open_at(0).is_some(), "the next entry opens");
         assert_eq!(e.pos, 1);
-        assert_eq!(
-            e.shared.take_refusal().as_deref(),
-            Some("plugin:test: the service said no")
-        );
+        assert_eq!(e.shared.take_refusal(), Some((0, refused)));
         assert_eq!(e.shared.stream_state(0), Some(StreamState::Dropped));
         assert_eq!(e.shared.stream_state(1), Some(StreamState::Live));
     }
@@ -7028,8 +7048,8 @@ mod tests {
         assert!(e.open_at(0).is_some(), "the local file after it opens");
         assert_eq!(e.pos, 1);
         assert_eq!(
-            e.shared.take_refusal().as_deref(),
-            Some("plugin:test: no plugin opener")
+            e.shared.take_refusal(),
+            Some((0, "no plugin opener".into()))
         );
         assert_eq!(e.shared.stream_state(0), Some(StreamState::Dropped));
     }

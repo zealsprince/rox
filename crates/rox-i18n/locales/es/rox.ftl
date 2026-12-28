@@ -5951,6 +5951,8 @@ track-info-marquee = Marquesina
     .description = Qué hace una línea demasiado larga para el panel: recorrer y volver, o girar sin fin
 track-info-next = Siguiente: { $line }
 track-info-opening = Abriendo { $title }
+track-info-open-source = Abrir { $source }
+track-info-open-library-settings = Abrir ajustes de la biblioteca
 track-info-output-fallback = El dispositivo rechazó la salida exclusiva, así que la reproducción va por el mezclador compartido. El dispositivo dijo: { $reason }
 track-info-output-exclusive = Exclusivo { $rate } kHz { $format }
 track-info-queue-finished = (cola terminada)
@@ -5988,6 +5990,8 @@ track-info-preset-rotating = Rotativo
 ## Playback failures
 
 player-stream-refused = Pista omitida: { $reason }
+player-stream-refused-by = Pista de { $source } omitida: { $reason }
+player-refusal-short = { $source }: { $reason }
 player-failed-skipped = Pista omitida: { $track }
 player-failed-run = { $count ->
     [one] No se pudo abrir { $count } pista

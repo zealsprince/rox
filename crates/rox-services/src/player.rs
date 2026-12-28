@@ -48,6 +48,7 @@ use rox_viz::AudioFeed;
 use crate::catalog::Library;
 use crate::grouping_adds::Beside;
 use crate::pending_play::{LateOpen, PendingPlay, Then, late_open};
+use crate::play_error::PlayError;
 use crate::player_file::{self, Kept, OnFile};
 pub use crate::queue_context::Shown;
 use crate::queue_context::{EntryFrom, QueueContext};
@@ -769,6 +770,12 @@ struct TracksHeard {
     count: u64,
 }
 
+fn passed(refused_at: Option<usize>, playing: Option<usize>) -> bool {
+    refused_at
+        .zip(playing)
+        .is_some_and(|(refused, playing)| playing > refused)
+}
+
 impl TracksHeard {
     /// The number of the track at `entry`, which stays the same for as long as that entry plays.
     fn note(&mut self, entry: Option<EntryRef>) -> Option<u64> {
@@ -841,7 +848,7 @@ pub struct PlayerView {
     pub sleep_remaining_secs: Option<u64>,
     pub muted: bool,
     pub volume: f32,
-    pub error: Option<SharedString>,
+    pub error: Option<PlayError>,
     pub fade: Option<FadeView>,
     pub title_rev: u64,
 }
@@ -973,7 +980,9 @@ pub struct Player {
     /// The last session's stream on its way out. The next open waits for it on its own thread.
     released: Option<output::Released>,
     open_ids: u64,
-    error: Option<SharedString>,
+    error: Option<PlayError>,
+    /// The place in the queue of the track the last refusal was about.
+    refused_at: Option<usize>,
     feed: Arc<AudioFeed>,
     tracks_heard: TracksHeard,
     settings: Settings,
@@ -1056,6 +1065,7 @@ impl Player {
             released: None,
             open_ids: 0,
             error: None,
+            refused_at: None,
             feed: Arc::new(AudioFeed::new()),
             tracks_heard: TracksHeard::default(),
             on_file: OnFile::new(player_file::PLAYBACK, &settings),
@@ -2562,7 +2572,7 @@ impl Player {
             pending.limit = None;
         }
 
-        self.error = Some(error);
+        self.error = Some(error.into());
         cx.notify();
     }
 
@@ -2698,7 +2708,7 @@ impl Player {
 
             Err(e) => {
                 log::warn!("audio output: {e}");
-                self.error = Some(rox_i18n::t!("player-error-output", reason = e));
+                self.error = Some(rox_i18n::t!("player-error-output", reason = e).into());
             }
         }
         cx.notify();
@@ -2774,6 +2784,7 @@ impl Player {
                     this.track_song_start();
                     this.track_resume();
                     this.take_refusal(cx);
+                    this.pass_refusal(cx);
                     this.take_failure(cx);
                     this.take_stop_fired(cx);
                     this.swap_moved_audible(cx);
@@ -3499,7 +3510,7 @@ impl Player {
         }
 
         self.halt(cx);
-        self.error = Some(rox_i18n::t!("player-error-device-lost").to_string().into());
+        self.error = Some(rox_i18n::t!("player-error-device-lost").into());
         cx.notify();
     }
 
@@ -5085,12 +5096,29 @@ impl Player {
             return;
         };
 
-        let Some(reason) = session.shared.take_refusal() else {
+        let Some((idx, refused)) = session.shared.take_refusal() else {
             return;
         };
 
-        self.error = Some(rox_i18n::t!("player-stream-refused", reason = reason));
+        let source = session.queue.get(idx).map(|key| &*key.source);
+        self.error = Some(PlayError::refused(source, refused));
+        self.refused_at = Some(idx);
         cx.notify();
+    }
+
+    /// Drops a refusal once a track after the refused one plays, so it isn't what the queue ends on.
+    fn pass_refusal(&mut self, cx: &mut Context<Self>) {
+        let playing = self
+            .session
+            .as_ref()
+            .and_then(|session| session.shared.position(session.device_rate))
+            .map(|(idx, _)| idx);
+        let refused = self.error.as_ref().is_some_and(|e| e.refusal.is_some());
+
+        if refused && passed(self.refused_at, playing) {
+            self.error = None;
+            cx.notify();
+        }
     }
 
     fn take_failure(&mut self, cx: &mut Context<Self>) {
@@ -5103,14 +5131,19 @@ impl Player {
         };
 
         let (title, body) = failure_lines(&failure);
-        self.error = Some(format!("{title}. {body}").into());
+        self.error = Some(SharedString::from(format!("{title}. {body}")).into());
 
         cx.emit(PlayFailed(failure));
         cx.notify();
     }
 
     pub fn error(&self) -> Option<SharedString> {
-        self.error.clone()
+        self.error.as_ref().map(|error| error.line.clone())
+    }
+
+    /// [`Player::error`] with its parts.
+    pub fn play_error(&self) -> Option<&PlayError> {
+        self.error.as_ref()
     }
 
     pub fn view(&self) -> PlayerView {
@@ -5133,7 +5166,7 @@ impl Player {
             sleep_remaining_secs: self.sleep_remaining().map(|left| left.as_secs()),
             muted: self.muted(),
             volume: self.volume(),
-            error: self.error(),
+            error: self.error.clone(),
             fade: self.crossfade(),
             title_rev: self.title_rev().unwrap_or(0),
         }
@@ -5780,6 +5813,46 @@ mod tests {
                     .collect()
             })
         }
+    }
+
+    #[test]
+    fn a_refusal_is_passed_only_by_a_later_track() {
+        assert!(passed(Some(1), Some(2)));
+        assert!(!passed(Some(1), Some(0)), "read ahead of the playing track");
+        assert!(!passed(Some(1), None));
+    }
+
+    #[gpui::test]
+    fn a_refusal_names_the_source_of_the_track_it_was_about(cx: &mut gpui::TestAppContext) {
+        let mut deck = Deck::new(cx);
+        deck.whole(&["a1", "a2"]);
+        deck.settles_on(">a1 a2");
+
+        let error = deck.update(|player, cx| {
+            let session = player.session.as_mut().unwrap();
+            session.queue[1].source = Arc::from("plugin:demo");
+            session.shared.publish_refusal(
+                1,
+                rox_playback::failure::Refused {
+                    message: "Sign in first".into(),
+                    link: Some(rox_playback::failure::Link {
+                        url: "https://example.com/device".into(),
+                        label: "Sign In".into(),
+                    }),
+                },
+            );
+
+            player.take_refusal(cx);
+            player.play_error().cloned().unwrap()
+        });
+        let refusal = error.refusal.unwrap();
+        assert_eq!(refusal.source, "plugin:demo");
+        assert_eq!(refusal.link.unwrap().url, "https://example.com/device");
+        assert_eq!(deck.update(|player, _| player.error()), Some(error.line));
+
+        deck.whole(&["b1"]);
+        deck.settles_on(">b1");
+        assert_eq!(deck.update(|player, _| player.error()), None);
     }
 
     fn silence(secs: f64) -> Vec<u8> {

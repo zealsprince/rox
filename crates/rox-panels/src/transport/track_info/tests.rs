@@ -4,16 +4,19 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     App, Context, FocusHandle, IntoElement, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
-    Render, TestAppContext, Window, div, point, prelude::*, px,
+    Render, SharedString, TestAppContext, Window, div, point, prelude::*, px,
 };
 
 use rox_panel_api::piece_actions::{PieceClick, PieceSlot};
 
 use super::{
     CountText, DividerStyle, GapLength, InfoPiece, MarqueeScroll, Motion, PiecePress, PieceTexts,
-    Presses, RowBit, RowCycle, ScrobbleStyle, Segment, TrackInfoConfig, editor_rows, heart,
-    opening_alpha, reveal_alphas, row_bits, run_line,
+    Presses, RowBit, RowCycle, ScrobbleStyle, Segment, TrackInfoConfig, cut_to_lines, editor_rows,
+    heart, opening_alpha, refusal_face, refusal_lines, reveal_alphas, row_bits, run_line,
 };
+use rox_services::play_error::Refusal;
+use rox_services::plugins::NoticeLink;
+
 use crate::marks::Marks;
 use crate::panel::Align;
 
@@ -824,4 +827,99 @@ fn each_piece_of_one_text_runs_only_its_own_action(cx: &mut TestAppContext) {
     assert!(last < 74, "nor has the album after it");
     assert!(ran[first..=last].iter().all(|ran| *ran));
     assert_eq!(zooms.get(), 75 - (last - first + 1));
+}
+
+#[test]
+fn a_refusal_stacks_only_where_a_line_and_the_button_fit() {
+    let at = |height: f32| refusal_lines(gpui::size(px(200.), px(height)), 1.);
+
+    assert_eq!(at(0.), None, "not drawn yet");
+    assert_eq!(at(36.), None);
+    assert_eq!(at(60.), Some(1));
+    assert_eq!(at(80.), Some(2));
+    assert_eq!(at(900.), Some(5));
+
+    let scaled = refusal_lines(gpui::size(px(200.), px(60.)), 2.);
+    assert_eq!(scaled, None, "larger text needs more height");
+}
+
+struct RefusalBar {
+    refusal: Refusal,
+    lines: Option<usize>,
+    width: f32,
+}
+
+impl Render for RefusalBar {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .w(px(self.width))
+            .h(px(100.))
+            .flex()
+            .child(refusal_face(
+                &self.refusal,
+                self.refusal.short(),
+                "The whole message".into(),
+                self.lines,
+                Align::Left,
+            ))
+    }
+}
+
+#[gpui::test]
+fn a_refusals_button_stays_inside_the_panel(cx: &mut TestAppContext) {
+    let link = NoticeLink {
+        url: "https://example.com/device".into(),
+        label: "Sign In".into(),
+    };
+
+    for link in [Some(link), None] {
+        for lines in [None, Some(2)] {
+            for width in [60., 120., 320.] {
+                let refusal = Refusal {
+                    source: "plugin:demo".into(),
+                    name: "A Service With a Long Name".into(),
+                    message: "Sign in with the code ABCDE. ".repeat(6).into(),
+                    link: link.clone(),
+                };
+                let (_, cx) = cx.add_window_view(|_, _| RefusalBar {
+                    refusal,
+                    lines,
+                    width,
+                });
+
+                let text = cx.debug_bounds("refusal-text").unwrap();
+                let button = cx.debug_bounds("refusal-button").unwrap();
+                let case = format!("{width} wide, {lines:?} lines, link {}", link.is_some());
+
+                assert!(button.right() <= px(width + 0.5), "{case}: {button:?}");
+                assert!(button.size.width > px(20.), "{case}: {button:?}");
+                match lines {
+                    Some(_) => assert!(button.top() >= text.bottom(), "{case}"),
+                    None => assert!(button.left() >= text.right(), "{case}"),
+                }
+            }
+        }
+    }
+}
+
+#[gpui::test]
+fn a_cut_message_ends_in_an_ellipsis_and_keeps_to_its_lines(cx: &mut TestAppContext) {
+    let cx = cx.add_empty_window();
+
+    cx.update(|window, _| {
+        let font = window.text_style().font();
+        let cut = |text: &str, lines| {
+            let text = SharedString::from(text.to_string());
+            cut_to_lines(text, lines, px(120.), font.clone(), px(16.), window)
+        };
+        let long = "Sign in with the code ABCDE at https://example.com/device. ".repeat(6);
+
+        assert_eq!(cut("Short", 2), "Short");
+        for lines in 1..=4 {
+            let kept = cut(&long, lines);
+            assert!(kept.ends_with('…'), "{lines}: {kept}");
+            assert_eq!(cut(&kept, lines), kept, "{lines}: it fits once cut");
+        }
+        assert!(cut(&long, 3).len() > cut(&long, 2).len());
+    });
 }

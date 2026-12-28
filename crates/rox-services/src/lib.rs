@@ -24,6 +24,7 @@ pub mod names;
 pub mod openers;
 pub mod peaks;
 mod pending_play;
+pub mod play_error;
 pub mod player;
 mod player_file;
 pub mod plugin_actions;

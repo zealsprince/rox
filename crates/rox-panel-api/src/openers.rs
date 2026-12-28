@@ -100,6 +100,7 @@ pub struct Openers {
     pub confirm_close_locked: fn(Arc<dyn PanelView>, WeakEntity<TabPanel>, &mut Window, &mut App),
     pub task_started: fn(&mut App),
     pub go_to_source: fn(AppState, String, Target, &mut Window, &mut App),
+    pub open_source: fn(String, &mut App),
     pub dock_back_home: fn(Arc<dyn PanelView>, &mut App),
     pub panel_window_closed: fn(PanelState, &mut App),
     pub pin_item: fn(PopupMenu, Pin, &mut Window, &mut App) -> PopupMenu,
@@ -495,6 +496,14 @@ pub fn go_to_source(
 ) {
     if let Some(openers) = openers("Go to") {
         (openers.go_to_source)(state, source, target, window, cx);
+    }
+}
+
+/// Shows a plugin source where the front window has it, else in a new External Sources panel. One
+/// that can't answer opens the Plugins page.
+pub fn open_source(source: String, cx: &mut App) {
+    if let Some(openers) = openers("a plugin source") {
+        (openers.open_source)(source, cx);
     }
 }
 

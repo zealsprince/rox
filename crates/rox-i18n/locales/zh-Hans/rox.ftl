@@ -5660,6 +5660,8 @@ track-info-marquee = 跑马灯
     .description = 一行文字超出面板宽度时怎么办：滚过去再回来，还是无尽循环
 track-info-next = 下一首：{ $line }
 track-info-opening = 正在打开 { $title }
+track-info-open-source = 打开 { $source }
+track-info-open-library-settings = 打开资料库设置
 track-info-output-fallback = 设备拒绝了独占输出，所以播放走的是共享混音器。设备报告：{ $reason }
 track-info-output-exclusive = 独占 { $rate } kHz { $format }
 track-info-queue-finished = (队列已播完)
@@ -5697,6 +5699,8 @@ track-info-preset-rotating = 轮播
 ## Playback failures
 
 player-stream-refused = 已跳过曲目：{ $reason }
+player-stream-refused-by = 已跳过 { $source } 的曲目：{ $reason }
+player-refusal-short = { $source }：{ $reason }
 player-failed-skipped = 已跳过 { $track }
 player-failed-run = 连续 { $count } 首曲目无法打开
 player-failed-run-last = 已停在 { $track }。{ $reason }

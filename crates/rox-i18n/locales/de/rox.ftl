@@ -5852,6 +5852,8 @@ track-info-marquee = Lauftext
     .description = Was eine für das Panel zu lange Zeile macht: kriechen und zurückkehren, oder endlos umlaufen
 track-info-next = Als Nächstes: { $line }
 track-info-opening = { $title } wird geöffnet
+track-info-open-source = { $source } öffnen
+track-info-open-library-settings = Bibliothekseinstellungen öffnen
 track-info-output-fallback = Das Gerät hat die exklusive Ausgabe abgelehnt, also läuft die Wiedergabe über den gemeinsamen Mixer. Das Gerät meldete: { $reason }
 track-info-output-exclusive = Exklusiv { $rate } kHz { $format }
 track-info-queue-finished = (Warteschlange zu Ende)
@@ -5889,6 +5891,8 @@ track-info-preset-rotating = Wechselnd
 ## Playback failures
 
 player-stream-refused = Titel übersprungen: { $reason }
+player-stream-refused-by = Titel von { $source } übersprungen: { $reason }
+player-refusal-short = { $source }: { $reason }
 player-failed-skipped = { $track } übersprungen
 player-failed-run = { $count ->
     [one] { $count } Titel ließ sich nicht öffnen

@@ -5944,6 +5944,8 @@ track-info-marquee = Défilement
     .description = Ce que fait une ligne trop longue pour le panneau : défiler et revenir, ou boucler sans fin
 track-info-next = Suivant : { $line }
 track-info-opening = Ouverture de { $title }
+track-info-open-source = Ouvrir { $source }
+track-info-open-library-settings = Ouvrir les réglages de la bibliothèque
 track-info-output-fallback = La sortie exclusive a été refusée par le périphérique, donc la lecture passe par le mixeur partagé. Le périphérique a répondu : { $reason }
 track-info-output-exclusive = Exclusif { $rate } kHz { $format }
 track-info-queue-finished = (file terminée)
@@ -5981,6 +5983,8 @@ track-info-preset-rotating = Alterné
 ## Playback failures
 
 player-stream-refused = Piste ignorée : { $reason }
+player-stream-refused-by = Piste de { $source } ignorée : { $reason }
+player-refusal-short = { $source } : { $reason }
 player-failed-skipped = Piste ignorée : { $track }
 player-failed-run = { $count ->
     [one] Impossible d'ouvrir { $count } piste

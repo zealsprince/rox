@@ -45,6 +45,7 @@ pub fn field_label(field: QueryField) -> SharedString {
         QueryField::LastPlayed => rox_i18n::t!("order-key-last-played"),
         QueryField::Added => rox_i18n::t!("order-key-added"),
         QueryField::Modified => rox_i18n::t!("order-key-modified"),
+        QueryField::Intake => rox_i18n::t!("order-key-intake"),
         QueryField::Lyrics => rox_i18n::t!("tags-field-lyrics"),
         QueryField::TrackNo => rox_i18n::t!("order-key-track-number"),
         QueryField::DiscNo => rox_i18n::t!("tags-field-disc"),

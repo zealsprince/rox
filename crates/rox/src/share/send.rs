@@ -479,10 +479,8 @@ fn update(
     if resized || rescaled || rebuilt {
         window
             .update(cx, |root, window, cx| {
-                // The boost is part of the window's scale, and the resize wants the display's.
                 if resized {
-                    let display = window.scale_factor() / boost(root.scale);
-                    window.resize(logical(&config, display));
+                    window.resize(logical(&config, window.scale_factor()));
                 }
                 if rescaled {
                     root.scale = config.scale;

@@ -1115,7 +1115,7 @@ pub(super) fn read_plugins(
         .collect()
 }
 
-fn block_row(key: &'static str, control: impl IntoElement) -> Div {
+fn block_row(key: &'static str, control: impl IntoElement + 'static) -> Div {
     panel::setting_row(
         rox_i18n::t!(key),
         rox_i18n::try_translate(&format!("{key}.description")),

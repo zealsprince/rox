@@ -4,7 +4,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use rox_library::rusqlite::Connection;
-use rox_library::{embeddings, listens, song, store};
+use rox_library::{embeddings, listens, medley, song, store};
 
 use crate::engine::{reservoir, shuffle_head, shuffle_slice};
 
@@ -127,6 +127,26 @@ pub fn draw(mode: Mode, order: Order, conn: &Connection, seed: &Seed) -> Vec<Pic
     provider(mode, order)
         .map(|provider| provider.next(conn, seed))
         .unwrap_or_default()
+}
+
+/// `picks` with every medley one of them is in whole, less what the session already holds. One
+/// drawn from a list brings only what that list has.
+pub fn keep_medleys(conn: &Connection, seed: &Seed, picks: &[Pick]) -> Vec<Pick> {
+    let seen = seed.seen();
+    let view: HashSet<i64> = match &seed.scope {
+        Scope::View(order) => order.iter().copied().collect(),
+        _ => HashSet::new(),
+    };
+    let drawn: Vec<i64> = picks.iter().map(|pick| pick.id).collect();
+
+    medley::fill(conn, &drawn, |id, member| {
+        // A library that's been through once goes round again.
+        let unheard = seen.contains(&id) || !seen.contains(&member);
+        unheard && (!view.contains(&id) || view.contains(&member))
+    })
+    .into_iter()
+    .map(Pick::ungrouped)
+    .collect()
 }
 
 pub fn draw_before(mode: Mode, order: Order, conn: &Connection, seed: &Seed) -> Option<Pick> {
@@ -1012,5 +1032,47 @@ mod tests {
 
         let gappy: HashSet<i64> = [1, 4].into_iter().collect();
         assert_eq!(resume(&order, &gappy, 9), vec![5]);
+    }
+
+    #[test]
+    fn a_drawn_track_brings_its_medley_from_where_it_was_drawn() {
+        let conn = library(8);
+        conn.execute_batch(
+            "UPDATE tracks SET album = 'x', grouping = 'g', track_no = id WHERE id IN (3, 4, 5, 6)",
+        )
+        .unwrap();
+        let all = ids(&conn);
+        assert_eq!(all.len(), 8);
+        let picks =
+            |drawn: &[i64]| -> Vec<Pick> { drawn.iter().copied().map(Pick::ungrouped).collect() };
+        let kept = |scope, held: &[i64], drawn: &[i64]| {
+            let seed = seed(scope, held.to_vec(), 2);
+            picked(keep_medleys(&conn, &seed, &picks(drawn)))
+        };
+
+        assert_eq!(kept(Scope::Library, &[], &[1, 5, 8]), [1, 3, 4, 5, 6, 8]);
+        assert_eq!(
+            kept(Scope::Library, &[], &[6, 3]),
+            [3, 4, 5, 6],
+            "once each"
+        );
+        assert_eq!(
+            kept(Scope::Library, &[3, 4], &[6]),
+            [5, 6],
+            "not what's queued"
+        );
+        assert_eq!(
+            kept(Scope::Library, &all, &[4]),
+            [3, 4, 5, 6],
+            "a library gone round once starts over"
+        );
+
+        let list = Scope::View(Arc::new(vec![1, 4, 5]));
+        assert_eq!(
+            kept(list.clone(), &[], &[5]),
+            [4, 5],
+            "a list isn't added to"
+        );
+        assert_eq!(kept(list, &[], &[6]), [3, 4, 5, 6], "drawn past the list");
     }
 }

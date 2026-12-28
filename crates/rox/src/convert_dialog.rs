@@ -20,6 +20,7 @@ use rox_panel_kit::ui::{
     self as settings_ui, Seg, footer_buttons, kbd_line, section, window_footer,
 };
 use rox_services::backdrop::{NowPlayingArt, WindowBackdrop};
+use rox_services::ffmpeg;
 
 use crate::convert::{self, Custom, Entry, Format, Preset, Row, Span};
 use crate::matching::open_or_focus;
@@ -36,9 +37,14 @@ pub fn bindings() -> Vec<KeyBinding> {
 }
 
 pub fn open(state: AppState, ids: Vec<i64>, cx: &mut App) {
-    if ids.is_empty() || !convert::available() {
+    if ids.is_empty() {
         return;
     }
+    if !ffmpeg::available() {
+        crate::ffmpeg_setup::open(cx);
+        return;
+    }
+
     let mut key = ids.clone();
     key.sort_unstable();
     open_or_focus::<OpenConverters>(
@@ -502,6 +508,7 @@ impl ConvertDialog {
             s.windows.convert_dialog = Some(LayoutSize {
                 width: frame.size.width.into(),
                 height: frame.size.height.into(),
+                ..Default::default()
             });
         });
     }

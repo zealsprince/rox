@@ -451,6 +451,17 @@ pub(crate) fn albums_among(projection: &Projection, rows: &[u32]) -> u32 {
     albums
 }
 
+/// The one source `rows` come from, `sources` giving each row's. None when they come from
+/// several.
+pub(crate) fn only_source(sources: &[u32], rows: &[u32]) -> Option<u32> {
+    let (first, rest) = rows.split_first()?;
+    let source = sources[*first as usize];
+
+    rest.iter()
+        .all(|&row| sources[row as usize] == source)
+        .then_some(source)
+}
+
 /// The jump rail over tiles of `units` in `order`, `tiles` being each tile's unit as the
 /// tiles run. An order with no scale to mark gives none.
 pub(crate) fn rail(
@@ -588,7 +599,17 @@ mod tests {
 
     use gpui::{EntityId, px};
 
-    use super::{GridCore, HANDS_ON};
+    use super::{GridCore, HANDS_ON, only_source};
+
+    #[test]
+    fn an_album_has_a_source_only_when_all_its_tracks_share_it() {
+        let sources = [0, 7, 7, 0];
+
+        assert_eq!(only_source(&sources, &[1, 2]), Some(7));
+        assert_eq!(only_source(&sources, &[2]), Some(7));
+        assert_eq!(only_source(&sources, &[0, 1, 2]), None);
+        assert_eq!(only_source(&sources, &[]), None);
+    }
 
     fn core() -> GridCore {
         let mut core = GridCore::new(EntityId::from(1u64), None, Vec::new());

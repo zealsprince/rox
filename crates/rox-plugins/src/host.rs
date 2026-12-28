@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::manifest::{self, Manifest};
 use crate::process::{self, Line, Pipes, Process};
-use crate::wire::{self, Inbound, Request};
+use crate::wire::{self, Inbound, Refused, Request};
 
 pub const BACKOFF: [Duration; 4] = [
     Duration::from_secs(0),
@@ -180,7 +180,7 @@ impl Waiting {
 pub(crate) struct Conn {
     writer: Sender<Out>,
     answers: Arc<Waiting>,
-    pending: Mutex<HashMap<u64, Sender<Result<Value, String>>>>,
+    pending: Mutex<HashMap<u64, Sender<Result<Value, Refused>>>>,
     process: Mutex<Process>,
     dead: AtomicBool,
     #[cfg(any(target_os = "linux", windows))]
@@ -190,7 +190,7 @@ pub(crate) struct Conn {
 }
 
 pub struct Pending {
-    rx: Receiver<Result<Value, String>>,
+    rx: Receiver<Result<Value, Refused>>,
     id: u64,
     method: &'static str,
     sent: Instant,
@@ -200,6 +200,11 @@ pub struct Pending {
 
 impl Pending {
     pub fn wait(self) -> Result<Value, String> {
+        self.answer().map_err(String::from)
+    }
+
+    /// [`Pending::wait`], with the link an error answer carried.
+    pub fn answer(self) -> Result<Value, Refused> {
         if let Ok(result) = self.rx.try_recv() {
             return result;
         }
@@ -218,7 +223,8 @@ impl Pending {
                     "{} got no answer within {}s",
                     self.method,
                     self.timeout.as_secs_f32()
-                ))
+                )
+                .into())
             }
 
             Err(RecvTimeoutError::Disconnected) => Err("the plugin exited".into()),
@@ -244,7 +250,7 @@ impl Conn {
         };
 
         for (_, tx) in waiting {
-            let _ = tx.send(Err(reason.to_string()));
+            let _ = tx.send(Err(reason.into()));
         }
     }
 

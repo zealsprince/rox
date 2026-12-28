@@ -17,6 +17,8 @@ pub fn follow(origin: AnyWindowHandle, cx: &mut App) {
         if cx.update(|cx| show(origin, cx)).is_err() {
             return;
         }
+        cx.update(|cx| crate::languages::report_skipped(origin, cx))
+            .ok();
 
         while rx.recv().await.is_ok() {
             if cx.update(|cx| show(origin, cx)).is_err() {

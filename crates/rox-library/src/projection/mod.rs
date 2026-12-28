@@ -59,6 +59,8 @@ pub struct Projection {
     pub added: Vec<i64>,
     /// Unix seconds of the file's modified date, 0 for a track with no file.
     pub modified: Vec<u32>,
+    /// Unix seconds, 0 for a track with none.
+    pub intake: Vec<u32>,
     /// As `lyrics::held::known` reads it.
     pub lyrics: Vec<AtomicU8>,
     pub rating: Vec<AtomicU8>,
@@ -105,6 +107,7 @@ pub struct Projection {
     distinct_artists: OnceLock<Vec<ArtistHit>>,
     distinct_albums: OnceLock<Vec<AlbumHit>>,
     genre_terms: OnceLock<Box<SymTable>>,
+    distinct_genres: OnceLock<Vec<GenreHit>>,
     dead: Vec<bool>,
     dead_rows: usize,
     browsable: Vec<bool>,
@@ -209,6 +212,8 @@ pub struct RowView<'a> {
     pub added: i64,
     /// Unix seconds of the file's modified date, 0 for a track with no file.
     pub modified: i64,
+    /// Unix seconds, 0 for a track with none.
+    pub intake: i64,
     /// None when it isn't known.
     pub lyrics: Option<bool>,
     pub track_gain_db: Option<f32>,
@@ -236,6 +241,16 @@ pub struct AlbumHit {
     pub album_artist: u32,
     pub album: u32,
     pub row: u32,
+}
+
+#[derive(Clone, Copy)]
+pub struct GenreHit {
+    /// The genre's place in [`Projection::genre_terms`].
+    pub genre: u32,
+    pub tracks: u32,
+    /// Whether a search asked for this very genre, or for genres and nothing else, rather than
+    /// for words its name happens to hold.
+    pub leads: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -286,6 +301,8 @@ pub enum SortKey {
     Remixer,
     /// The date the track's file was last changed.
     Modified,
+    /// The date the track came in, which nothing done to its file moves.
+    Intake,
     /// Whether the track has lyrics.
     Lyrics,
     /// A tag with no projection column of its own.
@@ -524,6 +541,7 @@ impl Projection {
         out.rating.reserve(total);
         out.added.reserve(total);
         out.modified.reserve(total);
+        out.intake.reserve(total);
         out.lyrics.reserve(total);
         out.track_gain.reserve(total);
         out.album_gain.reserve(total);
@@ -610,6 +628,7 @@ impl Projection {
             out.rating.extend_from_slice(&shard.rating);
             out.added.extend_from_slice(&shard.added);
             out.modified.extend_from_slice(&shard.modified);
+            out.intake.extend_from_slice(&shard.intake);
             out.lyrics.extend_from_slice(&shard.lyrics);
             out.track_gain.extend_from_slice(&shard.track_gain);
             out.album_gain.extend_from_slice(&shard.album_gain);
@@ -694,6 +713,7 @@ impl Projection {
             bit_depth: out.bit_depth,
             added: out.added,
             modified: out.modified,
+            intake: out.intake,
             lyrics: out.lyrics.into_iter().map(AtomicU8::new).collect(),
             track_gain: out.track_gain,
             album_gain: out.album_gain,
@@ -736,6 +756,7 @@ impl Projection {
             distinct_artists: OnceLock::new(),
             distinct_albums: OnceLock::new(),
             genre_terms: OnceLock::new(),
+            distinct_genres: OnceLock::new(),
             dead: vec![false; rows],
             dead_rows: 0,
             browsable,
@@ -772,6 +793,7 @@ impl Projection {
             plays: self.plays[i].load(Ordering::Relaxed),
             added: self.added[i],
             modified: self.modified[i].into(),
+            intake: self.intake[i].into(),
             lyrics: self.lyrics_known(i),
             track_gain_db: unpack_gain(self.track_gain[i]),
             album_gain_db: unpack_gain(self.album_gain[i]),
@@ -1045,6 +1067,7 @@ impl Projection {
             self.last_played.push(AtomicU32::new(played.last));
             self.added.push(shard.added[i]);
             self.modified.push(shard.modified[i]);
+            self.intake.push(shard.intake[i]);
             self.lyrics.push(AtomicU8::new(shard.lyrics[i]));
             self.track_gain.push(shard.track_gain[i]);
             self.album_gain.push(shard.album_gain[i]);
@@ -1174,6 +1197,7 @@ impl Projection {
         self.distinct_artists = OnceLock::new();
         self.distinct_albums = OnceLock::new();
         self.genre_terms = OnceLock::new();
+        self.distinct_genres = OnceLock::new();
         self.file_name_ranks = OnceLock::new();
         if symbols_moved {
             self.artist_ranks = OnceLock::new();
@@ -1219,7 +1243,8 @@ impl Projection {
                 * 2
             + (self.duration_ms.capacity()
                 + self.sample_rate_hz.capacity()
-                + self.modified.capacity())
+                + self.modified.capacity()
+                + self.intake.capacity())
                 * 4
             + self.rating.capacity()
             + self.lyrics.capacity()
@@ -1260,6 +1285,11 @@ pub struct ComposerNames {
 
 impl ComposerNames {
     fn new(composers: &SymTable, fold: bool) -> Self {
+        Self::of(composers.strings.iter().map(String::as_str), fold)
+    }
+
+    /// The single names inside each of `values`, a value's place being its symbol.
+    pub(crate) fn of<'a>(values: impl Iterator<Item = &'a str>, fold: bool) -> Self {
         let norm = |s: &str| {
             if fold {
                 crate::fold::fold(s)
@@ -1271,8 +1301,8 @@ impl ComposerNames {
         // First casing seen wins the display, the way a folded library merges symbols.
         let mut seen: HashMap<String, usize> = HashMap::new();
         let mut names: Vec<String> = Vec::new();
-        let mut held: Vec<Vec<usize>> = Vec::with_capacity(composers.strings.len());
-        for s in &composers.strings {
+        let mut held: Vec<Vec<usize>> = Vec::with_capacity(values.size_hint().0);
+        for s in values {
             let mut items: Vec<&str> = composer_items(s).collect();
             if items.is_empty() {
                 items.push("");

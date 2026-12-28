@@ -93,6 +93,7 @@ fn field_label(field: FilterField) -> gpui::SharedString {
             .text()
             .map(crate::order::text_label)
             .unwrap_or_default(),
+        FilterField::Extra(tag) => crate::order::extra_label(tag),
     }
 }
 

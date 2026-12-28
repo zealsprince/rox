@@ -1,0 +1,243 @@
+A window can draw at its own scale while people use it.
+
+`set_scale_boost` only changed the drawing, for windows that are never shown.
+rox's UI Scale puts it on the main windows, so everything crossing between
+the window's pixels and the display's now goes through it: pointer positions,
+pixel scrolls, sizes, resizes, the client inset, the window menu and the
+places text input asks about. At 1.0 the platform's numbers pass untouched.
+
+Not droppable on a gpui bump.
+
+--- a/src/interactive.rs
++++ b/src/interactive.rs
+@@ -566,6 +566,39 @@
+ }
+ 
+ impl PlatformInput {
++    /// rox patch: the event with its position and pixel scroll multiplied by `by`, for a window
++    /// drawn at another scale than its display's. See `Window::set_scale_boost`.
++    pub(crate) fn scaled(mut self, by: f32) -> Self {
++        if by == 1.0 {
++            return self;
++        }
++
++        let position = match &mut self {
++            PlatformInput::MouseDown(event) => &mut event.position,
++            PlatformInput::MouseUp(event) => &mut event.position,
++            PlatformInput::MouseMove(event) => &mut event.position,
++            PlatformInput::MouseExited(event) => &mut event.position,
++            PlatformInput::ScrollWheel(event) => {
++                if let ScrollDelta::Pixels(delta) = &mut event.delta {
++                    *delta = delta.map(|along| along * by);
++                }
++                &mut event.position
++            }
++            PlatformInput::FileDrop(
++                FileDropEvent::Entered { position, .. }
++                | FileDropEvent::Pending { position }
++                | FileDropEvent::Submit { position },
++            ) => position,
++            PlatformInput::FileDrop(FileDropEvent::Exited)
++            | PlatformInput::KeyDown(_)
++            | PlatformInput::KeyUp(_)
++            | PlatformInput::ModifiersChanged(_) => return self,
++        };
++        *position = position.map(|at| at * by);
++
++        self
++    }
++
+     pub(crate) fn mouse_event(&self) -> Option<&dyn Any> {
+         match self {
+             PlatformInput::KeyDown { .. } => None,
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -1320,7 +1320,11 @@
+ 
+     fn bounds_for_range(&mut self, range_utf16: Range<usize>) -> Option<Bounds<Pixels>> {
+         self.cx
+-            .update(|window, cx| self.handler.bounds_for_range(range_utf16, window, cx))
++            .update(|window, cx| {
++                // rox patch: the platform places its popup in the display's pixels.
++                let bounds = self.handler.bounds_for_range(range_utf16, window, cx)?;
++                Some(bounds.map(|along| along * window.scale_boost()))
++            })
+             .ok()
+             .flatten()
+     }
+@@ -1336,7 +1340,7 @@
+ 
+     pub fn selected_bounds(&mut self, window: &mut Window, cx: &mut App) -> Option<Bounds<Pixels>> {
+         let selection = self.handler.selected_text_range(true, window, cx)?;
+-        self.handler.bounds_for_range(
++        let bounds = self.handler.bounds_for_range(
+             if selection.reversed {
+                 selection.range.start..selection.range.start
+             } else {
+@@ -1344,13 +1348,20 @@
+             },
+             window,
+             cx,
+-        )
++        )?;
++
++        // rox patch: the platform places its popup in the display's pixels.
++        Some(bounds.map(|along| along * window.scale_boost()))
+     }
+ 
+     #[allow(unused)]
+     pub fn character_index_for_point(&mut self, point: Point<Pixels>) -> Option<usize> {
+         self.cx
+-            .update(|window, cx| self.handler.character_index_for_point(point, window, cx))
++            .update(|window, cx| {
++                // rox patch: the platform's point is in the display's pixels.
++                let point = point.map(|at| at / window.scale_boost());
++                self.handler.character_index_for_point(point, window, cx)
++            })
+             .ok()
+             .flatten()
+     }
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -1181,7 +1181,10 @@
+             let mut cx = cx.to_async();
+             Box::new(move |event| {
+                 handle
+-                    .update(&mut cx, |_, window, cx| window.dispatch_event(event, cx))
++                    .update(&mut cx, |_, window, cx| {
++                        let event = event.scaled(1.0 / window.scale_boost);
++                        window.dispatch_event(event, cx)
++                    })
+                     .log_err()
+                     .unwrap_or(DispatchEventResult::default())
+             })
+@@ -1531,12 +1534,12 @@
+     /// Return the `WindowBounds` to indicate that how a window should be opened
+     /// after it has been closed
+     pub fn window_bounds(&self) -> WindowBounds {
+-        self.platform_window.window_bounds()
++        self.unboosted(self.platform_window.window_bounds())
+     }
+ 
+     /// Return the `WindowBounds` excluding insets (Wayland and X11)
+     pub fn inner_window_bounds(&self) -> WindowBounds {
+-        self.platform_window.inner_window_bounds()
++        self.unboosted(self.platform_window.inner_window_bounds())
+     }
+ 
+     /// Dispatch the given action on the currently focused element.
+@@ -1751,13 +1754,20 @@
+     }
+ 
+     /// Returns the bounds of the current window in the global coordinate space, which could span across multiple displays.
++    ///
++    /// rox patch: the size is in the window's own pixels, which [`Self::set_scale_boost`] changes.
++    /// The origin stays in the display's.
+     pub fn bounds(&self) -> Bounds<Pixels> {
+-        self.platform_window.bounds()
++        let bounds = self.platform_window.bounds();
++        Bounds {
++            origin: bounds.origin,
++            size: self.unboosted_size(bounds.size),
++        }
+     }
+ 
+     /// Set the content size of the window.
+     pub fn resize(&mut self, size: Size<Pixels>) {
+-        self.platform_window.resize(size);
++        self.platform_window.resize(self.display_size(size));
+     }
+ 
+     /// rox patch: where the window sits, in the space [`Self::move_to`]
+@@ -1828,7 +1838,8 @@
+ 
+     /// Opens the native title bar context menu, useful when implementing client side decorations (Wayland and X11)
+     pub fn show_window_menu(&self, position: Point<Pixels>) {
+-        self.platform_window.show_window_menu(position)
++        self.platform_window
++            .show_window_menu(position.map(|at| at * self.scale_boost))
+     }
+ 
+     /// Tells the compositor to take control of window movement (Wayland and X11)
+@@ -1841,7 +1852,8 @@
+     /// When using client side decorations, set this to the width of the invisible decorations (Wayland and X11)
+     pub fn set_client_inset(&mut self, inset: Pixels) {
+         self.client_inset = Some(inset);
+-        self.platform_window.set_client_inset(inset);
++        self.platform_window
++            .set_client_inset(inset * self.scale_boost);
+     }
+ 
+     /// rox patch: rounds the corners of this frame, for a window that draws its own border and
+@@ -3707,19 +3719,60 @@
+ 
+     /// rox patch: draws everything `boost` times larger in the same device
+     /// pixels, as a display with that much more scale would, so the window's
+-    /// logical size shrinks by as much. 1.0 undoes it. For a window that's
+-    /// never shown, where nothing else reads its scale.
++    /// logical size shrinks by as much. 1.0 undoes it. The platform window
++    /// keeps its size; [`Self::resize`] takes logical pixels, so a resize
++    /// after this one lands at the new scale.
+     pub fn set_scale_boost(&mut self, boost: f32) {
+         let boost = if boost.is_finite() { boost.clamp(0.25, 8.0) } else { 1.0 };
+         if boost == self.scale_boost {
+             return;
+         }
+ 
++        let moved = self.scale_boost / boost;
+         self.scale_boost = boost;
++        self.mouse_position = self.mouse_position.map(|at| at * moved);
++        // The next resize measures from the inset, ahead of the frame that would set it again.
++        if let Some(inset) = self.client_inset {
++            self.platform_window.set_client_inset(inset * boost);
++        }
++
+         self.apply_scale_boost();
+         self.refresh();
+     }
+ 
++    /// rox patch: what [`Self::set_scale_boost`] was last given. A window's
++    /// pixel is this many of the display's.
++    pub fn scale_boost(&self) -> f32 {
++        self.scale_boost
++    }
++
++    /// rox patch: a size in this window's pixels as the display measures it.
++    pub fn display_size(&self, size: Size<Pixels>) -> Size<Pixels> {
++        if self.scale_boost == 1.0 {
++            return size;
++        }
++        size.map(|side| (side * self.scale_boost).round())
++    }
++
++    fn unboosted_size(&self, size: Size<Pixels>) -> Size<Pixels> {
++        if self.scale_boost == 1.0 {
++            return size;
++        }
++        size.map(|side| side / self.scale_boost)
++    }
++
++    fn unboosted(&self, bounds: WindowBounds) -> WindowBounds {
++        let own = |bounds: Bounds<Pixels>| Bounds {
++            origin: bounds.origin,
++            size: self.unboosted_size(bounds.size),
++        };
++        match bounds {
++            WindowBounds::Windowed(bounds) => WindowBounds::Windowed(own(bounds)),
++            WindowBounds::Maximized(bounds) => WindowBounds::Maximized(own(bounds)),
++            WindowBounds::Fullscreen(bounds) => WindowBounds::Fullscreen(own(bounds)),
++        }
++    }
++
+     // At 1.0 the platform's numbers go through untouched.
+     fn apply_scale_boost(&mut self) {
+         let boost = self.scale_boost;
+@@ -3727,7 +3780,7 @@
+         self.viewport_size = self.platform_window.content_size();
+         if boost != 1.0 {
+             self.scale_factor *= boost;
+-            self.viewport_size = self.viewport_size.map(|side| side / boost);
++            self.viewport_size = self.unboosted_size(self.viewport_size);
+         }
+     }
+ 

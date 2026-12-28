@@ -947,6 +947,12 @@ fn carry_into(node: &mut Value, base: &Keyed, ours: &Keyed, seen: &mut HashMap<S
         let key = (name, *at);
         *at += 1;
 
+        // An update adds a popover with its contents. Counted, they'd take the settings of the
+        // user's panels of the same kind.
+        if key.0 == "popover" && !base.contains_key(&key) {
+            return;
+        }
+
         if let (Some(was), Some(left)) = (base.get(&key), ours.get(&key)) {
             merge_info(node, was.get("info"), left.get("info"));
 

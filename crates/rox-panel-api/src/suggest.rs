@@ -397,6 +397,7 @@ fn field_values(
         | QueryField::LastPlayed
         | QueryField::Added
         | QueryField::Modified
+        | QueryField::Intake
         | QueryField::Lyrics => return Vec::new(),
     };
 

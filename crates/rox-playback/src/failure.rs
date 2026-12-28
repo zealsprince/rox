@@ -57,11 +57,53 @@ impl Why {
     }
 }
 
+/// A web page an error offers to open, already checked to be http or https.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Link {
+    pub url: String,
+    pub label: String,
+}
+
+/// What a stream's source answered in place of the stream.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refused {
+    pub message: String,
+    pub link: Option<Link>,
+}
+
+impl fmt::Display for Refused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl From<String> for Refused {
+    fn from(message: String) -> Refused {
+        Refused {
+            message,
+            link: None,
+        }
+    }
+}
+
+impl From<&str> for Refused {
+    fn from(message: &str) -> Refused {
+        Refused::from(message.to_string())
+    }
+}
+
+impl From<Refused> for String {
+    fn from(refused: Refused) -> String {
+        refused.message
+    }
+}
+
 /// A failed open: the reason for the UI, and the error's text for the log and for streams.
 #[derive(Clone, Debug)]
 pub struct OpenError {
     pub why: Why,
     pub detail: String,
+    pub link: Option<Link>,
 }
 
 impl OpenError {
@@ -69,6 +111,7 @@ impl OpenError {
         OpenError {
             why: Why::of_io(&e),
             detail: e.to_string(),
+            link: None,
         }
     }
 
@@ -76,6 +119,7 @@ impl OpenError {
         OpenError {
             why: Why::of_decode(&e),
             detail: format!("{stage}: {e}"),
+            link: None,
         }
     }
 
@@ -83,6 +127,7 @@ impl OpenError {
         OpenError {
             why: Why::Unsupported,
             detail: detail.into(),
+            link: None,
         }
     }
 }
@@ -98,6 +143,16 @@ impl From<String> for OpenError {
         OpenError {
             why: Why::Other(detail.clone()),
             detail,
+            link: None,
+        }
+    }
+}
+
+impl From<Refused> for OpenError {
+    fn from(refused: Refused) -> OpenError {
+        OpenError {
+            link: refused.link,
+            ..OpenError::from(refused.message)
         }
     }
 }

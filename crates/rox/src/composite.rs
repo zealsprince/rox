@@ -36,6 +36,7 @@ const ARRANGEMENTS: &[&str] = &[
     "group",
     "overlay",
     "depth",
+    "popover",
     "slide",
     "navigation",
     "canvas",
@@ -541,6 +542,15 @@ pub fn level(id: EntityId, cx: &App) -> usize {
     level
 }
 
+/// Whether `id` is `host` or sits in it, however deep. Read off the reports, so a menu can ask with
+/// its panel mid-update.
+pub fn sits_in(id: EntityId, host: EntityId, cx: &App) -> bool {
+    let hosts = cx.try_global::<Hosts>();
+    std::iter::successors(Some(id), |at| Some(hosts?.0.get(at)?.id))
+        .take(64)
+        .any(|at| at == host)
+}
+
 fn forget(child: EntityId, cx: &mut App) {
     if let Some(hosts) = cx.try_global::<Hosts>()
         && hosts.0.contains_key(&child)
@@ -988,9 +998,51 @@ pub(crate) fn reveal(
         slide.update(cx, |slide, cx| slide.reveal(id, window, cx));
         return;
     }
+    if let Ok(popover) = view
+        .clone()
+        .downcast::<crate::panels::popover::PopoverPanel>()
+    {
+        popover.update(cx, |popover, cx| popover.reveal(id, window, cx));
+        return;
+    }
     if let Ok(drawer) = view.downcast::<crate::panels::drawer::DrawerPanel>() {
         drawer.update(cx, |drawer, cx| drawer.reveal(id, window, cx));
     }
+}
+
+/// Whether `panel` is `id` or holds it, however deep in arrangements and canvas grids.
+pub(crate) fn holds(panel: &Arc<dyn PanelView>, id: EntityId, cx: &App) -> bool {
+    fn under(node: &Arc<dyn PanelView>, id: EntityId, cx: &App) -> bool {
+        let view = node.view();
+        if let Ok(stack) = view.clone().downcast::<rox_dock::StackPanel>() {
+            return stack
+                .read(cx)
+                .panels()
+                .iter()
+                .any(|child| under(child, id, cx));
+        }
+
+        match view.downcast::<TabPanel>() {
+            Ok(tabs) => tabs
+                .read(cx)
+                .panels()
+                .iter()
+                .any(|panel| holds(panel, id, cx)),
+
+            Err(_) => holds(node, id, cx),
+        }
+    }
+
+    panel.view().entity_id() == id
+        || hosted_children(panel, cx)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|child| holds(&child, id, cx))
+        || hosted_docks(panel, cx)
+            .into_iter()
+            .flatten()
+            .any(|(_, dock)| under(&dock.read(cx).items().view(), id, cx))
 }
 
 /// Whether `child` is the one `host` has up, or None for an arrangement that draws it always.
@@ -1009,6 +1061,12 @@ pub(crate) fn shows(
     }
     if let Ok(slide) = view.clone().downcast::<crate::panels::slide::SlidePanel>() {
         return slide.read(cx).shows(id);
+    }
+    if let Ok(popover) = view
+        .clone()
+        .downcast::<crate::panels::popover::PopoverPanel>()
+    {
+        return popover.read(cx).shows(id);
     }
     if let Ok(drawer) = view.downcast::<crate::panels::drawer::DrawerPanel>() {
         return drawer.read(cx).shows(id);
@@ -1033,6 +1091,12 @@ pub fn hosted_children(panel: &Arc<dyn PanelView>, cx: &App) -> Option<Vec<Slot>
     {
         return Some(drawer.read(cx).slots().to_vec());
     }
+    if let Ok(popover) = view
+        .clone()
+        .downcast::<crate::panels::popover::PopoverPanel>()
+    {
+        return Some(popover.read(cx).slots().to_vec());
+    }
     if let Ok(slide) = view.clone().downcast::<crate::panels::slide::SlidePanel>() {
         return Some(slide.read(cx).slides().iter().cloned().map(Some).collect());
     }
@@ -1040,6 +1104,30 @@ pub fn hosted_children(panel: &Arc<dyn PanelView>, cx: &App) -> Option<Vec<Slot>
         return Some(navigation.read(cx).children());
     }
     None
+}
+
+/// How tall `panel` is with everything in it in sight, for one that has a height of its own.
+pub fn natural_height(panel: &Arc<dyn PanelView>, cx: &App) -> Option<Pixels> {
+    let controls = panel
+        .view()
+        .downcast::<crate::panels::controls::ControlsPanel>()
+        .ok()?;
+    controls.read(cx).natural_height()
+}
+
+/// How many arrangements deep `panel` goes, itself included.
+pub fn depth(panel: &Arc<dyn PanelView>, cx: &App) -> usize {
+    if !arranges(panel.panel_name(cx)) {
+        return 0;
+    }
+
+    let inner = hosted_children(panel, cx)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|child| depth(&child, cx))
+        .max();
+    1 + inner.unwrap_or(0)
 }
 
 pub fn hosted_docks(
@@ -1545,7 +1633,14 @@ mod tests {
             .is_some_and(|panel| panel.view().downcast::<Kept>().is_ok())
     }
 
-    const KINDS: [&str; 5] = ["drawer", "group", "overlay", "slide", "navigation"];
+    const KINDS: [&str; 6] = [
+        "drawer",
+        "group",
+        "overlay",
+        "popover",
+        "slide",
+        "navigation",
+    ];
 
     #[gpui::test]
     fn every_pair_of_arrangements_nests_and_round_trips(cx: &mut TestAppContext) {

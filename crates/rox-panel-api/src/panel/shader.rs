@@ -3,7 +3,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
-use gpui::{App, Bounds, EntityId, Global, Pixels, UserShaderId, WeakEntity, Window, WindowId};
+use gpui::{
+    App, Bounds, EntityId, Global, IntoElement, Pixels, Styled, UserShaderId, WeakEntity, Window,
+    WindowId, canvas,
+};
 use serde::{Deserialize, Serialize};
 
 use rox_design::palette::Sides;
@@ -890,6 +893,68 @@ pub fn hot_source(panel: EntityId) -> Option<String> {
 thread_local! {
     static PACES: std::cell::RefCell<HashMap<EntityId, crate::pace::Pace>> =
         std::cell::RefCell::new(HashMap::new());
+
+    /// Outermost panel first.
+    static WAITING: std::cell::RefCell<Vec<Waiting>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A panel being painted, and its surface until that's painted too.
+struct Waiting {
+    panel: EntityId,
+    bounds: Bounds<Pixels>,
+    surface: Option<PanelSurface>,
+}
+
+/// Paints a panel's body and its surface. The surface goes last, unless the body has a
+/// `surface_here`.
+pub fn paint_with_surface(
+    surface: PanelSurface,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+    body: impl FnOnce(&mut Window, &mut App),
+) {
+    let panel = window.current_view();
+    WAITING.with_borrow_mut(|all| {
+        all.push(Waiting {
+            panel,
+            bounds,
+            surface: Some(surface),
+        })
+    });
+    body(window, cx);
+
+    let left = WAITING.with_borrow_mut(|all| all.pop());
+    if let Some(surface) = left.and_then(|waiting| waiting.surface) {
+        surface.paint(bounds, window, cx);
+    }
+}
+
+/// Where a panel's own surface shader runs. What the panel paints after this stays out of the
+/// shader, so buttons over a picture stay readable.
+pub fn surface_here() -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        |_, _, window, cx| {
+            // A panel inside another one must not take the outer panel's surface.
+            let view = window.current_view();
+            let taken = WAITING.with_borrow_mut(|all| {
+                let waiting = all.last_mut().filter(|waiting| waiting.panel == view)?;
+
+                waiting
+                    .surface
+                    .take()
+                    .map(|surface| (waiting.bounds, surface))
+            });
+
+            if let Some((bounds, surface)) = taken {
+                surface.paint(bounds, window, cx);
+            }
+        },
+    )
+    .absolute()
+    .size_0()
 }
 
 pub struct PanelSurface {

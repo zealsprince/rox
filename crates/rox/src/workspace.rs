@@ -23,6 +23,7 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{PopupMenu, SubmenuAim};
 use gpui_component::scroll::Scrollbar;
 
+use crate::command_palette::CommandPalette;
 use crate::composite;
 use crate::goto_dialog::GoTo;
 use crate::integrations::media_controls::MediaSession;
@@ -37,6 +38,7 @@ use crate::panels::group::GroupPanel;
 use crate::panels::menu::{MenuConfig, MenuPanel};
 use crate::panels::navigation::NavigationPanel;
 use crate::panels::overlay::OverlayPanel;
+use crate::panels::popover::PopoverPanel;
 use crate::panels::queue_widget::QueueWidgetPanel;
 use crate::panels::slide::SlidePanel;
 use crate::panels::window_controls::{ControlItem, WindowControlsConfig, WindowControlsPanel};
@@ -84,7 +86,7 @@ use rox_panels::playlists::PlaylistsPanel;
 use rox_panels::queue::QueuePanel;
 use rox_panels::search::{SearchConfig, SearchPanel};
 use rox_panels::shader::ShaderPanel;
-use rox_panels::source_browser::{self, SourceBrowserPanel};
+use rox_panels::source_browser::{self, SourceBrowserConfig, SourceBrowserPanel};
 use rox_panels::source_tree::SourceTreePanel;
 use rox_panels::spacer::SpacerPanel;
 use rox_panels::spectrogram::SpectrogramPanel;
@@ -269,6 +271,28 @@ pub(crate) fn apply_resize_border(cx: &mut App) {
                 .update(cx, |_, window, _| window.set_resize_border(on))
                 .ok();
         }
+    });
+}
+
+/// Brings the main windows to the UI scale. The rest stay at 100%.
+pub(crate) fn apply_ui_scale(cx: &mut App) {
+    cx.defer(|cx| {
+        let open: Vec<_> = cx
+            .default_global::<WorkspaceWindows>()
+            .open
+            .iter()
+            .filter_map(|w| Some((w.handle, typed_workspace(&w.workspace)?)))
+            .collect();
+        for (handle, workspace) in open {
+            handle
+                .update(cx, |_, window, cx| {
+                    workspace.update(cx, |workspace, cx| workspace.rescale(window, cx))
+                })
+                .ok();
+        }
+
+        // The settings row and any button showing double size.
+        cx.refresh_windows();
     });
 }
 
@@ -516,6 +540,17 @@ pub(crate) fn open_quick_play(query: String, window: &mut Window, cx: &mut App) 
     });
 }
 
+/// Raises the command palette with `query` in it, in place of the search when that's up.
+pub(crate) fn open_command_palette(query: String, window: &mut Window, cx: &mut App) {
+    // Deferred: the search it replaces is the one asking.
+    window.defer(cx, move |window, cx| {
+        let Some(ws) = workspace_for_window(window, cx).and_then(|ws| ws.upgrade()) else {
+            return;
+        };
+        ws.update(cx, |ws, cx| ws.show_palette(&query, window, cx));
+    });
+}
+
 /// Bump on incompatible panel or schema changes; a dump from another version is ignored.
 pub(crate) const LAYOUT_VERSION: usize = 1;
 
@@ -566,7 +601,7 @@ pub struct Workspace {
     menubar_pinned: bool,
     menubar_touched: bool,
     bar_stands_in: bool,
-    state: AppState,
+    pub(crate) state: AppState,
     focus: FocusHandle,
     dock: Entity<DockArea>,
     stack: Entity<StackPanel>,
@@ -579,6 +614,7 @@ pub struct Workspace {
     active_layout: Option<String>,
     /// The window's size when a layout that carries none took it.
     given_size: Option<LayoutSize>,
+    cut_size: Option<CutSize>,
     pinned: bool,
     layout_dialog: Option<LayoutDialog>,
     dialog_focus: FocusHandle,
@@ -588,6 +624,10 @@ pub struct Workspace {
     pass_focus: FocusHandle,
     value_edit: panel::ValueEdit,
     quick_play: Option<Entity<QuickPlay>>,
+    palette: Option<Entity<CommandPalette>>,
+    _palette_events: Option<Subscription>,
+    /// What had the focus before the search or the command palette took it.
+    focus_before: Option<FocusHandle>,
     drop_reveal: Option<DropReveal>,
     _quick_play_dismissed: Option<Subscription>,
     goto: Option<Entity<GoTo>>,
@@ -738,6 +778,7 @@ impl Workspace {
             rox_services::sources::sync_at_launch(&library, cx);
             offer_fresh_library(&library, &player, cx);
             toast_failed_writes(&library, cx);
+            crate::commands::watch(&library, cx);
             toast_play_failures(&player, cx);
             follow_library_roots(&library, &player, cx);
 
@@ -1031,6 +1072,7 @@ impl Workspace {
             pinned: false,
             active_layout,
             given_size: None,
+            cut_size: None,
             layout_dialog: None,
             dialog_focus: cx.focus_handle(),
             _layout_input: None,
@@ -1039,6 +1081,9 @@ impl Workspace {
             pass_focus: cx.focus_handle(),
             value_edit: panel::ValueEdit::default(),
             quick_play: None,
+            palette: None,
+            _palette_events: None,
+            focus_before: None,
             drop_reveal: None,
             _quick_play_dismissed: None,
             goto: None,
@@ -1266,19 +1311,38 @@ pub(crate) fn denoise_f32(value: &mut serde_json::Value) {
     }
 }
 
+/// gpui-component's `SHADOW_SIZE`, the inset its window border pads by.
+const WINDOW_SHADOW: Pixels = px(12.);
+
+/// What the platform calls a layout's size, the shadow rox draws round its own frame included.
+pub(crate) fn outer_size(size: LayoutSize) -> gpui::Size<Pixels> {
+    // The window can still be on its way to these decorations, so it isn't asked which it has.
+    let own_frame =
+        cfg!(any(target_os = "linux", target_os = "freebsd")) && !settings::os_decorations();
+    let shadow = match size.without_shadow && own_frame {
+        true => WINDOW_SHADOW * 2.,
+        false => px(0.),
+    };
+
+    gpui::size(px(size.width) + shadow, px(size.height) + shadow)
+        .max(&rox_core::settings::MIN_WINDOW_SIZE)
+}
+
 fn resize_clamped(window: &mut Window, size: LayoutSize, cx: &App) -> gpui::Size<Pixels> {
-    let size = gpui::size(
-        px(size.width).max(rox_core::settings::MIN_WINDOW_SIZE.width),
-        px(size.height).max(rox_core::settings::MIN_WINDOW_SIZE.height),
-    );
-    let size = rox_panel_api::windows::fit_to_displays(size, cx);
+    let size = outer_size(size);
+    let asked = window.display_size(size);
+    let shown = rox_panel_api::windows::fit_to_displays(asked, cx);
+    let size = match shown == asked {
+        true => size,
+        false => shown.map(|side| side / window.scale_boost()),
+    };
 
     window.resize(size);
 
     // A layout can be taller than what's left below the window's top.
     let bounds = Bounds {
         origin: window.bounds().origin,
-        size,
+        size: shown,
     };
     if let Some(origin) = rox_panel_api::windows::pulled_into_view(bounds, cx) {
         window.move_to(origin);
@@ -1287,11 +1351,34 @@ fn resize_clamped(window: &mut Window, size: LayoutSize, cx: &App) -> gpui::Size
     size
 }
 
+/// A size the display couldn't hold at one UI scale, for the next scale to try again.
+#[derive(Clone, Copy)]
+struct CutSize {
+    asked: LayoutSize,
+    got: LayoutSize,
+}
+
+impl CutSize {
+    /// `now`, unless it's still the size this one was cut to.
+    fn restored(cut: Option<Self>, now: LayoutSize) -> LayoutSize {
+        // The platform rounds to its own pixels, up to two of a small window's.
+        let near = |a: f32, b: f32| (a - b).abs() <= 2.0;
+
+        match cut {
+            Some(cut) if near(cut.got.width, now.width) && near(cut.got.height, now.height) => {
+                cut.asked
+            }
+            _ => now,
+        }
+    }
+}
+
 fn window_size(window: &Window) -> LayoutSize {
     let size = window.window_bounds().get_bounds().size;
     LayoutSize {
         width: size.width.into(),
         height: size.height.into(),
+        ..Default::default()
     }
 }
 
@@ -1520,6 +1607,9 @@ impl Render for Workspace {
                 .on_action(cx.listener(|this, _: &RomanizeLibrary, _, cx| {
                     this.start_pass_prompt(pass_prompt::Pass::Romanize, cx);
                 }))
+                .on_action(cx.listener(|this, _: &DownloadLyrics, _, cx| {
+                    this.start_pass_prompt(pass_prompt::Pass::Lyrics, cx);
+                }))
                 .on_action(cx.listener(|this, _: &FindDuplicates, _, cx| {
                     this.open_duplicates(cx);
                 }))
@@ -1528,6 +1618,9 @@ impl Render for Workspace {
                 }))
                 .on_action(cx.listener(|this, _: &OpenQuickPlay, window, cx| {
                     this.toggle_quick_play(window, cx);
+                }))
+                .on_action(cx.listener(|this, _: &OpenCommandPalette, window, cx| {
+                    this.toggle_palette(window, cx);
                 }))
                 .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
                     for dock in this.docks(cx) {
@@ -1546,6 +1639,13 @@ impl Render for Workspace {
                         return;
                     }
                     if this.unpin_menubar(cx) {
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if !rox_panel_api::floating::cards(window, cx).is_empty() {
+                        window.defer(cx, |window, cx| {
+                            rox_panel_api::floating::close_newest(window, cx);
+                        });
                         cx.stop_propagation();
                         return;
                     }
@@ -1645,6 +1745,7 @@ impl Render for Workspace {
                             .child(palette::floored(|| self.menubar(true, window, cx))),
                     )
                 })
+                .children(rox_panel_api::floating::layer(window, cx))
                 // Not deferred: gpui panics on a defer_draw inside a deferred draw.
                 // `overlay_phase` keeps a panel's end-of-frame shader pass from swallowing it.
                 .when_some(self.quick_play.clone(), |d, modal| {
@@ -1654,6 +1755,14 @@ impl Render for Workspace {
                         .when(declared::SEARCH_DIM.now(), |d| dimmed(d, window))
                         .on_any_mouse_down(
                             cx.listener(|this, _, window, cx| this.toggle_quick_play(window, cx)),
+                        );
+                    d.child(overlay_phase(float))
+                })
+                .when_some(self.palette.clone(), |d, modal| {
+                    let float = float_modal(modal, window)
+                        .when(declared::SEARCH_DIM.now(), |d| dimmed(d, window))
+                        .on_any_mouse_down(
+                            cx.listener(|this, _, window, cx| this.close_palette(window, cx)),
                         );
                     d.child(overlay_phase(float))
                 })
@@ -1685,12 +1794,69 @@ impl Render for Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::denoise_f32;
+    use super::{CutSize, LayoutSize, denoise_f32, outer_size};
     use serde_json::json;
 
+    use gpui::{Modifiers, TestAppContext, point, px, size};
     use rox_library::cue::TrackKey;
     use rox_library::store::TrackMeta;
     use std::path::PathBuf;
+
+    fn sized(width: f32, height: f32) -> LayoutSize {
+        LayoutSize {
+            width,
+            height,
+            ..Default::default()
+        }
+    }
+
+    #[gpui::test]
+    fn a_scaled_window_reads_sizes_and_the_pointer_in_its_own_pixels(cx: &mut TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
+
+        cx.update(|window, _| {
+            window.set_scale_boost(0.5);
+            window.resize(size(px(550.), px(820.)));
+        });
+        cx.run_until_parked();
+        cx.update(|window, _| {
+            assert_eq!(window.window_bounds().get_bounds().size.width, px(550.));
+            assert_eq!(window.display_size(window.bounds().size).height, px(410.));
+        });
+
+        cx.simulate_mouse_move(point(px(100.), px(40.)), None, Modifiers::default());
+        cx.update(|window, _| {
+            assert_eq!(window.mouse_position(), point(px(200.), px(80.)));
+
+            // Under the same spot of the display once the scale is gone.
+            window.set_scale_boost(1.0);
+            assert_eq!(window.mouse_position(), point(px(100.), px(40.)));
+        });
+    }
+
+    #[test]
+    fn a_size_the_display_cut_comes_back_unless_the_window_was_resized() {
+        let cut = Some(CutSize {
+            asked: sized(550., 820.),
+            got: sized(550., 500.),
+        });
+
+        assert_eq!(CutSize::restored(cut, sized(550., 501.)).height, 820.);
+        assert_eq!(CutSize::restored(cut, sized(550., 460.)).height, 460.);
+        assert_eq!(CutSize::restored(None, sized(550., 500.)).height, 500.);
+    }
+
+    #[test]
+    fn a_layout_size_counts_the_shadow_unless_it_says_otherwise() {
+        assert_eq!(outer_size(sized(560., 28.)), size(px(560.), px(28.)));
+
+        // No window of ours has a shadow with the OS's frame round it.
+        let bare = LayoutSize {
+            without_shadow: true,
+            ..sized(560., 28.)
+        };
+        assert_eq!(outer_size(bare), size(px(560.), px(28.)));
+    }
 
     fn tags(title: &str, artist: &str, album: &str) -> TrackMeta {
         TrackMeta {
@@ -1763,7 +1929,7 @@ mod tests {
                     continue;
                 };
                 assert!(
-                    crate::keymap::command(id).is_some(),
+                    crate::keymap::command(crate::keymap::split(id).0).is_some(),
                     "{id} is not a keymap command"
                 );
             }
@@ -1790,7 +1956,7 @@ mod tests {
             );
             rows += 1;
         }
-        assert_eq!(rows, 11, "the menu grew or shrank without this test");
+        assert_eq!(rows, 13, "the menu grew or shrank without this test");
     }
 
     #[test]
@@ -1881,6 +2047,30 @@ mod tests {
 
         assert_eq!(speeds, rox_panels::transport::SPEEDS);
         assert!(MenuAction::from_command_id("speed:110").is_none());
+    }
+
+    #[test]
+    fn the_pitch_menu_is_the_transports_presets_and_each_round_trips() {
+        use super::{MenuAction, menu_model::keymap_command, pitch_items};
+
+        let mut shifts = Vec::new();
+        for item in pitch_items() {
+            let MenuAction::Pitch(semitones) = item.action else {
+                panic!("a row that isn't a shift");
+            };
+
+            let id = item.action.command_id().expect("a pitch row encodes");
+            let back = MenuAction::from_command_id(&id).expect("and decodes");
+            assert_eq!(back.command_id(), Some(id));
+            assert!(
+                keymap_command(item.action).is_some(),
+                "{semitones} has a key to show"
+            );
+            shifts.push(semitones);
+        }
+
+        assert_eq!(shifts, rox_panels::transport::PITCHES);
+        assert!(MenuAction::from_command_id("pitch:6").is_none());
     }
 
     #[test]

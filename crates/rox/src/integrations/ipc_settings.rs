@@ -18,7 +18,11 @@ struct Key {
 
 fn languages() -> Vec<&'static str> {
     std::iter::once("system")
-        .chain(rox_i18n::LOCALES.iter().map(|locale| locale.id))
+        .chain(
+            rox_i18n::languages()
+                .into_iter()
+                .map(|language| language.id),
+        )
         .collect()
 }
 

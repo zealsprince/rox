@@ -7,7 +7,9 @@ use gpui::{
 };
 use gpui_component::Side;
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
+use gpui_component::tooltip::Tooltip;
 use rox_core::fmt::fmt_ms;
+use rox_library::cue::Origin;
 use rox_library::text_tags::TextTag;
 
 use crate::group_head::{self, HeadPiece, Headers};
@@ -400,15 +402,65 @@ pub fn numeric_cell(width: f32, color: gpui::Rgba, value: String) -> Div {
 pub struct SourceMark {
     pub label: SharedString,
     pub icon: Option<SharedString>,
+    /// What stands for the source where only an icon fits. None for local files.
+    pub glyph: Option<SharedString>,
 }
 
 impl SourceMark {
     pub fn resolve(source: &str) -> Self {
+        let icon = rox_services::plugins::icon(source);
+        let glyph = match Origin::of(source) {
+            Origin::Local | Origin::Unknown => None,
+
+            Origin::Radio => Some(icons::RADIO.into()),
+
+            Origin::Subsonic => Some(icons::DATABASE.into()),
+
+            Origin::Plugin => Some(icon.clone().unwrap_or_else(|| icons::PLUG.into())),
+        };
+
         Self {
             label: SharedString::from(rox_library::cue::source_label(source)),
-            icon: rox_services::plugins::icon(source),
+            icon,
+            glyph,
         }
     }
+
+    /// The glyph at `size`, naming the source in its tooltip. The element around it needs an id
+    /// of its own.
+    pub fn badge(&self, size: Pixels) -> Option<Stateful<Div>> {
+        let glyph = self.glyph.clone()?;
+        let label = self.label.clone();
+
+        Some(
+            div()
+                .id("source-mark")
+                .flex_none()
+                .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+                .child(
+                    svg()
+                        .path(glyph)
+                        .size(size)
+                        .text_color(palette::text_muted()),
+                ),
+        )
+    }
+}
+
+/// A title with its source's icon after it. The title gives up its room first.
+pub fn title_with_source(title: Div, mark: Option<&SourceMark>) -> Div {
+    let Some(badge) = mark.and_then(|mark| mark.badge(palette::scaled_px(13.))) else {
+        return title;
+    };
+
+    div()
+        .min_w_0()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(tokens::SPACE_XS)
+        .child(title.flex_initial().min_w_0())
+        .child(badge)
 }
 
 pub fn source_cell(mark: Option<&SourceMark>) -> Div {
@@ -861,6 +913,22 @@ pub fn headings_submenu<P: HeadingHost>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_source_but_local_files_has_a_glyph() {
+        let glyph = |source: &str| SourceMark::resolve(source).glyph;
+
+        assert_eq!(glyph(rox_library::cue::LOCAL), None);
+        assert_eq!(glyph("subsonic:home"), Some(icons::DATABASE.into()));
+        assert_eq!(
+            glyph(rox_library::stations::SOURCE),
+            Some(icons::RADIO.into())
+        );
+
+        let gone = SourceMark::resolve("plugin:not.installed");
+        assert_eq!(gone.icon, None);
+        assert_eq!(gone.glyph, Some(icons::PLUG.into()));
+    }
 
     #[test]
     fn a_checklist_splits_down_the_first_column_then_the_second() {

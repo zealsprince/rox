@@ -40,6 +40,22 @@ fn window_size(major: bool) -> Size<Pixels> {
     size(px(WINDOW_WIDTH * scale), px(height * scale))
 }
 
+/// The app font, its size and the language all change how many lines the page takes.
+fn grow_to_page(scroll: &ScrollHandle, window: &mut Window) {
+    let scroll = scroll.clone();
+
+    // The overflow is known once this frame is laid out.
+    window.on_next_frame(move |window, _| {
+        let over = scroll.max_offset().height;
+        if over < px(1.) {
+            return;
+        }
+
+        let now = window.window_bounds().get_bounds().size;
+        window.resize(size(now.width, now.height + over.ceil()));
+    });
+}
+
 struct OpenAbout(WindowHandle<Root>);
 
 impl Global for OpenAbout {}
@@ -363,6 +379,7 @@ impl Render for AboutWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let player = self.state.player.entity_id();
         palette::note_focus(player, window.is_window_active(), cx);
+        grow_to_page(&self.scroll, window);
 
         panel::window_body(player, || {
             let (note, buttons): (Option<SharedString>, Vec<SmallButton>) = match updater::status()

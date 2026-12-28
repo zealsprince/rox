@@ -25,6 +25,7 @@ mod platform;
 const OPENS_IN_WINDOW: &[&str] = &[
     "go_to_time",
     "bookmark_named",
+    "open_command_palette",
     "open_quick_play",
     "focus_search",
     "rename_track",

@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::json;
 
 use crate::host::{Conn, Host, Pending};
-use crate::wire::{self, MAX_READ};
+use crate::wire::{self, MAX_READ, Refused};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
@@ -107,7 +107,7 @@ impl Ahead {
 }
 
 impl Stream {
-    pub fn open(host: &Host, key: &str, options: Options) -> Result<Stream, String> {
+    pub fn open(host: &Host, key: &str, options: Options) -> Result<Stream, Refused> {
         let conn = host.conn()?;
         let value = host
             .send_on(
@@ -116,7 +116,7 @@ impl Stream {
                 json!({ "key": key }),
                 host.timeouts().open,
             )?
-            .wait()?;
+            .answer()?;
         let open: wire::Open = wire::decode(value)?;
 
         let chunk = options.chunk.clamp(1, MAX_READ);

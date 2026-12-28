@@ -11,7 +11,7 @@ use lofty::mp4::{AtomData, AtomIdent, Ilst};
 use lofty::ogg::VorbisComments;
 use lofty::tag::{ItemKey, Tag};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum TextTag {
     ReleaseType,
     ReleaseStatus,

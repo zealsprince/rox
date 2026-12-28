@@ -1181,6 +1181,12 @@ impl SettingsWindow {
                 rox_i18n::t!("settings-common-remove"),
                 None,
             ),
+            Pending::SetIntakeAgain => (
+                rox_i18n::t!("settings-confirm-intake-title"),
+                rox_i18n::t!("settings-confirm-intake-body"),
+                rox_i18n::t!("settings-confirm-intake"),
+                None,
+            ),
             Pending::RemoveStation { name, .. } => (
                 rox_i18n::t!("workspace-dialog-remove-title", name = name.as_str()),
                 rox_i18n::t!("stations-remove-body", count = 1),
@@ -1211,12 +1217,24 @@ impl SettingsWindow {
                 rox_i18n::t!("settings-common-delete"),
                 None,
             ),
+            Pending::RemoveLanguage { name, .. } => (
+                rox_i18n::t!("workspace-dialog-remove-title", name = name.as_str()),
+                rox_i18n::t!("settings-language-remove-body"),
+                rox_i18n::t!("settings-common-remove"),
+                None,
+            ),
             Pending::DeleteDictionary(dictionary) => (
                 rox_i18n::t!("workspace-dialog-delete-title", name = dictionary.label),
                 rox_i18n::t!(
                     "settings-dictionary-delete-body",
                     size = human_size(dictionary.bytes)
                 ),
+                rox_i18n::t!("settings-common-delete"),
+                None,
+            ),
+            Pending::DeleteFfmpeg { size } => (
+                rox_i18n::t!("workspace-dialog-delete-title", name = "FFmpeg"),
+                rox_i18n::t!("settings-ffmpeg-delete-body", size = human_size(*size)),
                 rox_i18n::t!("settings-common-delete"),
                 None,
             ),
@@ -1381,6 +1399,11 @@ impl SettingsWindow {
                 self.library
                     .update(cx, |library, cx| library.remove_root(&folder, cx));
             }
+            Some(Pending::SetIntakeAgain) => {
+                let chain = self.intake.clone();
+                self.library
+                    .update(cx, |library, cx| library.set_intake_again(chain, cx));
+            }
             Some(Pending::RemoveStation { url, .. }) => self.remove_station(&url, cx),
             Some(Pending::DeleteWorkspace(name)) => self.delete_workspace(&name, cx),
             Some(Pending::ExportWorkspace(form)) => {
@@ -1396,7 +1419,11 @@ impl SettingsWindow {
                 assets::remove(&id);
                 cx.notify();
             }
+            Some(Pending::RemoveLanguage { file, .. }) => {
+                crate::languages::remove(&file, window.window_handle(), cx);
+            }
             Some(Pending::DeleteDictionary(dictionary)) => self.delete_dictionary(dictionary, cx),
+            Some(Pending::DeleteFfmpeg { .. }) => self.delete_ffmpeg(cx),
             Some(Pending::DeleteModel(model)) => self.delete_model(model, cx),
             Some(Pending::ApplyOrder { kind, order, .. }) => {
                 crate::workspace::order_all(kind, &order, cx);

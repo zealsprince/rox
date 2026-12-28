@@ -2,9 +2,10 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    MouseButton, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Rgba, SharedString, Stateful,
-    Subscription, WeakEntity, Window, canvas, div, prelude::*, px, svg,
+    AnyElement, AnyWindowHandle, App, Bounds, Context, Div, Entity, EventEmitter, FocusHandle,
+    Focusable, MouseButton, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Rgba,
+    ScrollWheelEvent, SharedString, Stateful, Subscription, WeakEntity, Window, canvas, div,
+    prelude::*, px, svg,
 };
 use gpui_component::Sizable as _;
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -25,16 +26,21 @@ use rox_panel_api::position_bound;
 use rox_panel_api::source::TrackSource;
 use rox_panel_kit::ui as settings_ui;
 use rox_panel_kit::{
-    Align, PickRow, Tip, icon_picker, justify, picker, search_picker, setting_row,
+    Align, PickRow, ScrubState, SearchPicker, Tip, icon_picker, justify, picker, search_picker,
+    setting_row,
 };
-use rox_panels::transport::{SPEEDS, speed_label};
+use rox_panels::transport::{SPEEDS, pitch_label, speed_label, volume_wheel, wheel_notches};
+use rox_playback::pace;
 use rox_services::catalog::LibraryEvent;
 
+use crate::commands;
 use crate::hold::Hold;
 use crate::keymap::{self, Group, Takes};
 use crate::panels::navigation::steer;
 use crate::panels::navigation::tabs::{self, Named};
 use rox_panel_kit::PlaceholderKey as _;
+
+mod list;
 
 const GLYPH: f32 = 16.0;
 
@@ -46,6 +52,22 @@ pub struct ControlsConfig {
     pub buttons: Vec<CustomButton>,
     pub items: Vec<WellItem>,
     pub align: Align,
+    #[serde(skip_serializing_if = "ControlsLayout::is_row")]
+    pub layout: ControlsLayout,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ControlsLayout {
+    #[default]
+    Row,
+    List,
+}
+
+impl ControlsLayout {
+    fn is_row(&self) -> bool {
+        *self == ControlsLayout::Row
+    }
 }
 
 impl Default for ControlsConfig {
@@ -55,6 +77,7 @@ impl Default for ControlsConfig {
             buttons: Vec::new(),
             items: Vec::new(),
             align: Align::Center,
+            layout: ControlsLayout::Row,
         }
     }
 }
@@ -67,6 +90,55 @@ pub enum WellItem {
     Furniture(
         #[serde(serialize_with = "save_furniture", deserialize_with = "load_furniture")] Furniture,
     ),
+    Slider(Slider),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Slider {
+    Speed,
+    Pitch,
+    Volume,
+}
+
+impl Slider {
+    const ALL: [Slider; 3] = [Slider::Speed, Slider::Pitch, Slider::Volume];
+
+    fn label(self) -> SharedString {
+        match self {
+            Slider::Speed => rox_i18n::t!("controls-slider-speed"),
+
+            Slider::Pitch => rox_i18n::t!("controls-slider-pitch"),
+
+            Slider::Volume => rox_i18n::t!("controls-slider-volume"),
+        }
+    }
+
+    /// What it sets, for a row that is plainly a slider.
+    fn name(self) -> SharedString {
+        match self {
+            Slider::Speed => rox_i18n::t!("playback-item-speed"),
+
+            Slider::Pitch => rox_i18n::t!("settings-playback-pitch"),
+
+            Slider::Volume => rox_i18n::t!("playback-item-volume"),
+        }
+    }
+
+    fn entry(self) -> panel::ArrangeEntry<WellItem> {
+        panel::ArrangeEntry {
+            id: match self {
+                Slider::Speed => "slider-speed".into(),
+                Slider::Pitch => "slider-pitch".into(),
+                Slider::Volume => "slider-volume".into(),
+            },
+            label: self.label(),
+            icon: Some(icons::SLIDERS),
+            value: WellItem::Slider(self),
+            repeats: false,
+            variants: Vec::new(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -103,6 +175,7 @@ fn load_furniture<'de, D: serde::Deserializer<'de>>(
 enum Placed<'a> {
     Button(&'a CustomButton),
     Furniture(Furniture),
+    Slider(Slider),
 }
 
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -140,6 +213,12 @@ fn normalize_items(items: &[WellItem], buttons: &[CustomButton]) -> Vec<WellItem
         match item {
             WellItem::Furniture(_) => out.push(*item),
 
+            WellItem::Slider(_) => {
+                if !out.contains(item) {
+                    out.push(*item);
+                }
+            }
+
             WellItem::Button(id) => {
                 let defined = buttons.iter().any(|def| def.id == *id);
                 if defined && !out.contains(item) {
@@ -157,6 +236,7 @@ fn placed<'a>(items: &[WellItem], buttons: &'a [CustomButton]) -> Vec<Placed<'a>
         .iter()
         .filter_map(|item| match item {
             WellItem::Furniture(kind) => Some(Placed::Furniture(*kind)),
+            WellItem::Slider(slider) => Some(Placed::Slider(*slider)),
             WellItem::Button(id) => buttons.iter().find(|def| def.id == *id).map(Placed::Button),
         })
         .collect()
@@ -197,6 +277,7 @@ fn well_registry(buttons: &[CustomButton]) -> Vec<panel::ArrangeEntry<WellItem>>
         })
         .collect();
 
+    entries.extend(Slider::ALL.map(Slider::entry));
     entries.extend(
         FURNITURE
             .iter()
@@ -206,7 +287,7 @@ fn well_registry(buttons: &[CustomButton]) -> Vec<panel::ArrangeEntry<WellItem>>
     entries
 }
 
-fn icon_for(path: &str) -> &'static str {
+pub(crate) fn icon_for(path: &str) -> &'static str {
     icons::CATALOG
         .iter()
         .find(|entry| **entry == path)
@@ -214,7 +295,7 @@ fn icon_for(path: &str) -> &'static str {
         .unwrap_or(icons::SQUARE_DASHED)
 }
 
-fn color_for(role: &str) -> Rgba {
+pub(crate) fn color_for(role: &str) -> Rgba {
     let Some(entry) = palette::ROLES.iter().find(|entry| entry.name == role) else {
         return palette::text();
     };
@@ -364,7 +445,9 @@ pub(crate) fn argument(
 ) -> Option<CommandArgument> {
     let (id, arg) = keymap::split(action);
 
-    let (label, description, options) = match keymap::command(id)?.takes? {
+    let command = keymap::command(id)?;
+
+    let (label, description, options) = match command.takes? {
         Takes::Layout => (
             rox_i18n::t!("button-editor-layout"),
             rox_i18n::t!("button-editor-layout.description"),
@@ -394,6 +477,12 @@ pub(crate) fn argument(
             rox_i18n::t!("button-editor-speed.description"),
             speed_options(arg),
         ),
+
+        takes => (
+            command.label(),
+            command.description(),
+            commands::options(takes, arg),
+        ),
     };
 
     Some(CommandArgument {
@@ -403,6 +492,44 @@ pub(crate) fn argument(
     })
 }
 
+/// A picker for the argument of `action`, with a search and only the rows in sight drawn, since a
+/// library can have thousands of genres.
+pub(crate) fn argument_picker<P: 'static>(
+    id: &'static str,
+    action: &str,
+    options: Vec<(String, SharedString)>,
+    apply: impl Fn(&mut P, String, &mut Context<P>) + 'static,
+    cx: &mut Context<P>,
+) -> SearchPicker {
+    let held = keymap::split(action).1.unwrap_or_default();
+    let label = options
+        .iter()
+        .find(|(value, _)| value == held)
+        .map(|(_, label)| label.clone())
+        .unwrap_or_default();
+
+    let rows = options
+        .into_iter()
+        .map(|(value, label)| PickRow {
+            terms: vec![label.to_lowercase().into()],
+            label,
+            value: Some(value.into()),
+            icon: None,
+        })
+        .collect();
+
+    search_picker(
+        id,
+        Arc::new(rows),
+        label,
+        Some(held.to_string().into()),
+        rox_i18n::t!("query-search"),
+        rox_i18n::t!("picker-no-matches"),
+        move |this: &mut P, value, cx| apply(this, value.unwrap_or_default(), cx),
+        cx,
+    )
+}
+
 /// The window's layout, for buttons that follow one. The views showing are left for a caller
 /// with a button that follows one to fill in.
 pub(crate) fn shell(window: &Window, cx: &App) -> buttons::Shell {
@@ -410,6 +537,8 @@ pub(crate) fn shell(window: &Window, cx: &App) -> buttons::Shell {
         mini: crate::workspace::mini_showing(window, cx),
         layout: crate::workspace::layout_showing(window, cx),
         views: Vec::new(),
+        eq_presets: Vec::new(),
+        workspace: None,
     }
 }
 
@@ -481,21 +610,6 @@ fn seed_cases(spec: Option<&StateSpec>, held: &[ButtonCase]) -> Vec<ButtonCase> 
         .collect()
 }
 
-fn takes_layout(action: &str) -> bool {
-    keymap::command(keymap::split(action).0)
-        .is_some_and(|command| command.takes == Some(Takes::Layout))
-}
-
-fn takes_view(action: &str) -> bool {
-    keymap::command(keymap::split(action).0)
-        .is_some_and(|command| command.takes == Some(Takes::View))
-}
-
-fn takes_speed(action: &str) -> bool {
-    keymap::command(keymap::split(action).0)
-        .is_some_and(|command| command.takes == Some(Takes::Speed))
-}
-
 pub(crate) fn prefill_action(action: &mut String, spec: Option<&StateSpec>) {
     if !action.is_empty() {
         return;
@@ -553,6 +667,47 @@ pub(crate) fn command_row(command: &'static keymap::Command) -> PickRow {
         value: Some(SharedString::from(command.id)),
         terms,
         icon: Some(SharedString::from(command.group.icon())),
+    }
+}
+
+/// A list of what changes how the music plays, for a popover's card.
+pub(crate) fn playback_menu() -> ControlsConfig {
+    let commands = [
+        ("daycore", "player.daycore"),
+        ("normal_speed", "player.normal_speed"),
+        ("nightcore", "player.nightcore"),
+        ("toggle_keep_pitch", "player.keep_pitch"),
+        ("toggle_eq", "player.eq"),
+        ("sleep_timer:30", "player.sleep_at"),
+        ("sleep_off", "player.sleep"),
+    ];
+    let buttons = (1..)
+        .zip(commands)
+        .map(|(id, (action, state))| CustomButton {
+            id,
+            action: action.to_string(),
+            state: state.to_string(),
+            cases: seed_cases(state_spec(state), &[]),
+        })
+        .collect();
+
+    ControlsConfig {
+        buttons,
+        items: vec![
+            WellItem::Button(1),
+            WellItem::Button(2),
+            WellItem::Button(3),
+            WellItem::Slider(Slider::Speed),
+            WellItem::Slider(Slider::Pitch),
+            WellItem::Button(4),
+            WellItem::Furniture(Furniture::Divider(DividerStyle::Stretch)),
+            WellItem::Slider(Slider::Volume),
+            WellItem::Button(5),
+            WellItem::Button(6),
+            WellItem::Button(7),
+        ],
+        layout: ControlsLayout::List,
+        ..ControlsConfig::default()
     }
 }
 
@@ -685,6 +840,9 @@ pub struct ControlsPanel {
     tab_panel: Option<WeakEntity<TabPanel>>,
     tips: HashMap<(u64, String), (Entity<InputState>, Subscription)>,
     open: HashSet<u64>,
+    speed_scrub: ScrubState,
+    pitch_scrub: ScrubState,
+    volume_scrub: ScrubState,
     marks: MarkCache,
     /// The button held down, by its id, while its command repeats.
     held: Option<(u64, Hold)>,
@@ -726,6 +884,9 @@ impl ControlsPanel {
             tab_panel: None,
             tips: HashMap::new(),
             open: HashSet::new(),
+            speed_scrub: ScrubState::default(),
+            pitch_scrub: ScrubState::default(),
+            volume_scrub: ScrubState::default(),
             marks: MarkCache::default(),
             held: None,
             window: None,
@@ -738,6 +899,32 @@ impl ControlsPanel {
         }
     }
 
+    /// The state a slot reads. A row in the list shows how its command stands, so one that
+    /// follows nothing reads its command's own.
+    fn follows<'a>(&self, slot: &Placed<'a>) -> &'a str {
+        match slot {
+            Placed::Button(def) if self.config.layout == ControlsLayout::List => {
+                list::followed(def).map_or("", |spec| spec.id)
+            }
+
+            Placed::Button(def) => &def.state,
+
+            Placed::Furniture(_) | Placed::Slider(_) => "",
+        }
+    }
+
+    /// How tall the panel is with every row of its list in sight, or None for a strip.
+    pub fn natural_height(&self) -> Option<Pixels> {
+        if self.config.layout != ControlsLayout::List {
+            return None;
+        }
+
+        let placed = placed(&self.config.items, &self.config.buttons);
+        Some(panel::framed_height(&self.config.chrome, || {
+            list::height(&placed)
+        }))
+    }
+
     fn live_cases(
         &self,
         placed: &[Placed<'_>],
@@ -747,10 +934,16 @@ impl ControlsPanel {
     ) -> Vec<Option<&'static str>> {
         let views = placed
             .iter()
-            .any(|slot| matches!(slot, Placed::Button(def) if buttons::needs_views(&def.state)));
+            .any(|slot| buttons::needs_views(self.follows(slot)));
         let mut shell = shell(window, cx);
         if views {
             shell.views = steer::showing(window.window_handle(), cx, None);
+        }
+        if placed
+            .iter()
+            .any(|slot| buttons::needs_saved(self.follows(slot)))
+        {
+            commands::read_saved(&mut shell);
         }
         let live = buttons::Live {
             player: self.state.player.read(cx),
@@ -769,10 +962,10 @@ impl ControlsPanel {
                         arg: keymap::split(&def.action).1,
                         ..live.clone()
                     };
-                    buttons::read_state(&def.state, &live)
+                    buttons::read_state(self.follows(slot), &live)
                 }
 
-                Placed::Furniture(_) => None,
+                Placed::Furniture(_) | Placed::Slider(_) => None,
             })
             .collect()
     }
@@ -781,10 +974,14 @@ impl ControlsPanel {
         let placed = placed(&self.config.items, &self.config.buttons);
         let marked = placed
             .iter()
-            .any(|slot| matches!(slot, Placed::Button(def) if buttons::needs_marks(&def.state)));
+            .any(|slot| buttons::needs_marks(self.follows(slot)));
         let marks = playing_marks(&mut self.marks, &self.state, marked, cx);
         let cases = self.live_cases(&placed, marks, window, cx);
         let unbound = !position_bound::allowed(&self.state, cx);
+
+        if self.config.layout == ControlsLayout::List {
+            return self.list(&placed, &cases, unbound, cx);
+        }
 
         let strip = div()
             .size_full()
@@ -829,12 +1026,267 @@ impl ControlsPanel {
                 Placed::Furniture(Furniture::Divider(style)) => {
                     panel::divider(*style, panel::bar_height(1.0)).into_any_element()
                 }
+
+                Placed::Slider(Slider::Speed) => self.speed_slider(cx),
+
+                Placed::Slider(Slider::Pitch) => self.pitch_slider(cx),
+
+                Placed::Slider(Slider::Volume) => self.volume_slider(cx),
             };
             children.push(child);
         }
 
         strip.children(children)
     }
+
+    fn list(
+        &self,
+        placed: &[Placed<'_>],
+        cases: &[Option<&'static str>],
+        unbound: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        if placed.is_empty() {
+            return list::frame(vec![list::blank(cx)]);
+        }
+
+        let rows = placed
+            .iter()
+            .zip(cases)
+            .map(|(slot, case)| match slot {
+                Placed::Button(def) => list::button(def, *case, unbound, cx),
+
+                Placed::Furniture(piece) => list::furniture(*piece).into_any_element(),
+
+                Placed::Slider(Slider::Speed) => self.speed_slider(cx),
+
+                Placed::Slider(Slider::Pitch) => self.pitch_slider(cx),
+
+                Placed::Slider(Slider::Volume) => self.volume_slider(cx),
+            })
+            .collect();
+        list::frame(rows)
+    }
+
+    fn speed_slider(&self, cx: &mut Context<Self>) -> AnyElement {
+        let player = self.state.player.clone();
+        let speed = player.read(cx).speed();
+        let look = tokens::slider_look();
+
+        let set = {
+            let player = player.clone();
+            move |fraction: f32, cx: &mut App| {
+                let speed = fraction_speed(fraction);
+                player.update(cx, |player, cx| player.set_speed(speed, cx));
+            }
+        };
+        let reset = {
+            let player = player.clone();
+            move |cx: &mut App| player.update(cx, |player, cx| player.set_speed(1.0, cx))
+        };
+        slider_element(
+            Slider::Speed,
+            self.config.layout,
+            &self.speed_scrub,
+            speed_label(speed),
+            move |bounds, window| {
+                panel::paint_slider(speed_fraction(speed), false, look, bounds, window)
+            },
+            set,
+            (speed != 1.0).then_some(reset),
+            move |event, cx| {
+                let steps = wheel_notches(event);
+                player.update(cx, |player, cx| player.step_speed(f64::from(steps), cx));
+            },
+        )
+    }
+
+    fn pitch_slider(&self, cx: &mut Context<Self>) -> AnyElement {
+        let player = self.state.player.clone();
+        let pitch = player.read(cx).pitch();
+        let look = tokens::slider_look();
+
+        let set = {
+            let player = player.clone();
+            move |fraction: f32, cx: &mut App| {
+                let pitch = fraction_pitch(fraction);
+                player.update(cx, |player, cx| player.set_pitch(pitch, cx));
+            }
+        };
+        let reset = {
+            let player = player.clone();
+            move |cx: &mut App| player.update(cx, |player, cx| player.set_pitch(0.0, cx))
+        };
+        slider_element(
+            Slider::Pitch,
+            self.config.layout,
+            &self.pitch_scrub,
+            pitch_label(pitch),
+            move |bounds, window| {
+                panel::paint_slider(pitch_fraction(pitch), false, look, bounds, window)
+            },
+            set,
+            (pitch != 0.0).then_some(reset),
+            move |event, cx| {
+                let steps = wheel_notches(event);
+                player.update(cx, |player, cx| player.step_pitch(f64::from(steps), cx));
+            },
+        )
+    }
+
+    fn volume_slider(&self, cx: &mut Context<Self>) -> AnyElement {
+        let player = self.state.player.clone();
+        let (volume, muted) = {
+            let player = player.read(cx);
+            (player.volume(), player.muted())
+        };
+        let look = tokens::slider_look();
+        let ceiling = rox_core::settings::volume_ceiling();
+
+        let set = {
+            let player = player.clone();
+            move |fraction: f32, cx: &mut App| {
+                let volume = panel::fraction_volume(fraction, ceiling);
+                player.update(cx, |player, cx| player.set_volume(volume, cx));
+            }
+        };
+        let reset = {
+            let player = player.clone();
+            move |cx: &mut App| player.update(cx, |player, cx| player.set_volume(1.0, cx))
+        };
+        let usual = ceiling.min(1.0);
+        slider_element(
+            Slider::Volume,
+            self.config.layout,
+            &self.volume_scrub,
+            rox_i18n::format::format_percent(f64::from((volume * 100.0).round())),
+            move |bounds, window| {
+                panel::paint_volume_slider(volume, ceiling, muted, look, bounds, window)
+            },
+            set,
+            (volume != usual).then_some(reset),
+            move |event, cx| volume_wheel(&player, event, cx),
+        )
+    }
+}
+
+const READOUT_W: f32 = 44.0;
+
+/// A press this close to 1x, as a part of the slider's length, lands on it.
+const UNITY_PULL: f32 = 0.015;
+
+/// Where a speed sits on its slider. By ratio, so half and double speed are the two ends and 1x is
+/// the middle.
+fn speed_fraction(speed: f32) -> f32 {
+    let (min, max) = (pace::SPEED_MIN as f32, pace::SPEED_MAX as f32);
+    ((speed / min).ln() / (max / min).ln()).clamp(0.0, 1.0)
+}
+
+fn fraction_speed(fraction: f32) -> f32 {
+    let fraction = fraction.clamp(0.0, 1.0);
+    if (fraction - speed_fraction(1.0)).abs() < UNITY_PULL {
+        return 1.0;
+    }
+
+    let (min, max) = (pace::SPEED_MIN as f32, pace::SPEED_MAX as f32);
+    let speed = min * (max / min).powf(fraction);
+    (speed * 100.0).round() / 100.0
+}
+
+fn pitch_fraction(semitones: f32) -> f32 {
+    let (min, max) = (pace::PITCH_MIN as f32, pace::PITCH_MAX as f32);
+    ((semitones - min) / (max - min)).clamp(0.0, 1.0)
+}
+
+/// Whole semitones, so 0 is one of the stops.
+fn fraction_pitch(fraction: f32) -> f32 {
+    let (min, max) = (pace::PITCH_MIN as f32, pace::PITCH_MAX as f32);
+    (min + (max - min) * fraction.clamp(0.0, 1.0)).round()
+}
+
+/// In a strip, a slider with its value after it, as wide as the strip lets it be. In a list, a row
+/// of its own. `reset` is None with the value already at its usual.
+#[allow(clippy::too_many_arguments)]
+fn slider_element(
+    slider: Slider,
+    layout: ControlsLayout,
+    scrub: &ScrubState,
+    value: String,
+    paint: impl Fn(Bounds<Pixels>, &mut Window) + 'static,
+    set: impl Fn(f32, &mut App) + Clone + 'static,
+    reset: Option<impl Fn(&mut App) + 'static>,
+    wheel: impl Fn(&ScrollWheelEvent, &mut App) + 'static,
+) -> AnyElement {
+    let (id, reset_id) = match slider {
+        Slider::Speed => ("controls-speed", "controls-speed-reset"),
+        Slider::Pitch => ("controls-pitch", "controls-pitch-reset"),
+        Slider::Volume => ("controls-volume", "controls-volume-reset"),
+    };
+
+    let track = div()
+        .flex_1()
+        .min_w(tokens::SLIDER_MIN_W)
+        .h(tokens::CONTROL_H)
+        .cursor_pointer()
+        .on_mouse_down(MouseButton::Left, {
+            let (scrub, set) = (scrub.clone(), set.clone());
+            move |event, _, cx| {
+                scrub.begin();
+                if let Some(fraction) = scrub.fraction(event.position.x) {
+                    set(fraction, cx);
+                }
+            }
+        })
+        .child(
+            canvas(
+                {
+                    let scrub = scrub.clone();
+                    move |bounds, _, _| scrub.set_bounds(bounds)
+                },
+                {
+                    let scrub = scrub.clone();
+                    move |bounds, _, window, _| {
+                        paint(bounds, window);
+                        panel::scrub_on_paint(&scrub, window, set);
+                    }
+                },
+            )
+            .size_full(),
+        );
+
+    if layout == ControlsLayout::List {
+        let reset = reset.map(|set| list::reset(reset_id, set));
+        // The list scrolls under it, so a wheel it takes goes no further.
+        let track = track.w_full().id(id).on_scroll_wheel(move |event, _, cx| {
+            cx.stop_propagation();
+            wheel(event, cx);
+        });
+        return list::slider(slider.name(), value, reset, track).into_any_element();
+    }
+
+    let row = div()
+        .flex_1()
+        .max_w(tokens::SLIDER_MAX_W)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(tokens::SPACE_XS)
+        .px(tokens::SPACE_XS)
+        .child(track)
+        .child(
+            div()
+                .w(px(READOUT_W) * palette::row_scale())
+                .flex_none()
+                .whitespace_nowrap()
+                .text_center()
+                .text_sm()
+                .text_color(palette::text_muted())
+                .child(value),
+        );
+    let row = Tip::keyed(id, slider.label())
+        .apply(row)
+        .on_scroll_wheel(move |event, _, cx| wheel(event, cx));
+    row.into_any_element()
 }
 
 impl ControlsPanel {
@@ -878,16 +1330,39 @@ impl ControlsPanel {
 
     fn layout_page(&mut self, q: &Query, cx: &mut Context<Self>) -> PageBody {
         PageBody::new().section(Section::bare(q, |rows| {
-            panel::align_rows(
-                rows,
-                self.config.align,
-                |this: &mut Self, align, cx| {
-                    this.config.align = align;
-                    cx.notify();
-                },
-                cx,
-            )
-            .block(
+            let rows = rows.keyed(
+                "controls-show-as",
+                &["row", "list", "strip", "vertical", "menu"],
+                panel::choices_shared(
+                    &[
+                        (rox_i18n::t!("controls-show-as-row"), ControlsLayout::Row),
+                        (rox_i18n::t!("controls-show-as-list"), ControlsLayout::List),
+                    ],
+                    self.config.layout,
+                    |this: &mut Self, layout, cx| {
+                        this.config.layout = layout;
+                        cx.notify();
+                    },
+                    cx,
+                ),
+            );
+
+            // A list's rows are as wide as the panel, which leaves nothing to align.
+            let rows = match self.config.layout {
+                ControlsLayout::Row => panel::align_rows(
+                    rows,
+                    self.config.align,
+                    |this: &mut Self, align, cx| {
+                        this.config.align = align;
+                        cx.notify();
+                    },
+                    cx,
+                ),
+
+                ControlsLayout::List => rows,
+            };
+
+            rows.block(
                 "button-editor-section-layout",
                 &["order", "reorder", "hide", "show", "tray"],
                 panel::arrange_editor(
@@ -1119,14 +1594,14 @@ impl ControlsPanel {
         argument: CommandArgument,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (command, arg) = keymap::split(&def.action);
+        let (command, _) = keymap::split(&def.action);
         let command = command.to_string();
+        commands::prepare(&def.action, cx);
 
-        picker(
+        argument_picker(
             "button-argument",
-            arg.unwrap_or_default().to_string(),
+            &def.action,
             argument.options,
-            false,
             move |this: &mut Self, name: String, cx| {
                 if let Some(def) = this.button_mut(id) {
                     def.action = match name.is_empty() {
@@ -1168,23 +1643,13 @@ impl ControlsPanel {
                         def.action = value;
                     }
 
-                    // A layout, view or speed button lights for its own unless it was told to
-                    // follow another state. A jump goes to its view and never lights for it.
-                    let own = if takes_layout(&def.action) {
-                        Some(buttons::LAYOUT_STATE)
-                    } else if takes_view(&def.action)
-                        && keymap::split(&def.action).0 != keymap::JUMP_TO_PLAYING
-                    {
-                        Some(buttons::VIEW_STATE)
-                    } else if takes_speed(&def.action) {
-                        Some(buttons::SPEED_STATE)
-                    } else {
-                        None
-                    };
+                    // A button for one layout, speed or preset lights for its own unless it was
+                    // told to follow another state. A jump goes to its view and never lights.
+                    let own = buttons::own_state(keymap::split(&def.action).0);
                     if let Some(own) = own
                         && def.state.is_empty()
                     {
-                        def.state = own.to_string();
+                        def.state = own.id.to_string();
                         def.cases = seed_cases(state_spec(&def.state), &def.cases);
                     }
 
@@ -1578,6 +2043,146 @@ mod tests {
     }
 
     #[test]
+    fn a_strip_saves_as_it_did_and_a_list_says_so() {
+        let strip = serde_json::to_value(ControlsConfig::default()).unwrap();
+        assert!(strip.get("layout").is_none());
+        let back: ControlsConfig = serde_json::from_value(strip).unwrap();
+        assert_eq!(back.layout, ControlsLayout::Row);
+
+        let list = serde_json::to_value(ControlsConfig {
+            layout: ControlsLayout::List,
+            ..ControlsConfig::default()
+        })
+        .unwrap();
+        assert_eq!(list["layout"], "list");
+        let back: ControlsConfig = serde_json::from_value(list).unwrap();
+        assert_eq!(back.layout, ControlsLayout::List);
+    }
+
+    #[test]
+    fn the_playback_menu_runs_only_commands_there_are() {
+        let menu = playback_menu();
+        for def in &menu.buttons {
+            assert!(keymap::dispatches(&def.action), "{}", def.action);
+            assert!(state_spec(&def.state).is_some(), "{}", def.state);
+        }
+        assert_eq!(normalize_items(&menu.items, &menu.buttons), menu.items);
+        assert_eq!(
+            menu.items
+                .iter()
+                .filter(|i| matches!(i, WellItem::Button(_)))
+                .count(),
+            menu.buttons.len()
+        );
+    }
+
+    #[test]
+    fn a_row_says_how_its_command_stands() {
+        use list::Mark;
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+
+        let mark = |action: &str, state: &str, case: &str| {
+            list::mark(&button(1, action, state, &[]), Some(case))
+        };
+        assert_eq!(mark("toggle_eq", "", "on"), Mark::Switch(true));
+        assert_eq!(mark("toggle_eq", "player.eq", "off"), Mark::Switch(false));
+        assert_eq!(mark("toggle_mute", "", "muted"), Mark::Switch(true));
+        assert_eq!(mark("nightcore", "", "active"), Mark::Tick(true));
+        assert_eq!(mark("set_speed:1.25", "", "inactive"), Mark::Tick(false));
+        assert_eq!(mark("cycle_loop", "", "all"), Mark::Reading("Queue".into()));
+        assert_eq!(mark("toggle_playback", "", "paused"), Mark::Nothing);
+        assert_eq!(
+            mark("play_random", "player.eq", "on"),
+            Mark::Reading("On".into()),
+            "a press on it doesn't switch the equalizer"
+        );
+        assert_eq!(
+            list::mark(&button(1, "play_random", "", &[]), None),
+            Mark::Nothing
+        );
+        assert_eq!(list::mark(&button(1, "", "", &[]), None), Mark::Nothing);
+    }
+
+    #[test]
+    fn a_row_goes_by_its_own_text_then_its_command() {
+        rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
+        let label = |def: &CustomButton, case| list::label(def, case, &look(def, case));
+
+        let mut random = button(1, "play_random", "", &[("", icons::DICE, "text")]);
+        assert_eq!(label(&random, None), command_label("play_random"));
+        random.cases[0].tip = "Surprise Me".into();
+        assert_eq!(label(&random, None), "Surprise Me");
+
+        let eq = button(2, "toggle_eq", "", &[("", icons::SLIDERS, "text")]);
+        assert_eq!(label(&eq, Some("on")), "Equalizer");
+    }
+
+    #[test]
+    fn a_list_is_as_tall_as_its_rows() {
+        let menu = playback_menu();
+        let all = list::height(&placed(&menu.items, &menu.buttons));
+        let less = list::height(&placed(&menu.items[1..], &menu.buttons));
+        assert!(all > less);
+        assert!(
+            list::height(&[]) > px(0.),
+            "an empty list still has its hint"
+        );
+    }
+
+    #[test]
+    fn a_slider_saves_by_name_and_sits_in_a_strip_once() {
+        let items = vec![
+            WellItem::Slider(Slider::Speed),
+            WellItem::Furniture(Furniture::Spacer(GapLength::Stretch)),
+            WellItem::Slider(Slider::Volume),
+        ];
+        let saved = serde_json::to_value(&items).unwrap();
+        assert_eq!(saved, serde_json::json!(["speed", "spacer", "volume"]));
+
+        let back: Vec<WellItem> = serde_json::from_value(saved).unwrap();
+        assert_eq!(back, items);
+
+        let twice = [items.clone(), items.clone()].concat();
+        let kept = normalize_items(&twice, &[]);
+        assert_eq!(
+            kept.iter()
+                .filter(|item| matches!(item, WellItem::Slider(_)))
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn the_speed_slider_centers_on_normal_speed() {
+        assert_eq!(fraction_speed(0.0), 0.5);
+        assert_eq!(fraction_speed(0.5), 1.0);
+        assert_eq!(fraction_speed(1.0), 2.0);
+        assert_eq!(fraction_speed(0.51), 1.0, "close enough lands on it");
+
+        for speed in [0.5, 0.85, 1.0, 1.25, 1.5, 2.0] {
+            let back = fraction_speed(speed_fraction(speed));
+            assert!((back - speed).abs() < 0.001, "{speed} came back as {back}");
+        }
+    }
+
+    #[test]
+    fn the_pitch_slider_stops_on_whole_semitones_with_none_in_the_middle() {
+        assert_eq!(fraction_pitch(0.0), -12.0);
+        assert_eq!(fraction_pitch(0.5), 0.0);
+        assert_eq!(fraction_pitch(0.515), 0.0, "close enough lands on it");
+        assert_eq!(fraction_pitch(1.0), 12.0);
+
+        for semitones in -12i8..=12 {
+            let semitones = f32::from(semitones);
+            assert_eq!(fraction_pitch(pitch_fraction(semitones)), semitones);
+        }
+    }
+
+    fn own(action: &str) -> Option<&'static str> {
+        buttons::own_state(keymap::split(action).0).map(|spec| spec.id)
+    }
+
+    #[test]
     fn a_layout_button_keeps_its_layout() {
         let cinema = button(
             4,
@@ -1591,7 +2196,7 @@ mod tests {
 
         let back: CustomButton = serde_json::from_value(json).expect("and reads back");
         assert!(back == cinema);
-        assert!(takes_layout(&back.action));
+        assert_eq!(own(&back.action), Some(buttons::LAYOUT_STATE));
         assert!(keymap::dispatches(&back.action));
     }
 
@@ -1602,7 +2207,7 @@ mod tests {
         let mut empty = String::new();
         prefill_action(&mut empty, Some(layout));
         assert_eq!(empty, "switch_layout");
-        assert!(takes_layout(&empty));
+        assert_eq!(own(&empty), Some(buttons::LAYOUT_STATE));
         assert!(
             !keymap::dispatches(&empty),
             "a switch with no layout runs nothing"
@@ -1620,7 +2225,7 @@ mod tests {
         let json = serde_json::to_value(&lyrics).expect("the button serializes");
         let back: CustomButton = serde_json::from_value(json).expect("and reads back");
         assert!(back == lyrics);
-        assert!(takes_view(&back.action) && !takes_layout(&back.action));
+        assert_eq!(own(&back.action), Some(buttons::VIEW_STATE));
         assert!(keymap::dispatches(&back.action));
 
         rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
@@ -1660,7 +2265,7 @@ mod tests {
         let mut empty = String::new();
         prefill_action(&mut empty, Some(view));
         assert_eq!(empty, "show_view");
-        assert!(takes_view(&empty));
+        assert_eq!(own(&empty), Some(buttons::VIEW_STATE));
         assert!(
             !keymap::dispatches(&empty),
             "a view button with no view runs nothing"
@@ -1678,7 +2283,7 @@ mod tests {
         let json = serde_json::to_value(&fast).expect("the button serializes");
         let back: CustomButton = serde_json::from_value(json).expect("and reads back");
         assert!(back == fast);
-        assert!(takes_speed(&back.action) && !takes_view(&back.action));
+        assert_eq!(own(&back.action), Some(buttons::SPEED_STATE));
         assert!(keymap::dispatches(&back.action));
 
         let listed = speed_options(Some("1.5"));
@@ -1700,7 +2305,7 @@ mod tests {
         let mut empty = String::new();
         prefill_action(&mut empty, Some(speed));
         assert_eq!(empty, "set_speed");
-        assert!(takes_speed(&empty));
+        assert_eq!(own(&empty), Some(buttons::SPEED_STATE));
         assert!(
             !keymap::dispatches(&empty),
             "a speed button with no speed runs nothing"
@@ -1781,7 +2386,7 @@ mod tests {
         .iter()
         .map(|slot| match slot {
             Placed::Button(def) => Some(def.id),
-            Placed::Furniture(_) => None,
+            Placed::Furniture(_) | Placed::Slider(_) => None,
         })
         .collect();
         assert_eq!(

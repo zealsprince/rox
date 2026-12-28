@@ -10,7 +10,7 @@ use gpui_component::Root;
 use gpui_component::scroll::{Scrollbar, ScrollbarShow};
 
 use crate::startup::desktop_integration::{self, Status as MenuStatus};
-use rox_core::settings::{Settings, app_font, set_language};
+use rox_core::settings::{LanguageSwitch, Settings, app_font, set_language};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_panel_api::panel::{self, AppState};
@@ -97,12 +97,17 @@ struct WelcomeWindow {
     scroll: ScrollHandle,
     focus: FocusHandle,
     _backdrop_changed: Subscription,
+    _language_changed: Subscription,
 }
 
 impl WelcomeWindow {
     fn new(state: AppState, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let settings = Settings::load();
         let _backdrop_changed = cx.observe(&state.now_art, |_, _, cx| cx.notify());
+        let _language_changed = cx.observe_global::<LanguageSwitch>(|this: &mut Self, cx| {
+            this.language = Settings::load().language;
+            cx.notify();
+        });
         let focus = cx.focus_handle();
         window.focus(&focus);
 
@@ -137,6 +142,7 @@ impl WelcomeWindow {
             scroll: ScrollHandle::new(),
             focus,
             _backdrop_changed,
+            _language_changed,
         }
     }
 
@@ -670,6 +676,7 @@ impl Render for WelcomeWindow {
                 .child(panel::language_picker(
                     "welcome-language",
                     self.language.clone(),
+                    crate::languages::picker_actions(),
                     Self::set_language,
                     cx,
                 ));

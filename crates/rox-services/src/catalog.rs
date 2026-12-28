@@ -11,6 +11,7 @@ use rox_library::compilation::VARIOUS_ARTISTS;
 use rox_library::cue::{Origin, TrackKey};
 use rox_library::embeddings;
 use rox_library::exclude::Exclusions;
+use rox_library::intake;
 use rox_library::links;
 use rox_library::listen_time;
 use rox_library::listens;
@@ -348,6 +349,7 @@ pub fn watch_limit_dirs() -> Option<u64> {
 
 #[derive(Default)]
 struct ScanProgress {
+    roots: Vec<PathBuf>,
     scanned: AtomicUsize,
     total: AtomicUsize,
     current: Mutex<String>,
@@ -482,6 +484,8 @@ enum Refresh {
     Remove(PathBuf),
     Reindex(Vec<PathBuf>),
     Prune(Vec<PathBuf>),
+    /// Dates every track again by the chain.
+    Intake(intake::Chain),
     Watch {
         paths: Vec<PathBuf>,
         renames: Vec<(PathBuf, PathBuf)>,
@@ -520,7 +524,12 @@ pub struct Library {
     busy: Option<SharedString>,
     interim_loading: bool,
     load_owed: bool,
+    intake_owed: Option<intake::Chain>,
     scan: Option<Arc<ScanProgress>>,
+    /// Folders removed during a scan. Their tracks go once the scan has ended.
+    removals_owed: Vec<PathBuf>,
+    /// The other folders of a scan that a removal cut short.
+    rescans_owed: Vec<PathBuf>,
     pending_ratings: HashMap<i64, u8>,
     rating_write_running: bool,
     link_on: bool,
@@ -680,7 +689,10 @@ impl Library {
             busy: None,
             interim_loading: false,
             load_owed: false,
+            intake_owed: None,
             scan: None,
+            removals_owed: Vec::new(),
+            rescans_owed: Vec::new(),
             pending_ratings: HashMap::new(),
             rating_write_running: false,
             link_on: plan.link,
@@ -1192,7 +1204,26 @@ impl Library {
         self.reload(Refresh::Load, cx);
     }
 
+    /// Dates the whole library again by `chain`, once whatever runs is done.
+    pub fn set_intake_again(&mut self, chain: intake::Chain, cx: &mut Context<Self>) {
+        if self.busy.is_some() {
+            self.intake_owed = Some(chain);
+            return;
+        }
+
+        self.reload(Refresh::Intake(chain), cx);
+    }
+
     fn settle_owed_load(&mut self, cx: &mut Context<Self>) {
+        // It loads the library again too, so a load owed beside it is settled by the same pass.
+        if self.busy.is_none()
+            && let Some(chain) = self.intake_owed.take()
+        {
+            self.load_owed = false;
+            self.reload(Refresh::Intake(chain), cx);
+            return;
+        }
+
         if std::mem::take(&mut self.load_owed) {
             self.reload(Refresh::Load, cx);
         }
@@ -1454,8 +1485,10 @@ impl Library {
         self.reload(Refresh::Scan(vec![root]), cx);
     }
 
+    /// Works during a scan too: one that covers the folder is stopped, and the tracks go once it
+    /// has ended.
     pub fn remove_root(&mut self, root: &Path, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.busy.is_some() && self.scan.is_none() {
             return;
         }
         let Some(ix) = self.scan_roots.iter().position(|r| r == root) else {
@@ -1464,7 +1497,41 @@ impl Library {
         self.scan_roots.remove(ix);
         self.persist_roots();
         self.rearm_watch(cx);
-        self.reload(Refresh::Remove(root.to_path_buf()), cx);
+
+        let Some(scan) = &self.scan else {
+            self.reload(Refresh::Remove(root.to_path_buf()), cx);
+            return;
+        };
+
+        // A scan that was already stopped by hand stays stopped.
+        if scan.roots.iter().any(|r| r == root) {
+            if !scan.cancel.load(Ordering::Relaxed) {
+                self.rescans_owed = scan.roots.clone();
+            }
+            self.abort_scan(cx);
+        }
+        self.removals_owed.push(root.to_path_buf());
+
+        cx.emit(LibraryEvent::Updated);
+        cx.notify();
+    }
+
+    /// Runs what a removal during a scan left to do, one job at a time.
+    fn settle_removals(&mut self, cx: &mut Context<Self>) {
+        if self.busy.is_some() {
+            return;
+        }
+
+        if let Some(root) = self.removals_owed.pop() {
+            self.reload(Refresh::Remove(root), cx);
+            return;
+        }
+
+        let mut rescans = std::mem::take(&mut self.rescans_owed);
+        rescans.retain(|root| self.scan_roots.contains(root));
+        if !rescans.is_empty() {
+            self.reload(Refresh::Scan(rescans), cx);
+        }
     }
 
     fn persist_roots(&self) {
@@ -1668,14 +1735,34 @@ impl Library {
 
     /// A sheet was saved, deleted or marked away inside rox.
     pub fn lyrics_saved(&mut self, subject: &Subject, cx: &mut Context<Self>) {
+        self.lyrics_saved_all(std::slice::from_ref(subject), cx);
+    }
+
+    /// Keeps the watcher from reading the files again for a sheet `lyrics_saved_all` is still
+    /// to be told of.
+    pub fn note_lyrics_write(&mut self, subject: &Subject) {
+        if let Some(path) = subject.file() {
+            let mut written = lyrics::sidecar_candidates(path);
+            written.push(path.to_path_buf());
+            self.note_self_write(written);
+        }
+    }
+
+    /// `lyrics_saved` for many at once, with one update for all of them.
+    pub fn lyrics_saved_all(&mut self, subjects: &[Subject], cx: &mut Context<Self>) {
         let Some(conn) = self.conn.as_mut() else {
             return;
         };
 
-        let settled = held::tracks(conn, subject).and_then(|ids| {
-            held::settle(conn, &ids, &lyrics_dir())?;
-            Ok(ids)
-        });
+        let settled = subjects
+            .iter()
+            .map(|subject| held::tracks(conn, subject))
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .and_then(|ids| {
+                let ids = ids.concat();
+                held::settle(conn, &ids, &lyrics_dir())?;
+                Ok(ids)
+            });
         let ids = match settled {
             Ok(ids) => ids,
             Err(e) => {
@@ -1690,8 +1777,8 @@ impl Library {
         // A save into the tag changed the file, which the library reads again. One beside the
         // file is settled already, so the watcher's word of it is dropped too.
         let mut written = Vec::new();
-        if let Some(path) = subject.file() {
-            written = lyrics::sidecar_candidates(path);
+        for path in subjects.iter().filter_map(Subject::file) {
+            written.extend(lyrics::sidecar_candidates(path));
             if scanner::is_stale(conn, path) {
                 written.push(path.to_path_buf());
                 self.pending.insert(path.to_path_buf());
@@ -2015,6 +2102,51 @@ impl Library {
                 Some(units.rows(unit).to_vec())
             })
             .unwrap_or_default()
+    }
+
+    /// The tracks tagged with the genre `name`, in the library's order.
+    pub fn genre_rows(&self, name: &str) -> Vec<u32> {
+        let Some(projection) = &self.projection else {
+            return Vec::new();
+        };
+        let tags = projection.tags_holding(name);
+
+        self.order
+            .iter()
+            .copied()
+            .filter(|&row| tags[projection.genre[row as usize] as usize])
+            .collect()
+    }
+
+    /// The genres all of `ids` have, in the order the first one's tag names them. Empty when one
+    /// of them isn't a track the library lists.
+    pub fn shared_genres(&self, ids: &[i64]) -> Vec<String> {
+        let Some((projection, rows)) = self.listed_rows(ids) else {
+            return Vec::new();
+        };
+        let Some(&first) = rows.first() else {
+            return Vec::new();
+        };
+
+        let tag = |sym: u32| &projection.genres.strings[sym as usize];
+        let tags: HashSet<u32> = rows
+            .iter()
+            .map(|&row| projection.genre[row as usize])
+            .collect();
+        let mut shared: Vec<String> = Vec::new();
+        for part in rox_library::genre::split(tag(projection.genre[first as usize])) {
+            let Some(name) = projection.genre_named(part) else {
+                continue;
+            };
+            let all = tags
+                .iter()
+                .all(|&sym| rox_library::genre::has(tag(sym), name, projection.fold));
+            if all && !shared.iter().any(|held| held == name) {
+                shared.push(name.to_string());
+            }
+        }
+
+        shared
     }
 
     /// The album all of `ids` are on, as its album artist and its title. `None` when they're on
@@ -3578,9 +3710,16 @@ impl Library {
             Refresh::Remove(_) => rox_i18n::t!("library-busy-removing"),
             Refresh::Reindex(_) => rox_i18n::t!("library-busy-refreshing"),
             Refresh::Prune(_) => rox_i18n::t!("library-busy-removing"),
+            Refresh::Intake(_) => rox_i18n::t!("library-busy-refreshing"),
             Refresh::Watch { .. } => rox_i18n::t!("library-busy-syncing"),
         });
-        let progress = Arc::new(ScanProgress::default());
+        let progress = Arc::new(ScanProgress {
+            roots: match &refresh {
+                Refresh::Scan(roots) => roots.clone(),
+                _ => Vec::new(),
+            },
+            ..ScanProgress::default()
+        });
         if matches!(refresh, Refresh::Scan(_)) {
             self.scan = Some(progress.clone());
             self.poll_scan(progress.clone(), cx);
@@ -3723,6 +3862,7 @@ impl Library {
         cx.emit(LibraryEvent::Updated);
         cx.notify();
 
+        self.settle_removals(cx);
         if owed {
             self.reload(Refresh::Load, cx);
         }
@@ -3899,6 +4039,11 @@ fn load(refresh: Refresh, inputs: LoadInputs) -> LoadResult {
                     exclude,
                     Some(&lyrics_dir),
                     |scanned, total, path| {
+                        // Still listing folders, so there's no count to show yet.
+                        if total == 0 {
+                            return !progress.cancel.load(Ordering::Relaxed);
+                        }
+
                         root_total.store(total, Ordering::Relaxed);
                         progress.tick(done + scanned, done + total, path)
                     },
@@ -3949,6 +4094,13 @@ fn load(refresh: Refresh, inputs: LoadInputs) -> LoadResult {
             for path in &paths {
                 store::remove_subtree(&conn, path)?;
             }
+            None
+        }
+        Refresh::Intake(chain) => {
+            let mut conn = store::open(db_path)?;
+            store::init_schema(&conn)?;
+            let changed = intake::set_again(&mut conn, &chain)?;
+            log::info!("library: set the intake of {changed} tracks again");
             None
         }
         Refresh::Watch {

@@ -10,6 +10,9 @@
   version, so each tag carries its own complete list: Flathub builds from the
   tag and requires the metainfo to come from upstream, and every other
   channel installs this file as is. Candidates get no entry.
+
+  The screenshot links name a commit, since Flathub refuses a branch. The
+  same script moves them to the last commit that changed docs/screenshots.
 -->
 <component type="desktop-application">
   <id>com.zealsprince.rox</id>
@@ -53,16 +56,19 @@
   <url type="vcs-browser">https://github.com/zealsprince/rox</url>
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/zealsprince/rox/main/docs/screenshots/Preview_Dark.png</image>
+      <image>https://raw.githubusercontent.com/zealsprince/rox/534aacade0779fbd54f2e19f0676e186bf944f2d/docs/screenshots/Preview_Dark.png</image>
       <caption>The default workspace in the dark theme: art grid, playlists, spectrum, and waveform</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/zealsprince/rox/main/docs/screenshots/Preview_Light.png</image>
+      <image>https://raw.githubusercontent.com/zealsprince/rox/534aacade0779fbd54f2e19f0676e186bf944f2d/docs/screenshots/Preview_Light.png</image>
       <caption>The same workspace in the light theme</caption>
     </screenshot>
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.5.0" date="2026-12-28">
+      <url type="details">https://github.com/zealsprince/rox/releases/tag/v2.5.0</url>
+    </release>
     <release version="2.4.0" date="2026-12-27">
       <url type="details">https://github.com/zealsprince/rox/releases/tag/v2.4.0</url>
     </release>

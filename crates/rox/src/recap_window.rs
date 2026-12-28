@@ -6296,9 +6296,11 @@ mod tests {
         assert_eq!(said(24 * 365 * 3).as_deref(), Some("3 years"));
 
         // A fraction takes the plural its language gives fractions.
-        rox_i18n::pin_thread_locale("ru");
-        assert_eq!(said(3_514).as_deref(), Some("4,8 месяца"));
-        assert_eq!(said(24 * 5).as_deref(), Some("5 дней"));
+        if cfg!(not(feature = "verified-languages")) {
+            rox_i18n::pin_thread_locale("ru");
+            assert_eq!(said(3_514).as_deref(), Some("4,8 месяца"));
+            assert_eq!(said(24 * 5).as_deref(), Some("5 дней"));
+        }
 
         rox_i18n::pin_thread_locale("en-CA");
     }

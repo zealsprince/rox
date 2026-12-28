@@ -1,6 +1,8 @@
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
+use std::time::SystemTime;
 
-use gpui::{App, Context, Global, Subscription};
+use gpui::{App, Context, Global, SharedString, Subscription};
 
 use rox_core::settings;
 use rox_net::sources::autoeq::{self, BandSetting};
@@ -123,7 +125,68 @@ struct PresetsChanged;
 
 impl Global for PresetsChanged {}
 
+/// The saved curves, read when a button first follows one. The folder's time tells a preset
+/// that came or went without rox.
+struct Curves {
+    at: Option<SystemTime>,
+    held: Vec<(SharedString, Vec<BandSetting>)>,
+}
+
+static CURVES: Mutex<Option<Curves>> = Mutex::new(None);
+
+/// The saved presets the live bands match.
+pub fn playing() -> Vec<SharedString> {
+    let dir = settings::eq_presets_dir();
+    let at = std::fs::metadata(&dir).and_then(|dir| dir.modified()).ok();
+
+    let mut curves = CURVES.lock().unwrap_or_else(PoisonError::into_inner);
+    if curves.as_ref().is_none_or(|curves| curves.at != at) {
+        let held = list_in(&dir)
+            .into_iter()
+            .filter_map(|name| Some((name.clone().into(), load_in(&dir, &name)?)))
+            .collect();
+        *curves = Some(Curves { at, held });
+    }
+
+    let live = live_bands();
+    curves
+        .iter()
+        .flat_map(|curves| &curves.held)
+        .filter(|(_, bands)| same_curve(bands, &live))
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
+const SAME_CURVE: f32 = 0.01;
+
+pub fn same_curve(a: &[BandSetting], b: &[BandSetting]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(a, b)| {
+            (a.hz - b.hz).abs() < SAME_CURVE
+                && (a.gain_db - b.gain_db).abs() < SAME_CURVE
+                && (a.q - b.q).abs() < SAME_CURVE
+        })
+}
+
+/// Puts a saved preset on the bands and turns the equalizer on. False when there's none by
+/// that name.
+pub fn apply(name: &str, cx: &mut App) -> bool {
+    let Some(bands) = load(name) else {
+        return false;
+    };
+
+    let curve: Vec<(f32, f32, f32)> = bands
+        .iter()
+        .map(|band| (band.hz, band.gain_db, band.q))
+        .collect();
+    player::apply_eq_bands(&curve, cx);
+    player::set_eq_enabled(true, cx);
+    true
+}
+
 fn changed(cx: &mut App) {
+    *CURVES.lock().unwrap_or_else(PoisonError::into_inner) = None;
+
     let _ = cx.default_global::<PresetsChanged>();
 }
 

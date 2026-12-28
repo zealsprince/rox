@@ -1,5 +1,6 @@
 use rox_core::settings::ShowIn;
 use rox_net::sources::addons::Origin;
+use rox_services::ffmpeg;
 
 use super::*;
 use crate::quick_play;
@@ -250,31 +251,27 @@ impl SettingsWindow {
             .filter(|_| placement::available(cx))
             .map(settings::layout_pinned);
         let tray_missing = settings::quit_to_tray() && !tray::resident(cx);
-        let portable_control: AnyElement = if !self.portable_writable {
-            readout(rox_i18n::t!("settings-application-portable-not-writable").to_string())
-                .into_any_element()
+        fn portable_setting(control: impl IntoElement + 'static) -> Div {
+            panel::setting_row(
+                rox_i18n::t!("settings-application-portable-mode"),
+                Some(rox_i18n::t!(
+                    "settings-application-portable-mode.description"
+                )),
+                control,
+            )
+        }
+        let setting = if !self.portable_writable {
+            portable_setting(readout(
+                rox_i18n::t!("settings-application-portable-not-writable").to_string(),
+            ))
         } else if self.portable_busy {
-            div()
-                .text_color(palette::text_muted())
-                .child(rox_panel_api::spin::working(rox_i18n::t!(
-                    "settings-application-portable-copying"
-                )))
-                .into_any_element()
+            portable_setting(div().text_color(palette::text_muted()).child(
+                rox_panel_api::spin::working(rox_i18n::t!("settings-application-portable-copying")),
+            ))
         } else {
-            panel::toggle(self.portable, Self::set_portable, cx).into_any_element()
+            portable_setting(panel::toggle(self.portable, Self::set_portable, cx))
         };
-        let mut portable_row =
-            div()
-                .flex()
-                .flex_col()
-                .gap(tokens::SPACE_XS)
-                .child(panel::setting_row(
-                    rox_i18n::t!("settings-application-portable-mode"),
-                    Some(rox_i18n::t!(
-                        "settings-application-portable-mode.description"
-                    )),
-                    portable_control,
-                ));
+        let mut portable_row = div().flex().flex_col().gap(tokens::SPACE_XS).child(setting);
 
         if self.portable != settings::portable() && !self.portable_busy {
             portable_row = portable_row.child(
@@ -289,13 +286,18 @@ impl SettingsWindow {
                 q,
                 icons::LINK,
                 rox_i18n::t!("settings-application-section-ai"),
-                None,
+                self.ai_enabled.then(|| self.model_kind_picker(cx)),
                 |rows| {
-                    rows.keyed(
+                    let rows = rows.keyed(
                         "settings-application-enable-ai",
                         &["ai", "mcp", "agent", "assistant", "llm", "model"],
                         panel::toggle(self.ai_enabled, Self::set_ai_enabled, cx),
-                    )
+                    );
+                    if !self.ai_enabled {
+                        return rows;
+                    }
+                    let rows = rows.group("settings-acoustic-analysis-heading");
+                    self.model_rows(rows, q.active(), cx)
                 },
             ))
             .section(Section::new(
@@ -309,6 +311,8 @@ impl SettingsWindow {
                         &["resume", "reopen", "track", "queue"],
                         panel::toggle(self.restore_last_track, Self::set_restore_last_track, cx),
                     )
+                    .toggle(&declared::REFRESH_SHIPPED_WORKSPACES, cx)
+                    .group("settings-group-updates")
                     .keyed(
                         "settings-application-check-updates",
                         &["release", "version", "upgrade"],
@@ -343,7 +347,6 @@ impl SettingsWindow {
                             )
                         })
                     })
-                    .toggle(&declared::REFRESH_SHIPPED_WORKSPACES, cx)
                 },
             ))
             .section(Section::new(
@@ -575,7 +578,7 @@ impl SettingsWindow {
         self.ai_enabled = on;
         Settings::update(move |s| s.ai_enabled = on);
 
-        if !on && matches!(self.page, Page::Mcp | Page::MlModels) {
+        if !on && self.page == Page::Mcp {
             self.page = Page::Application;
         }
         cx.notify();
@@ -589,6 +592,7 @@ impl SettingsWindow {
             None,
             |rows| {
                 let flatpak = rox_core::install::kind() == rox_core::install::Kind::Flatpak;
+                let missing = !ffmpeg::available();
                 rows.keyed(
                     plugins_page::PROGRAM_FOLDERS_KEY,
                     plugins_page::PROGRAM_FOLDERS_KEYWORDS,
@@ -600,7 +604,6 @@ impl SettingsWindow {
                     div()
                         .flex()
                         .flex_row()
-                        .items_center()
                         .gap(tokens::SPACE_SM)
                         .child(Input::new(&self.ffmpeg_path).w(px(240.)))
                         .child(small_button(
@@ -630,31 +633,54 @@ impl SettingsWindow {
                         .into_any_element()
                     })
                 })
-                .when(
-                    !convert::available() && self.ffmpeg_test.is_none(),
-                    |rows| {
-                        // In a Flatpak the host's binary can't run; `convert::binary()`
-                        // checks the data folder.
-                        let note = if flatpak {
-                            rox_i18n::t!("settings-integrations-ffmpeg-missing-note-flatpak")
-                        } else {
-                            rox_i18n::t!("settings-integrations-ffmpeg-missing-note")
-                        };
-                        rows.described(
-                            rox_i18n::t!("settings-integrations-ffmpeg-missing-title").as_ref(),
-                            &note.clone(),
-                            &["ffmpeg", "convert", "missing"],
-                            || {
-                                panel::banner(
-                                    panel::Tone::Warn,
-                                    rox_i18n::t!("settings-integrations-ffmpeg-missing-title"),
-                                    vec![note],
-                                )
-                                .into_any_element()
-                            },
-                        )
-                    },
-                )
+                .when(missing && self.ffmpeg_test.is_none(), |rows| {
+                    // In a Flatpak the host's binary can't run; `ffmpeg::binary()`
+                    // checks the data folder.
+                    let note = if flatpak {
+                        rox_i18n::t!("settings-integrations-ffmpeg-missing-note-flatpak")
+                    } else {
+                        rox_i18n::t!("settings-integrations-ffmpeg-missing-note")
+                    };
+                    rows.described(
+                        rox_i18n::t!("settings-integrations-ffmpeg-missing-title").as_ref(),
+                        &note.clone(),
+                        &["ffmpeg", "convert", "missing"],
+                        || {
+                            panel::banner(
+                                panel::Tone::Warn,
+                                rox_i18n::t!("settings-integrations-ffmpeg-missing-title"),
+                                vec![note],
+                            )
+                            .into_any_element()
+                        },
+                    )
+                })
+                .when(missing, |rows| {
+                    rows.custom(&["ffmpeg", "convert", "missing", "download"], || {
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .child(small_button(
+                                rox_i18n::t!("ffmpeg-setup-open"),
+                                icons::DOWNLOAD,
+                                false,
+                                |_, _, cx| crate::ffmpeg_setup::open(cx),
+                            ))
+                            .into_any_element()
+                    })
+                })
+                .when_some(ffmpeg::download::size_on_disk(), |rows, size| {
+                    rows.row_dyn(
+                        &["ffmpeg", "convert", "download", "delete", "size"],
+                        "FFmpeg",
+                        Some(rox_i18n::t!(
+                            "settings-integrations-ffmpeg-downloaded",
+                            size = human_size(size)
+                        )),
+                        self.ffmpeg_delete(size, cx),
+                    )
+                })
                 .when(flatpak, |rows| {
                     rows.custom(
                         &["ffmpeg", "convert", "flatpak", "data", "folder", "reveal"],
@@ -688,7 +714,7 @@ impl SettingsWindow {
         cx.spawn(async move |this, cx| {
             let answer = cx
                 .background_executor()
-                .spawn(async { convert::test() })
+                .spawn(async { ffmpeg::test() })
                 .await;
             this.update(cx, |this, cx| {
                 this.ffmpeg_test = Some(answer);

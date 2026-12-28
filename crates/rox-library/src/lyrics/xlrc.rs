@@ -21,6 +21,15 @@ pub(super) fn header(line: &str) -> Option<(&str, &str)> {
     (keyed && !value.contains(']')).then_some((key, value))
 }
 
+/// What a `[bg:words]` row holds. The bracket closes at the end of the row, past the word
+/// stamps and readings inside it.
+///
+/// XLRC has no such row. Word-synced LRC from other tools does, under the line it backs:
+/// `[bg:<00:12.30>ooh <00:12.90>]`.
+pub(super) fn background(line: &str) -> Option<&str> {
+    line.trim().strip_prefix("[bg:")?.strip_suffix(']')
+}
+
 pub(super) fn apply_header(meta: &mut Meta, key: &str, value: &str) -> Result<(), Warning> {
     let text = Some(value.to_string());
     match key.to_ascii_lowercase().as_str() {

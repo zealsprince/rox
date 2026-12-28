@@ -1,9 +1,11 @@
 pub mod format;
+pub mod import;
 
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Mutex, OnceLock, RwLock};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 
 pub use fluent_bundle::FluentArgs;
 use fluent_bundle::FluentResource;
@@ -13,6 +15,7 @@ use unic_langid::LanguageIdentifier;
 
 type Bundle = fluent_bundle::concurrent::FluentBundle<FluentResource>;
 
+#[derive(Clone, Copy)]
 pub struct LocaleInfo {
     pub id: &'static str,
     pub flag: &'static str,
@@ -39,7 +42,72 @@ macro_rules! ftl {
 
 pub const SOURCE_LOCALE: &str = "en-CA";
 
-pub const LOCALES: &[LocaleInfo] = &[
+/// Languages whose text a person has checked. Adding an id here is all it takes for a build with
+/// the `verified-languages` feature to carry it.
+pub const VERIFIED: &[&str] = &["en-CA", "de"];
+
+/// The languages compiled into this build. Text left out here never reaches the binary, because
+/// `EVERY` is only read while compiling.
+pub const LOCALES: &[LocaleInfo] = &compiled_in();
+
+const COMPILED_IN: usize = {
+    let mut count = 0;
+    let mut at = 0;
+    while at < EVERY.len() {
+        if ships(EVERY[at].id) {
+            count += 1;
+        }
+        at += 1;
+    }
+    count
+};
+
+const fn compiled_in() -> [LocaleInfo; COMPILED_IN] {
+    let mut kept = [EVERY[0]; COMPILED_IN];
+    let mut count = 0;
+    let mut at = 0;
+    while at < EVERY.len() {
+        if ships(EVERY[at].id) {
+            kept[count] = EVERY[at];
+            count += 1;
+        }
+        at += 1;
+    }
+    kept
+}
+
+const fn ships(id: &str) -> bool {
+    if !cfg!(feature = "verified-languages") {
+        return true;
+    }
+
+    let mut at = 0;
+    while at < VERIFIED.len() {
+        if same(VERIFIED[at], id) {
+            return true;
+        }
+        at += 1;
+    }
+    false
+}
+
+const fn same(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+
+    let mut at = 0;
+    while at < a.len() {
+        if a[at] != b[at] {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
+
+const EVERY: &[LocaleInfo] = &[
     LocaleInfo {
         id: "en-CA",
         flag: "🇨🇦",
@@ -393,10 +461,76 @@ fn ftl_text(loc: &LocaleInfo) -> Cow<'static, str> {
 // Built on first use, so a session parses only the locales its chain reaches.
 static BUNDLES: [OnceLock<Bundle>; LOCALES.len()] = [const { OnceLock::new() }; LOCALES.len()];
 
-static ACTIVE: OnceLock<RwLock<Vec<usize>>> = OnceLock::new();
+/// One step of the fallback chain.
+#[derive(Clone)]
+enum Slot {
+    Built(usize),
+    Imported(Arc<Import>),
+}
 
-fn lang(loc: &LocaleInfo) -> LanguageIdentifier {
-    loc.id.parse().expect("registry ids are static and valid")
+/// An imported file as it runs. `serial` tells two imports of one language apart, so a cache
+/// built from the first never serves the second.
+struct Import {
+    serial: usize,
+    id: &'static str,
+    name: String,
+    bundle: Bundle,
+}
+
+static IMPORTS: RwLock<Vec<Arc<Import>>> = RwLock::new(Vec::new());
+
+impl Slot {
+    fn id(&self) -> &'static str {
+        match self {
+            Slot::Built(index) => LOCALES[*index].id,
+            Slot::Imported(import) => import.id,
+        }
+    }
+
+    fn serial(&self) -> usize {
+        match self {
+            Slot::Built(index) => *index,
+            Slot::Imported(import) => import.serial,
+        }
+    }
+
+    fn bundle(&self) -> &Bundle {
+        match self {
+            Slot::Built(index) => bundle(*index),
+            Slot::Imported(import) => &import.bundle,
+        }
+    }
+}
+
+/// What a text is looked up in, first to last. It always ends in the compiled-in source.
+#[derive(Clone)]
+struct Chain {
+    wording: usize,
+    slots: Vec<Slot>,
+}
+
+impl Chain {
+    fn new(slots: Vec<Slot>) -> Chain {
+        static SEEN: Mutex<Vec<Vec<usize>>> = Mutex::new(Vec::new());
+
+        let serials: Vec<usize> = slots.iter().map(Slot::serial).collect();
+        let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
+        let wording = seen
+            .iter()
+            .position(|known| *known == serials)
+            .unwrap_or_else(|| {
+                seen.push(serials);
+                seen.len() - 1
+            });
+
+        Chain { wording, slots }
+    }
+}
+
+static ACTIVE: OnceLock<RwLock<Chain>> = OnceLock::new();
+
+fn parsed(id: &str) -> LanguageIdentifier {
+    id.parse().expect("registry ids are checked on the way in")
 }
 
 fn bundle(index: usize) -> &'static Bundle {
@@ -412,130 +546,229 @@ fn bundle(index: usize) -> &'static Bundle {
             }
         };
 
-        let mut bundle = Bundle::new_concurrent(vec![lang(loc)]);
-        // Bidi isolate marks render as tofu in width measuring, and no shipped locale is RTL.
-        bundle.set_use_isolating(false);
-
-        bundle.set_formatter(Some(format::fluent_number));
-        if let Err(errors) = bundle.add_resource(resource) {
-            for error in errors {
-                log::error!("i18n: loading {}: {error}", loc.id);
-            }
-        }
-        bundle
+        bundle_of(loc.id, resource)
     })
 }
 
-fn active() -> &'static RwLock<Vec<usize>> {
+fn bundle_of(id: &str, resource: FluentResource) -> Bundle {
+    let mut bundle = Bundle::new_concurrent(vec![parsed(id)]);
+    // Bidi isolate marks render as tofu in width measuring, and no shipped locale is RTL.
+    bundle.set_use_isolating(false);
+
+    bundle.set_formatter(Some(format::fluent_number));
+    if let Err(errors) = bundle.add_resource(resource) {
+        for error in errors {
+            log::error!("i18n: loading {id}: {error}");
+        }
+    }
+    bundle
+}
+
+fn active() -> &'static RwLock<Chain> {
     ACTIVE.get_or_init(|| RwLock::new(negotiate(None)))
 }
 
 thread_local! {
-    static PINNED: RefCell<Option<Vec<usize>>> = const { RefCell::new(None) };
+    static PINNED: RefCell<Option<Chain>> = const { RefCell::new(None) };
 }
 
-fn chain() -> Vec<usize> {
-    PINNED
-        .with_borrow(Clone::clone)
-        .unwrap_or_else(|| active().read().unwrap().clone())
+fn with_chain<T>(read: impl FnOnce(&Chain) -> T) -> T {
+    PINNED.with_borrow(|pinned| match pinned {
+        Some(chain) => read(chain),
+        None => read(&active().read().unwrap_or_else(PoisonError::into_inner)),
+    })
 }
 
-fn primary() -> usize {
-    PINNED
-        .with_borrow(|pinned| pinned.as_ref().map(|chain| chain[0]))
-        .unwrap_or_else(|| active().read().unwrap()[0])
+/// Every language there is to pick, an import standing in for the built-in it replaces.
+fn slots() -> Vec<Slot> {
+    let imports = IMPORTS.read().unwrap_or_else(PoisonError::into_inner);
+    let mut slots: Vec<Slot> = LOCALES
+        .iter()
+        .enumerate()
+        .map(
+            |(index, loc)| match imports.iter().find(|import| import.id == loc.id) {
+                Some(import) => Slot::Imported(import.clone()),
+                None => Slot::Built(index),
+            },
+        )
+        .collect();
+
+    slots.extend(
+        imports
+            .iter()
+            .filter(|import| LOCALES.iter().all(|loc| loc.id != import.id))
+            .cloned()
+            .map(Slot::Imported),
+    );
+    slots
 }
 
-fn negotiate(pref: Option<&str>) -> Vec<usize> {
+fn negotiate(pref: Option<&str>) -> Chain {
     let requested: Vec<LanguageIdentifier> = match pref {
         Some(id) => id.parse().ok().into_iter().collect(),
         None => sys_locale::get_locales()
             .filter_map(|id| id.parse().ok())
             .collect(),
     };
-    let available: Vec<LanguageIdentifier> = LOCALES.iter().map(lang).collect();
+    let slots = slots();
+    let available: Vec<LanguageIdentifier> = slots.iter().map(|slot| parsed(slot.id())).collect();
     let matched = negotiate_languages(&requested, &available, None, NegotiationStrategy::Filtering);
-    let mut chain: Vec<usize> = matched
+    let mut chain: Vec<Slot> = matched
         .iter()
         .filter_map(|lang| available.iter().position(|l| l == *lang))
+        .map(|at| slots[at].clone())
         .collect();
+
+    // The compiled-in one, whatever is imported: it's the only text known to be complete.
     let source = LOCALES
         .iter()
         .position(|loc| loc.id == SOURCE_LOCALE)
         .expect("source locale is registered");
-    if !chain.contains(&source) {
-        chain.push(source);
+    if !chain
+        .iter()
+        .any(|slot| matches!(slot, Slot::Built(index) if *index == source))
+    {
+        chain.push(Slot::Built(source));
     }
-    chain
+    Chain::new(chain)
 }
 
 pub fn set_locale(pref: Option<&str>) {
     let chain = negotiate(pref);
-    let primary = LOCALES[chain[0]].id;
-    format::retarget(primary);
-    *active().write().unwrap() = chain;
+    format::retarget(chain.slots[0].id());
+    *active().write().unwrap_or_else(PoisonError::into_inner) = chain;
 }
 
 #[doc(hidden)]
 pub fn pin_thread_locale(pref: &str) {
     let chain = negotiate(Some(pref));
-    format::pin_thread(LOCALES[chain[0]].id);
+    format::pin_thread(chain.slots[0].id());
     PINNED.with_borrow_mut(|pinned| *pinned = Some(chain));
 }
 
 pub fn locale() -> &'static str {
-    LOCALES[primary()].id
+    with_chain(|chain| chain.slots[0].id())
+}
+
+/// Stands for the text shown, as `locale` stands for the language. Importing a file for the
+/// language in use changes this and leaves `locale` alone, so a cache of text is keyed on this.
+pub fn wording() -> usize {
+    with_chain(|chain| chain.wording)
+}
+
+/// A language to pick.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Language {
+    pub id: &'static str,
+    /// Its own name, with its flag when it has one.
+    pub name: String,
+    pub aliases: &'static [&'static str],
+    pub imported: bool,
+}
+
+/// The compiled-in languages in their order, then the imported ones that replace none of them.
+pub fn languages() -> Vec<Language> {
+    slots()
+        .iter()
+        .map(|slot| {
+            let known = LOCALES.iter().find(|loc| loc.id == slot.id());
+            let native = match (slot, known) {
+                (Slot::Imported(import), _) => import.name.as_str(),
+                (Slot::Built(index), _) => LOCALES[*index].native,
+            };
+
+            Language {
+                id: slot.id(),
+                name: match known {
+                    Some(loc) => format!("{} {native}", loc.flag),
+                    None => native.to_string(),
+                },
+                aliases: known.map(|loc| loc.aliases).unwrap_or_default(),
+                imported: matches!(slot, Slot::Imported(_)),
+            }
+        })
+        .collect()
+}
+
+/// Lists a checked file as a language, in place of an earlier import of the same one. What's on
+/// screen keeps its text until the next `set_locale`.
+pub fn add_import(checked: import::Checked) -> &'static str {
+    static SERIAL: AtomicUsize = AtomicUsize::new(LOCALES.len());
+
+    let id = interned(&checked.id);
+    let import = Arc::new(Import {
+        serial: SERIAL.fetch_add(1, Ordering::Relaxed),
+        id,
+        name: checked.name,
+        bundle: checked.bundle,
+    });
+
+    let mut imports = IMPORTS.write().unwrap_or_else(PoisonError::into_inner);
+    imports.retain(|held| held.id != id);
+    imports.push(import);
+    imports.sort_by_key(|held| fold(&held.name));
+    id
+}
+
+pub fn remove_import(id: &str) {
+    IMPORTS
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .retain(|held| held.id != id);
+}
+
+/// `locale` hands out `&'static str`, so an imported id is kept for good, once.
+fn interned(id: &str) -> &'static str {
+    static IDS: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
+
+    if let Some(loc) = LOCALES.iter().find(|loc| loc.id == id) {
+        return loc.id;
+    }
+
+    let mut ids = IDS.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(known) = ids.get(id) {
+        return known;
+    }
+    let kept: &'static str = Box::leak(id.to_string().into_boxed_str());
+    ids.insert(kept);
+    kept
 }
 
 pub fn translate(key: &str, args: Option<&FluentArgs>) -> SharedString {
-    let (id, attr) = match key.split_once('.') {
-        Some((id, attr)) => (id, Some(attr)),
-        None => (key, None),
-    };
-    for index in chain() {
-        let bundle = bundle(index);
-        let Some(message) = bundle.get_message(id) else {
-            continue;
-        };
-        let pattern = match attr {
-            Some(attr) => message.get_attribute(attr).map(|a| a.value()),
-            None => message.value(),
-        };
-        let Some(pattern) = pattern else { continue };
-        let mut errors = Vec::new();
-        let text = bundle.format_pattern(pattern, args, &mut errors);
-        for error in errors {
-            log::warn!("i18n: formatting {key}: {error}");
-        }
-        return decorate(text.into_owned()).into();
-    }
-    missing(key);
-    format!("⟦{key}⟧").into()
+    look_up(key, args).unwrap_or_else(|| {
+        missing(key);
+        format!("⟦{key}⟧").into()
+    })
 }
 
 pub fn try_translate(key: &str) -> Option<SharedString> {
+    look_up(key, None)
+}
+
+fn look_up(key: &str, args: Option<&FluentArgs>) -> Option<SharedString> {
     let (id, attr) = match key.split_once('.') {
         Some((id, attr)) => (id, Some(attr)),
         None => (key, None),
     };
-    for index in chain() {
-        let bundle = bundle(index);
-        let Some(message) = bundle.get_message(id) else {
-            continue;
-        };
+
+    // Cloned, because formatting a number can read the active chain again.
+    let slots = with_chain(|chain| chain.slots.clone());
+
+    slots.iter().find_map(|slot| {
+        let bundle = slot.bundle();
+        let message = bundle.get_message(id)?;
         let pattern = match attr {
             Some(attr) => message.get_attribute(attr).map(|a| a.value()),
             None => message.value(),
-        };
-        let Some(pattern) = pattern else { continue };
+        }?;
+
         let mut errors = Vec::new();
-        let text = bundle.format_pattern(pattern, None, &mut errors);
-        for error in errors {
-            log::warn!("i18n: formatting {key}: {error}");
+        let text = bundle.format_pattern(pattern, args, &mut errors);
+        if !errors.is_empty() {
+            unformatted(key, &errors);
         }
-        return Some(decorate(text.into_owned()).into());
-    }
-    None
+        Some(decorate(text.into_owned()).into())
+    })
 }
 
 #[macro_export]
@@ -552,17 +785,17 @@ macro_rules! t {
 
 pub fn t_static(key: &str) -> &'static str {
     static INTERNED: Mutex<BTreeMap<(usize, String), &'static str>> = Mutex::new(BTreeMap::new());
-    let primary = primary();
+    let wording = wording();
     let mut interned = INTERNED.lock().unwrap();
-    if let Some(text) = interned.get(&(primary, key.to_string())) {
+    if let Some(text) = interned.get(&(wording, key.to_string())) {
         return text;
     }
     let text: &'static str = Box::leak(translate(key, None).to_string().into_boxed_str());
-    interned.insert((primary, key.to_string()), text);
+    interned.insert((wording, key.to_string()), text);
     text
 }
 
-pub struct LocaleCache<T>(Mutex<Option<(&'static str, T)>>);
+pub struct LocaleCache<T>(Mutex<Option<(usize, T)>>);
 
 impl<T: Clone> LocaleCache<T> {
     pub const fn new() -> Self {
@@ -570,16 +803,16 @@ impl<T: Clone> LocaleCache<T> {
     }
 
     pub fn get(&self, build: impl FnOnce() -> T) -> T {
-        let locale = locale();
+        let wording = wording();
         let mut held = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((built_in, value)) = held.as_ref()
-            && *built_in == locale
+            && *built_in == wording
         {
             return value.clone();
         }
 
         let value = build();
-        *held = Some((locale, value.clone()));
+        *held = Some((wording, value.clone()));
         value
     }
 }
@@ -610,9 +843,106 @@ fn missing(key: &str) {
     }
 }
 
+fn unformatted(key: &str, errors: &[fluent_bundle::FluentError]) {
+    static SEEN: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+    let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
+    if seen.insert(key.to_string()) {
+        for error in errors {
+            log::warn!("i18n: formatting {key}: {error}");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_build_carries_the_verified_languages_and_only_a_full_one_the_rest() {
+        let ids: Vec<&str> = LOCALES.iter().map(|loc| loc.id).collect();
+
+        assert!(VERIFIED.iter().all(|id| ids.contains(id)), "{ids:?}");
+        assert!(VERIFIED.contains(&SOURCE_LOCALE));
+        match cfg!(feature = "verified-languages") {
+            true => assert_eq!(ids.len(), VERIFIED.len()),
+            false => assert_eq!(ids.len(), EVERY.len()),
+        }
+    }
+
+    #[test]
+    fn a_file_says_the_language_it_is() {
+        for loc in LOCALES {
+            let checked = import::check(ftl_text(loc).as_bytes(), "rox.ftl")
+                .unwrap_or_else(|e| panic!("{}: {}", loc.id, e.describe("rox.ftl")));
+
+            assert_eq!(
+                (checked.id.as_str(), checked.name.as_str()),
+                (loc.id, loc.native)
+            );
+            assert_eq!(checked.left_out, [], "{}", loc.id);
+            assert_eq!(checked.strings, checked.total, "{}", loc.id);
+        }
+    }
+
+    /// Imports are the process's own, so this is the one test here that makes any.
+    #[test]
+    fn an_import_words_rox_and_leaves_no_trace_when_it_goes() {
+        let add = |text: &str| add_import(import::check(text.as_bytes(), "x.ftl").unwrap());
+        let shown = || t!("settings-language");
+
+        // Breton, whose plurals have five forms and which rox doesn't ship.
+        add(
+            "language-code = br\nlanguage-name = Brezhoneg\nsettings-language = Yezh\n\
+             bake-detail-writes = { $count ->\n    [one] unan\n    [two] daou\n   *[other] kalz { $count }\n }\n",
+        );
+        pin_thread_locale("br");
+        assert_eq!((locale(), shown().as_ref()), ("br", "Yezh"));
+        assert_eq!(t!("bake-detail-writes", count = 2), "daou");
+        assert!(t!("bake-detail-writes", count = 12345).contains("345"));
+        assert!(!format::format_date(2026, 1, 2).is_empty());
+
+        // What it doesn't have is the source's.
+        assert_eq!(t!("settings-language-get"), "Get Languages");
+
+        // A tag no table knows still counts and formats.
+        add(
+            "language-code = qaa\nsettings-language = Q\nbake-detail-writes = { $count ->\n    [one] uno\n   *[other] { $count }\n }\n",
+        );
+        pin_thread_locale("qaa");
+        assert_eq!(shown(), "Q");
+        assert!(t!("bake-detail-writes", count = 12345).contains("345"));
+        assert!(!format::format_date(2026, 1, 2).is_empty());
+
+        // A built-in one is replaced, and what's cached for it goes.
+        pin_thread_locale("de");
+        let (before, built_in) = (wording(), shown());
+        assert_eq!(t_static("settings-language"), built_in.as_ref());
+        let german = add("language-code = de\nsettings-language = Mundart\n");
+        pin_thread_locale("de");
+        assert_ne!(wording(), before);
+        assert_eq!((locale(), shown().as_ref()), ("de", "Mundart"));
+        assert_eq!(t_static("settings-language"), "Mundart");
+        assert_eq!(languages().iter().filter(|l| l.id == "de").count(), 1);
+        assert!(languages().iter().any(|l| l.id == "de" && l.imported));
+
+        // A broken-off source file can't take the source away.
+        add("language-code = en-CA\nsettings-language = Tongue\n");
+        pin_thread_locale("en-CA");
+        assert_eq!(
+            (shown().as_ref(), t!("settings-language-get").as_ref()),
+            ("Tongue", "Get Languages")
+        );
+
+        for id in ["br", "qaa", german, "en-CA"] {
+            remove_import(id);
+        }
+        pin_thread_locale("de");
+        assert_eq!((wording(), shown()), (before, built_in));
+        pin_thread_locale("br");
+        assert_eq!(locale(), SOURCE_LOCALE);
+        assert!(languages().iter().all(|l| !l.imported));
+    }
 
     #[test]
     fn locales_carry_every_source_key() {
@@ -837,6 +1167,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(feature = "verified-languages"))]
     fn os_spellings_reach_their_locale() {
         for (reported, want) in [
             ("zh-CN", "zh-Hans"),

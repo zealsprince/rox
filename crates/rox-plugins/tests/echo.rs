@@ -241,6 +241,31 @@ unsafe extern "C" {
 }
 
 #[test]
+fn a_refused_open_hands_over_the_errors_link() {
+    let refused = |data: Value| {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = json!({ "refuse": "source.open", "refuse_data": data });
+        let host = host(&tmp, "refused-link", config)?;
+
+        Stream::open(&host, "t1", Options::default()).err()
+    };
+
+    let Some(linked) = refused(json!({
+        "link": { "url": "https://example.com/device", "label": "Sign In" }
+    })) else {
+        return;
+    };
+    assert!(linked.message.contains("read only"), "{linked}");
+    let link = linked.link.expect("hello listed error-link");
+    assert_eq!(link.url, "https://example.com/device");
+    assert_eq!(link.label, "Sign In");
+
+    let bad = refused(json!({ "link": { "url": "file:///etc/passwd" } })).unwrap();
+    assert!(bad.message.contains("read only"), "{bad}");
+    assert_eq!(bad.link, None);
+}
+
+#[test]
 fn a_stream_reads_whole_and_ends() {
     let tmp = tempfile::tempdir().unwrap();
     let Some(host) = host(&tmp, "stream", json!({"size": 300_000})) else {

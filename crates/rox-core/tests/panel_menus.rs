@@ -47,6 +47,7 @@ const MENU_ONLY: &[(&str, &str, &str)] = &[
         "the player's setting",
     ),
     ("transport/playback", "speed_menu", "the player's setting"),
+    ("transport/playback", "pitch_rows", "the player's setting"),
 ];
 
 /// Helpers that draw a tick for a caller, which the caller's own writes cover.

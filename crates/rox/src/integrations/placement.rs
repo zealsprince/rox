@@ -52,7 +52,7 @@ pub(crate) fn origin(window: &Window, cx: &App) -> Option<Point<Pixels>> {
     match backend() {
         Backend::Native => window
             .screen_origin()
-            .filter(|&origin| on_a_display(origin, window.bounds().size, cx)),
+            .filter(|&origin| on_a_display(origin, shown_size(window), cx)),
         #[cfg(target_os = "linux")]
         Backend::Kwin => kwin::origin(window, cx),
         #[cfg(target_os = "linux")]
@@ -92,12 +92,15 @@ pub(crate) fn move_to(
 
     match backend() {
         Backend::Native => {
-            if on_a_display(origin, window.bounds().size, cx) {
+            if on_a_display(origin, shown_size(window), cx) {
                 window.move_to(origin);
             }
         }
         #[cfg(target_os = "linux")]
-        Backend::Kwin => kwin::place(window, Some(origin), size, None, cx),
+        Backend::Kwin => {
+            let size = size.map(|size| window.display_size(size));
+            kwin::place(window, Some(origin), size, None, cx)
+        }
         #[cfg(target_os = "linux")]
         Backend::None => {}
     }
@@ -115,7 +118,7 @@ pub(crate) fn restore(
         Backend::Native => {
             window.on_next_frame(move |window, cx| {
                 if let Some(origin) = origin
-                    && on_a_display(origin, window.bounds().size, cx)
+                    && on_a_display(origin, shown_size(window), cx)
                 {
                     window.move_to(origin);
                 }
@@ -136,6 +139,11 @@ pub(crate) fn forget(window: &Window, cx: &mut App) {
     if backend() == Backend::Kwin {
         kwin::forget(window, cx);
     }
+}
+
+/// The window's size as the display measures it, which UI Scale sets apart from its own.
+fn shown_size(window: &Window) -> Size<Pixels> {
+    window.display_size(window.bounds().size)
 }
 
 fn on_a_display(origin: Point<Pixels>, size: Size<Pixels>, cx: &App) -> bool {

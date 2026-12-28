@@ -73,6 +73,9 @@ pub fn scan(
 }
 
 /// `lyrics_dir` is where rox keeps the lyrics it saves away from the files.
+///
+/// `progress` gets `(done, total, path)` for each file, and `(0, 0, folder)` for each folder while
+/// the files are still being listed. Returning false stops the scan at either point.
 pub fn scan_with(
     conn: &mut Connection,
     root: &Path,
@@ -96,7 +99,14 @@ pub fn scan_with(
     let mut stored_cues = store::cue_subs(conn)?;
     stored_cues.retain(|path, _| Path::new(path).starts_with(root));
     let mut walk = Walk::default();
-    collect(root, root, exclude, &mut walk);
+    let listed = collect(root, root, exclude, &mut walk, &|dir| progress(0, 0, dir));
+
+    // Half a listing can't tell which files are gone.
+    if !listed {
+        summary.aborted = true;
+        return Ok(summary);
+    }
+
     crate::writer::sweep_clones(root, &walk.clones);
     walk.audio
         .extend(crate::writer::restore_hops(root, &walk.clones));
@@ -127,6 +137,11 @@ pub fn scan_with(
         let outcomes: Vec<Outcome> = chunk
             .par_iter()
             .map(|path| {
+                // A stop skips the rest of the batch. Nothing is pruned after one.
+                if cancelled.load(Ordering::Relaxed) {
+                    return Outcome::Missing;
+                }
+
                 let outcome = process_file(path, &known, &unread);
                 let done = scanned.fetch_add(1, Ordering::Relaxed) + 1;
                 if !progress(done, total, path.as_path()) {
@@ -400,7 +415,7 @@ pub fn audio_files(root: &Path, exclude: &Exclusions) -> Vec<PathBuf> {
 
 pub fn audio_files_in(root: &Path, dir: &Path, exclude: &Exclusions) -> Vec<PathBuf> {
     let mut walk = Walk::default();
-    collect(root, dir, exclude, &mut walk);
+    collect(root, dir, exclude, &mut walk, &|_| true);
     walk.audio
 }
 
@@ -460,13 +475,20 @@ struct Walk {
     clones: Vec<PathBuf>,
 }
 
-fn collect(root: &Path, dir: &Path, exclude: &Exclusions, out: &mut Walk) {
+/// Asks `keep_going` at every folder, and returns false when it was stopped.
+fn collect(
+    root: &Path,
+    dir: &Path,
+    exclude: &Exclusions,
+    out: &mut Walk,
+    keep_going: &dyn Fn(&Path) -> bool,
+) -> bool {
     let mut seen = HashSet::new();
 
     if let Ok(canon) = std::fs::canonicalize(dir) {
         seen.insert(canon);
     }
-    collect_into(root, dir, exclude, out, &mut seen);
+    collect_into(root, dir, exclude, out, &mut seen, keep_going)
 }
 
 fn collect_into(
@@ -475,9 +497,14 @@ fn collect_into(
     exclude: &Exclusions,
     out: &mut Walk,
     seen: &mut HashSet<PathBuf>,
-) {
+    keep_going: &dyn Fn(&Path) -> bool,
+) -> bool {
+    if !keep_going(dir) {
+        return false;
+    }
+
     let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
+        return true;
     };
     for entry in entries.flatten() {
         let path = entry.path();
@@ -510,7 +537,9 @@ fn collect_into(
             {
                 continue;
             }
-            collect_into(root, &path, exclude, out, seen);
+            if !collect_into(root, &path, exclude, out, seen, keep_going) {
+                return false;
+            }
         } else if is_audio(&path) {
             out.audio.push(path);
         } else if is_cue(&path) {
@@ -521,6 +550,8 @@ fn collect_into(
             out.clones.push(path);
         }
     }
+
+    true
 }
 
 struct Claim {
@@ -853,8 +884,9 @@ fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
         if content {
             probe = probe.guess_file_type().ok()?;
         }
-        let probe = probe.options(crate::parse_opts());
-        let opts = crate::parse_opts();
+        // A row holds nothing of the pictures, and they're most of what a tagged file's head weighs.
+        let opts = crate::parse_opts().read_cover_art(false);
+        let probe = probe.options(opts);
 
         let kind = probe
             .file_type()
@@ -1232,6 +1264,146 @@ mod tests {
         );
     }
 
+    fn intakes(conn: &Connection) -> Vec<(String, u16, i64)> {
+        conn.prepare("SELECT path, sub, intake FROM tracks ORDER BY path, sub")
+            .unwrap()
+            .query_map([], |r| {
+                let path: String = r.get(0)?;
+                let name = Path::new(&path).file_name().unwrap();
+                Ok((name.to_string_lossy().into_owned(), r.get(1)?, r.get(2)?))
+            })
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+
+    #[test]
+    fn a_track_keeps_its_intake_through_whatever_happens_to_its_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = writer::scratch(&tmp, "intake");
+        let track = writer::mp3_file(&root, "track.mp3");
+        aged(&track, 100);
+        let taken = modified_secs(&std::fs::metadata(&track).unwrap());
+
+        let mut conn = Connection::open_in_memory().unwrap();
+        store::init_schema(&conn).unwrap();
+        let rescan = |conn: &mut Connection| {
+            scan(conn, &root, &Exclusions::default(), |_, _, _| true).unwrap()
+        };
+        rescan(&mut conn);
+        assert_eq!(intakes(&conn), [("track.mp3".into(), 0, taken)]);
+
+        // Tagged, so the file is newer than the day it came in.
+        let title = Change {
+            field: Field::Title,
+            value: Some("Another".into()),
+        };
+        writer::commit(&track, &[title]).unwrap();
+        assert!(modified_secs(&std::fs::metadata(&track).unwrap()) > taken);
+        assert_eq!(rescan(&mut conn).indexed, 1);
+        assert_eq!(intakes(&conn), [("track.mp3".into(), 0, taken)]);
+
+        // Changed again, and read by the watcher's path.
+        aged(&track, 2);
+        reindex(&mut conn, std::slice::from_ref(&track)).unwrap();
+        assert_eq!(intakes(&conn), [("track.mp3".into(), 0, taken)]);
+
+        // Moved to another folder under another name.
+        std::fs::create_dir(root.join("Album")).unwrap();
+        let moved = root.join("Album").join("moved.mp3");
+        std::fs::rename(&track, &moved).unwrap();
+        store::rename_within(&mut conn, &track, &moved).unwrap();
+        rescan(&mut conn);
+        assert_eq!(intakes(&conn), [("moved.mp3".into(), 0, taken)]);
+
+        // Another file in its place, older than the first.
+        std::fs::remove_file(&moved).unwrap();
+        std::fs::rename(writer::mp3_file(&root, "other.mp3"), &moved).unwrap();
+        aged(&moved, 900);
+        assert_eq!(rescan(&mut conn).indexed, 1);
+        assert_eq!(intakes(&conn), [("moved.mp3".into(), 0, taken)]);
+    }
+
+    #[test]
+    fn a_new_file_is_dated_by_the_chain_and_never_ahead_of_today() {
+        use crate::intake::{Chain, Rule, Source};
+
+        let dated = |mtime: i64, chain: &Chain| {
+            let mut conn = Connection::open_in_memory().unwrap();
+            store::init_schema(&conn).unwrap();
+            let path = Path::new("/nowhere/a.mp3");
+            let row = TrackRow {
+                mtime,
+                path: path.to_string_lossy().into_owned(),
+                ..fallback_row(path)
+            };
+            store::insert_dated(&mut conn, &[row], chain).unwrap();
+            conn.query_row("SELECT intake, added FROM tracks", [], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
+            })
+            .unwrap()
+        };
+
+        let oldest = Chain::default();
+        assert_eq!(dated(500, &oldest).0, 500);
+        for bad in [0, 9_000_000_000] {
+            let (intake, added) = dated(bad, &oldest);
+            assert_eq!(intake, added, "{bad}");
+        }
+
+        let first = Chain {
+            rule: Rule::First,
+            sources: vec![Source::Created, Source::Scanned, Source::Modified],
+        };
+        let (intake, added) = dated(500, &first);
+        assert_eq!(intake, added, "no file to ask, so the scan's day is next");
+    }
+
+    #[test]
+    fn a_plugins_track_is_dated_by_the_day_it_came_and_keeps_that() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        store::init_schema(&conn).unwrap();
+        let picked = || TrackRow {
+            mtime: 500,
+            path: "picked".into(),
+            ..fallback_row(Path::new("picked"))
+        };
+        store::upsert_source_rows(&mut conn, "plugin:demo", &[picked()]).unwrap();
+        let read = |conn: &Connection| -> (i64, i64) {
+            conn.query_row("SELECT intake, added FROM tracks", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap()
+        };
+        let (intake, added) = read(&conn);
+        assert_eq!(intake, added, "its mtime is the pick's age");
+
+        conn.execute("UPDATE tracks SET intake = 77", []).unwrap();
+        store::upsert_source_rows(&mut conn, "plugin:demo", &[picked()]).unwrap();
+        assert_eq!(read(&conn).0, 77);
+    }
+
+    #[test]
+    fn a_cue_sheets_tracks_each_get_a_date_and_keep_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, mut conn) = cue_fixture(&tmp, "rox-scanner-cue-intake");
+        let cue = dir.join("disc.cue");
+        std::fs::write(&cue, SHEET).unwrap();
+        aged(&dir.join("disc.wav"), 30);
+        aged(&cue, 20);
+
+        let taken = modified_secs(&std::fs::metadata(&cue).unwrap());
+        let expected = [1, 2, 3].map(|sub| ("disc.wav".to_string(), sub, taken));
+        scan(&mut conn, &dir, &Exclusions::default(), |_, _, _| true).unwrap();
+        assert_eq!(intakes(&conn), expected);
+
+        std::fs::write(&cue, SHEET.replace("\"Two\"", "\"Second\"")).unwrap();
+        touch_ahead(&cue);
+        let summary = scan(&mut conn, &dir, &Exclusions::default(), |_, _, _| true).unwrap();
+        assert_eq!(summary.indexed, 3);
+        assert_eq!(intakes(&conn), expected);
+    }
+
     #[test]
     fn a_scan_puts_back_the_file_a_crashed_rename_left_parked() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1332,7 +1504,7 @@ mod tests {
         }
 
         let mut walk = Walk::default();
-        collect(&dir, &dir, &Exclusions::default(), &mut walk);
+        collect(&dir, &dir, &Exclusions::default(), &mut walk, &|_| true);
 
         assert_eq!(
             walk.audio,
@@ -2383,6 +2555,35 @@ mod tests {
         let s = scan(&mut conn, &dir, &Exclusions::default(), |_, _, _| true).unwrap();
         assert_eq!(s.removed, 1);
         assert_eq!(store::count(&conn).unwrap(), 2);
+    }
+
+    #[test]
+    fn a_stop_while_listing_folders_ends_the_scan_there() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("music");
+        for album in ["a", "b", "c"] {
+            std::fs::create_dir_all(dir.join(album)).unwrap();
+            std::fs::write(dir.join(album).join("1.mp3"), b"not audio").unwrap();
+        }
+        let mut conn = store::open(&tmp.path().join("library.db")).unwrap();
+        store::init_schema(&conn).unwrap();
+        scan(&mut conn, &dir, &Exclusions::default(), |_, _, _| true).unwrap();
+        std::fs::remove_file(dir.join("a/1.mp3")).unwrap();
+
+        let calls = AtomicUsize::new(0);
+        let s = scan(&mut conn, &dir, &Exclusions::default(), |_, total, _| {
+            assert_eq!(total, 0, "no file is read after the stop");
+            calls.fetch_add(1, Ordering::Relaxed) < 1
+        })
+        .unwrap();
+
+        assert!(s.aborted);
+        assert_eq!(
+            calls.load(Ordering::Relaxed),
+            2,
+            "no folder after the stop is opened"
+        );
+        assert_eq!(store::count(&conn).unwrap(), 3, "nothing is pruned");
     }
 
     #[test]

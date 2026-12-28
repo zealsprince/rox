@@ -1605,6 +1605,22 @@ impl DockArea {
         self.remove_panel(panel.clone(), DockPlacement::Bottom, window, cx);
     }
 
+    /// Whether [`Self::focus_panel_named`] has a panel by that name to go to.
+    pub fn holds_panel_named(&self, name: &str, cx: &App) -> bool {
+        let mut roots = vec![self.items.view()];
+        for dock in [&self.left_dock, &self.bottom_dock, &self.right_dock]
+            .into_iter()
+            .flatten()
+        {
+            roots.push(dock.read(cx).panel.view());
+        }
+
+        roots.iter().any(|root| {
+            Self::find_panel_named(root, name, cx).is_some()
+                || Self::find_arranged(root, name, cx).is_some()
+        })
+    }
+
     pub fn focus_panel_named(
         &self,
         name: &str,

@@ -286,6 +286,69 @@ pub trait LyricsProvider {
     fn search(&self, query: &TrackQuery) -> Result<Vec<LyricsCandidate>, String>;
 }
 
+/// Why a provider gave no answer, for a caller with many more tracks to ask about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LookupFailure {
+    /// Asked too often, or overloaded, with how long it wants to be left alone.
+    Busy {
+        code: u16,
+        wait: Option<Duration>,
+    },
+    /// This one query isn't one it answers.
+    Refused(u16),
+    Failed(String),
+}
+
+impl std::fmt::Display for LookupFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LookupFailure::Busy { code, .. } | LookupFailure::Refused(code) => {
+                write!(f, "service returned {code}")
+            }
+            LookupFailure::Failed(reason) => f.write_str(reason),
+        }
+    }
+}
+
+/// What a pass over the library heard about one track.
+pub struct LyricsAnswer {
+    pub found: Vec<LyricsCandidate>,
+    /// An extra provider that failed, so finding nothing isn't the last word on the track.
+    pub failed: Option<String>,
+}
+
+/// `search_lyrics` for a pass over the library. It keeps no answers, since a library's worth of
+/// sheets would stay in memory, and asks nobody else while LRCLIB at `lrclib` is failing.
+pub fn sweep_lyrics(
+    query: &TrackQuery,
+    lrclib: Option<&str>,
+    extra: &[&dyn LyricsProvider],
+) -> Result<LyricsAnswer, LookupFailure> {
+    let mut found = match lrclib.map(|api| lrclib::search_at(api, query)) {
+        Some(Err(LookupFailure::Refused(_))) | None => Vec::new(),
+        Some(answer) => answer?,
+    };
+
+    let mut failed = None;
+    for provider in extra {
+        match provider.search(query) {
+            Ok(more) => found.extend(more),
+            Err(e) => failed = Some(format!("{}: {e}", provider.name())),
+        }
+    }
+
+    score(query, &mut found);
+    Ok(LyricsAnswer { found, failed })
+}
+
+fn score(query: &TrackQuery, found: &mut [LyricsCandidate]) {
+    for candidate in found.iter_mut() {
+        candidate.confidence = blend(confidence(query, candidate), candidate.hint);
+    }
+
+    rank(found);
+}
+
 fn providers_key(
     query: &TrackQuery,
     online: bool,
@@ -318,10 +381,7 @@ pub fn search_lyrics(
     let cache = CACHE.get_or_init(Default::default);
     cache.get_or_compute(key, || {
         let mut found = collect_candidates(providers.iter().map(|p| p.search(query)))?;
-        for candidate in &mut found {
-            candidate.confidence = blend(confidence(query, candidate), candidate.hint);
-        }
-        rank(&mut found);
+        score(query, &mut found);
         Ok(found)
     })
 }

@@ -14,11 +14,13 @@ use gpui_component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_component::scroll::Scrollbar;
 use gpui_component::{Icon, Sizable};
 use rox_dock::{Panel, PanelEvent, TabPanel};
+use rox_library::extra_tags::ExtraTag;
 use rox_library::order::{Cut, Index, Kind, Order, Units};
 use rox_library::projection::{FilterField, FilterSet, Projection, SortKey, SymTable};
 use rox_library::text_tags::{SHOWN, TextTag};
 use rox_panel_api::actions::{TypeAheadNext, TypeAheadPrev};
 use rox_panel_api::order::{Holding, OrderControl, PreviewValue};
+use rox_panel_kit::config::is_true;
 use serde::{Deserialize, Serialize};
 
 use crate::assets::icons;
@@ -42,7 +44,7 @@ const REBUILD_DEBOUNCE: Duration = Duration::from_millis(100);
 
 const TYPE_AHEAD: Duration = Duration::from_millis(1000);
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ColumnKind {
     Artist,
@@ -64,6 +66,10 @@ pub enum ColumnKind {
     Lyricist,
     Arranger,
     Remixer,
+    /// A tag with no projection column. `SavedFilter` writes these apart from the others: one
+    /// kind a build can't read fails the whole panel's config.
+    #[serde(skip)]
+    Extra(ExtraTag),
 }
 
 /// The `ColumnKind`s of the shown text tags, as a pattern.
@@ -122,26 +128,57 @@ impl ColumnKind {
         all
     };
 
+    /// Every kind a column can be: the built-in ones, the stored text tags, the library's custom
+    /// tags, and any of `shown` whose tag no track has.
+    fn offered(library: Option<&Projection>, shown: &[ColumnKind]) -> Vec<ColumnKind> {
+        let stored = TextTag::STORED.into_iter().filter_map(ExtraTag::of_text);
+        let custom = library
+            .map(|library| library.extras().custom())
+            .unwrap_or_default()
+            .into_iter()
+            .map(ExtraTag::Custom);
+
+        let mut all: Vec<ColumnKind> = Self::ALL
+            .into_iter()
+            .chain(stored.chain(custom).map(ColumnKind::Extra))
+            .collect();
+        for &kind in shown {
+            if !all.contains(&kind) {
+                all.push(kind);
+            }
+        }
+
+        all
+    }
+
     fn text(self) -> Option<TextTag> {
         let at = Self::TEXTS.iter().position(|&kind| kind == self)?;
         Some(TextTag::SHOWN[at])
     }
 
-    fn label(self) -> &'static str {
-        match self {
-            ColumnKind::Artist => rox_i18n::t_static("filter-field-artist"),
-            ColumnKind::AlbumArtist => rox_i18n::t_static("filter-field-album-artist"),
-            ColumnKind::Album => rox_i18n::t_static("filter-field-album"),
-            ColumnKind::Genre => rox_i18n::t_static("filter-field-genre"),
-            ColumnKind::Year => rox_i18n::t_static("filter-field-year"),
-            ColumnKind::Source => rox_i18n::t_static("filter-field-source"),
-            ColumnKind::Comment => rox_i18n::t_static("filter-field-comment"),
-            ColumnKind::Composer => rox_i18n::t_static("tags-field-composer"),
-            ColumnKind::OriginalYear => rox_i18n::t_static("head-piece-original-year"),
-            text_columns!() => self
-                .text()
-                .map_or("", |tag| rox_i18n::t_static(&tag.label_key())),
-        }
+    fn label(self) -> SharedString {
+        let key = match self {
+            ColumnKind::Artist => "filter-field-artist",
+            ColumnKind::AlbumArtist => "filter-field-album-artist",
+            ColumnKind::Album => "filter-field-album",
+            ColumnKind::Genre => "filter-field-genre",
+            ColumnKind::Year => "filter-field-year",
+            ColumnKind::Source => "filter-field-source",
+            ColumnKind::Comment => "filter-field-comment",
+            ColumnKind::Composer => "tags-field-composer",
+            ColumnKind::OriginalYear => "head-piece-original-year",
+
+            text_columns!() => {
+                return self
+                    .text()
+                    .map(rox_panel_api::order::text_label)
+                    .unwrap_or_default();
+            }
+
+            ColumnKind::Extra(tag) => return rox_panel_api::order::extra_label(tag),
+        };
+
+        rox_i18n::t_static(key).into()
     }
 
     fn group(self) -> ColumnGroup {
@@ -162,6 +199,10 @@ impl ColumnKind {
             text_columns!() => self
                 .text()
                 .map_or(ColumnGroup::Basics, ColumnGroup::of_text),
+
+            ColumnKind::Extra(ExtraTag::Stored(tag)) => ColumnGroup::of_text(tag),
+
+            ColumnKind::Extra(ExtraTag::Custom(_)) => ColumnGroup::Custom,
         }
     }
 
@@ -180,6 +221,7 @@ impl ColumnKind {
                 .text()
                 .and_then(FilterField::of_text)
                 .expect("each text column names a shown tag"),
+            ColumnKind::Extra(tag) => FilterField::Extra(tag),
         }
     }
 
@@ -198,6 +240,7 @@ impl ColumnKind {
                 let tag = self.text()?;
                 Some((Kind::of_text(tag)?, Cut::Text(tag)))
             }
+            ColumnKind::Extra(tag) => Some((Kind::Extra(tag), Cut::Extra(tag))),
             ColumnKind::Source | ColumnKind::Comment => None,
         }
     }
@@ -213,14 +256,118 @@ impl ColumnKind {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(from = "SavedFilter", into = "SavedFilter")]
 pub struct FilterConfig {
-    #[serde(flatten)]
     pub chrome: PanelChrome,
     pub columns: Vec<ColumnKind>,
     /// The order of each kind's column, for a kind that isn't listed by name.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub orders: BTreeMap<ColumnKind, Order>,
+    /// Whether the add button shows beside the columns. A panel with no column always has one.
+    pub add_button: bool,
+}
+
+/// A `FilterConfig` as it's saved, with the columns of extra tags in fields of their own. A
+/// build that doesn't know the fields, or one of the tags, keeps every other column.
+#[derive(Serialize, Deserialize)]
+#[serde(default)]
+struct SavedFilter {
+    #[serde(flatten)]
+    chrome: PanelChrome,
+    columns: Vec<ColumnKind>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    orders: BTreeMap<ColumnKind, Order>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    extra_columns: Vec<ExtraColumn>,
+    /// By the tag's key.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    extra_orders: BTreeMap<String, Order>,
+    #[serde(skip_serializing_if = "is_true")]
+    add_button: bool,
+}
+
+/// A column of an extra tag, and its place among all the columns.
+#[derive(Serialize, Deserialize)]
+struct ExtraColumn {
+    at: usize,
+    tag: String,
+}
+
+impl Default for SavedFilter {
+    fn default() -> Self {
+        FilterConfig::default().into()
+    }
+}
+
+impl From<SavedFilter> for FilterConfig {
+    fn from(saved: SavedFilter) -> Self {
+        let SavedFilter {
+            chrome,
+            mut columns,
+            mut orders,
+            mut extra_columns,
+            extra_orders,
+            add_button,
+        } = saved;
+
+        // From the left, so each goes in with every column before it in place.
+        extra_columns.sort_by_key(|column| column.at);
+        for ExtraColumn { at, tag } in extra_columns {
+            if let Some(tag) = ExtraTag::of_key(&tag) {
+                columns.insert(at.min(columns.len()), ColumnKind::Extra(tag));
+            }
+        }
+
+        orders.extend(
+            extra_orders.into_iter().filter_map(|(tag, order)| {
+                Some((ColumnKind::Extra(ExtraTag::of_key(&tag)?), order))
+            }),
+        );
+
+        FilterConfig {
+            chrome,
+            columns,
+            orders,
+            add_button,
+        }
+    }
+}
+
+impl From<FilterConfig> for SavedFilter {
+    fn from(config: FilterConfig) -> Self {
+        let mut saved = SavedFilter {
+            chrome: config.chrome,
+            columns: Vec::new(),
+            orders: BTreeMap::new(),
+            extra_columns: Vec::new(),
+            extra_orders: BTreeMap::new(),
+            add_button: config.add_button,
+        };
+
+        for (at, kind) in config.columns.into_iter().enumerate() {
+            match kind {
+                ColumnKind::Extra(tag) => saved.extra_columns.push(ExtraColumn {
+                    at,
+                    tag: tag.key().to_string(),
+                }),
+
+                kind => saved.columns.push(kind),
+            }
+        }
+
+        for (kind, order) in config.orders {
+            match kind {
+                ColumnKind::Extra(tag) => {
+                    saved.extra_orders.insert(tag.key().to_string(), order);
+                }
+
+                kind => {
+                    saved.orders.insert(kind, order);
+                }
+            }
+        }
+
+        saved
+    }
 }
 
 impl Default for FilterConfig {
@@ -229,6 +376,7 @@ impl Default for FilterConfig {
             chrome: PanelChrome::default(),
             columns: vec![ColumnKind::Artist, ColumnKind::Album],
             orders: BTreeMap::new(),
+            add_button: true,
         }
     }
 }
@@ -329,7 +477,7 @@ pub struct FilterPanel {
     rebuild_gen: u64,
     applied_text: String,
     scrolls: Vec<UniformListScrollHandle>,
-    /// A control for each kind of column that has orders.
+    /// A control for each kind of column shown so far that has orders.
     controls: Vec<(ColumnKind, Entity<OrderControl>)>,
     /// How wide the columns last drew, all of them together.
     width: Option<Pixels>,
@@ -377,18 +525,6 @@ impl FilterPanel {
                 .ok();
         });
 
-        let controls = ColumnKind::ALL
-            .into_iter()
-            .filter_map(|kind| {
-                let (of, cut) = kind.sorted_as()?;
-                let library = state.library.clone();
-
-                Some((
-                    kind,
-                    cx.new(|cx| OrderControl::new(of, Some(cut), library, cx)),
-                ))
-            })
-            .collect();
         rox_panel_api::order::enlist_holding(cx);
 
         let mut this = FilterPanel {
@@ -400,7 +536,7 @@ impl FilterPanel {
             rebuild_gen: 0,
             applied_text: String::new(),
             scrolls: Vec::new(),
-            controls,
+            controls: Vec::new(),
             width: None,
             active_col: 0,
             cursor: None,
@@ -564,6 +700,7 @@ impl FilterPanel {
         self.applied_text = text.clone();
         let kinds = self.config.columns.clone();
         let orders: Vec<Order> = kinds.iter().map(|&kind| self.config.order(kind)).collect();
+        self.make_controls(cx);
 
         self.scrolls
             .resize_with(kinds.len(), UniformListScrollHandle::new);
@@ -614,6 +751,21 @@ impl FilterPanel {
             .ok();
         })
         .detach();
+    }
+
+    fn make_controls(&mut self, cx: &mut Context<Self>) {
+        for &kind in &self.config.columns {
+            let Some((of, cut)) = kind.sorted_as() else {
+                continue;
+            };
+            if self.controls.iter().any(|(made, _)| *made == kind) {
+                continue;
+            }
+
+            let library = self.state.library.clone();
+            let control = cx.new(|cx| OrderControl::new(of, Some(cut), library, cx));
+            self.controls.push((kind, control));
+        }
     }
 
     fn clamp_cursor(&mut self) {
@@ -830,7 +982,7 @@ impl FilterPanel {
             .is_empty();
         let drag = ColumnDrag {
             from: col,
-            label: kind.label().into(),
+            label: kind.label(),
         };
         div()
             .id(("filter-header", col))
@@ -849,42 +1001,48 @@ impl FilterPanel {
                 this.move_column(drag.from, col, cx);
             }))
             .child(
-                Button::new(("filter-kind", col))
-                    .label(kind.label())
-                    .small()
-                    .ghost()
-                    .flex_1()
-                    .justify_start()
-                    .px(tokens::SPACE_SM)
-                    .dropdown_menu(move |mut menu, window, cx| {
-                        if let Some(panel) = weak.upgrade() {
-                            let choices = kind_choices(
-                                move |this, pick| this.config.columns.get(col) == Some(&pick),
-                                move |this, pick, cx| this.set_kind(col, pick, cx),
-                            );
-                            menu = track_columns::group_submenus(menu, choices, &panel, window, cx);
-                        }
-                        let clear = weak.clone();
-                        let remove = weak.clone();
-                        menu.separator()
-                            .item(
-                                PopupMenuItem::new(rox_i18n::t!("filter-clear-selection"))
-                                    .icon(Icon::default().path(icons::CLOSE))
-                                    .disabled(!picked)
-                                    .on_click(move |_, _, cx| {
-                                        let Some(this) = clear.upgrade() else { return };
-                                        this.update(cx, |this, cx| this.clear_column(col, cx));
-                                    }),
-                            )
-                            .item(
-                                PopupMenuItem::new(rox_i18n::t!("filter-remove-column"))
-                                    .icon(Icon::default().path(icons::TRASH))
-                                    .on_click(move |_, _, cx| {
-                                        let Some(this) = remove.upgrade() else { return };
-                                        this.update(cx, |this, cx| this.remove_column(col, cx));
-                                    }),
-                            )
-                    }),
+                // The button never shrinks, so a long tag's name is cut off here.
+                div().flex().flex_1().min_w_0().overflow_hidden().child(
+                    Button::new(("filter-kind", col))
+                        .label(kind.label())
+                        .small()
+                        .ghost()
+                        .flex_1()
+                        .justify_start()
+                        .px(tokens::SPACE_SM)
+                        .dropdown_menu(move |mut menu, window, cx| {
+                            if let Some(panel) = weak.upgrade() {
+                                let choices = kind_choices(
+                                    panel.read(cx).kinds(cx),
+                                    move |this, pick| this.config.columns.get(col) == Some(&pick),
+                                    move |this, pick, cx| this.set_kind(col, pick, cx),
+                                );
+                                menu = track_columns::group_submenus(
+                                    menu, choices, &panel, window, cx,
+                                );
+                            }
+                            let clear = weak.clone();
+                            let remove = weak.clone();
+                            menu.separator()
+                                .item(
+                                    PopupMenuItem::new(rox_i18n::t!("filter-clear-selection"))
+                                        .icon(Icon::default().path(icons::CLOSE))
+                                        .disabled(!picked)
+                                        .on_click(move |_, _, cx| {
+                                            let Some(this) = clear.upgrade() else { return };
+                                            this.update(cx, |this, cx| this.clear_column(col, cx));
+                                        }),
+                                )
+                                .item(
+                                    PopupMenuItem::new(rox_i18n::t!("filter-remove-column"))
+                                        .icon(Icon::default().path(icons::TRASH))
+                                        .on_click(move |_, _, cx| {
+                                            let Some(this) = remove.upgrade() else { return };
+                                            this.update(cx, |this, cx| this.remove_column(col, cx));
+                                        }),
+                                )
+                        }),
+                ),
             )
             .children(order)
             .child(
@@ -924,6 +1082,7 @@ impl FilterPanel {
 
             // Adding keeps the menu open, so a column already in shows its check.
             let choices = kind_choices(
+                panel.read(cx).kinds(cx),
                 |this, kind| this.config.columns.contains(&kind),
                 |this, kind, cx| this.add_column(kind, cx),
             );
@@ -1052,6 +1211,8 @@ impl FilterPanel {
                         .child(
                             div()
                                 .flex_none()
+                                .max_w_1_2()
+                                .truncate()
                                 .text_xs()
                                 .text_color(palette::text_muted())
                                 .child(match &value.figure {
@@ -1068,6 +1229,12 @@ impl FilterPanel {
             .collect()
     }
 
+    fn kinds(&self, cx: &App) -> Vec<ColumnKind> {
+        let library = self.state.library.read(cx);
+
+        ColumnKind::offered(library.projection().map(|p| &**p), &self.config.columns)
+    }
+
     /// Flat rows, never a flyout: a submenu built from a panel's `dropdown_menu` can't wire
     /// the parent link, so the menu hangs open with its checks frozen.
     fn columns_menu(
@@ -1078,6 +1245,7 @@ impl FilterPanel {
     ) -> PopupMenu {
         let panel = cx.entity();
         let choices = kind_choices(
+            self.kinds(cx),
             |this, kind| this.config.columns.contains(&kind),
             |this, kind, cx| this.toggle_kind(kind, cx),
         );
@@ -1090,32 +1258,39 @@ impl FilterPanel {
         ))
     }
 
+    fn set_add_button(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.config.add_button = on;
+        panel::refresh_tab_panel(&self.tab_panel, cx);
+        cx.notify();
+    }
+
     fn column_checklist(&self, cx: &mut Context<Self>) -> Div {
-        track_columns::grouped_checklist(ColumnKind::ALL.into_iter().map(|kind| {
+        track_columns::grouped_checklist(self.kinds(cx).into_iter().map(|kind| {
             let on = self.config.columns.contains(&kind);
             let toggle = cx.listener(move |this: &mut Self, _: &MouseDownEvent, _, cx| {
                 this.toggle_kind(kind, cx)
             });
-            let line = track_columns::check_line(kind.label().into(), on, toggle);
+            let line = track_columns::check_line(kind.label(), on, toggle);
 
             (kind.group(), (line, on))
         }))
     }
 }
 
-/// Every column kind as a grouped menu check, with what's on and what a click does.
+/// `kinds` as grouped menu checks, with what's on and what a click does.
 fn kind_choices(
+    kinds: Vec<ColumnKind>,
     is_on: impl Fn(&FilterPanel, ColumnKind) -> bool + 'static,
     pick: impl Fn(&mut FilterPanel, ColumnKind, &mut Context<FilterPanel>) + 'static,
 ) -> Vec<Choice<FilterPanel>> {
     let (is_on, pick) = (Rc::new(is_on), Rc::new(pick));
 
-    ColumnKind::ALL
+    kinds
         .into_iter()
         .map(|kind| {
             let (is_on, pick) = (is_on.clone(), pick.clone());
             Choice {
-                label: kind.label().into(),
+                label: kind.label(),
                 group: kind.group(),
                 is_on: Rc::new(move |this: &FilterPanel| is_on(this, kind)),
                 toggle: Rc::new(
@@ -1154,12 +1329,18 @@ impl PanelSettings for FilterPanel {
         cx: &mut Context<Self>,
     ) -> Vec<Section> {
         let label = rox_i18n::t!("library-columns");
+        let add_button = panel::toggle(
+            self.config.add_button,
+            |this: &mut Self, on, cx| this.set_add_button(on, cx),
+            cx,
+        );
 
         vec![Section::bare(q, |rows| {
-            rows.labelled(&label.clone(), &["fields"], || {
-                panel::setting_block(label, None, None, self.column_checklist(cx))
-                    .into_any_element()
-            })
+            rows.keyed("filter-add-button", &["add", "column", "plus"], add_button)
+                .labelled(&label.clone(), &["fields"], || {
+                    panel::setting_block(label, None, None, self.column_checklist(cx))
+                        .into_any_element()
+                })
         })]
     }
 }
@@ -1237,6 +1418,13 @@ impl Panel for FilterPanel {
         cx: &mut Context<Self>,
     ) -> PopupMenu {
         let menu = self.columns_menu(menu, window, cx);
+        let menu = menu.item(panel::check_row(
+            rox_i18n::t!("filter-add-button"),
+            Some(icons::PLUS),
+            |this: &Self| this.config.add_button,
+            |this, cx| this.set_add_button(!this.config.add_button, cx),
+            &cx.entity(),
+        ));
         let filtering = !self.state.query.read(cx).filter().is_empty();
         let weak = cx.entity().downgrade();
         let menu = menu.item(
@@ -1368,25 +1556,27 @@ impl FilterPanel {
                     .children(self.over_cap_row(col)),
             );
         }
-        cols = cols.child(
-            div()
-                .flex_none()
-                .flex()
-                .flex_col()
-                .border_l_1()
-                .border_color(palette::border())
-                .child(
-                    div()
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .px(tokens::SPACE_XS)
-                        .py(tokens::SPACE_XS)
-                        .border_b_1()
-                        .border_color(palette::border())
-                        .child(self.add_button(false, cx)),
-                ),
-        );
+        if self.config.add_button {
+            cols = cols.child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .border_l_1()
+                    .border_color(palette::border())
+                    .child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .px(tokens::SPACE_XS)
+                            .py(tokens::SPACE_XS)
+                            .border_b_1()
+                            .border_color(palette::border())
+                            .child(self.add_button(false, cx)),
+                    ),
+            );
+        }
         let this = cx.entity().downgrade();
         let ruler = canvas(
             move |bounds, _, cx| {
@@ -1621,7 +1811,7 @@ fn column_values(
         ColumnKind::Genre => {
             let (column, table) = sym_source(projection, kind);
             let sym_counts = rows.count_with(table.strings.len(), |i| column[i] as usize);
-            list_values(table, &sym_counts, picks, |s| {
+            list_values(&table.strings, &sym_counts, picks, |s| {
                 rox_library::genre::split(s)
                     .map(rox_library::genre::resolve)
                     .collect()
@@ -1632,7 +1822,7 @@ fn column_values(
             let table = &projection.comments;
             let sym_counts =
                 rows.count_with(table.strings.len(), |i| projection.comment_sym(i) as usize);
-            list_values(table, &sym_counts, picks, |s| {
+            list_values(&table.strings, &sym_counts, picks, |s| {
                 rox_library::projection::comment_items(s)
                     .map(str::to_string)
                     .collect()
@@ -1643,7 +1833,7 @@ fn column_values(
             let table = &projection.composers;
             let sym_counts =
                 rows.count_with(table.strings.len(), |i| projection.composer_sym(i) as usize);
-            list_values(table, &sym_counts, picks, |s| {
+            list_values(&table.strings, &sym_counts, picks, |s| {
                 rox_library::projection::composer_items(s)
                     .map(str::to_string)
                     .collect()
@@ -1658,7 +1848,29 @@ fn column_values(
             let sym_counts = rows.count_with(table.strings.len(), |i| {
                 projection.text_sym(tag, i) as usize
             });
-            list_values(table, &sym_counts, picks, |s| {
+            list_values(&table.strings, &sym_counts, picks, |s| {
+                rox_library::projection::composer_items(s)
+                    .map(str::to_string)
+                    .collect()
+            })
+        }
+
+        ColumnKind::Extra(tag) => {
+            // The rows without the tag count as one more value, an empty one.
+            let column = projection.extras().get(tag);
+            let mut strings: Vec<&str> = column
+                .into_iter()
+                .flat_map(|column| column.values())
+                .collect();
+            let none = strings.len();
+            strings.push("");
+
+            let counts = rows.count_with(strings.len(), |i| {
+                column
+                    .and_then(|column| column.place(i as u32))
+                    .unwrap_or(none)
+            });
+            list_values(&strings, &counts, picks, |s| {
                 rox_library::projection::composer_items(s)
                     .map(str::to_string)
                     .collect()
@@ -1733,7 +1945,7 @@ fn column_values(
 }
 
 fn list_values(
-    table: &SymTable,
+    strings: &[impl AsRef<str>],
     sym_counts: &[u32],
     picks: &[String],
     split: impl Fn(&str) -> Vec<String>,
@@ -1745,7 +1957,7 @@ fn list_values(
             continue;
         }
 
-        let mut parts = split(&table.strings[sym]);
+        let mut parts = split(strings[sym].as_ref());
         if fold {
             parts.sort_unstable_by_key(|p| p.to_lowercase());
             parts.dedup_by(|a, b| a.to_lowercase() == b.to_lowercase());
@@ -1816,7 +2028,7 @@ fn sym_source(projection: &Projection, kind: ColumnKind) -> (&[u32], &SymTable) 
         ColumnKind::Source => (&projection.source, &projection.sources),
         ColumnKind::Year | ColumnKind::OriginalYear => unreachable!("years don't intern"),
         ColumnKind::Comment => unreachable!("the comment column can be absent"),
-        ColumnKind::Composer | text_columns!() => {
+        ColumnKind::Composer | text_columns!() | ColumnKind::Extra(_) => {
             unreachable!("the composer and text tag columns can be absent")
         }
     }
@@ -1861,7 +2073,7 @@ mod tests {
 
     #[test]
     fn every_column_kind_is_offered_once_under_its_group() {
-        let choices = kind_choices(|_, _| false, |_, _, _| {});
+        let choices = kind_choices(ColumnKind::ALL.to_vec(), |_, _| false, |_, _, _| {});
         assert_eq!(choices.len(), ColumnKind::ALL.len());
 
         let lines = track_columns::grouped(ColumnKind::ALL, |kind| kind.group());
@@ -2043,6 +2255,175 @@ mod tests {
             &unknown,
         );
         assert_eq!(read(&columns[1].0), vec![("C".into(), 1)]);
+    }
+
+    fn mood() -> ExtraTag {
+        ExtraTag::of_key("tag:mood").unwrap()
+    }
+
+    fn moody() -> Projection {
+        let tagged = |path: &str, artist: &str, tags: &[(&str, &str)]| {
+            let mut row = track(path, artist, 2001);
+            row.custom_tags = tags
+                .iter()
+                .map(|(name, value)| (name.to_string(), value.to_string()))
+                .collect();
+            row
+        };
+
+        projection(&[
+            tagged("/m/1.flac", "A", &[("MOOD", "Warm")]),
+            tagged("/m/2.flac", "B", &[("Mood", "Calm; Warm")]),
+            tagged("/m/3.flac", "C", &[("Mood", "Warm"), ("Era", "Old, New")]),
+            tagged("/m/4.flac", "D", &[]),
+        ])
+    }
+
+    #[test]
+    fn a_custom_tag_column_counts_picks_and_narrows() {
+        let p = moody();
+        let kind = ColumnKind::Extra(mood());
+        let everything = vec![("".into(), 1), ("Calm".into(), 1), ("Warm".into(), 3)];
+        let narrowed = |picks: &[&str]| {
+            let mut filter = FilterSet::default();
+            for pick in picks {
+                filter.toggle(kind.field(), pick);
+            }
+            let columns = build_columns(&p, &[kind, ColumnKind::Artist], "", &filter);
+            assert_eq!(read(&columns[0].0), everything, "a column counts all rows");
+
+            let picked = columns[0].0.iter().filter(|value| value.selected).count();
+            assert_eq!(picked, picks.len());
+
+            columns[1]
+                .0
+                .iter()
+                .map(|value| value.value.clone())
+                .collect::<String>()
+        };
+
+        assert_eq!(narrowed(&[]), "ABCD");
+        assert_eq!(narrowed(&["Calm"]), "B");
+        assert_eq!(narrowed(&["Calm", "Warm"]), "ABC");
+        assert_eq!(narrowed(&["", "Calm"]), "BD");
+
+        // The tag's own column lists what a column before it leaves.
+        let mut filter = FilterSet::default();
+        filter.toggle(FilterField::Artist, "B");
+        let columns = build_columns(&p, &[ColumnKind::Artist, kind], "", &filter);
+        assert_eq!(
+            read(&columns[1].0),
+            vec![("Calm".into(), 1), ("Warm".into(), 1)]
+        );
+    }
+
+    #[test]
+    fn a_custom_tag_column_is_ordered_by_name_or_tracks() {
+        let p = moody();
+        let index = Index::new(std::sync::Arc::new(p.sort_canonical()));
+        let kinds = [ColumnKind::Extra(mood())];
+        let listed = |order: Order| -> Vec<String> {
+            let mut built = build_columns(&p, &kinds, "", &FilterSet::default());
+            order_columns(&p, &index, &kinds, &[order], &mut built);
+            built[0].0.iter().map(|value| value.value.clone()).collect()
+        };
+
+        assert_eq!(listed(Order::by(SortKey::Tracks, true))[0], "Warm");
+        assert_eq!(
+            listed(Order::by(SortKey::Extra(mood()), true))[..2],
+            ["Warm", "Calm"]
+        );
+    }
+
+    #[test]
+    fn the_menus_offer_the_librarys_tags_and_a_shown_one_it_lacks() {
+        let p = moody();
+        let gone = ColumnKind::Extra(ExtraTag::of_key("tag:franchise").unwrap());
+        let offered = ColumnKind::offered(Some(&p), &[gone, ColumnKind::Artist]);
+        let lines = track_columns::grouped(offered.clone(), |kind| kind.group());
+        let custom = lines
+            .into_iter()
+            .find(|(group, _)| *group == ColumnGroup::Custom)
+            .map(|(_, kinds)| kinds)
+            .unwrap();
+
+        assert_eq!(custom.len(), 3, "era, mood and the one no track has");
+        assert!(custom.contains(&gone));
+        for tag in TextTag::STORED {
+            let stored = ColumnKind::Extra(ExtraTag::of_text(tag).unwrap());
+            assert!(offered.contains(&stored), "{tag:?}");
+        }
+
+        let (values, _) = column_values(&p, gone, &RowSet::All(&p), &[]);
+        assert_eq!(read(&values), vec![("".into(), 4)]);
+    }
+
+    #[test]
+    fn a_custom_tag_column_is_saved_where_an_older_build_skips_it() {
+        let gone = ExtraTag::of_key("tag:franchise").unwrap();
+        let mut config = FilterConfig {
+            columns: vec![
+                ColumnKind::Extra(mood()),
+                ColumnKind::Genre,
+                ColumnKind::Extra(gone),
+                ColumnKind::Album,
+            ],
+            ..FilterConfig::default()
+        };
+        let by_tracks = Order::by(SortKey::Tracks, true);
+        config.set_order(ColumnKind::Extra(mood()), by_tracks.clone());
+        config.set_order(ColumnKind::Genre, by_tracks.clone());
+
+        let saved = serde_json::to_value(&config).unwrap();
+        assert_eq!(saved["columns"], serde_json::json!(["genre", "album"]));
+        assert_eq!(saved["orders"].as_object().unwrap().len(), 1);
+
+        let read: FilterConfig = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(read.columns, config.columns);
+        assert_eq!(read.order(ColumnKind::Extra(mood())), by_tracks);
+        assert_eq!(read.order(ColumnKind::Genre), by_tracks);
+        assert_eq!(serde_json::to_value(&read).unwrap(), saved);
+
+        // A tag this build can't name costs its column alone.
+        let mut newer = saved;
+        newer["extra_columns"][0]["tag"] = "holotag".into();
+        let read: FilterConfig = serde_json::from_value(newer).unwrap();
+        assert_eq!(read.columns.len(), 3);
+    }
+
+    #[test]
+    fn a_config_without_custom_tags_saves_as_before() {
+        let saved = serde_json::to_value(FilterConfig::default()).unwrap();
+        let fields = saved.as_object().unwrap();
+
+        assert_eq!(saved["columns"], serde_json::json!(["artist", "album"]));
+        assert!(!fields.contains_key("extra_columns"));
+        assert!(!fields.contains_key("extra_orders"));
+
+        let empty: FilterConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!(empty.columns, [ColumnKind::Artist, ColumnKind::Album]);
+    }
+
+    #[test]
+    fn the_add_button_is_saved_only_when_its_off() {
+        let old: FilterConfig = serde_json::from_str(r#"{"columns":["genre"]}"#).unwrap();
+        assert!(old.add_button, "a panel saved without the field has it");
+        assert!(
+            serde_json::to_value(&old)
+                .unwrap()
+                .get("add_button")
+                .is_none()
+        );
+
+        let off = FilterConfig {
+            add_button: false,
+            ..old
+        };
+        let saved = serde_json::to_value(&off).unwrap();
+        assert_eq!(saved["add_button"], false);
+        let read: FilterConfig = serde_json::from_value(saved).unwrap();
+        assert!(!read.add_button);
+        assert_eq!(read.columns, off.columns);
     }
 
     #[test]

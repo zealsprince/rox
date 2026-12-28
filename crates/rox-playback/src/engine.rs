@@ -12,6 +12,7 @@ use std::time::Instant;
 
 use rox_library::cue::Span;
 use rox_library::locator::Locator;
+use rox_library::medley::Medley;
 use rox_library::peaks::{PeakBin, PeakLanes};
 use rtrb::Producer;
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
@@ -22,7 +23,7 @@ use symphonia::core::units::{Time, TimeBase, Timestamp};
 
 use crate::chain::{Chain, Node};
 use crate::codecs::LeadIn;
-use crate::failure::{Failure, OpenError, RUN_STOPS_AT};
+use crate::failure::{Failure, OpenError, RUN_STOPS_AT, Refused};
 use crate::gain;
 use crate::http::StationInfo;
 use crate::icy::TitleSink;
@@ -37,6 +38,8 @@ use crate::shared::{
     TrackInfo,
 };
 use crate::tape::Tape;
+
+mod medleys;
 
 pub enum Cmd {
     TogglePause,
@@ -54,12 +57,17 @@ pub enum Cmd {
     SetSpeed(f64),
     /// Whether a speed away from 1 leaves the pitch where it was.
     SetKeepPitch(bool),
+    /// Semitones on top of what the speed does to the pitch. A station takes it too: it leaves
+    /// the length alone.
+    SetPitch(f64),
     /// A hand took the disc. The hold itself is read off the shared state: this only wakes
     /// the loop, which may be napping on a full ring.
     Scratch,
     SetLoop(LoopMode),
     SetShuffle(bool),
     ShuffleGroups,
+    /// Whether a shuffle keeps medleys together.
+    SetKeepMedleys(bool),
     OrderTail(Vec<u64>),
     SetStopAfter(bool),
     SetAbLoop(Option<(f64, f64)>),
@@ -67,6 +75,7 @@ pub enum Cmd {
         after: Option<u64>,
         locators: Vec<Locator>,
         groups: Vec<Option<u64>>,
+        medleys: Vec<Option<Medley>>,
         gains: Vec<gain::ReplayGain>,
         spans: Vec<Option<Span>>,
         explicit: bool,
@@ -123,6 +132,10 @@ const MARKS_REFRESH: StdDuration = StdDuration::from_millis(16);
 const IDLE_NAP: StdDuration = StdDuration::from_millis(250);
 
 const MIN_NAP: StdDuration = StdDuration::from_millis(1);
+
+/// How long a flush waits for the output to throw the ring away.
+const FLUSH_LIMIT: StdDuration = StdDuration::from_millis(500);
+const FLUSH_WAKE_LIMIT: StdDuration = StdDuration::from_secs(2);
 
 const LIVE_BUFFER_MIN_SECS: u32 = 30;
 
@@ -256,6 +269,8 @@ pub fn seek_in_loop(target: f64, a: f64, b: f64) -> f64 {
 pub struct Engine {
     queue: Vec<Locator>,
     groups: Vec<Option<u64>>,
+    medleys: Vec<Option<Medley>>,
+    keep_medleys: bool,
     gains: Vec<gain::ReplayGain>,
     spans: Vec<Option<Span>>,
     idx: usize,
@@ -278,6 +293,7 @@ pub struct Engine {
     /// The speed asked for, and the stage the mix goes through to play at it.
     speed: f64,
     keep_pitch: bool,
+    pitch: f64,
     pace: Pace,
     chain: Chain,
     rule: gain::GainRule,
@@ -338,6 +354,10 @@ pub struct StartQueue {
     pub leads: bool,
     pub explicit: Vec<bool>,
     pub groups: Vec<Option<u64>>,
+    pub medleys: Vec<Option<Medley>>,
+    pub keep_medleys: bool,
+    /// The rest of the medley `start` is in plays after it, wherever it was listed.
+    pub gathers: bool,
     pub gains: Vec<gain::ReplayGain>,
     pub spans: Vec<Option<Span>>,
     pub live_buffer_secs: u32,
@@ -363,6 +383,9 @@ impl Engine {
             leads,
             explicit,
             groups,
+            medleys,
+            keep_medleys,
+            gathers,
             gains,
             spans,
             live_buffer_secs,
@@ -384,6 +407,12 @@ impl Engine {
             start = 0;
         }
 
+        let mut medleys = medleys;
+        medleys.resize(queue.len(), None);
+        if gathers && !order.is_empty() {
+            start = medleys::gather_start(&mut order, start, &medleys);
+        }
+
         let mut groups = groups;
         groups.resize(queue.len(), None);
         let mut gains = gains;
@@ -393,6 +422,8 @@ impl Engine {
         Engine {
             order,
             groups,
+            medleys,
+            keep_medleys,
             gains,
             spans,
             pos: 0,
@@ -414,6 +445,7 @@ impl Engine {
             pending_pos: 0,
             speed: 1.0,
             keep_pitch: false,
+            pitch: 0.0,
             pace: Pace::new(device_rate),
             chain: Chain::new(),
             rule: gain::GainRule::default(),
@@ -519,6 +551,7 @@ impl Engine {
                     Cmd::Audition(secs) => self.audition = Some(secs),
                     Cmd::SetSpeed(speed) => self.speed = pace::clamp_speed(speed),
                     Cmd::SetKeepPitch(keep) => self.keep_pitch = keep,
+                    Cmd::SetPitch(semitones) => self.pitch = pace::clamp_pitch(semitones),
                     Cmd::Scratch => self.cancel_audition(),
                     Cmd::Volume(v) => {
                         let v = v.clamp(0.0, 2.0);
@@ -597,6 +630,7 @@ impl Engine {
                     }
                     Cmd::SetShuffle(on) => reopen_runahead |= self.set_shuffle(on),
                     Cmd::ShuffleGroups => reopen_runahead |= self.shuffle_groups(),
+                    Cmd::SetKeepMedleys(on) => self.keep_medleys = on,
                     Cmd::OrderTail(ids) => reopen_runahead |= self.order_tail(&ids),
                     Cmd::SetStopAfter(on) => self.stop_after = on,
                     Cmd::SetAbLoop(marks) => {
@@ -626,6 +660,7 @@ impl Engine {
                         after,
                         locators,
                         groups,
+                        medleys,
                         gains,
                         spans,
                         explicit,
@@ -633,6 +668,7 @@ impl Engine {
                         start_secs,
                         restore,
                     } => {
+                        self.medleys.extend(medleys);
                         let at = self.insert(after, locators, groups, gains, spans, explicit);
 
                         let ended = source.is_none() && self.hung_up.is_none() && !self.halted();
@@ -738,6 +774,8 @@ impl Engine {
             {
                 self.start_audition(secs);
             }
+
+            self.shared.rouse();
 
             if flushed {
                 continue;
@@ -989,7 +1027,8 @@ impl Engine {
             let on_stream: StreamSink = Arc::new(move |state| shared.publish_stream(i, state));
 
             let shared = Arc::clone(&self.shared);
-            let on_refusal: RefusalSink = Arc::new(move |reason| shared.publish_refusal(reason));
+            let on_refusal: RefusalSink =
+                Arc::new(move |refused| shared.publish_refusal(i, refused));
 
             let shared = Arc::clone(&self.shared);
             let on_buffer: BufferSink =
@@ -1030,9 +1069,15 @@ impl Engine {
                 Err(e) if streamed => {
                     self.shared.publish_stream(i, StreamState::Dropped);
 
-                    self.shared.publish_refusal(e.detail.clone());
+                    log::warn!("skipping {}: {e}", logged(&self.queue[i]));
 
-                    log::warn!("skipping {}: {e}", self.queue[i].label());
+                    self.shared.publish_refusal(
+                        i,
+                        Refused {
+                            message: e.detail,
+                            link: e.link,
+                        },
+                    );
                     p += 1;
                 }
 
@@ -1465,6 +1510,13 @@ impl Engine {
         };
 
         if a.idx == b.idx {
+            return false;
+        }
+        if self.keep_medleys
+            && let (Some(x), Some(y)) = (self.medleys[a.idx], self.medleys[b.idx])
+            && x.key == y.key
+            && x.place < y.place
+        {
             return false;
         }
         if self.fade_albums {
@@ -1922,6 +1974,7 @@ impl Engine {
             });
             self.next_id += 1;
         }
+        self.medleys.resize(self.queue.len(), None);
         let count = new.len();
         self.order.splice(at..at, new);
         if at <= self.pos {
@@ -2032,7 +2085,7 @@ impl Engine {
     ///
     /// What was queued by hand stays ahead of the rest in its own order, and `sort` gets only the
     /// rest. A wrap under Repeat takes in the entries already heard, so there it gets them all.
-    fn reorder_tail(&mut self, sort: impl FnOnce(&mut [OrderEntry])) -> bool {
+    fn reorder_tail(&mut self, medleys: bool, sort: impl FnOnce(&mut [OrderEntry])) -> bool {
         let len = self.order.len();
         let anchor = self.reorder_anchor();
 
@@ -2068,6 +2121,9 @@ impl Engine {
             0
         };
         sort(&mut tail[queued..]);
+        if medleys && self.keep_medleys {
+            self.gather_medleys(start + queued, end);
+        }
 
         let changed = leads
             && self.order[watched]
@@ -2084,7 +2140,7 @@ impl Engine {
     fn set_shuffle(&mut self, on: bool) -> bool {
         let cur = self.order.get(self.reorder_anchor()).map(|e| e.idx);
 
-        self.reorder_tail(|tail| {
+        self.reorder_tail(on, |tail| {
             if on {
                 shuffle_slice(tail);
             } else {
@@ -2109,7 +2165,7 @@ impl Engine {
             None => Unit::Lone(e.idx),
         };
 
-        self.reorder_tail(|tail| {
+        self.reorder_tail(false, |tail| {
             let mut units: Vec<Unit> = Vec::new();
             let mut seen = HashSet::new();
             for entry in tail.iter() {
@@ -2136,12 +2192,10 @@ impl Engine {
     }
 
     fn order_tail(&mut self, ids: &[u64]) -> bool {
-        let rank = |id: u64| {
-            ids.iter()
-                .position(|&want| want == id)
-                .unwrap_or(usize::MAX)
-        };
-        self.reorder_tail(|tail| tail.sort_by_key(|e| rank(e.id)))
+        let rank: HashMap<u64, usize> = ids.iter().zip(0..).map(|(&id, at)| (id, at)).collect();
+        self.reorder_tail(true, |tail| {
+            tail.sort_by_key(|e| rank.get(&e.id).copied().unwrap_or(usize::MAX))
+        })
     }
 
     fn flush_ring(&mut self) -> u64 {
@@ -2155,7 +2209,12 @@ impl Engine {
         self.chain.reset(self.device_rate);
         let seq = self.shared.flush_seq.fetch_add(1, Ordering::Release) + 1;
 
-        let deadline = Instant::now() + StdDuration::from_millis(500);
+        // A resting output has its device to start before it can answer.
+        let limit = match self.shared.rouse() {
+            true => FLUSH_WAKE_LIMIT,
+            false => FLUSH_LIMIT,
+        };
+        let deadline = Instant::now() + limit;
         while self.shared.flush_ack.load(Ordering::Acquire) < seq {
             if Instant::now() >= deadline {
                 break;
@@ -2234,16 +2293,10 @@ impl Engine {
         prune_segments(&mut segments, self.kept_from(consumed));
     }
 
-    /// Brings the speed stage to the speed asked for, and the clock with it. Under a station
-    /// that's 1: a live stream arrives as fast as it plays, so it can be neither outrun nor
+    /// Brings the stage to the speed and pitch asked for, and the clock with it. Under a station
+    /// the speed is 1: a live stream arrives as fast as it plays, so it can be neither outrun nor
     /// fallen behind. Only with nothing pending, when everything the stage gave is counted.
     fn keep_pace(&mut self, source: Option<&Source>) {
-        // The same speed either way, so the clock's segments stand as they are.
-        if self.pace.keeps_pitch() != self.keep_pitch && !self.pace.set_keep_pitch(self.keep_pitch)
-        {
-            self.keep_pitch = self.pace.keeps_pitch();
-        }
-
         let live = source.is_some_and(|src| src.tape.is_some());
         let want = match live {
             true => 1.0,
@@ -2251,11 +2304,15 @@ impl Engine {
         };
 
         let was = self.pace.speed();
-        if was == want {
+        if !self.pace.tune(want, self.keep_pitch, self.pitch) {
+            self.speed = was;
+            self.keep_pitch = self.pace.keeps_pitch();
+            self.pitch = self.pace.pitch();
             return;
         }
-        if !self.pace.set_speed(want) {
-            self.speed = was;
+
+        // The pitch changes no lengths, so the clock's segments stand as they are.
+        if was == want {
             return;
         }
 
@@ -2763,6 +2820,14 @@ pub fn decode_window(
     Ok(out)
 }
 
+/// A track's name in the log. A plugin's comes with the source it's from.
+fn logged(locator: &Locator) -> String {
+    match locator {
+        Locator::Plugin(stream) => format!("{} {}", stream.source, stream.key),
+        _ => locator.label(),
+    }
+}
+
 impl Source {
     fn open(
         locator: &Locator,
@@ -2866,10 +2931,9 @@ impl Source {
             Locator::Placeholder => return Err("a placeholder has nothing to open".into()),
 
             Locator::Plugin(stream) => {
-                let opener =
-                    opener.ok_or_else(|| format!("{}: no plugin opener", stream.source))?;
+                let opener = opener.ok_or("no plugin opener")?;
 
-                let opened = opener(stream).map_err(|e| format!("{}: {e}", stream.source))?;
+                let opened = opener(stream)?;
                 let hint = opened.hint.clone();
 
                 log::info!(
@@ -4942,8 +5006,8 @@ mod tests {
         assert!(e.open_at(0).is_some(), "the local file after them opens");
         assert_eq!((e.pos, e.halt), (4, None));
         assert_eq!(
-            e.shared.take_refusal().as_deref(),
-            Some("plugin:test: no plugin opener")
+            e.shared.take_refusal(),
+            Some((3, "no plugin opener".into()))
         );
         assert_eq!(
             e.shared.take_failure(),
@@ -6041,6 +6105,7 @@ mod tests {
             after: None,
             locators: vec![station("http://example.invalid/live")],
             groups: Vec::new(),
+            medleys: Vec::new(),
             gains: Vec::new(),
             spans: Vec::new(),
             explicit: true,
@@ -6709,6 +6774,7 @@ mod tests {
             after,
             locators,
             groups: Vec::new(),
+            medleys: Vec::new(),
             gains: Vec::new(),
             spans: Vec::new(),
             explicit: true,
@@ -6782,6 +6848,7 @@ mod tests {
                 after: Some(0),
                 locators: vec![local(fx.wav("b.wav", 1.0))],
                 groups: Vec::new(),
+                medleys: Vec::new(),
                 gains: Vec::new(),
                 spans: Vec::new(),
                 explicit: true,
@@ -6947,11 +7014,20 @@ mod tests {
         let fx = Fixtures::new("plugin-refuses");
         fx.wav("b.wav", 0.25);
 
+        let refused = Refused {
+            message: "the service said no".into(),
+            link: Some(crate::failure::Link {
+                url: "https://example.com".into(),
+                label: "Sign In".into(),
+            }),
+        };
+        let said = refused.clone();
+
         let serves = fixture_opener(&fx, Default::default());
         let mut e = engine_over(vec![plugin("a.wav"), plugin("b.wav")]);
         e.opener = Some(Arc::new(move |stream| {
             if stream.key == "a.wav" {
-                return Err("the service said no".into());
+                return Err(said.clone());
             }
 
             serves(stream)
@@ -6959,10 +7035,7 @@ mod tests {
 
         assert!(e.open_at(0).is_some(), "the next entry opens");
         assert_eq!(e.pos, 1);
-        assert_eq!(
-            e.shared.take_refusal().as_deref(),
-            Some("plugin:test: the service said no")
-        );
+        assert_eq!(e.shared.take_refusal(), Some((0, refused)));
         assert_eq!(e.shared.stream_state(0), Some(StreamState::Dropped));
         assert_eq!(e.shared.stream_state(1), Some(StreamState::Live));
     }
@@ -6975,8 +7048,8 @@ mod tests {
         assert!(e.open_at(0).is_some(), "the local file after it opens");
         assert_eq!(e.pos, 1);
         assert_eq!(
-            e.shared.take_refusal().as_deref(),
-            Some("plugin:test: no plugin opener")
+            e.shared.take_refusal(),
+            Some((0, "no plugin opener".into()))
         );
         assert_eq!(e.shared.stream_state(0), Some(StreamState::Dropped));
     }

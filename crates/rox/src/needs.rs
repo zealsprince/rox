@@ -362,7 +362,11 @@ mod tests {
         };
         let source = lines(rox_i18n::SOURCE_LOCALE);
 
-        for locale in ["de", "es", "fr", "it", "ja", "pt-BR", "ru", "uk", "zh-Hans"] {
+        for locale in rox_i18n::LOCALES
+            .iter()
+            .map(|locale| locale.id)
+            .filter(|id| *id != rox_i18n::SOURCE_LOCALE)
+        {
             for (line, english) in lines(locale).iter().zip(&source) {
                 assert!(
                     !line.contains('/') && !line.contains("need-"),

@@ -1345,17 +1345,18 @@ fn the_line_reads_in_every_language_with_its_plural() {
     );
     let card = card(loaded, None, Some(sandboxed(true, vec![Folder::Music], 7)));
 
-    let mut seen = Vec::new();
-    for locale in ["de", "es", "fr", "it", "ja", "pt-BR", "ru", "uk", "zh-Hans"] {
+    for locale in rox_i18n::LOCALES.iter().map(|locale| locale.id) {
         rox_i18n::pin_thread_locale(locale);
         let line = sends_of(&card.model()).unwrap();
         assert!(!line.contains("settings-plugins"), "{locale}: {line}");
-        seen.push(line);
+
+        match locale {
+            "ru" => assert!(line.contains("вашей папки"), "{line}"),
+            "uk" => assert!(line.contains("вашої папки"), "{line}"),
+            _ => {}
+        }
     }
     rox_i18n::pin_thread_locale(rox_i18n::SOURCE_LOCALE);
-
-    assert!(seen[6].contains("вашей папки"), "{}", seen[6]);
-    assert!(seen[7].contains("вашої папки"), "{}", seen[7]);
 }
 
 fn plugin_headline(sandbox: Value, tier: Tier) -> SharedString {

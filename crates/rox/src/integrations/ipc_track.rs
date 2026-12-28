@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 use rox_ipc::{Request, RpcError};
 use rox_library::cue::TrackKey;
 use rox_library::listens::{self, Cursor};
-use rox_library::lyrics::{self, Subject};
+use rox_library::lyrics::{self, Lyrics, Subject};
 use rox_library::rusqlite::Connection;
 use rox_library::track_row::{self, StoredTrack};
 use rox_library::{embeddings, replaygain, store, tempo, writer};
@@ -87,6 +87,7 @@ pub fn row_json(key: &TrackKey, row: Option<&StoredTrack>) -> Value {
         "plays": row.map(|r| r.plays),
         "added": row.and_then(|r| nonzero(r.added)),
         "modified": row.and_then(|r| nonzero(r.modified)),
+        "intake": row.and_then(|r| nonzero(r.intake)),
         "size": row.and_then(|r| nonzero(r.size)),
         "comment": row.and_then(|r| text(&r.comment)),
         "title_sort": row.and_then(|r| text(&r.title_sort)),
@@ -123,7 +124,7 @@ fn read<T>(result: rox_library::rusqlite::Result<T>) -> Result<T, RpcError> {
     result.map_err(|e| RpcError::app(format!("the library couldn't be read: {e}")))
 }
 
-fn unknown_key(fragment: &str) -> RpcError {
+pub(super) fn unknown_key(fragment: &str) -> RpcError {
     RpcError::app(format!(
         "nothing in the library under {fragment}; see the key field of library.search"
     ))
@@ -193,6 +194,16 @@ pub fn includes(params: &Value) -> Result<Vec<Include>, String> {
     Ok(out)
 }
 
+/// Whether lyrics are answered as the raw sheet with its timed lines, which is the default, or as
+/// the plain words.
+pub(super) fn timing(params: &Value) -> Result<bool, String> {
+    match params.get("timing") {
+        None | Some(Value::Null) => Ok(true),
+        Some(Value::Bool(timing)) => Ok(*timing),
+        Some(_) => Err("timing is true or false".into()),
+    }
+}
+
 struct TrackAsk {
     key: TrackKey,
     fragment: String,
@@ -200,6 +211,9 @@ struct TrackAsk {
     limit: usize,
     db_path: PathBuf,
     lyrics: Option<Subject>,
+    /// The files linked to the track's, whose sheets stand in for its own.
+    linked: Vec<Subject>,
+    timing: bool,
     lyrics_dir: PathBuf,
     model: String,
 }
@@ -208,7 +222,7 @@ pub fn track(state: &AppState, request: Request, cx: &mut App) {
     let (_, params, responder) = request.into_parts();
     let Some(fragment) = params.get("key").and_then(Value::as_str) else {
         responder.respond(Err(RpcError::invalid_params(
-            "track takes {\"key\": \"..\", \"include\"?: [..], \"limit\"?: n}",
+            "track takes {\"key\": \"..\", \"include\"?: [..], \"limit\"?: n, \"timing\"?: bool}",
         )));
         return;
     };
@@ -227,8 +241,24 @@ pub fn track(state: &AppState, request: Request, cx: &mut App) {
         .now_playing()
         .filter(|now| now.key == key)
         .and_then(|_| player.live_title());
+    let timing = match timing(&params) {
+        Ok(timing) => timing,
+        Err(reason) => {
+            responder.respond(Err(RpcError::invalid_params(reason)));
+            return;
+        }
+    };
+    let lyrics = include
+        .contains(&Include::Lyrics)
+        .then(|| rox_services::lyrics::subject_for(&key, live.as_ref()))
+        .flatten();
+    let linked = lyrics.as_ref().map_or_else(Vec::new, |subject| {
+        rox_services::lyrics::linked_subjects(&state.library, subject, cx)
+    });
     let ask = TrackAsk {
-        lyrics: rox_services::lyrics::subject_for(&key, live.as_ref()),
+        lyrics,
+        linked,
+        timing,
         key,
         fragment: fragment.to_owned(),
         include,
@@ -260,7 +290,7 @@ fn answer_track(ask: &TrackAsk) -> Result<Value, RpcError> {
     for include in &ask.include {
         let section = match include {
             Include::Tags => tags_section(&row),
-            Include::Lyrics => lyrics_section(ask.lyrics.as_ref(), &ask.lyrics_dir),
+            Include::Lyrics => lyrics_section(ask),
             Include::Acoustic => acoustic_section(&conn, &row, &ask.model, ask.limit),
             Include::Enrichment => Ok(enrichment_section(&conn, &row)),
             Include::Stats => Ok(json!({
@@ -339,14 +369,19 @@ fn tags_section(row: &StoredTrack) -> Result<Value, String> {
     Ok(Value::Array(tags))
 }
 
-fn lyrics_section(subject: Option<&Subject>, dir: &Path) -> Result<Value, String> {
-    let Some(subject) = subject else {
+fn lyrics_section(ask: &TrackAsk) -> Result<Value, String> {
+    let Some(subject) = &ask.lyrics else {
         return Err("the station hasn't named a song, so there's no sheet to look for".into());
     };
-    let Some(sheet) = lyrics::load(subject, Some(dir)) else {
-        return Err("rox has no lyrics for this track".into());
-    };
+    let (sheet, _) = rox_services::lyrics::find_sheet(subject, &ask.linked, &ask.lyrics_dir);
 
+    sheet
+        .map(|sheet| sheet_json(&sheet, ask.timing))
+        .ok_or_else(|| "rox has no lyrics for this track".into())
+}
+
+/// Without `timing`, `text` is the plain words and there are no `lines`.
+pub(super) fn sheet_json(sheet: &Lyrics, timing: bool) -> Value {
     let (source, file) = match &sheet.source {
         lyrics::Source::Tag => ("embedded", None),
         lyrics::Source::Sidecar(path) => ("sidecar", Some(path.clone())),
@@ -358,33 +393,50 @@ fn lyrics_section(subject: Option<&Subject>, dir: &Path) -> Result<Value, String
         (true, false) => "line",
         (true, true) => "word",
     };
+    if !timing {
+        return json!({
+            "source": source,
+            "file": file,
+            "synced": synced,
+            "text": sheet.plain(),
+        });
+    }
+
     let lines: Option<Vec<Value>> = sheet.synced.then(|| {
         sheet
             .lines
             .iter()
             .map(|line| {
-                let words: Vec<Value> = line
-                    .words
-                    .iter()
-                    .map(|word| {
-                        json!({
-                            "at": word.at,
-                            "text": line.text.get(word.range.clone()).unwrap_or_default(),
-                        })
-                    })
-                    .collect();
-                json!({ "at": line.at, "end": line.end, "text": line.text, "words": words })
+                let background: Vec<Value> = line.background.iter().map(lyrics_line).collect();
+                let mut row = lyrics_line(line);
+                row["background"] = json!(background);
+                row
             })
             .collect()
     });
 
-    Ok(json!({
+    json!({
         "source": source,
         "file": file,
         "synced": synced,
         "text": sheet.text,
         "lines": lines,
-    }))
+    })
+}
+
+fn lyrics_line(line: &lyrics::Line) -> Value {
+    let words: Vec<Value> = line
+        .words
+        .iter()
+        .map(|word| {
+            json!({
+                "at": word.at,
+                "text": line.text.get(word.range.clone()).unwrap_or_default(),
+            })
+        })
+        .collect();
+
+    json!({ "at": line.at, "end": line.end, "text": line.text, "words": words })
 }
 
 fn acoustic_section(
@@ -675,6 +727,7 @@ mod tests {
         "plays",
         "added",
         "modified",
+        "intake",
         "size",
         "comment",
         "title_sort",
@@ -739,6 +792,7 @@ mod tests {
             last_played: Some(1_700_000_000),
             added: 1_600_000_000,
             modified: 1_650_000_000,
+            intake: 1_640_000_000,
             size: 40_000_000,
             comment: "rip".into(),
             title_sort: "Joga".into(),
@@ -804,6 +858,7 @@ mod tests {
             "rating",
             "added",
             "modified",
+            "intake",
             "size",
             "comment",
             "track_gain_db",
@@ -921,6 +976,30 @@ mod tests {
     }
 
     #[test]
+    fn lyrics_come_with_their_timing_unless_its_turned_off() {
+        assert!(timing(&json!({})).unwrap());
+        assert!(!timing(&json!({ "timing": false })).unwrap());
+        assert!(timing(&json!({ "timing": "no" })).is_err());
+
+        let raw = "[00:01.00]<00:01.00>One <00:01.50>two\n\n[00:03.00]three";
+        let sheet = Lyrics::from_text(raw.into(), lyrics::Source::Tag);
+
+        let timed = sheet_json(&sheet, true);
+        assert_eq!(timed["text"], raw);
+        assert_eq!(timed["lines"].as_array().unwrap().len(), 2);
+
+        assert_eq!(
+            sheet_json(&sheet, false),
+            json!({
+                "source": "embedded",
+                "file": null,
+                "synced": "word",
+                "text": "One two\n\nthree",
+            })
+        );
+    }
+
+    #[test]
     fn a_remote_or_cue_track_skips_the_tag_read_with_a_reason() {
         let remote = StoredTrack {
             source: "subsonic:home".into(),
@@ -1031,6 +1110,8 @@ mod tests {
             limit: NEIGHBOURS_DEFAULT,
             db_path: db.clone(),
             lyrics: Some(Subject::File(PathBuf::from(fragment))),
+            linked: Vec::new(),
+            timing: true,
             lyrics_dir: db.with_file_name("lyrics"),
             model: "builtin-v1".into(),
         };

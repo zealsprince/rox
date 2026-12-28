@@ -1,9 +1,11 @@
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, FocusHandle, Global, Interactivity, KeyDownEvent,
-    MouseButton, Pixels, Rgba, ScrollAnchor, ScrollHandle, SharedString, Stateful, StyleRefinement,
-    Window, div, prelude::*, px, relative, svg,
+    AnyElement, App, Context, Div, ElementId, FocusHandle, FontWeight, Global, Interactivity,
+    KeyDownEvent, MouseButton, Pixels, Rgba, ScrollAnchor, ScrollHandle, SharedString, Stateful,
+    StyleRefinement, Window, canvas, div, fill, linear_color_stop, linear_gradient, prelude::*, px,
+    relative, rems, svg,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -58,6 +60,12 @@ pub const COLOR_CELL_MIN_W: Pixels = px(150.);
 
 pub const SECTION_GAP: Pixels = px(20.);
 
+/// Between one setting and the next, well over the space inside either.
+const ROW_GAP: Pixels = px(16.);
+
+/// Between one section's island and the next.
+pub const ISLAND_GAP: Pixels = px(12.);
+
 pub const MIN_SIZE: gpui::Size<Pixels> = gpui::Size {
     width: px(560.),
     height: px(400.),
@@ -105,12 +113,53 @@ pub fn nav_scroll(
                 .overflow_y_scroll()
                 .track_scroll(scroll),
         ))
+        .child(more_rows(scroll, Side::Top))
+        .child(more_rows(scroll, Side::Bottom))
         .child(
             div()
                 .absolute()
                 .inset_0()
                 .child(Scrollbar::vertical(scroll)),
         )
+}
+
+const MORE_ROWS_H: Pixels = px(32.);
+
+/// Fades a sidebar list into its background at its top or bottom while rows are hidden past it.
+/// The fade thins out over the last stretch of the scroll.
+fn more_rows(scroll: &ScrollHandle, side: Side) -> impl IntoElement {
+    let scroll = scroll.clone();
+    let ground = palette::bg_panel();
+    let top = side == Side::Top;
+
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let above = -scroll.offset().y;
+            let hidden = match top {
+                true => above,
+                false => scroll.max_offset().height - above,
+            };
+            let strength = (hidden / MORE_ROWS_H).clamp(0., 1.);
+            if strength <= 0. {
+                return;
+            }
+
+            window.paint_quad(fill(
+                bounds,
+                linear_gradient(
+                    if top { 0. } else { 180. },
+                    linear_color_stop(palette::alpha(ground, 0), 0.),
+                    linear_color_stop(palette::alpha(ground, (255. * strength) as u8), 1.),
+                ),
+            ));
+        },
+    )
+    .absolute()
+    .left_0()
+    .right_0()
+    .map(|d| if top { d.top_0() } else { d.bottom_0() })
+    .h(MORE_ROWS_H)
 }
 
 pub fn nav_item<P: 'static>(
@@ -121,6 +170,20 @@ pub fn nav_item<P: 'static>(
     cx: &mut Context<P>,
 ) -> NavRow {
     nav_row(label, icon, picked, false, on_pick, cx)
+}
+
+/// A row under a nav item: indented to the item's label, with no icon of its own.
+pub fn nav_child<P: 'static>(
+    label: impl Into<SharedString>,
+    picked: bool,
+    on_pick: impl Fn(&mut P, &mut Window, &mut Context<P>) + 'static,
+    cx: &mut Context<P>,
+) -> NavRow {
+    let mut row = nav_row(label, "", picked, !picked, on_pick, cx);
+    row.id = ElementId::Name(format!("nav-child:{}", row.label).into());
+    row.icon = None;
+    row.base = row.base.pl(tokens::SPACE_MD + px(14.) + tokens::SPACE_SM);
+    row
 }
 
 fn nav_row<P: 'static>(
@@ -146,7 +209,8 @@ fn nav_row<P: 'static>(
             .when(picked, |d| d.bg(palette::bg_control_active()))
             .when(quiet, |d| d.text_color(palette::text_muted())),
         label,
-        icon,
+        icon: Some(icon),
+        fold: None,
         picked,
         quiet,
         on_pick: Rc::new(cx.listener(move |this, _, window, cx| on_pick(this, window, cx))),
@@ -158,7 +222,9 @@ pub struct NavRow {
     id: ElementId,
     base: Div,
     label: SharedString,
-    icon: &'static str,
+    icon: Option<&'static str>,
+    /// Whether the rows under this one are shown, for a row that has some.
+    fold: Option<bool>,
     picked: bool,
     quiet: bool,
     on_pick: OnPress,
@@ -192,16 +258,70 @@ impl RenderOnce for NavRow {
             .track_focus(&focus.tab_index(0).tab_stop(true))
             .when(!picked, |d| d.hover(|d| d.bg(palette::bg_menu_hover())));
         pressable(base, self.on_pick)
-            .child(
-                svg()
-                    .path(self.icon)
-                    .size(px(14.))
-                    .flex_none()
-                    .text_color(ink),
+            .children(
+                self.icon
+                    .map(|icon| svg().path(icon).size(px(14.)).flex_none().text_color(ink)),
             )
-            .child(self.label)
+            .child(div().flex_1().min_w_0().child(self.label))
+            .children(self.fold.map(|open| {
+                svg()
+                    .path(match open {
+                        true => icons::CHEVRON_DOWN,
+                        false => icons::CHEVRON_RIGHT,
+                    })
+                    .size(FOLD_W)
+                    .flex_none()
+                    .text_color(palette::text_muted())
+            }))
             .children(focus_ring(focused, tokens::RADIUS, cx))
     }
+}
+
+/// The arrow at the end of a nav row that folds.
+pub const FOLD_W: Pixels = px(12.);
+
+/// A top row of a nav tree, ending in an arrow when it has children to fold.
+pub fn tree_item<P: 'static>(
+    label: impl Into<SharedString>,
+    icon: &'static str,
+    open: Option<bool>,
+    picked: bool,
+    on_pick: impl Fn(&mut P, &mut Window, &mut Context<P>) + 'static,
+    cx: &mut Context<P>,
+) -> NavRow {
+    let mut row = nav_row(label, icon, picked, false, on_pick, cx);
+    row.fold = open;
+    row
+}
+
+/// A row under a tree item, hung off a guide line that drops from the item's icon.
+pub fn tree_child<P: 'static>(
+    label: impl Into<SharedString>,
+    picked: bool,
+    on_pick: impl Fn(&mut P, &mut Window, &mut Context<P>) + 'static,
+    cx: &mut Context<P>,
+) -> Div {
+    let row = nav_child(label, picked, on_pick, cx)
+        .flex_1()
+        .pl(tokens::SPACE_SM);
+
+    div()
+        .flex()
+        .flex_row()
+        .flex_none()
+        .pl(tokens::SPACE_MD + px(7.))
+        .child(
+            // Reaches over the gap to the row above, so the pieces read as one line.
+            div().relative().flex_none().w(px(1.)).child(
+                div()
+                    .absolute()
+                    .top(-tokens::SPACE_XS)
+                    .bottom_0()
+                    .w_full()
+                    .bg(palette::border()),
+            ),
+        )
+        .child(div().flex_1().pl(px(6.)).flex().child(row))
 }
 
 pub fn nav_divider() -> Div {
@@ -291,7 +411,7 @@ pub fn section_with_control(
     trailing: Option<AnyElement>,
     body: impl IntoElement,
 ) -> Stateful<Div> {
-    build_section(None, label, Some(control), trailing, body)
+    build_section(None, label, Some(control), trailing, body, None)
 }
 
 pub fn section_with_icon(
@@ -300,17 +420,20 @@ pub fn section_with_icon(
     trailing: Option<AnyElement>,
     body: impl IntoElement,
 ) -> Stateful<Div> {
-    build_section(icon, label, None, trailing, body)
+    build_section(icon, label, None, trailing, body, None)
 }
 
+/// `lit` is set for a section on a settings card, which has no rule under its heading.
 fn build_section(
     icon: Option<&'static str>,
     label: impl Into<SharedString>,
     control: Option<AnyElement>,
     trailing: Option<AnyElement>,
     body: impl IntoElement,
+    lit: Option<Lit>,
 ) -> Stateful<Div> {
     let label = label.into();
+    let ruled = lit.is_none();
     div()
         .id(ElementId::Name(label.clone()))
         .flex()
@@ -323,30 +446,17 @@ fn build_section(
                 .flex_wrap()
                 .items_center()
                 .gap_y(px(2.))
-                .pb(tokens::SPACE_XS)
-                .border_b_1()
-                .border_color(palette::border())
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(tokens::SPACE_XS)
-                        .mr(tokens::SPACE_SM)
-                        .text_xs()
-                        .text_color(palette::text_muted())
-                        .when_some(icon, |d, icon| {
-                            d.child(
-                                svg()
-                                    .path(icon)
-                                    .size(px(12.))
-                                    .flex_none()
-                                    .text_color(palette::text_muted()),
-                            )
-                        })
-                        .child(label)
-                        .when_some(control, |d, control| d.child(control)),
-                )
+                .when(ruled, |d| {
+                    d.pb(tokens::SPACE_XS)
+                        .border_b_1()
+                        .border_color(palette::border())
+                })
+                .child(SectionTitle {
+                    icon,
+                    label,
+                    control,
+                    lit,
+                })
                 .when_some(trailing, |d, trailing| {
                     d.child(
                         div()
@@ -363,15 +473,54 @@ fn build_section(
         .child(body)
 }
 
+/// A group's title over its rows, with a rule between one row and the next.
+fn list(group: Group) -> Div {
+    let last = group.rows.len().saturating_sub(1);
+    let titled = group.title.is_some();
+    let rows = group.rows.into_iter().enumerate().map(|(at, row)| {
+        div()
+            .when(at == 0 && titled, |d| d.pt(tokens::SPACE_SM))
+            .when(at > 0, |d| {
+                d.pt(tokens::SPACE_MD)
+                    .border_t_1()
+                    .border_color(palette::alpha(palette::border(), 0x80))
+            })
+            .when(at < last, |d| d.pb(tokens::SPACE_MD))
+            .child(row)
+    });
+
+    div()
+        .flex()
+        .flex_col()
+        .when_some(group.title, |d, title| {
+            d.child(
+                div()
+                    .text_size(rems(0.875))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(palette::text_muted())
+                    .child(title),
+            )
+        })
+        .children(rows)
+}
+
 pub struct Query {
     terms: Vec<String>,
+    listed: bool,
 }
 
 impl Query {
     pub fn parse(text: &str) -> Self {
         Self {
             terms: text.split_whitespace().map(rox_i18n::fold).collect(),
+            listed: false,
         }
+    }
+
+    /// Draws titled sections as a flat list, with a rule between one row and the next.
+    pub fn listed(mut self) -> Self {
+        self.listed = true;
+        self
     }
 
     pub fn active(&self) -> bool {
@@ -386,9 +535,17 @@ impl Query {
     }
 }
 
+/// One section of a page: its title, `None` for a bare one, and what it draws.
+struct Part {
+    lit: Lit,
+    label: Option<SharedString>,
+    name: Option<&'static str>,
+    body: AnyElement,
+}
+
 /// Search builds every page each keystroke, so page builders must stay pure reads.
 pub struct PageBody {
-    body: Div,
+    sections: Vec<Part>,
     hits: usize,
 }
 
@@ -396,14 +553,19 @@ impl PageBody {
     #[allow(clippy::new_without_default)]
     pub fn new() -> Self {
         Self {
-            body: div().flex().flex_col().gap(SECTION_GAP),
+            sections: Vec::new(),
             hits: 0,
         }
     }
 
     pub fn section(mut self, section: Section) -> Self {
         if let Some(body) = section.body {
-            self.body = self.body.child(body);
+            self.sections.push(Part {
+                lit: section.lit,
+                label: section.label,
+                name: section.name,
+                body,
+            });
             self.hits += section.hits;
         }
         self
@@ -417,15 +579,124 @@ impl PageBody {
         self.hits
     }
 
+    /// The titles of the sections on the page, in the order they draw.
+    pub fn titles(&self) -> Vec<SharedString> {
+        self.sections
+            .iter()
+            .filter_map(|part| part.label.clone())
+            .collect()
+    }
+
+    /// The title of the section a window can be asked to open at by `name`.
+    pub fn title_of(&self, name: &str) -> Option<SharedString> {
+        self.sections
+            .iter()
+            .find(|part| part.name == Some(name))
+            .and_then(|part| part.label.clone())
+    }
+
+    /// Each section on its own island, so a scroll handle tracking their parent can address
+    /// them. The title of the one named `current` is lit, unless it's the only one.
+    pub fn into_sections(self, current: Option<&SharedString>) -> Vec<AnyElement> {
+        let current = current.filter(|_| self.sections.len() > 1);
+
+        self.sections
+            .into_iter()
+            .map(|part| {
+                // The title reads this when it draws, which is after this.
+                part.lit
+                    .set(current.is_some() && part.label.as_ref() == current);
+                match part.label {
+                    Some(_) => island(part.body).into_any_element(),
+                    None => part.body,
+                }
+            })
+            .collect()
+    }
+
+    /// Where the section titled `title` draws among the page's sections.
+    pub fn index_of(&self, title: &SharedString) -> Option<usize> {
+        self.sections
+            .iter()
+            .position(|part| part.label.as_ref() == Some(title))
+    }
+
     pub fn element(self) -> AnyElement {
-        self.body.into_any_element()
+        div()
+            .flex()
+            .flex_col()
+            .gap(ISLAND_GAP)
+            .children(self.into_sections(None))
+            .into_any_element()
     }
 }
 
+/// Set on the section a page is at, to light its title.
+type Lit = Rc<Cell<bool>>;
+
+#[derive(IntoElement)]
+struct SectionTitle {
+    icon: Option<&'static str>,
+    label: SharedString,
+    control: Option<AnyElement>,
+    lit: Option<Lit>,
+}
+
+impl RenderOnce for SectionTitle {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        // On a settings card the title is a heading, and the icon shows which section is
+        // current. Elsewhere it's a quiet line over a rule.
+        let card = self.lit.is_some();
+        let lit = self.lit.is_some_and(|lit| lit.get());
+        let ink = if lit {
+            palette::text()
+        } else {
+            palette::text_muted()
+        };
+        let icon_size = if card { px(16.) } else { px(12.) };
+
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(if card {
+                tokens::SPACE_SM
+            } else {
+                tokens::SPACE_XS
+            })
+            .mr(tokens::SPACE_SM)
+            .map(|d| match card {
+                true => d
+                    .text_size(rems(1.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(palette::text()),
+                false => d.text_xs().text_color(palette::text_muted()),
+            })
+            .when_some(self.icon, |d, icon| {
+                d.child(svg().path(icon).size(icon_size).flex_none().text_color(ink))
+            })
+            .child(self.label)
+            .when_some(self.control, |d, control| d.child(control))
+    }
+}
+
+/// The card a titled section sits on.
+fn island(body: AnyElement) -> Div {
+    div()
+        .p(tokens::SPACE_MD)
+        .rounded(tokens::RADIUS)
+        .border_1()
+        .border_color(palette::alpha(palette::border(), 0x80))
+        .bg(palette::alpha(palette::text(), 0x07))
+        .child(body)
+}
+
 pub struct Section {
+    lit: Lit,
     body: Option<AnyElement>,
     hits: usize,
     name: Option<&'static str>,
+    label: Option<SharedString>,
 }
 
 impl Section {
@@ -439,16 +710,28 @@ impl Section {
         let label = label.into();
         let all = !q.active() || q.hits(&[label.as_ref()]);
         let rows = build(Rows::new(q, all));
-        if rows.hits == 0 {
+        let hits = rows.hits;
+        if hits == 0 {
             return Self::empty();
         }
 
+        let body = rows.into_body(q.listed);
+        let lit = Lit::default();
+        let section = build_section(
+            Some(icon),
+            label.clone(),
+            None,
+            trailing,
+            body,
+            Some(lit.clone()),
+        );
+
         Self {
-            body: Some(
-                section_with_icon(Some(icon), label, trailing, rows.body).into_any_element(),
-            ),
-            hits: rows.hits,
+            lit,
+            body: Some(section.into_any_element()),
+            hits,
             name: None,
+            label: Some(label),
         }
     }
 
@@ -458,18 +741,24 @@ impl Section {
             return Self::empty();
         }
 
+        let hits = rows.hits;
+
         Self {
-            body: Some(rows.body.into_any_element()),
-            hits: rows.hits,
+            lit: Lit::default(),
+            body: Some(rows.into_body(false).into_any_element()),
+            hits,
             name: None,
+            label: None,
         }
     }
 
     fn empty() -> Self {
         Self {
+            lit: Lit::default(),
             body: None,
             hits: 0,
             name: None,
+            label: None,
         }
     }
 
@@ -501,8 +790,15 @@ impl Section {
 pub struct Rows<'a> {
     q: &'a Query,
     all: bool,
-    body: Div,
+    groups: Vec<Group>,
     hits: usize,
+}
+
+/// Rows that belong together, under a title of their own when they have one.
+#[derive(Default)]
+struct Group {
+    title: Option<SharedString>,
+    rows: Vec<AnyElement>,
 }
 
 impl<'a> Rows<'a> {
@@ -510,22 +806,58 @@ impl<'a> Rows<'a> {
         Self {
             q,
             all,
-            body: div().flex().flex_col().gap(tokens::SPACE_MD),
+            groups: vec![Group::default()],
             hits: 0,
         }
+    }
+
+    /// Starts a group titled by `key`. One that ends up with no rows draws nothing.
+    pub fn group(mut self, key: &'static str) -> Self {
+        self.groups.push(Group {
+            title: Some(rox_i18n::t!(key)),
+            rows: Vec::new(),
+        });
+        self
+    }
+
+    /// Starts an untitled group, to set what follows apart.
+    pub fn split(mut self) -> Self {
+        self.groups.push(Group::default());
+        self
+    }
+
+    fn push(&mut self, row: impl IntoElement) {
+        if let Some(group) = self.groups.last_mut() {
+            group.rows.push(row.into_any_element());
+        }
+    }
+
+    fn into_body(self, listed: bool) -> Div {
+        let groups = self.groups.into_iter().filter(|g| !g.rows.is_empty());
+        if !listed {
+            return div()
+                .flex()
+                .flex_col()
+                .gap(ROW_GAP)
+                .children(groups.flat_map(|group| group.rows));
+        }
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(SECTION_GAP)
+            .children(groups.map(list))
     }
 
     pub fn row(
         mut self,
         label: impl Into<SharedString>,
         description: Option<SharedString>,
-        control: impl IntoElement,
+        control: impl IntoElement + 'static,
     ) -> Self {
         let label = label.into();
         if self.keep(&[], &label, description.as_ref().map(|d| d.as_ref())) {
-            self.body = self
-                .body
-                .child(crate::setting_row_dyn(label, description, control));
+            self.push(crate::setting_row_dyn(label, description, control));
             self.hits += 1;
         }
         self
@@ -536,13 +868,11 @@ impl<'a> Rows<'a> {
         mut self,
         label: impl Into<SharedString>,
         description: Option<SharedString>,
-        control: impl IntoElement,
+        control: impl IntoElement + 'static,
     ) -> Self {
         let label = label.into();
         if self.keep(&[], &label, description.as_ref().map(|d| d.as_ref())) {
-            self.body = self
-                .body
-                .child(crate::setting_row_wrap(label, description, control));
+            self.push(crate::setting_row_wrap(label, description, control));
             self.hits += 1;
         }
         self
@@ -552,12 +882,10 @@ impl<'a> Rows<'a> {
         mut self,
         key: &'static str,
         keywords: &[&str],
-        control: impl IntoElement,
+        control: impl IntoElement + 'static,
     ) -> Self {
         if let Some((label, description)) = self.keep_key(key, keywords) {
-            self.body = self
-                .body
-                .child(crate::setting_row_dyn(label, description, control));
+            self.push(crate::setting_row_dyn(label, description, control));
             self.hits += 1;
         }
         self
@@ -568,7 +896,7 @@ impl<'a> Rows<'a> {
         mut self,
         key: &'static str,
         keywords: &[&str],
-        control: impl IntoElement,
+        control: impl IntoElement + 'static,
         notes: Vec<SharedString>,
         draw: impl FnOnce(Vec<SharedString>) -> AnyElement,
     ) -> Self {
@@ -576,13 +904,21 @@ impl<'a> Rows<'a> {
         terms.extend(notes.iter().map(|note| note.as_ref()));
 
         if let Some((label, description)) = self.keep_key(key, &terms) {
-            self.body = self
-                .body
-                .child(crate::setting_row_dyn(label, description, control));
+            let row = crate::setting_row_dyn(label, description, control);
             self.hits += 1;
 
-            if !notes.is_empty() {
-                self.body = self.body.child(draw(notes));
+            // One entry, so a list draws no rule between a row and its note.
+            if notes.is_empty() {
+                self.push(row);
+            } else {
+                self.push(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(ROW_GAP)
+                        .child(row)
+                        .child(draw(notes)),
+                );
             }
         }
         self
@@ -595,9 +931,7 @@ impl<'a> Rows<'a> {
         control: impl IntoElement,
     ) -> Self {
         if let Some((label, description)) = self.keep_key(key, keywords) {
-            self.body = self
-                .body
-                .child(crate::setting_block(label, description, None, control));
+            self.push(crate::setting_block(label, description, None, control));
             self.hits += 1;
         }
         self
@@ -610,7 +944,23 @@ impl<'a> Rows<'a> {
         build: impl FnOnce() -> AnyElement,
     ) -> Self {
         if self.keep(keywords, label, None) {
-            self.body = self.body.child(build());
+            self.push(build());
+            self.hits += 1;
+        }
+        self
+    }
+
+    /// [`Rows::row_dyn`] with its text left on the page.
+    pub fn noted(
+        mut self,
+        keywords: &[&str],
+        label: impl Into<SharedString>,
+        note: Option<SharedString>,
+        control: impl IntoElement + 'static,
+    ) -> Self {
+        let label = label.into();
+        if self.keep(keywords, &label, note.as_ref().map(|d| d.as_ref())) {
+            self.push(crate::setting_row_noted(label, note, control));
             self.hits += 1;
         }
         self
@@ -625,7 +975,7 @@ impl<'a> Rows<'a> {
         build: impl FnOnce() -> AnyElement,
     ) -> Self {
         if self.keep(keywords, label, Some(description)) {
-            self.body = self.body.child(build());
+            self.push(build());
             self.hits += 1;
         }
         self
@@ -636,13 +986,11 @@ impl<'a> Rows<'a> {
         keywords: &[&str],
         label: impl Into<SharedString>,
         description: Option<SharedString>,
-        control: impl IntoElement,
+        control: impl IntoElement + 'static,
     ) -> Self {
         let label = label.into();
         if self.keep(keywords, &label, description.as_ref().map(|d| d.as_ref())) {
-            self.body = self
-                .body
-                .child(crate::setting_row_dyn(label, description, control));
+            self.push(crate::setting_row_dyn(label, description, control));
             self.hits += 1;
         }
         self
@@ -650,7 +998,7 @@ impl<'a> Rows<'a> {
 
     pub fn custom(mut self, keywords: &[&str], build: impl FnOnce() -> AnyElement) -> Self {
         if self.all || self.q.hits(keywords) {
-            self.body = self.body.child(build());
+            self.push(build());
             self.hits += 1;
         }
         self
@@ -785,11 +1133,11 @@ pub fn init(cx: &mut App) {
         .detach();
 }
 
-fn focus_visible(cx: &App) -> bool {
+pub fn focus_visible(cx: &App) -> bool {
     cx.try_global::<FocusVisible>().map(|v| v.0).unwrap_or(true)
 }
 
-pub(crate) fn note_pointer_press(cx: &mut App) {
+pub fn note_pointer_press(cx: &mut App) {
     cx.set_global(FocusVisible(false));
 }
 
@@ -853,6 +1201,7 @@ fn small_button_with(
         label,
         icon,
         inert,
+        shrinks: false,
         on_click,
     }
 }
@@ -864,10 +1213,18 @@ pub struct SmallButton {
     label: SharedString,
     icon: &'static str,
     inert: bool,
+    shrinks: bool,
     on_click: OnPress,
 }
 
 impl SmallButton {
+    /// Where there's too little room the label ends in an ellipsis.
+    pub fn shrinks(mut self) -> Self {
+        self.shrinks = true;
+        self.base = self.base.flex_initial().min_w_0();
+        self
+    }
+
     pub fn keyed(mut self, id: impl Into<ElementId>) -> Self {
         self.id = id.into();
         self
@@ -912,7 +1269,10 @@ impl RenderOnce for SmallButton {
                     .flex_none()
                     .text_color(palette::text()),
             )
-            .child(self.label)
+            .map(|d| match self.shrinks {
+                true => d.child(div().min_w_0().truncate().child(self.label)),
+                false => d.child(self.label),
+            })
             .children(control_edge(tokens::RADIUS))
             .children(focus_ring(focused, tokens::RADIUS, cx))
     }
@@ -1585,6 +1945,7 @@ pub fn icon_button(
             .rounded(tokens::RADIUS)
             .when(inert, |d| d.opacity(0.5)),
         icon,
+        size: px(14.),
         inert,
         filled: false,
         on_click: Rc::new(on_click),
@@ -1596,12 +1957,18 @@ pub struct IconButton {
     id: ElementId,
     base: Div,
     icon: &'static str,
+    size: Pixels,
     inert: bool,
     filled: bool,
     on_click: OnPress,
 }
 
 impl IconButton {
+    pub fn icon_size(mut self, size: Pixels) -> Self {
+        self.size = size;
+        self
+    }
+
     pub fn keyed(mut self, id: impl Into<ElementId>) -> Self {
         self.id = id.into();
         self
@@ -1653,7 +2020,7 @@ impl RenderOnce for IconButton {
             .child(
                 svg()
                     .path(self.icon)
-                    .size(px(14.))
+                    .size(self.size)
                     .flex_none()
                     .text_color(palette::text()),
             )
@@ -2523,5 +2890,41 @@ mod search_tests {
         assert_eq!(drawn("maximum"), (1, true));
         assert_eq!(drawn("held by"), (1, true));
         assert_eq!(drawn("stripes"), (0, false));
+    }
+}
+
+#[cfg(test)]
+mod page_body_tests {
+    use super::*;
+
+    fn page() -> PageBody {
+        let q = Query::parse("");
+        let section = |title: &'static str| {
+            Section::new(&q, "", title, None, |rows| {
+                rows.custom(&[], || div().into_any_element())
+            })
+        };
+        PageBody::new()
+            .section(section("Interface"))
+            .section(section("Window"))
+    }
+
+    #[test]
+    fn a_named_section_gives_its_title() {
+        let q = Query::parse("");
+        let named = Section::new(&q, "", "Saved", None, |rows| {
+            rows.custom(&[], || div().into_any_element())
+        })
+        .named("saved");
+        let page = page().section(named);
+        assert_eq!(page.title_of("saved"), Some("Saved".into()));
+        assert_eq!(page.title_of("gone"), None);
+    }
+
+    #[test]
+    fn a_section_is_found_where_it_draws() {
+        assert_eq!(page().index_of(&"Window".into()), Some(1));
+        assert_eq!(page().index_of(&"Gone".into()), None);
+        assert_eq!(page().into_sections(None).len(), 2);
     }
 }

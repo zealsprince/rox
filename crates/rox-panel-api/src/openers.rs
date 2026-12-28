@@ -19,6 +19,7 @@ use rox_services::catalog::Library;
 use rox_services::lyrics::LyricsTarget;
 use rox_services::plugins::Target;
 
+use crate::grouping_adds::Ask;
 use crate::panel::AppState;
 use crate::panel::shader::edit::ShaderEditTarget;
 use crate::pin::Pin;
@@ -64,7 +65,8 @@ pub struct Openers {
     pub convert_dialog: fn(AppState, Vec<i64>, &mut App),
     pub trash_tracks: fn(AppState, Vec<i64>, &mut App),
     pub confirm: fn(Confirm, &mut App),
-    pub convert_available: fn() -> bool,
+    pub grouping_ask: fn(Ask, &mut App),
+    pub ffmpeg_setup: fn(&mut App),
     pub playlist_create: fn(AppState, Vec<i64>, &mut App),
     pub playlist_rename: fn(AppState, i64, String, &mut App),
     pub playlist_create_in: fn(AppState, Option<i64>, &mut App),
@@ -98,11 +100,13 @@ pub struct Openers {
     pub confirm_close_locked: fn(Arc<dyn PanelView>, WeakEntity<TabPanel>, &mut Window, &mut App),
     pub task_started: fn(&mut App),
     pub go_to_source: fn(AppState, String, Target, &mut Window, &mut App),
+    pub open_source: fn(String, &mut App),
     pub dock_back_home: fn(Arc<dyn PanelView>, &mut App),
     pub panel_window_closed: fn(PanelState, &mut App),
     pub pin_item: fn(PopupMenu, Pin, &mut Window, &mut App) -> PopupMenu,
     pub quick_play: fn(String, &mut Window, &mut App),
     pub show_page: fn(AppState, Pin, &mut Window, &mut App),
+    pub show_genre: fn(AppState, String, &mut Window, &mut App),
     pub power_search: fn(AppState, &str, &mut App),
     pub command_rows: fn() -> Arc<Vec<PickRow>>,
     pub command_label: fn(&str) -> Option<SharedString>,
@@ -200,10 +204,15 @@ pub fn convert_dialog(state: AppState, ids: Vec<i64>, cx: &mut App) {
     }
 }
 
-pub fn convert_available() -> bool {
-    match OPENERS.get() {
-        Some(openers) => (openers.convert_available)(),
-        None => false,
+pub fn ffmpeg_setup(cx: &mut App) {
+    if let Some(openers) = openers("the FFmpeg setup window") {
+        (openers.ffmpeg_setup)(cx);
+    }
+}
+
+pub fn grouping_ask(ask: Ask, cx: &mut App) {
+    if let Some(openers) = openers("the question about a grouping") {
+        (openers.grouping_ask)(ask, cx);
     }
 }
 
@@ -282,6 +291,13 @@ pub fn quick_play(query: String, window: &mut Window, cx: &mut App) {
 pub fn show_page(state: AppState, pin: Pin, window: &mut Window, cx: &mut App) {
     if let Some(openers) = openers("an album or artist") {
         (openers.show_page)(state, pin, window, cx);
+    }
+}
+
+/// Shows the genre `name` on its page in Search.
+pub fn show_genre(state: AppState, name: String, window: &mut Window, cx: &mut App) {
+    if let Some(openers) = openers("a genre") {
+        (openers.show_genre)(state, name, window, cx);
     }
 }
 
@@ -480,6 +496,14 @@ pub fn go_to_source(
 ) {
     if let Some(openers) = openers("Go to") {
         (openers.go_to_source)(state, source, target, window, cx);
+    }
+}
+
+/// Shows a plugin source where the front window has it, else in a new External Sources panel. One
+/// that can't answer opens the Plugins page.
+pub fn open_source(source: String, cx: &mut App) {
+    if let Some(openers) = openers("a plugin source") {
+        (openers.open_source)(source, cx);
     }
 }
 

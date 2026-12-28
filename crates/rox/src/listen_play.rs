@@ -8,7 +8,6 @@ use gpui_component::menu::{ContextMenu, ContextMenuExt, PopupMenu};
 use rox_core::QUEUE_CAP;
 use rox_library::listens::{Rollup, TrackPlays};
 use rox_panel_api::panel::{self, AppState};
-use rox_playback::engine::shuffle_slice;
 use rox_services::catalog::{Library, LocalCopy};
 use rox_services::{plugins, unknown_resolver};
 
@@ -81,15 +80,14 @@ pub(crate) fn local_files(library: &Library, rows: &[TrackPlays]) -> Vec<Option<
 }
 
 /// The ids a name plays, read through `fetch` with a row limit: an artist or a genre shuffled
-/// from all of its tracks, anything else in library order.
-pub(crate) fn name_ids(by: Rollup, fetch: impl FnOnce(usize) -> Vec<i64>) -> Vec<i64> {
+/// with `shuffle` from all of its tracks, anything else in library order.
+pub(crate) fn name_ids(
+    by: Rollup,
+    fetch: impl FnOnce(usize) -> Vec<i64>,
+    shuffle: impl FnOnce(Vec<i64>) -> Vec<i64>,
+) -> Vec<i64> {
     match by {
-        Rollup::Artist | Rollup::Genre => {
-            let mut ids = fetch(usize::MAX);
-            shuffle_slice(&mut ids);
-            ids.truncate(QUEUE_CAP);
-            ids
-        }
+        Rollup::Artist | Rollup::Genre => shuffle(fetch(usize::MAX)),
 
         _ => fetch(QUEUE_CAP),
     }
@@ -98,7 +96,11 @@ pub(crate) fn name_ids(by: Rollup, fetch: impl FnOnce(usize) -> Vec<i64>) -> Vec
 /// Plays a name's library tracks. A name with none plays nothing.
 pub(crate) fn play_name(state: &AppState, by: Rollup, name: &str, cx: &mut App) {
     let library = state.library.read(cx);
-    let ids = name_ids(by, |limit| library.ids_for_rollup(by, name, limit));
+    let ids = name_ids(
+        by,
+        |limit| library.ids_for_rollup(by, name, limit),
+        |ids| panel::shuffled_ids(state, ids, None, cx),
+    );
 
     play_whole(state, &ids, name, cx);
 }
@@ -318,9 +320,7 @@ pub(crate) fn name_menu(
 /// are. A decade with none plays nothing.
 pub(crate) fn play_decade(state: &AppState, decade: i32, cx: &mut App) {
     let library = state.library.read(cx);
-    let mut ids = library.ids_for_decade(decade, usize::MAX);
-    shuffle_slice(&mut ids);
-    ids.truncate(QUEUE_CAP);
+    let ids = panel::shuffled_ids(state, library.ids_for_decade(decade, usize::MAX), None, cx);
 
     let Ok(keys) = library.keys_for(&ids) else {
         return;
@@ -405,6 +405,7 @@ mod tests {
     use rox_library::listens;
     use rox_library::rusqlite::{Connection, params};
     use rox_library::store;
+    use rox_playback::engine::shuffle_slice;
 
     use super::*;
 
@@ -426,9 +427,15 @@ mod tests {
     }
 
     fn ids(conn: &Connection, by: Rollup, name: &str) -> Vec<i64> {
-        name_ids(by, |limit| {
-            listens::ids_for_name(conn, by, name, limit, false).unwrap()
-        })
+        name_ids(
+            by,
+            |limit| listens::ids_for_name(conn, by, name, limit, false).unwrap(),
+            |mut ids| {
+                shuffle_slice(&mut ids);
+                ids.truncate(QUEUE_CAP);
+                ids
+            },
+        )
     }
 
     #[test]

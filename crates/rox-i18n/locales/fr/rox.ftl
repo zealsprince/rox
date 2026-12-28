@@ -4429,6 +4429,14 @@ tag-genres-album-too = { $count ->
    *[other] Étiqueter tout l'album de la piste et ses { $count } voisines
 }
 tag-genres-apply = Appliquer
+tag-genres-manual-hint = Entrée applique ce que tu as tapé, Ctrl+Z annule. La file suggère des genres.
+tag-genres-queue-ask = Lancer la file ?
+tag-genres-queue-ask-body = Appuyer sur un chiffre ou cliquer sur une suggestion écrit aussitôt ce genre dans le fichier et passe à la piste suivante. Appliquer un genre que tu as tapé fait de même. Annuler rétablit le dernier.
+tag-genres-write-ask = Changer le genre en { $genre } ?
+tag-genres-write-ask-body = { $count ->
+    [one] Cela écrit le genre dans { $count } fichier. Le bouton Annuler rétablit l'ancien.
+   *[other] Cela écrit le genre dans { $count } fichiers. Le bouton Annuler rétablit l'ancien.
+}
 tag-genres-begin = Lancer la file
 tag-genres-col-genre = Genre
 tag-genres-col-match = Score

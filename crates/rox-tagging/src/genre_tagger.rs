@@ -25,7 +25,9 @@ use rox_net::providers;
 use rox_panel_api::panel::{self, AppState};
 use rox_panel_api::suggest;
 use rox_panel_kit::PlaceholderKey as _;
-use rox_panel_kit::ui::{MIN_SIZE, checkbox, section, small_button, window_footer};
+use rox_panel_kit::ui::{
+    ConfirmText, MIN_SIZE, ask_confirm, checkbox, section, small_button, window_footer,
+};
 use rox_services::backdrop::WindowBackdrop;
 use rox_services::catalog::LibraryEvent;
 use rox_services::thumbs::Thumb;
@@ -82,6 +84,13 @@ enum Mode {
     Queue,
 }
 
+/// What a dialog is up for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Ask {
+    Queue,
+    Write { genre: String, album: bool },
+}
+
 fn write_failure(job: &Written, e: &writer::WriteError) -> SharedString {
     let name = job
         .key
@@ -126,8 +135,10 @@ pub struct GenreTagger {
     looking_up: bool,
     auto_lookup: bool,
     lookup_note: Option<SharedString>,
+    asking: Option<Ask>,
     scroll: ScrollHandle,
     focus: FocusHandle,
+    dialog_focus: FocusHandle,
     backdrop: WindowBackdrop,
     _backdrop_changed: Subscription,
     _library_changed: Subscription,
@@ -171,7 +182,7 @@ impl GenreTagger {
                 InputEvent::PressEnter { .. } => {
                     let typed = this.typed.clone();
                     let album = this.album_too;
-                    this.apply(typed, album, window, cx);
+                    this.answer(typed, album, window, cx);
                 }
                 _ => {}
             },
@@ -200,8 +211,10 @@ impl GenreTagger {
             looking_up: false,
             auto_lookup: true,
             lookup_note: None,
+            asking: None,
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
+            dialog_focus: cx.focus_handle(),
             backdrop: WindowBackdrop::default(),
             _backdrop_changed,
             _library_changed,
@@ -278,6 +291,8 @@ impl GenreTagger {
 
     fn seat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.generation = self.generation.wrapping_add(1);
+        // The question was about the track before this one.
+        self.asking = None;
         self.suggestions.clear();
         self.loading = false;
         self.error = None;
@@ -309,10 +324,10 @@ impl GenreTagger {
         }
         if self.mode == Mode::Queue {
             self.play(cx);
-        }
-        self.request(window, cx);
-        if self.auto_lookup {
-            self.look_up(window, cx);
+            self.request(window, cx);
+            if self.auto_lookup {
+                self.look_up(window, cx);
+            }
         }
         cx.notify();
     }
@@ -504,6 +519,82 @@ impl GenreTagger {
 
     fn siblings(&self) -> usize {
         self.targets(true).len().saturating_sub(1)
+    }
+
+    /// Writes `genre`, asking first outside the queue. Starting the queue already asked for its
+    /// tracks.
+    fn answer(&mut self, genre: String, album: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let writable = self
+            .subject
+            .is_some_and(|subject| writer::writes_to_file(subject.sub));
+        if self.mode == Mode::Queue || !writable {
+            self.apply(genre, album, window, cx);
+            return;
+        }
+
+        let genre = genre::capitalize(&genre);
+        if self.applying || genre.is_empty() {
+            return;
+        }
+
+        self.asking = Some(Ask::Write { genre, album });
+        cx.notify();
+    }
+
+    fn ask_queue(&mut self, cx: &mut Context<Self>) {
+        self.asking = Some(Ask::Queue);
+        cx.notify();
+    }
+
+    fn close_ask(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Ask> {
+        window.focus(&self.focus);
+        cx.notify();
+        self.asking.take()
+    }
+
+    fn confirm(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+        let text = match self.asking.as_ref()? {
+            Ask::Queue => ConfirmText {
+                title: rox_i18n::t!("tag-genres-queue-ask"),
+                body: rox_i18n::t!("tag-genres-queue-ask-body"),
+                yes: rox_i18n::t!("tag-genres-begin"),
+            },
+
+            Ask::Write { genre, album } => {
+                let count = self
+                    .targets(*album)
+                    .iter()
+                    .filter(|(_, p)| writer::writes_to_file(p.sub))
+                    .count();
+                ConfirmText {
+                    title: rox_i18n::t!("tag-genres-write-ask", genre = genre.as_str()),
+                    body: rox_i18n::t!("tag-genres-write-ask-body", count = count as u64),
+                    yes: rox_i18n::t!("tag-genres-apply"),
+                }
+            }
+        };
+
+        let (stay, go) = (cx.entity().downgrade(), cx.entity().downgrade());
+        Some(ask_confirm(
+            &self.dialog_focus,
+            text,
+            move |window, cx| {
+                stay.update(cx, |this, cx| {
+                    this.close_ask(window, cx);
+                })
+                .ok();
+            },
+            move |window, cx| {
+                go.update(cx, |this, cx| match this.close_ask(window, cx) {
+                    Some(Ask::Queue) => this.begin_queue(window, cx),
+                    Some(Ask::Write { genre, album }) => this.apply(genre, album, window, cx),
+                    None => {}
+                })
+                .ok();
+            },
+            window,
+            cx,
+        ))
     }
 
     fn apply(&mut self, genre: String, album: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -704,6 +795,9 @@ impl GenreTagger {
                         .collect();
                     this.items.retain(|p| !gone.contains(&p.id));
                     this.pos = this.pos.min(this.items.len().saturating_sub(1));
+                    this.typed.clear();
+                    this.input
+                        .update(cx, |input, cx| input.set_value("", window, cx));
                     cx.notify();
                 }
             })
@@ -755,7 +849,7 @@ impl GenreTagger {
             ),
         };
         if let Some(n) = digit {
-            if (1..=ROW_CAP as u32).contains(&n) {
+            if self.mode == Mode::Queue && (1..=ROW_CAP as u32).contains(&n) {
                 let i = n as usize - 1;
                 if shift {
                     if let Some(value) = self.suggestions.get(i).map(|s| s.genre.clone()) {
@@ -776,10 +870,10 @@ impl GenreTagger {
         if key == "enter" {
             let typed = self.typed.clone();
             let album = self.album_too;
-            self.apply(typed, album, window, cx);
+            self.answer(typed, album, window, cx);
             return;
         }
-        if key == "l" {
+        if key == "l" && self.mode == Mode::Queue {
             self.look_up(window, cx);
             return;
         }
@@ -812,7 +906,7 @@ impl GenreTagger {
                 rox_i18n::t!("tag-genres-begin"),
                 icons::PLAY,
                 self.items.is_empty() || self.applying,
-                cx.listener(|this, _, window, cx| this.begin_queue(window, cx)),
+                cx.listener(|this, _, _, cx| this.ask_queue(cx)),
             )),
             Mode::Queue => row
                 .child(panel::transport_nudges(&self.state.player.clone(), cx))
@@ -1156,9 +1250,10 @@ impl GenreTagger {
                 }
                 match self.error.clone() {
                     Some(error) => d.text_color(palette::tone_warn()).child(error),
-                    None => d
-                        .text_color(palette::text_faint())
-                        .child(rox_i18n::t!("tag-genres-keys-hint")),
+                    None => d.text_color(palette::text_faint()).child(match self.mode {
+                        Mode::Queue => rox_i18n::t!("tag-genres-keys-hint"),
+                        Mode::Watching => rox_i18n::t!("tag-genres-manual-hint"),
+                    }),
                 }
             }))
             .child(
@@ -1190,8 +1285,9 @@ impl GenreTagger {
             .flex_col()
             .gap(tokens::SPACE_MD)
             .child(self.track_card(cx).flex_none())
-            .child(self.lookup_row(cx))
-            .child(self.ranking(cx))
+            .when(self.mode == Mode::Queue, |d| {
+                d.child(self.lookup_row(cx)).child(self.ranking(cx))
+            })
             .children(self.album_switch(cx))
             .child(self.answer_row(cx))
     }
@@ -1216,7 +1312,7 @@ impl GenreTagger {
                 cx.listener(|this, _, window, cx| {
                     let typed = this.typed.clone();
                     let album = this.album_too;
-                    this.apply(typed, album, window, cx);
+                    this.answer(typed, album, window, cx);
                 }),
             ))
     }
@@ -1420,6 +1516,7 @@ impl Render for GenreTagger {
 
 impl GenreTagger {
     fn page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let confirm = self.confirm(window, cx);
         let header = self.header(cx);
         let body = if self.subject.is_some() {
             self.body(cx).into_any_element()
@@ -1441,6 +1538,7 @@ impl GenreTagger {
             );
 
         div()
+            .relative()
             .size_full()
             .track_focus(&self.focus)
             .flex()
@@ -1462,6 +1560,7 @@ impl GenreTagger {
                     .child(page)
                     .child(self.footer(cx)),
             )
+            .children(confirm)
             .into_any_element()
     }
 }

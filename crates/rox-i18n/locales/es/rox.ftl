@@ -4433,6 +4433,14 @@ tag-genres-album-too = { $count ->
    *[other] Etiquetar todo el álbum de la pista y sus { $count } vecinas
 }
 tag-genres-apply = Aplicar
+tag-genres-manual-hint = Enter aplica lo escrito, Ctrl+Z deshace. La cola sugiere géneros.
+tag-genres-queue-ask = ¿Iniciar la cola?
+tag-genres-queue-ask-body = Pulsar un número o hacer clic en una sugerencia escribe ese género en el archivo al momento y pasa a la siguiente pista. Aplicar uno escrito por ti hace lo mismo. Deshacer revierte el último.
+tag-genres-write-ask = ¿Cambiar el género a { $genre }?
+tag-genres-write-ask-body = { $count ->
+    [one] Esto escribe el género en { $count } archivo. Deshacer lo revierte.
+   *[other] Esto escribe el género en { $count } archivos. Deshacer lo revierte.
+}
 tag-genres-begin = Iniciar cola
 tag-genres-col-genre = Género
 tag-genres-col-match = Coincidencia

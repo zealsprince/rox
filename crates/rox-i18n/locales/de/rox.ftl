@@ -4349,6 +4349,14 @@ tag-genres-album-too = { $count ->
    *[other] Das ganze Album des Titels und seine { $count } Nachbarn taggen
 }
 tag-genres-apply = Übernehmen
+tag-genres-manual-hint = Enter übernimmt das Getippte, Strg+Z macht rückgängig. Die Warteschlange schlägt Genres vor.
+tag-genres-queue-ask = Warteschlange starten?
+tag-genres-queue-ask-body = Eine Zifferntaste oder ein Klick auf einen Vorschlag schreibt das Genre sofort in die Datei und geht zum nächsten Titel. Das gilt auch für ein getipptes Genre. Rückgängig nimmt das letzte zurück.
+tag-genres-write-ask = Genre auf { $genre } setzen?
+tag-genres-write-ask-body = { $count ->
+    [one] Das schreibt das Genre in { $count } Datei. Rückgängig nimmt es zurück.
+   *[other] Das schreibt das Genre in { $count } Dateien. Rückgängig nimmt es zurück.
+}
 tag-genres-begin = Warteschlange starten
 tag-genres-col-genre = Genre
 tag-genres-col-match = Treffer

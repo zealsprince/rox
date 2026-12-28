@@ -4216,6 +4216,13 @@ tag-genres-album-too = { $count ->
    *[other] この曲のアルバム全体と隣の { $count } 曲にも付ける
 }
 tag-genres-apply = 適用
+tag-genres-manual-hint = Enter で入力を適用、Ctrl+Z で取り消し。キューではジャンルの候補が表示されます。
+tag-genres-queue-ask = キューを開始しますか？
+tag-genres-queue-ask-body = 数字キーを押すか候補をクリックすると、そのジャンルがすぐにファイルに書き込まれ、次の曲に進みます。入力したジャンルを適用した場合も同じです。「取り消し」で直前の書き込みを元に戻せます。
+tag-genres-write-ask = ジャンルを { $genre } にしますか？
+tag-genres-write-ask-body = { $count ->
+   *[other] { $count } 個のファイルにジャンルを書き込みます。「取り消し」で元に戻せます。
+}
 tag-genres-begin = キューを開始
 tag-genres-col-genre = ジャンル
 tag-genres-col-match = 一致

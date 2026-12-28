@@ -4215,6 +4215,13 @@ tag-genres-album-too = { $count ->
    *[other] 给这首曲目的整张专辑和另外 { $count } 首曲目打上标签
 }
 tag-genres-apply = 应用
+tag-genres-manual-hint = Enter 应用输入内容，Ctrl+Z 撤销。队列会给出流派建议。
+tag-genres-queue-ask = 开始队列？
+tag-genres-queue-ask-body = 按数字键或点击建议会立即把该流派写入文件，并转到下一首曲目。应用你输入的流派也一样。“撤销”会还原上一次写入。
+tag-genres-write-ask = 将流派设为 { $genre }？
+tag-genres-write-ask-body = { $count ->
+   *[other] 这会把流派写入 { $count } 个文件。“撤销”可以还原。
+}
 tag-genres-begin = 开始队列
 tag-genres-col-genre = 流派
 tag-genres-col-match = 匹配

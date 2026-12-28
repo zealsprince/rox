@@ -4408,6 +4408,14 @@ tag-genres-album-too = { $count ->
    *[other] Tag the track's whole album and its { $count } siblings
 }
 tag-genres-apply = Apply
+tag-genres-manual-hint = Enter applies what you typed, Ctrl+Z undoes. The queue suggests genres.
+tag-genres-queue-ask = Begin the queue?
+tag-genres-queue-ask-body = Pressing a number key or clicking a suggestion writes that genre to the file right away and moves on to the next track. So does applying one you typed. Undo takes back the last one.
+tag-genres-write-ask = Set the genre to { $genre }?
+tag-genres-write-ask-body = { $count ->
+    [one] This writes the genre to { $count } file. Undo takes it back.
+   *[other] This writes the genre to { $count } files. Undo takes it back.
+}
 tag-genres-begin = Begin queue
 tag-genres-col-genre = Genre
 tag-genres-col-match = Match

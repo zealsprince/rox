@@ -4405,6 +4405,14 @@ tag-genres-album-too = { $count ->
    *[other] Etichetta l'intero album della traccia e le sue { $count } vicine
 }
 tag-genres-apply = Applica
+tag-genres-manual-hint = Invio applica quello che hai scritto, Ctrl+Z annulla. La coda suggerisce i generi.
+tag-genres-queue-ask = Avviare la coda?
+tag-genres-queue-ask-body = Premere un numero o fare clic su un suggerimento scrive subito quel genere nel file e passa alla traccia successiva. Lo stesso vale per un genere scritto da te. Annulla ripristina l'ultimo.
+tag-genres-write-ask = Impostare il genere su { $genre }?
+tag-genres-write-ask-body = { $count ->
+    [one] Il genere viene scritto in { $count } file. Annulla ripristina quello di prima.
+   *[other] Il genere viene scritto in { $count } file. Annulla ripristina quello di prima.
+}
 tag-genres-begin = Avvia coda
 tag-genres-col-genre = Genere
 tag-genres-col-match = Punteggio

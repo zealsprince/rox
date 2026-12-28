@@ -1517,6 +1517,58 @@ pub fn destructive_confirm(
     confirm_overlay(focus, text.title, text.body, footer).on_key_down(on_key)
 }
 
+/// Asks before something that can be undone. Enter says yes and Escape goes back, unless one of the
+/// buttons has the focus.
+pub fn ask_confirm(
+    focus: &FocusHandle,
+    text: ConfirmText,
+    on_cancel: impl Fn(&mut Window, &mut App) + 'static,
+    on_yes: impl Fn(&mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
+    if !focus.contains_focused(window, cx) {
+        window.focus(focus);
+    }
+
+    let cancel = Rc::new(on_cancel);
+    let yes = Rc::new(on_yes);
+    let on_key = {
+        let (cancel, yes) = (cancel.clone(), yes.clone());
+        let focus = focus.clone();
+        move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
+            if event.keystroke.modifiers.modified() {
+                return;
+            }
+
+            match event.keystroke.key.as_str() {
+                "escape" => cancel(window, cx),
+                // An Enter still held from the field that asked isn't an answer.
+                "enter" if focus.is_focused(window) && !event.is_held => yes(window, cx),
+                _ => return,
+            }
+            cx.stop_propagation();
+        }
+    };
+
+    let footer = div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .justify_end()
+        .gap(tokens::SPACE_SM)
+        .child(dialog_button(
+            rox_i18n::t!("workspace-dialog-cancel"),
+            false,
+            move |_, window, cx| cancel(window, cx),
+        ))
+        .child(dialog_button(text.yes, true, move |_, window, cx| {
+            yes(window, cx)
+        }));
+
+    confirm_overlay(focus, text.title, text.body, footer).on_key_down(on_key)
+}
+
 pub struct UnsavedText {
     pub title: SharedString,
     pub body: SharedString,

@@ -4366,6 +4366,14 @@ tag-genres-album-too = { $count ->
    *[other] Marcar o álbum inteiro da faixa e suas { $count } vizinhas
 }
 tag-genres-apply = Aplicar
+tag-genres-manual-hint = Enter aplica o que você digitou, Ctrl+Z desfaz. A fila sugere gêneros.
+tag-genres-queue-ask = Iniciar a fila?
+tag-genres-queue-ask-body = Pressionar um número ou clicar em uma sugestão grava esse gênero no arquivo na hora e passa para a próxima faixa. Aplicar um gênero digitado faz o mesmo. Desfazer reverte o último.
+tag-genres-write-ask = Mudar o gênero para { $genre }?
+tag-genres-write-ask-body = { $count ->
+    [one] Isso grava o gênero em { $count } arquivo. Desfazer reverte.
+   *[other] Isso grava o gênero em { $count } arquivos. Desfazer reverte.
+}
 tag-genres-begin = Iniciar fila
 tag-genres-col-genre = Gênero
 tag-genres-col-match = Afinidade

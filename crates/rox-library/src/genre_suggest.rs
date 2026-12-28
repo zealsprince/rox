@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use rusqlite::Connection;
 
-use crate::projection::Projection;
+use crate::projection::{Projection, SymTable};
 
 pub const NEIGHBOURS: usize = 24;
 
@@ -116,18 +116,21 @@ pub fn vote_weighted(
 
     let mut wanted: HashSet<&str> = HashSet::new();
     if artist_on {
-        for name in [
-            projection.artists.lower[projection.artist[seed] as usize].as_str(),
-            projection.album_artists.lower[projection.album_artist[seed] as usize].as_str(),
+        for (table, sym) in [
+            (&projection.artists, &projection.artist[seed]),
+            (&projection.album_artists, &projection.album_artist[seed]),
         ] {
-            if !name.is_empty() {
-                wanted.insert(name);
-            }
+            let names = table.held(sym).iter();
+            wanted.extend(
+                names
+                    .map(|&name| table.lower[name as usize].as_str())
+                    .filter(|name| !name.is_empty()),
+            );
         }
     }
 
-    let artist_hit: Vec<bool> = symbol_hits(&projection.artists.lower, &wanted);
-    let album_artist_hit: Vec<bool> = symbol_hits(&projection.album_artists.lower, &wanted);
+    let artist_hit: Vec<bool> = artist_hits(&projection.artists, &wanted);
+    let album_artist_hit: Vec<bool> = artist_hits(&projection.album_artists, &wanted);
 
     let nearby: HashMap<i64, f32> = if acoustic_on {
         neighbours
@@ -218,13 +221,19 @@ pub fn vote_weighted(
     out
 }
 
-fn symbol_hits(lower: &[String], wanted: &HashSet<&str>) -> Vec<bool> {
+/// Which artist values hold one of the names in `wanted`.
+fn artist_hits(table: &SymTable, wanted: &HashSet<&str>) -> Vec<bool> {
     if wanted.is_empty() {
-        return vec![false; lower.len()];
+        return vec![false; table.lower.len()];
     }
-    lower
-        .iter()
-        .map(|name| !name.is_empty() && wanted.contains(name.as_str()))
+
+    (0..table.lower.len() as u32)
+        .map(|sym| {
+            table.held(&sym).iter().any(|&name| {
+                let name = table.lower[name as usize].as_str();
+                !name.is_empty() && wanted.contains(name)
+            })
+        })
         .collect()
 }
 

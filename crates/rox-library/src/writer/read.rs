@@ -425,9 +425,8 @@ fn named_fields(generic: Tag, out: &mut Vec<(Field, String)>) {
     let genres = genre::join(generic.get_strings(ItemKey::Genre));
     let mut genre_taken = false;
 
-    // Several composers read as one row, joined the way the scanner joins them.
-    let composers = crate::text_tags::join(generic.get_strings(ItemKey::Composer));
-    let mut composer_taken = false;
+    // The keys of the name lists already on their row.
+    let mut listed: Vec<ItemKey> = Vec::new();
 
     // Vorbis ORIGINALDATE and ORIGINALYEAR land on one key. The row shows the one the scanner
     // reads, and a save writes only ORIGINALDATE.
@@ -444,10 +443,19 @@ fn named_fields(generic: Tag, out: &mut Vec<(Field, String)>) {
                 genre_taken = true;
                 out.push((Field::Genre, genres.clone()));
             }
-            Some(Field::Composer) if composer_taken => {}
-            Some(Field::Composer) => {
-                composer_taken = true;
-                out.push((Field::Composer, composers.clone()));
+            // Several names read as one row, joined the way the scanner joins them.
+            Some(field) if super::list_field(&field) && !matches!(field, Field::Text(_)) => {
+                if listed.contains(&item.key()) {
+                    continue;
+                }
+                listed.push(item.key());
+
+                let values = generic.get_strings(item.key());
+                let value = match field {
+                    Field::Composer => crate::text_tags::join(values),
+                    _ => crate::text_tags::whole_or_joined(values),
+                };
+                out.push((field, value));
             }
             Some(Field::OriginalDate) if original_taken => {}
             Some(Field::OriginalDate) => {

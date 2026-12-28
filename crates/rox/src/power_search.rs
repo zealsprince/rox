@@ -164,7 +164,8 @@ impl Totals {
         sizes: &HashMap<i64, u64>,
     ) -> Self {
         let mut totals = Totals::default();
-        let (mut albums, mut artists, mut files) = (HashSet::new(), HashSet::new(), HashSet::new());
+        let (mut albums, mut files) = (HashSet::new(), HashSet::new());
+        let mut artists: HashSet<u32> = HashSet::new();
         let (mut rated, mut ratings) = (0u64, 0u64);
 
         for row in rows {
@@ -176,7 +177,7 @@ impl Totals {
             totals.plays += u64::from(projection.plays[i].load(Ordering::Relaxed));
 
             if !projection.album_artists.strings[artist as usize].is_empty() {
-                artists.insert(artist);
+                artists.extend(projection.album_artists.held(&projection.album_artist[i]));
             }
             if !projection.albums.strings[album as usize].is_empty() {
                 albums.insert((artist, album));

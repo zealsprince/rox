@@ -5,6 +5,7 @@ use gpui::{App, Entity};
 use rox_core::settings::{LyricsSave, Settings, lyrics_dir};
 use rox_library::cue::{Origin, TrackKey};
 use rox_library::lyrics::{self, Lyrics, SaveError, Source, Subject};
+use rox_library::text_tags::first_name;
 use rox_net::providers::{LyricsCandidate, TrackQuery};
 use rox_playback::IcyTitle;
 
@@ -79,7 +80,7 @@ pub fn query_for(library: &Entity<Library>, key: &TrackKey, cx: &App) -> TrackQu
         .map(|m| (m.artist, m.title, m.album))
         .unwrap_or_default();
     TrackQuery {
-        artist,
+        artist: first_name(&artist).to_string(),
         title,
         album,
         duration_secs: (duration_ms > 0).then(|| duration_ms as f64 / 1000.0),

@@ -93,6 +93,12 @@ pub(super) const MIGRATIONS: &[crate::migrate::Migration] = &[
         up: |conn| conn.execute_batch(crate::links::share::SCHEMA),
         rescan: false,
     },
+    // No column of its own: the scanner reads every artist a file names.
+    crate::migrate::Migration {
+        name: "artist-lists",
+        up: |_| Ok(()),
+        rescan: true,
+    },
 ];
 
 /// The older of the file's modified date and the day it was scanned, as `intake::Chain::default`

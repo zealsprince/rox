@@ -43,7 +43,7 @@ fn ms(value: i64) -> u64 {
 }
 
 /// The keys a rollup merges a name under: the name itself, folded when `fold`, and for a genre
-/// list each of its genres once, as `listens::rollup` splits them.
+/// list each of its genres once, or an artist list each artist, as `listens::rollup` splits them.
 pub fn rollup_keys(by: Rollup, name: &str, fold: bool) -> Vec<String> {
     let key = |name: &str| {
         if fold {
@@ -54,9 +54,10 @@ pub fn rollup_keys(by: Rollup, name: &str, fold: bool) -> Vec<String> {
     };
 
     match by {
-        Rollup::Genre => {
-            let mut keys: Vec<String> = crate::genre::split(name)
-                .map(|part| key(&crate::genre::resolve(part)))
+        Rollup::Genre | Rollup::Artist => {
+            let mut keys: Vec<String> = listens::names_in(by, name)
+                .iter()
+                .map(|part| key(part))
                 .collect();
             keys.sort_unstable();
             keys.dedup();
@@ -194,9 +195,10 @@ pub fn plays_by_span(conn: &Connection, edges: &[i64]) -> rusqlite::Result<Vec<S
     }
 
     let span = span_of("played_at", edges);
+    let first = listen_time::FIRST_ARTIST;
 
     let mut stmt = conn.prepare(&format!(
-        "SELECT {span} AS span, COUNT(*), COUNT(DISTINCT lower(artist) || char(31) || lower(title))
+        "SELECT {span} AS span, COUNT(*), COUNT(DISTINCT lower({first}) || char(31) || lower(title))
          FROM listens WHERE played_at >= ?1 AND played_at < ?2
          GROUP BY span"
     ))?;
@@ -265,7 +267,7 @@ pub fn songs_by_span(conn: &Connection, edges: &[i64]) -> rusqlite::Result<Vec<S
         }
 
         let song = (
-            row.get::<_, String>(1)?.to_ascii_lowercase(),
+            crate::text_tags::first_name(&row.get::<_, String>(1)?).to_ascii_lowercase(),
             title.to_ascii_lowercase(),
         );
 
@@ -475,7 +477,7 @@ fn listens_tagged(
 }
 
 /// When each artist was last heard before `until`, unix seconds, under the name the library
-/// reads for them.
+/// reads for them. A track by several was each of them heard.
 pub fn last_heard(conn: &Connection, until: i64) -> rusqlite::Result<HashMap<String, i64>> {
     let mut stmt = conn.prepare_cached(
         "SELECT CASE WHEN t.remote_live THEN l.artist ELSE COALESCE(t.artist, l.artist) END AS name,
@@ -485,8 +487,19 @@ pub fn last_heard(conn: &Connection, until: i64) -> rusqlite::Result<HashMap<Str
          GROUP BY name",
     )?;
 
-    stmt.query_map([until], |row| Ok((row.get(0)?, row.get(1)?)))?
-        .collect()
+    let rows = stmt.query_map([until], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+    })?;
+
+    let mut out: HashMap<String, i64> = HashMap::new();
+    for row in rows {
+        let (value, at) = row?;
+        for name in listens::names_in(Rollup::Artist, &value) {
+            let last = out.entry(name).or_insert(at);
+            *last = (*last).max(at);
+        }
+    }
+    Ok(out)
 }
 
 /// The album a local track is on.

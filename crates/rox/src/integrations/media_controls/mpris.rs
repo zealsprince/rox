@@ -11,6 +11,7 @@ use super::{MediaCommand, NowPlayingMeta, PlayerOptions};
 use crate::integrations::session_bus::{self, Waiter};
 use rox_core::APP_ID;
 use rox_library::cue::TrackKey;
+use rox_library::text_tags::list_parts;
 use rox_playback::engine::LoopMode;
 use rox_playback::pace;
 
@@ -426,10 +427,14 @@ fn metadata(meta: Option<&Meta>) -> HashMap<String, Value<'static>> {
         dict.insert("mpris:artUrl".into(), Value::from(cover.clone()));
     }
     dict.insert("xesam:title".into(), Value::from(meta.title.clone()));
-    dict.insert(
-        "xesam:artist".into(),
-        Value::from(vec![meta.artist.clone()]),
-    );
+    let artists: Vec<String> = match meta.artist.contains(';') {
+        true => list_parts(&meta.artist)
+            .into_iter()
+            .map(str::to_string)
+            .collect(),
+        false => vec![meta.artist.clone()],
+    };
+    dict.insert("xesam:artist".into(), Value::from(artists));
     dict.insert("xesam:album".into(), Value::from(meta.album.clone()));
     dict
 }

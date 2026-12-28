@@ -12,6 +12,7 @@ use crate::matching::{Phase, note, open_or_focus};
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_library::cue::TrackKey;
+use rox_library::text_tags::first_name;
 use rox_net::providers::{self, ArtCandidate, TrackQuery};
 use rox_panel_kit::PlaceholderKey as _;
 use rox_panel_kit::ui::{self as settings_ui, SECTION_GAP, footer_buttons, section, window_footer};
@@ -40,7 +41,7 @@ pub fn open(library: Entity<Library>, now_art: Entity<NowPlayingArt>, key: Track
         return;
     };
 
-    let (artist, title) = (album.artist.clone(), album.title.clone());
+    let (artist, title) = (first_name(&album.artist).to_string(), album.title.clone());
     open_with(now_art, Sink::Commit(library, album), artist, title, cx);
 }
 

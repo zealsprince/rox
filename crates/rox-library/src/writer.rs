@@ -533,22 +533,34 @@ fn write_tags(
 /// `TextTag::is_list`.
 fn list_field(field: &Field) -> bool {
     match field {
-        Field::Composer => true,
+        Field::Composer
+        | Field::Artist
+        | Field::AlbumArtist
+        | Field::ArtistSort
+        | Field::AlbumArtistSort => true,
+
         Field::Text(tag) => tag.is_list(),
+
         _ => false,
     }
 }
 
 /// Whether a lofty key is the home of a list field in some format.
 pub(crate) fn list_key(key: ItemKey) -> bool {
-    key == ItemKey::Composer
-        || crate::text_tags::TextTag::SHOWN
-            .into_iter()
-            .any(|tag| tag.is_list() && tag.keys().contains(&key))
+    matches!(
+        key,
+        ItemKey::Composer
+            | ItemKey::TrackArtist
+            | ItemKey::AlbumArtist
+            | ItemKey::TrackArtistSortOrder
+            | ItemKey::AlbumArtistSortOrder
+    ) || crate::text_tags::TextTag::SHOWN
+        .into_iter()
+        .any(|tag| tag.is_list() && tag.keys().contains(&key))
 }
 
 /// A list field's names, or None where the value writes as the one string it is.
-pub(super) fn list_values<'a>(field: &Field, value: &'a str) -> Option<Vec<&'a str>> {
+pub(crate) fn list_values<'a>(field: &Field, value: &'a str) -> Option<Vec<&'a str>> {
     if !list_field(field) {
         return None;
     }
@@ -909,11 +921,12 @@ fn verify_fields(tmp: &Path, kind: FileType, changes: &[Change]) -> Result<(), S
             continue;
         }
 
-        // Several composers come back as several values, which the scanner joins.
+        // Several names come back as several values, which the scanner joins.
         if let Some(value) = change.value.as_deref()
             && list_values(&change.field, value).is_some()
+            && let Some(key) = item_key(&change.field)
         {
-            let read_back = crate::text_tags::join(generic.get_strings(ItemKey::Composer));
+            let read_back = crate::text_tags::join(generic.get_strings(key));
             let expected = text::expected(&change.field, Some(value)).unwrap_or_default();
             if read_back != expected {
                 return Err(format!(

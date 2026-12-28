@@ -20,6 +20,7 @@ use rox_library::genre;
 use rox_library::genre_suggest::{self, Suggestion};
 use rox_library::projection::Projection;
 use rox_library::store;
+use rox_library::text_tags::first_name;
 use rox_library::writer::{self, Change, Field};
 use rox_net::providers;
 use rox_panel_api::panel::{self, AppState};
@@ -400,7 +401,7 @@ impl GenreTagger {
         let (Some(projection), Some(item)) = (self.projection.as_ref(), self.subject) else {
             return;
         };
-        let artist = projection.resolve(item.row).artist.trim().to_string();
+        let artist = first_name(projection.resolve(item.row).artist.trim()).to_string();
         if artist.is_empty() {
             self.lookup_note = Some(rox_i18n::t!("tag-genres-lookup-none", artist = artist));
             cx.notify();

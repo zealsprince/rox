@@ -19,6 +19,7 @@ use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_library::cue::TrackKey;
 use rox_library::order::{Cut, Kind, Order};
 use rox_library::projection::{Projection, QUERY_FIELDS, QueryField};
+use rox_library::text_tags::names_of;
 use rox_panel_api::actions::{FocusSearch, JumpToPlaying, PickOrder, TypeAheadNext, TypeAheadPrev};
 use rox_panel_api::library_wait::{self, Face, LibraryWait};
 use rox_panel_api::order::{OrderControl, Ordered, by_listens};
@@ -1705,18 +1706,21 @@ impl ArtPanel {
                         {
                             Some(artist) => {
                                 let artist_panel = weak.clone();
-                                menu.separator().item(
-                                    PopupMenuItem::new(rox_i18n::t!("library-filter-by-artist"))
-                                        .icon(Icon::default().path(icons::MIC))
-                                        .on_click(move |_, _, cx| {
-                                            let Some(this) = artist_panel.upgrade() else {
-                                                return;
-                                            };
-                                            let artist = artist.clone();
-                                            this.update(cx, |this, cx| {
-                                                this.jump_to_query("artist", &artist, cx)
-                                            });
-                                        }),
+                                panel::names_item(
+                                    menu.separator(),
+                                    rox_i18n::t!("library-filter-by-artist"),
+                                    icons::MIC,
+                                    names_of(&artist).into_iter().map(str::to_string).collect(),
+                                    move |artist, _, cx| {
+                                        let Some(this) = artist_panel.upgrade() else {
+                                            return;
+                                        };
+                                        this.update(cx, |this, cx| {
+                                            this.jump_to_query("artist", artist, cx)
+                                        });
+                                    },
+                                    window,
+                                    cx,
                                 )
                             }
                             None => menu,

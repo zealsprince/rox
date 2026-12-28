@@ -1283,8 +1283,13 @@ fn grid(tiles: Vec<AnyElement>, columns: usize) -> Div {
 }
 
 fn scan_projection(projection: &Projection) -> HealthData {
-    let artist_unsorted: Vec<bool> = (0..projection.artists.strings.len())
-        .map(|sym| projection.artists.sort_name(sym).is_empty())
+    let artist_unsorted: Vec<bool> = (0..projection.artists.strings.len() as u32)
+        .map(|sym| {
+            let names = projection.artists.held(&sym).iter();
+            names
+                .copied()
+                .any(|name| projection.artists.sort_name(name as usize).is_empty())
+        })
         .collect();
     let mut data = HealthData::default();
     let mut tracks = 0u64;
@@ -1320,7 +1325,7 @@ fn sorted_share(table: &rox_library::projection::SymTable) -> (u64, u64) {
     let mut with = 0;
     let mut total = 0;
     for sym in 0..table.strings.len() {
-        if table.strings[sym].is_empty() {
+        if table.strings[sym].is_empty() || table.is_joined(sym as u32) {
             continue;
         }
         total += 1;

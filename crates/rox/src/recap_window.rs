@@ -29,6 +29,8 @@ use rox_core::settings::Settings;
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_library::listens::{self, NamePlays, Rollup, TrackPlays};
+use rox_library::projection::artist_has;
+use rox_library::text_tags::names_of;
 use rox_panel_api::library_read::LibraryRead;
 use rox_panel_api::panel::{self, AppState, Tone};
 use rox_panel_api::spin::{self, HOLD_BACK, Spinner};
@@ -2015,9 +2017,16 @@ fn sittings(listens: &[DayListen]) -> Vec<Sitting> {
             // First seen first, so a tie goes to whoever opened the sitting.
             let mut artists: Vec<(&str, u64)> = Vec::new();
             for listen in &run {
-                match artists.iter_mut().find(|(name, _)| *name == listen.artist) {
-                    Some(artist) => artist.1 += listen.ms,
-                    None => artists.push((&listen.artist, listen.ms)),
+                let mut names = names_of(&listen.artist);
+                if names.is_empty() {
+                    names.push("");
+                }
+
+                for name in names {
+                    match artists.iter_mut().find(|(held, _)| *held == name) {
+                        Some(artist) => artist.1 += listen.ms,
+                        None => artists.push((name, listen.ms)),
+                    }
                 }
             }
             artists.sort_by_key(|(_, ms)| std::cmp::Reverse(*ms));
@@ -2030,7 +2039,10 @@ fn sittings(listens: &[DayListen]) -> Vec<Sitting> {
                 .collect();
 
             let mut albums: Vec<String> = Vec::new();
-            for listen in run.iter().filter(|listen| listen.artist == artist) {
+            for listen in run
+                .iter()
+                .filter(|listen| artist_has(&listen.artist, artist, false))
+            {
                 if !listen.album.is_empty() && !albums.contains(&listen.album) {
                     albums.push(listen.album.clone());
                 }

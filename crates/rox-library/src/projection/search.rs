@@ -73,6 +73,28 @@ impl Projection {
             }
         }
 
+        // A name asked for on its own finds a track by several artists, once no track has that
+        // name alone.
+        if self.artists.any_joined() {
+            for row in 0..self.len() as u32 {
+                let i = row as usize;
+                let sym = self.artist[i];
+                if self.source[i] != local || !self.artists.is_joined(sym) || self.is_dead(row) {
+                    continue;
+                }
+
+                for &name in self.artists.held(&sym) {
+                    let key = (
+                        self.artists.lower[name as usize].as_str(),
+                        self.title_lower.get(i),
+                    );
+                    if let Some(slot @ None) = wanted.get_mut(&key) {
+                        *slot = Some(row);
+                    }
+                }
+            }
+        }
+
         folded
             .iter()
             .map(|pair| {

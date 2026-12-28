@@ -2164,7 +2164,8 @@ fn fold_name(name: &str) -> String {
 fn held_index(tables: [(FilterField, &[String]); 2]) -> HashMap<String, (FilterField, String)> {
     let mut index = HashMap::new();
     for (field, strings) in tables {
-        for name in strings.iter().filter(|name| !name.is_empty()) {
+        let names = strings.iter();
+        for name in names.filter(|name| !name.is_empty() && !name.contains(';')) {
             index
                 .entry(fold_name(name))
                 .or_insert_with(|| (field, name.clone()));

@@ -1722,6 +1722,7 @@ mod tests {
             sort: vec![String::new(), "Yonezu, Kenshi".to_string(), String::new()],
             sort_lower: vec![String::new(), "yonezu, kenshi".to_string(), String::new()],
             elsewhere: Vec::new(),
+            parts: Default::default(),
         };
         let mut order: Vec<usize> = (0..table.strings.len()).collect();
         order.sort_by(|&a, &b| table.sort_key(a).cmp(table.sort_key(b)));

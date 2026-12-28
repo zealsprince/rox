@@ -57,8 +57,8 @@ pub struct Builder {
 impl Builder {
     pub(super) fn new(fold: bool) -> Self {
         Builder {
-            artists: Interner::folded(fold),
-            album_artists: Interner::folded(fold),
+            artists: Interner::names(fold),
+            album_artists: Interner::names(fold),
             albums: Interner::folded(fold),
             genres: Interner::folded(fold),
             comments: Interner::folded(fold),
@@ -321,6 +321,16 @@ pub(super) fn absorb_shard(
             }
         };
         absorbed.map.push(target);
+    }
+
+    // After the loop, since a value's names can come after it in the shard.
+    for (sym, &target) in absorbed.map.iter().enumerate() {
+        if other.splits(&other.table[sym]) && !table.is_joined(target) {
+            table.link_parts(target, fold, map);
+        }
+    }
+    if table.any_joined() {
+        table.sort_joined();
     }
     absorbed
 }

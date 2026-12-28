@@ -32,7 +32,8 @@ use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_library::cue::TrackKey;
 use rox_library::order::pack_date;
-use rox_library::projection::Projection;
+use rox_library::projection::{Projection, SymTable};
+use rox_library::text_tags::paired;
 use rox_panel_api::group_head::fmt_total;
 use rox_panel_api::library_wait::{self, Face, LibraryWait};
 use rox_panel_api::panel::{self, AppState};
@@ -119,9 +120,12 @@ impl Subject {
                 .shared_album(&kept)
                 .map(|(artist, title)| Subject::Album { artist, title }),
 
-            Subject::Artist(_) => library.shared_artist(&kept).map(Subject::Artist),
+            // Several shared names leave open which of them it became.
+            Subject::Artist(_) => match library.shared_artists(&kept).as_mut_slice() {
+                [name] => Some(Subject::Artist(std::mem::take(name))),
+                _ => None,
+            },
 
-            // Several shared genres leave open which of them it became.
             Subject::Genre(_) => match library.shared_genres(&kept).as_mut_slice() {
                 [name] => Some(Subject::Genre(std::mem::take(name))),
                 _ => None,
@@ -298,11 +302,16 @@ impl Page {
                     shown == name
                         || (projection.fold && shown.to_lowercase() == name.to_lowercase())
                 };
-                let name = if same(first.album_artist) {
-                    Name::of(first.album_artist, first.album_artist_sort)
-                } else {
-                    Name::of(first.artist, first.artist_sort)
+                let row = rows[0] as usize;
+                let held = |table: &SymTable, sym: u32| {
+                    let mut names = table.held(&sym).iter().map(|&name| name as usize);
+                    names
+                        .find(|&name| same(&table.strings[name]))
+                        .map(|name| Name::of(&table.strings[name], table.sort_name(name)))
                 };
+                let name = held(&projection.album_artists, projection.album_artist[row])
+                    .or_else(|| held(&projection.artists, projection.artist[row]))
+                    .unwrap_or_else(|| Name::of(first.artist, first.artist_sort));
                 let (rows, tiles) = tiles(projection, &rows);
 
                 (rows, Body::Artist { name, tiles })
@@ -1055,7 +1064,7 @@ impl AlbumPage {
             Body::Genre(genre) => genre_view::narrowed(genre),
             _ => None,
         };
-        let artist = artist.map(|artist| self.artist_link(artist, window, cx));
+        let artist = artist.map(|artist| self.artist_links(&artist, window, cx));
 
         div()
             .flex_none()
@@ -1097,8 +1106,39 @@ impl AlbumPage {
             )
     }
 
-    fn artist_link(&self, artist: Name, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let focus = ui::control_focus("album-page-artist", window, cx);
+    /// A link for each artist of the album.
+    fn artist_links(&self, artist: &Name, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let names = match artist.text.contains(';') {
+            true => paired(&artist.text, &artist.reading)
+                .into_iter()
+                .map(|(name, reading)| Name::of(name, reading))
+                .collect(),
+            false => vec![artist.clone()],
+        };
+
+        let mut line = div().flex().flex_row().min_w_0();
+        for (ix, name) in names.into_iter().enumerate() {
+            if ix > 0 {
+                line = line.child(
+                    div()
+                        .flex_none()
+                        .text_color(palette::text_secondary())
+                        .child("; "),
+                );
+            }
+            line = line.child(self.artist_link(ix, name, window, cx));
+        }
+        line
+    }
+
+    fn artist_link(
+        &self,
+        ix: usize,
+        artist: Name,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let focus = ui::control_focus(("album-page-artist", ix), window, cx);
         let focused = focus.is_focused(window);
         let shown = artist.shown();
         let clicked = Subject::Artist(artist.text);
@@ -1107,7 +1147,7 @@ impl AlbumPage {
         // The link is as wide as the name, not as the row.
         div().flex().flex_row().min_w_0().child(
             div()
-                .id("album-page-artist")
+                .id(("album-page-artist", ix))
                 .relative()
                 .min_w_0()
                 .truncate()
@@ -1803,6 +1843,25 @@ mod tests {
         assert_eq!(artist.text, "Various Artists");
         assert!(mixed);
         assert_eq!(rows.len(), 2);
+    }
+
+    #[test]
+    fn each_artist_of_a_shared_album_has_a_page_in_their_own_name() {
+        let mut rows = [
+            track("a", "Ann; Bo", "Duets", 2001, 1, 1),
+            track("b", "Bo", "Solo", 2002, 1, 1),
+        ];
+        rows[0].artist_sort = "One, Ann; Two, Bo".into();
+        rows[0].album_artist_sort = "One, Ann; Two, Bo".into();
+
+        for (name, reading, albums) in [("Ann", "One, Ann", 1), ("Bo", "Two, Bo", 2)] {
+            let (_, page) = page(&rows, &Subject::Artist(name.into()));
+            let Some(Body::Artist { name: shown, tiles }) = page.map(|page| page.body) else {
+                panic!("an artist");
+            };
+            assert_eq!(shown, Name::of(name, reading));
+            assert_eq!(tiles.len(), albums);
+        }
     }
 
     #[test]

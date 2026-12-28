@@ -587,6 +587,17 @@ impl Cut {
             Cut::GenreTerm | Cut::Composer | Cut::Text(_) | Cut::Extra(_)
         )
     }
+
+    /// The values a cut by artist takes its names from.
+    pub(crate) fn artists(self, p: &Projection) -> Option<(&[u32], &SymTable)> {
+        match self {
+            Cut::Artist | Cut::ArtistHeading => Some((&p.album_artist, &p.album_artists)),
+
+            Cut::TrackArtist => Some((&p.artist, &p.artists)),
+
+            _ => None,
+        }
+    }
 }
 
 /// The sorts of an order a cut has values for, each with every unit's number under it.
@@ -739,6 +750,9 @@ pub struct Units {
     cut: Cut,
     /// Every unit's rows, one unit after another, each unit's in canonical order.
     rows: Arc<Vec<u32>>,
+    /// Whether `rows` is the canonical order itself: by album, and by album artist while no
+    /// track has several.
+    shares_order: bool,
     start: Vec<u32>,
     key: Vec<u64>,
     /// Which units have no name of their own. An album's two names are ranked apart, so
@@ -746,6 +760,8 @@ pub struct Units {
     nameless: Vec<bool>,
     /// The names of a `GenreTerm` or an `Extra` cut, by key.
     terms: Vec<String>,
+    /// The name each album artist heads under, by symbol, for an `ArtistHeading` cut.
+    heads: Vec<u32>,
     albums: Vec<u32>,
     date: Vec<u64>,
     /// The earliest original-or-own date of a unit's tracks.
@@ -760,6 +776,7 @@ impl Units {
         let rank = |rank: u32| placed((rank != NO_RANK).then_some(rank as u64), last);
 
         let mut terms = Vec::new();
+        let mut heads = Vec::new();
         let (rows, start, key, nameless) = match cut {
             Cut::Album => {
                 let (start, key) = runs(order, |row| {
@@ -768,6 +785,22 @@ impl Units {
                 let nameless = vec![false; key.len()];
 
                 (order.clone(), start, key, nameless)
+            }
+
+            // A track by several album artists is under each, so the canonical order's runs no
+            // longer hold the units.
+            Cut::Artist if p.album_artists.any_joined() => {
+                let ranks = p.album_artist_ranks();
+
+                gathered(
+                    order,
+                    |row, out| {
+                        let held = p.album_artists.held(&p.album_artist[row]);
+                        out.extend(held.iter().map(|&sym| sym as u64));
+                    },
+                    |key| rank(ranks[key as usize]),
+                    last,
+                )
             }
 
             Cut::Artist => {
@@ -783,11 +816,19 @@ impl Units {
 
             Cut::ArtistHeading => {
                 let artists = p.album_artist_ranks();
-                let heads = artist_heads(&p.album_artists, artists);
+                heads = artist_heads(&p.album_artists, artists);
 
                 gathered(
                     order,
-                    |row, out| out.push(heads[p.album_artist[row] as usize] as u64),
+                    |row, out| {
+                        for &sym in p.album_artists.held(&p.album_artist[row]) {
+                            let head = heads[sym as usize] as u64;
+                            // Two of a track's names can head under one.
+                            if !out.contains(&head) {
+                                out.push(head);
+                            }
+                        }
+                    },
                     |key| rank(artists[key as usize]),
                     last,
                 )
@@ -798,7 +839,10 @@ impl Units {
 
                 gathered(
                     order,
-                    |row, out| out.push(p.artist[row] as u64),
+                    |row, out| {
+                        let held = p.artists.held(&p.artist[row]);
+                        out.extend(held.iter().map(|&sym| sym as u64));
+                    },
                     |key| rank(ranks[key as usize]),
                     last,
                 )
@@ -897,11 +941,13 @@ impl Units {
 
         let mut units = Self {
             cut,
+            shares_order: Arc::ptr_eq(&rows, order),
             rows,
             start,
             key,
             nameless,
             terms,
+            heads,
             albums: Vec::new(),
             date: Vec::new(),
             original: Vec::new(),
@@ -956,6 +1002,20 @@ impl Units {
 
     pub fn kind(&self) -> Kind {
         self.cut.kind()
+    }
+
+    /// Whether a track can be in more than one of these units.
+    pub fn repeats(&self, p: &Projection) -> bool {
+        self.cut.repeats()
+            || self
+                .cut
+                .artists(p)
+                .is_some_and(|(_, names)| names.any_joined())
+    }
+
+    /// The key an artist's tracks gather under, in a cut by artist.
+    pub(crate) fn artist_key(&self, sym: u32) -> u64 {
+        self.heads.get(sym as usize).copied().unwrap_or(sym) as u64
     }
 
     pub fn len(&self) -> usize {
@@ -1021,6 +1081,21 @@ impl Units {
         let artist = p.album_artists.find(artist, p.fold)?;
         let title = p.albums.find(title, p.fold)?;
         self.keyed((artist as u64) << 32 | title as u64)
+            .or_else(|| self.album_led_by(p, artist, title))
+    }
+
+    /// The album called `title` whose first of several album artists is `artist`, which is all a
+    /// pin holds when it's older than the others in the library.
+    fn album_led_by(&self, p: &Projection, artist: u32, title: u32) -> Option<u32> {
+        if !p.album_artists.any_joined() {
+            return None;
+        }
+
+        let at = self.key.iter().position(|&key| {
+            let filed = (key >> 32) as u32;
+            key as u32 == title && p.album_artists.held(&filed)[0] == artist
+        })?;
+        Some(at as u32)
     }
 
     /// The artist called `name`, in a cut by album artist or by track artist.
@@ -1495,11 +1570,9 @@ impl Units {
     }
 
     pub fn heap_bytes(&self) -> usize {
-        // Albums and artists share the canonical order's rows.
-        let rows = match self.cut {
-            Cut::Album | Cut::Artist => 0,
-
-            _ => self.rows.capacity() * 4,
+        let rows = match self.shares_order {
+            true => 0,
+            false => self.rows.capacity() * 4,
         };
 
         rows + self.start.capacity() * 4
@@ -1510,6 +1583,7 @@ impl Units {
                 .iter()
                 .map(|term| term.capacity() + 24)
                 .sum::<usize>()
+            + self.heads.capacity() * 4
             + self.albums.capacity() * 4
             + self.date.capacity() * 8
             + self.added.capacity() * 8
@@ -1557,7 +1631,7 @@ fn artist_heads(names: &SymTable, ranks: &[u32]) -> Vec<u32> {
             .chars()
             .filter(|c| c.is_alphanumeric())
             .collect();
-        if key.is_empty() {
+        if key.is_empty() || names.is_joined(sym) {
             continue;
         }
 

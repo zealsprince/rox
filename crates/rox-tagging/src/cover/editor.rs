@@ -10,6 +10,7 @@ use gpui::{
 use rox_core::fmt::fmt_ms;
 use rox_library::art::{self, ArtSource, Cover};
 use rox_library::cue::{TrackKey, local};
+use rox_library::text_tags::first_name;
 use rox_library::writer::{self, Edit, PicChange, PicKind};
 
 use crate::matching::open_or_focus;
@@ -378,7 +379,7 @@ impl CoverEditor {
             .library
             .read(cx)
             .meta_for_key(&key)
-            .map(|m| (m.artist, m.album))
+            .map(|m| (first_name(&m.artist).to_string(), m.album))
             .unwrap_or_default();
         crate::cover::matcher::open_fill(
             self.now_art.clone(),

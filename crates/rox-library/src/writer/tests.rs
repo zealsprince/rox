@@ -3096,7 +3096,7 @@ fn m4a_keeps_repeated_atoms_apart() {
         .chain([m4a_atom(b"\xa9nam", &ilst_data(1, b"New"))])
         .collect();
     assert_eq!(crate::mp4::ilst_children(&path).unwrap(), expected);
-    assert_eq!(artists(&path), ["One", "Two"]);
+    assert_eq!(artists(&path), ["One; Two"]);
 }
 
 #[test]
@@ -3116,7 +3116,7 @@ fn m4a_moves_repeats_ahead_when_a_neighbour_cant_stay_in_place() {
         .chain([m4a_atom(b"\xa9nam", &ilst_data(1, b"New"))])
         .collect();
     assert_eq!(crate::mp4::ilst_children(&path).unwrap(), expected);
-    assert_eq!(artists(&path), ["One", "Two"]);
+    assert_eq!(artists(&path), ["One; Two"]);
 }
 
 #[test]
@@ -4540,6 +4540,190 @@ fn a_list_of_names_reads_back_joined_in_every_format() {
     }
 }
 
+const THREE_NAMES: &str = "Bladee; Ecco2k; Thaiboy Digital";
+const THREE_SORTS: &str = "Bladee; Ecco 2 K; Digital, Thaiboy";
+
+const ARTIST_FIELDS: [(Field, ItemKey); 4] = [
+    (Field::Artist, ItemKey::TrackArtist),
+    (Field::AlbumArtist, ItemKey::AlbumArtist),
+    (Field::ArtistSort, ItemKey::TrackArtistSortOrder),
+    (Field::AlbumArtistSort, ItemKey::AlbumArtistSortOrder),
+];
+
+/// What the file holds under `key`, one entry a value.
+fn values_in(path: &Path, key: ItemKey) -> Vec<String> {
+    let generic: Tag = match file_type(path).unwrap() {
+        FileType::Mpeg => parse_mpeg(path).unwrap().id3v2().cloned().unwrap().into(),
+
+        FileType::Mp4 => {
+            let ilst = parse_mp4(path).unwrap().ilst().cloned().unwrap();
+            let lists = mp4_lists(&ilst);
+            let mut generic: Tag = ilst.into();
+            restore_lists(&mut generic, &lists);
+            generic
+        }
+
+        kind @ (FileType::WavPack | FileType::Ape | FileType::Mpc) => {
+            parse_ape(path, kind).unwrap().into()
+        }
+
+        kind => super::vorbis::vorbis_comments(path, kind).unwrap().into(),
+    };
+
+    generic.get_strings(key).map(str::to_string).collect()
+}
+
+#[test]
+fn several_artists_write_a_value_each_in_every_format() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "artist-lists");
+    let text = |field: &Field| match field {
+        Field::Artist | Field::AlbumArtist => THREE_NAMES,
+        _ => THREE_SORTS,
+    };
+    let changes: Vec<Change> = ARTIST_FIELDS
+        .iter()
+        .map(|(field, _)| set(field.clone(), text(field)))
+        .collect();
+
+    for (format, path) in each_format(&dir) {
+        commit(&path, &changes).unwrap_or_else(|e| panic!("{format}: {e:?}"));
+        // An edit elsewhere leaves them be.
+        commit(&path, &[set(Field::Title, "New")]).unwrap();
+
+        let rows = read(&path).unwrap();
+        for (field, key) in &ARTIST_FIELDS {
+            let expected: Vec<&str> = text(field).split("; ").collect();
+            assert_eq!(values_in(&path, *key), expected, "{format} {field:?}");
+
+            let shown: Vec<&str> = rows
+                .iter()
+                .filter(|(f, _)| f == field)
+                .map(|(_, value)| value.as_str())
+                .collect();
+            assert_eq!(shown, [text(field)], "{format}: one row in the editor");
+        }
+
+        // Fewer names leave none of the old ones behind.
+        commit(&path, &[set(Field::Artist, "Ecco2k")]).unwrap();
+        assert_eq!(
+            values_in(&path, ItemKey::TrackArtist),
+            ["Ecco2k"],
+            "{format}"
+        );
+        commit(&path, &[clear(Field::AlbumArtist)]).unwrap();
+        assert!(
+            values_in(&path, ItemKey::AlbumArtist).is_empty(),
+            "{format}"
+        );
+    }
+}
+
+#[test]
+fn a_scan_joins_every_artist_and_leaves_a_lone_one_as_written() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "artist-scan");
+
+    // The scanner's probe passes over the bare MP4 fixture.
+    for (format, path) in each_format(&dir) {
+        if format == "m4a" {
+            continue;
+        }
+
+        commit(
+            &path,
+            &[
+                set(Field::Artist, THREE_NAMES),
+                set(Field::ArtistSort, THREE_SORTS),
+            ],
+        )
+        .unwrap();
+        let row = crate::scanner::read_one(&path).unwrap();
+        assert_eq!(row.artist, THREE_NAMES, "{format}");
+        assert_eq!(row.artist_sort, THREE_SORTS, "{format}");
+        assert_eq!(row.album_artist, THREE_NAMES, "{format}: no tag of its own");
+
+        for lone in ["Earth, Wind & Fire", "AC/DC feat. A;B"] {
+            let path = flac_with(
+                &dir,
+                "lone.flac",
+                b"rox",
+                &[format!("ARTIST={lone}").as_bytes()],
+            );
+            assert_eq!(crate::scanner::read_one(&path).unwrap().artist, lone);
+        }
+    }
+}
+
+#[test]
+fn a_second_title_or_album_outlives_an_edit_elsewhere() {
+    use lofty::TextEncoding;
+    use lofty::id3::v2::{FrameId, TextInformationFrame};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "second-values");
+    let fields = [
+        (Field::Title, "TITLE", ItemKey::TrackTitle),
+        (Field::TitleSort, "TITLESORT", ItemKey::TrackTitleSortOrder),
+        (Field::Album, "ALBUM", ItemKey::AlbumTitle),
+        (Field::AlbumSort, "ALBUMSORT", ItemKey::AlbumTitleSortOrder),
+        (Field::Comment, "COMMENT", ItemKey::Comment),
+    ];
+
+    let comments: Vec<String> = fields
+        .iter()
+        .flat_map(|(_, name, _)| [format!("{name}=One"), format!("{name}=Two")])
+        .collect();
+    let raw: Vec<&[u8]> = comments.iter().map(|line| line.as_bytes()).collect();
+    let flac = flac_with(&dir, "two.flac", b"rox", &raw);
+
+    let mp3 = mp3_file(&dir, "two.mp3");
+    let mut tag = lofty::id3::v2::Id3v2Tag::new();
+    for id in ["TIT2", "TSOT", "TALB", "TSOA"] {
+        tag.insert(Frame::Text(TextInformationFrame::new(
+            FrameId::new(id).unwrap(),
+            TextEncoding::UTF8,
+            "One\0Two",
+        )));
+    }
+    tag.save_to_path(&mp3, WriteOptions::default()).unwrap();
+
+    for (path, count) in [(flac, 5), (mp3, 4)] {
+        commit(
+            &path,
+            &[set(Field::Year, "2001"), set(Field::Artist, "Ann; Bo")],
+        )
+        .unwrap();
+        for (field, _, key) in &fields[..count] {
+            assert_eq!(values_in(&path, *key), ["One", "Two"], "{path:?} {field:?}");
+        }
+    }
+}
+
+#[test]
+fn an_id3v23_file_takes_and_gives_every_artist() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "id3v23-artists");
+    let mp3 = mp3_file(&dir, "track.mp3");
+    commit(&mp3, &[set(Field::Artist, THREE_NAMES)]).unwrap();
+    {
+        let mut source = crate::tag_source::open(&mp3).unwrap();
+        let mpeg = MpegFile::read_from(&mut source, parse_opts()).unwrap();
+        let mut file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&mp3)
+            .unwrap();
+        mpeg.save_to(&mut file, WriteOptions::default().use_id3v23(true))
+            .unwrap();
+    }
+    assert_eq!(plain_frames(&mp3).0, 3);
+    assert_eq!(crate::scanner::read_one(&mp3).unwrap().artist, THREE_NAMES);
+
+    commit(&mp3, &[set(Field::Artist, "Bladee; Ecco2k")]).unwrap();
+    assert_eq!(values_in(&mp3, ItemKey::TrackArtist), ["Bladee", "Ecco2k"]);
+}
+
 #[test]
 fn vorbis_comments_take_one_comment_per_name() {
     let tmp = tempfile::tempdir().unwrap();
@@ -4893,4 +5077,28 @@ fn a_cover_leaves_the_frames_of_a_cut_mp3_as_stored() {
     let written = fs::read(&path).unwrap();
     assert!(written.windows(6).any(|body| body == b"\x002/17\0"));
     assert!(written.ends_with(&mpeg_audio()));
+}
+
+#[test]
+fn a_slash_in_an_old_mp3_tag_is_part_of_the_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "id3v23-slash");
+    let mp3 = mp3_file(&dir, "track.mp3");
+    commit(&mp3, &[set(Field::Artist, "AC/DC")]).unwrap();
+    {
+        let mut source = crate::tag_source::open(&mp3).unwrap();
+        let mpeg = MpegFile::read_from(&mut source, parse_opts()).unwrap();
+        let mut file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&mp3)
+            .unwrap();
+        mpeg.save_to(&mut file, WriteOptions::default().use_id3v23(true))
+            .unwrap();
+    }
+    assert_eq!(plain_frames(&mp3).0, 3);
+    assert_eq!(crate::scanner::read_one(&mp3).unwrap().artist, "AC/DC");
+
+    commit(&mp3, &[set(Field::Title, "Thunderstruck")]).unwrap();
+    assert_eq!(values_in(&mp3, ItemKey::TrackArtist), ["AC/DC"]);
 }

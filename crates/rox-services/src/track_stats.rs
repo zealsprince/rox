@@ -5,6 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use rox_core::settings::artists_dir;
+use rox_library::text_tags::first_name;
 use rox_net::providers::{self, lastfm::TrackStats};
 
 const TTL_SECS: u64 = 7 * 24 * 60 * 60;
@@ -65,7 +66,7 @@ pub fn get(
     album: &str,
     username: &str,
 ) -> Result<Option<TrackStats>, String> {
-    let (artist, title) = (artist.trim(), title.trim());
+    let (artist, title) = (first_name(artist.trim()), title.trim());
     if artist.is_empty() || title.is_empty() {
         return Ok(None);
     }

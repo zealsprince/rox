@@ -107,8 +107,8 @@ pub fn backlog(projection: &Projection, stale: &Stale) -> Backlog {
             || rox_romanize::has_kana(&projection.album_artists.strings[album_artist as usize])
             || rox_romanize::has_kana(&projection.albums.strings[album as usize]);
         if reads_japanese {
-            japanese_artists.insert(artist);
-            japanese_album_artists.insert(album_artist);
+            japanese_artists.extend(projection.artists.held(&artist));
+            japanese_album_artists.extend(projection.album_artists.held(&album_artist));
             japanese_albums.insert(album);
             japanese_titles.insert(title);
         }
@@ -184,7 +184,7 @@ fn collect(
 ) {
     for sym in 0..table.strings.len() {
         let name = &table.strings[sym];
-        if name.is_empty() {
+        if name.is_empty() || table.is_joined(sym as u32) {
             continue;
         }
 
@@ -446,6 +446,7 @@ mod tests {
             sort,
             sort_lower,
             elsewhere: Vec::new(),
+            parts: Default::default(),
         }
     }
 

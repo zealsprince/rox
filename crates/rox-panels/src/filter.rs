@@ -1902,7 +1902,16 @@ fn column_values(
         }
         _ => {
             let (column, table) = sym_source(projection, kind);
-            let counts = rows.count_with(table.strings.len(), |i| column[i] as usize);
+            let mut counts = rows.count_with(table.strings.len(), |i| column[i] as usize);
+            // A track by several artists counts for each of them.
+            if table.any_joined() {
+                for sym in (0..counts.len() as u32).filter(|&sym| table.is_joined(sym)) {
+                    let shared = std::mem::take(&mut counts[sym as usize]);
+                    for &name in table.held(&sym) {
+                        counts[name as usize] += shared;
+                    }
+                }
+            }
             let mut syms: Vec<u32> = (0..counts.len() as u32)
                 .filter(|&sym| counts[sym as usize] > 0)
                 .collect();
@@ -2185,6 +2194,22 @@ mod tests {
         assert_eq!(read(&artists), vec![("A".into(), 1), ("B".into(), 1)]);
         let (years, _) = column_values(&p, ColumnKind::Year, &all, &[]);
         assert_eq!(read(&years), vec![("1999".into(), 1), ("2001".into(), 1)]);
+    }
+
+    #[test]
+    fn a_track_by_several_artists_counts_for_each_and_the_list_is_no_row() {
+        let p = projection(&[
+            track("/m/1.flac", "Ann; Bo", 1999),
+            track("/m/2.flac", "Bo", 2001),
+        ]);
+        let all = RowSet::All(&p);
+        let (artists, _) = column_values(&p, ColumnKind::Artist, &all, &[]);
+        assert_eq!(read(&artists), vec![("Ann".into(), 1), ("Bo".into(), 2)]);
+
+        let mut filter = FilterSet::default();
+        filter.toggle(FilterField::Artist, "Ann");
+        let columns = build_columns(&p, &[ColumnKind::Artist, ColumnKind::Year], "", &filter);
+        assert_eq!(read(&columns[1].0), vec![("1999".into(), 1)]);
     }
 
     #[test]

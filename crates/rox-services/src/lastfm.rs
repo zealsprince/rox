@@ -6,6 +6,7 @@ use gpui::{Context, Entity, EventEmitter, SharedString, Subscription};
 use rox_library::cue::{Origin, PLUGIN_PREFIX, TrackKey};
 use rox_library::listen_time::Context as ListenContext;
 use rox_library::store::TrackMeta;
+use rox_library::text_tags::first_name;
 use rox_playback::IcyTitle;
 
 use rox_core::settings::{self, Lastfm, LastfmSession, PluginRecord, Settings, clamp_threshold};
@@ -859,7 +860,7 @@ impl Scrobbler {
         let mut params = BTreeMap::new();
         params.insert("api_key".to_string(), self.api_key().to_string());
         params.insert("sk".to_string(), self.session_key());
-        params.insert("artist".to_string(), key.0.clone());
+        params.insert("artist".to_string(), first_name(&key.0).to_string());
         params.insert("track".to_string(), key.1.clone());
         Some(LoveSend {
             method: if love.on {
@@ -1212,7 +1213,7 @@ impl Scrobbler {
         let mut params = BTreeMap::new();
         params.insert("api_key".to_string(), self.api_key().to_string());
         params.insert("sk".to_string(), self.session_key());
-        params.insert("artist".to_string(), meta.artist.clone());
+        params.insert("artist".to_string(), first_name(&meta.artist).to_string());
         params.insert("track".to_string(), meta.title.clone());
         if !meta.album.is_empty() {
             params.insert("album".to_string(), meta.album.clone());

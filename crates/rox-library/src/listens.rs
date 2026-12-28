@@ -30,6 +30,15 @@ pub const ORIGIN_ESTIMATE: &str = "estimate";
 
 const KEY: &str = "CASE WHEN t.sub = 0 THEN t.path ELSE t.path || '#' || t.sub END";
 
+/// Whether a track's artist is the one a snapshot was taken under. A snapshot older than the
+/// track's further artists holds the first alone.
+pub(crate) fn artist_matches(track: &str, held: &str) -> String {
+    format!(
+        "({track} = {held}
+          OR ({held} <> '' AND substr({track}, 1, length({held}) + 2) = {held} || '; '))"
+    )
+}
+
 fn dangling(table: &str) -> String {
     format!("NOT EXISTS (SELECT 1 FROM tracks x WHERE x.id = {table}.track_id)")
 }
@@ -96,20 +105,25 @@ pub(crate) fn relink(conn: &Connection, table: &str) -> rusqlite::Result<Option<
         ),
     )?;
 
+    let held = format!("{table}.artist");
+    let (by_t, by_c) = (
+        artist_matches("t.artist", &held),
+        artist_matches("c.artist", &held),
+    );
     let by_tags = update_if_any(
         conn,
         table,
         &format!(
             "UPDATE {table} SET (track_id, path, source) = (
              SELECT t.id, t.path, t.source FROM tracks t WHERE t.source = 'local'
-               AND t.title = {table}.title AND t.artist = {table}.artist
+               AND t.title = {table}.title AND {by_t}
                AND t.album = {table}.album)"
         ),
         &format!(
             "{dangling}
                AND NOT ({table}.title = '' AND {table}.artist = '' AND {table}.album = '')
                AND (SELECT COUNT(*) FROM tracks c WHERE c.source = 'local'
-                    AND c.title = {table}.title AND c.artist = {table}.artist
+                    AND c.title = {table}.title AND {by_c}
                     AND c.album = {table}.album) = 1"
         ),
     )?;
@@ -810,10 +824,10 @@ pub(crate) fn rollup_columns(by: Rollup) -> (&'static str, &'static str) {
     (column, sub)
 }
 
-/// How many groups the query keeps. Folded names and split genres merge afterwards, so those
-/// need every group.
+/// How many groups the query keeps. Folded names, and the split genres and artists, merge
+/// afterwards, so those need every group.
 pub(crate) fn rollup_clip(by: Rollup, limit: usize, fold: bool) -> i64 {
-    if fold || matches!(by, Rollup::Genre) {
+    if fold || splits(by) {
         i64::MAX
     } else {
         limit as i64
@@ -829,7 +843,33 @@ pub(crate) fn name_plays_row(row: &rusqlite::Row) -> rusqlite::Result<NamePlays>
     })
 }
 
-/// Folds names that differ only by case, when `fold`, and splits a genre list into its genres,
+/// Whether a value of the rollup's column can hold several names.
+fn splits(by: Rollup) -> bool {
+    matches!(by, Rollup::Genre | Rollup::Artist)
+}
+
+/// The names a rollup files a value under: each genre of a genre list and each artist of an
+/// artist list, once.
+pub(crate) fn names_in(by: Rollup, value: &str) -> Vec<String> {
+    match by {
+        Rollup::Genre => crate::genre::split(value)
+            .map(crate::genre::resolve)
+            .collect(),
+
+        Rollup::Artist if value.contains(';') => {
+            let names = crate::text_tags::list_parts(value);
+
+            match names.is_empty() {
+                true => vec![value.to_string()],
+                false => names.into_iter().map(str::to_string).collect(),
+            }
+        }
+
+        _ => vec![value.to_string()],
+    }
+}
+
+/// Folds names that differ only by case, when `fold`, and splits a list into its names,
 /// then keeps the `limit` biggest. Each group's `plays` can be any amount that adds up.
 pub(crate) fn merge_rollup(
     by: Rollup,
@@ -837,7 +877,7 @@ pub(crate) fn merge_rollup(
     limit: usize,
     fold: bool,
 ) -> Vec<NamePlays> {
-    if !(fold || matches!(by, Rollup::Genre)) {
+    if !(fold || splits(by)) {
         return groups;
     }
 
@@ -871,23 +911,21 @@ pub(crate) fn merge_rollup(
         }
     };
     for group in &groups {
-        match by {
-            Rollup::Genre => {
-                let mut parts: Vec<String> = crate::genre::split(&group.name)
-                    .map(crate::genre::resolve)
-                    .collect();
-                if fold {
-                    parts.sort_unstable_by_key(|p| p.to_lowercase());
-                    parts.dedup_by(|a, b| a.to_lowercase() == b.to_lowercase());
-                } else {
-                    parts.sort_unstable();
-                    parts.dedup();
-                }
-                for part in parts {
-                    tally(&part, "", group.plays, &group.art);
-                }
-            }
-            _ => tally(&group.name, &group.sub, group.plays, &group.art),
+        if !splits(by) {
+            tally(&group.name, &group.sub, group.plays, &group.art);
+            continue;
+        }
+
+        let mut parts = names_in(by, &group.name);
+        if fold {
+            parts.sort_unstable_by_key(|p| p.to_lowercase());
+            parts.dedup_by(|a, b| a.to_lowercase() == b.to_lowercase());
+        } else {
+            parts.sort_unstable();
+            parts.dedup();
+        }
+        for part in parts {
+            tally(&part, "", group.plays, &group.art);
         }
     }
     let mut out: Vec<NamePlays> = merged
@@ -1007,12 +1045,16 @@ fn ids_for_name_in(
         Rollup::Genre => "genre",
     };
 
-    if fold || matches!(by, Rollup::Genre) {
+    if fold || splits(by) {
+        // An artist written as asked for is the name itself or on a list, so the rest stay out
+        // of the sort.
+        let exact = !fold && matches!(by, Rollup::Artist);
         let mut stmt = conn.prepare_cached(&format!(
-            "SELECT id, {column} FROM tracks WHERE source = ?1
+            "SELECT id, {column} FROM tracks
+              WHERE source = ?1 AND (NOT ?2 OR {column} = ?3 OR instr({column}, ';') > 0)
              ORDER BY album_artist, album, disc_no, track_no"
         ))?;
-        let rows = stmt.query_map([source], |row| {
+        let rows = stmt.query_map(rusqlite::params![source, exact, name], |row| {
             Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
         })?;
         let mut out = Vec::new();
@@ -1020,6 +1062,7 @@ fn ids_for_name_in(
             let (id, value) = row?;
             let hit = match by {
                 Rollup::Genre => crate::genre::has(&value, name, fold),
+                Rollup::Artist => crate::projection::artist_has(&value, name, fold),
                 _ => crate::value_eq(&value, name, fold),
             };
             if hit {
@@ -1120,6 +1163,86 @@ mod tests {
     use super::*;
     use crate::projection::SortKey;
     use crate::{TrackRow, store};
+
+    #[test]
+    fn a_track_by_several_artists_counts_for_each() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        store::init_schema(&conn).unwrap();
+        store::insert_batch(
+            &mut conn,
+            &[
+                track("/m/1.mp3", "Duet", "Ann; Bo", "One", "rock"),
+                track("/m/2.mp3", "Solo", "Bo", "Two", "rock"),
+            ],
+        )
+        .unwrap();
+        for (id, at, title, artist) in [
+            (1, 10, "Duet", "Ann"),
+            (1, 20, "Duet", "Ann; Bo"),
+            (2, 30, "Solo", "Bo"),
+        ] {
+            conn.execute(
+                "INSERT INTO listens (track_id, played_at, title, artist, album, genre)
+                 VALUES (?1, ?2, ?3, ?4, '', '')",
+                rusqlite::params![id, at, title, artist],
+            )
+            .unwrap();
+        }
+
+        for fold in [false, true] {
+            let top = rollup(&conn, Rollup::Artist, 0, i64::MAX, 1, fold).unwrap();
+            let named: Vec<(&str, u64)> = top
+                .iter()
+                .map(|row| (row.name.as_str(), row.plays))
+                .collect();
+            assert_eq!(named, [("Bo", 3)], "the limit is on names");
+
+            let mut ids = ids_for_name(&conn, Rollup::Artist, "Bo", 10, fold).unwrap();
+            ids.sort_unstable();
+            assert_eq!(ids, [1, 2]);
+            assert_eq!(
+                ids_for_name(&conn, Rollup::Artist, "Ann", 10, fold).unwrap(),
+                [1]
+            );
+        }
+
+        let first = crate::listen_time::first_heard(&conn, 15, 40, 5).unwrap();
+        assert_eq!(
+            first.songs, 1,
+            "the duet is the song it was under Ann alone"
+        );
+        assert_eq!(first.artists, 0, "Bo was on it already");
+    }
+
+    #[test]
+    fn a_moved_file_that_gained_artists_keeps_its_listens() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        store::init_schema(&conn).unwrap();
+        store::insert_batch(
+            &mut conn,
+            &[
+                track("/new/1.mp3", "Duet", "Ann; Bo", "One", "rock"),
+                track("/new/2.mp3", "Other", "Anna; Bo", "One", "rock"),
+            ],
+        )
+        .unwrap();
+        conn.execute_batch(
+            "INSERT INTO listens (track_id, played_at, title, artist, album, genre)
+             VALUES (90, 1, 'Duet', 'Ann', 'One', ''), (91, 2, 'Other', 'Ann', 'One', '')",
+        )
+        .unwrap();
+
+        reattach(&conn).unwrap();
+
+        let ids: Vec<i64> = conn
+            .prepare("SELECT track_id FROM listens ORDER BY played_at")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(ids, [1, 91], "Ann is no part of Anna");
+    }
 
     #[test]
     fn a_decade_holds_its_tracks_by_original_year_first() {

@@ -113,6 +113,48 @@ fn split_picks(
         Some(tag) => (QueryField::Text(tag), FilterField::of_text(tag)?),
         None => (QueryField::Composer, FilterField::Composer),
     };
+    let wanted = wanted_names(projection, query_field, filter_field, query, filter)?;
+
+    Some(
+        split_names(projection, kind)?
+            .names
+            .iter()
+            .map(|name| wanted(name))
+            .collect(),
+    )
+}
+
+/// As `split_picks` for a cut by artist: the keys of the units it singles out.
+fn artist_picks(
+    projection: &Projection,
+    units: &Units,
+    names: &SymTable,
+    query: &str,
+    filter: &FilterSet,
+) -> Option<HashSet<u64>> {
+    let (query_field, filter_field) = match units.cut() {
+        Cut::TrackArtist => (QueryField::Artist, FilterField::Artist),
+        _ => (QueryField::AlbumArtist, FilterField::AlbumArtist),
+    };
+    let wanted = wanted_names(projection, query_field, filter_field, query, filter)?;
+
+    Some(
+        (0..names.strings.len() as u32)
+            .filter(|&sym| !names.is_joined(sym) && wanted(&names.strings[sym as usize]))
+            .map(|sym| units.artist_key(sym))
+            .collect(),
+    )
+}
+
+/// The test on a single name a search or a filter on these fields makes, `None` when neither
+/// names one.
+fn wanted_names<'a>(
+    projection: &Projection,
+    query_field: QueryField,
+    filter_field: FilterField,
+    query: &str,
+    filter: &'a FilterSet,
+) -> Option<impl Fn(&str) -> bool + 'a> {
     let pins: Vec<String> = crate::projection::parse_query(query)
         .into_iter()
         .filter(|term| term.field == Some(query_field) && term.mode == TermMode::Match)
@@ -128,26 +170,16 @@ fn split_picks(
         return None;
     }
 
-    let wanted = |name: &String| {
+    let fold = projection.fold;
+    Some(move |name: &str| {
         let pinned = pins.is_empty() || {
             let folded = crate::fold::fold(name);
             pins.iter().any(|pin| folded.contains(pin.as_str()))
         };
-        let picked = picks.is_empty()
-            || picks
-                .iter()
-                .any(|pick| crate::value_eq(name, pick, projection.fold));
+        let picked = picks.is_empty() || picks.iter().any(|pick| crate::value_eq(name, pick, fold));
 
         pinned && picked
-    };
-
-    Some(
-        split_names(projection, kind)?
-            .names
-            .iter()
-            .map(wanted)
-            .collect(),
-    )
+    })
 }
 
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
@@ -420,17 +452,39 @@ fn grouped(
     };
     let taken = |row: u32| hit.as_ref().is_none_or(|hit| hit[row as usize]);
 
+    let repeats = units.repeats(projection);
+
     // Under a search or a filter that singles composers or a tag's values out, a track shows
-    // under those alone. A pin can match across the "; " joining two names, and then no
-    // single name holds it: that track matched all the same, so it keeps every place.
+    // under those alone, and so for a track's several artists. A pin can match across the "; "
+    // joining two names, and then no single name holds it: that track matched all the same, so
+    // it keeps every place.
     let split = matches!(units.cut(), Cut::Composer | Cut::Text(_)).then(|| units.kind());
     let picks = split.and_then(|kind| {
         let picks = split_picks(projection, kind, spec.query, spec.filter)?;
         Some((kind, split_names(projection, kind)?, picks))
     });
 
-    let (rows, mut runs) = match &picks {
-        Some((kind, names, picks)) => {
+    let artist_picks = units
+        .cut()
+        .artists(projection)
+        .filter(|_| repeats)
+        .and_then(|(column, names)| {
+            let picks = artist_picks(projection, units, names, spec.query, spec.filter)?;
+            Some((column, names, picks))
+        });
+
+    let (rows, mut runs) = match (&picks, &artist_picks) {
+        (_, Some((column, names, picks))) => units.cut_where(|unit, row| {
+            let held = names.held(&column[row as usize]);
+
+            taken(row)
+                && (picks.contains(&units.key(unit))
+                    || !held
+                        .iter()
+                        .any(|&sym| picks.contains(&units.artist_key(sym))))
+        }),
+
+        (Some((kind, names, picks)), None) => {
             let kind = *kind;
             let held = |row: u32| &names.of[split_sym(projection, kind, row as usize) as usize];
 
@@ -441,11 +495,10 @@ fn grouped(
             })
         }
 
-        None => units.cut_rows(hit.as_deref()),
+        (None, None) => units.cut_rows(hit.as_deref()),
     };
 
-    let repeats =
-        units.cut().repeats() && rows.len() > order.iter().filter(|&&row| taken(row)).count();
+    let repeats = repeats && rows.len() > order.iter().filter(|&&row| taken(row)).count();
 
     let rows = if grouping.order.is_base() && spec.tracks.is_base() {
         rows
@@ -1012,7 +1065,7 @@ mod tests {
         let tagged =
             |path: &str, artist: &str| track(path, artist, path, 0, 1, 0, "flac", 900, 44100, 16);
         let shelf = Shelf::of(projection(&[
-            tagged("/m/1.flac", "Alpha; Beta"),
+            tagged("/m/1.flac", "Alpha: Beta"),
             tagged("/m/2.flac", "alpha, beta"),
             tagged("/m/3.flac", "Alpha/Beta"),
             tagged("/m/4.flac", "Alpha Bet"),
@@ -1049,6 +1102,80 @@ mod tests {
             .map(|group| keys.collapsed(group.key))
             .collect();
         assert_eq!(collapsed, [false, false, false, true, false]);
+    }
+
+    fn duets() -> Projection {
+        let by = |path: &str, artist: &str, title: &str, no: u16| {
+            shaped(path, artist, "Record", title, "", 2020, "", no)
+        };
+
+        projection(&[
+            by("/m/1.flac", "Ann; Bo", "Duet", 1),
+            by("/m/2.flac", "Ann; Bo", "Encore", 2),
+            by("/m/3.flac", "Bo", "Solo", 1),
+        ])
+    }
+
+    #[test]
+    fn a_track_by_two_artists_is_under_both_and_its_album_stays_whole() {
+        let shelf = Shelf::of(duets());
+
+        let artists = shelf.view(&shelf.spec(Some(shelf.grouping(Kind::Artist, 1))));
+        assert!(artists.repeats);
+        assert_eq!(
+            named(&shelf.laid(Kind::Artist, &artists)),
+            [
+                ("Ann", vec!["Duet", "Encore"]),
+                ("Bo", vec!["Duet", "Encore", "Solo"]),
+            ],
+        );
+
+        for cut in [Cut::Artist, Cut::TrackArtist] {
+            let units = shelf.index.units(&shelf.p, cut);
+            let names: Vec<&str> = (0..units.len() as u32)
+                .map(|unit| units.name(&shelf.p, unit))
+                .collect();
+            assert_eq!(names, ["Ann", "Bo"], "{cut:?}");
+
+            let bo = units.artist(&shelf.p, "Bo").unwrap();
+            assert_eq!(units.rows(bo).len(), 3, "{cut:?}");
+            assert_eq!(units.albums(bo), 2, "{cut:?}");
+        }
+
+        let albums = shelf.index.units(&shelf.p, Cut::Album);
+        assert_eq!(albums.len(), 2, "one for the pair and one for Bo alone");
+        let shared = albums.album(&shelf.p, "Ann; Bo", "Record").unwrap();
+        assert_eq!(albums.rows(shared).len(), 2);
+        assert_eq!(albums.album(&shelf.p, "Ann", "Record"), Some(shared));
+        assert_ne!(albums.album(&shelf.p, "Bo", "Record"), Some(shared));
+    }
+
+    #[test]
+    fn a_picked_album_artist_shows_a_shared_track_under_that_one_alone() {
+        let shelf = Shelf::of(duets());
+        let bo = FilterSet {
+            fields: vec![(FilterField::AlbumArtist, vec!["Bo".into()])],
+            ids: None,
+        };
+        let view = shelf.view(&ViewSpec {
+            filter: &bo,
+            ..shelf.spec(Some(shelf.grouping(Kind::Artist, 1)))
+        });
+
+        assert!(!view.repeats);
+        assert_eq!(
+            named(&shelf.laid(Kind::Artist, &view)),
+            [("Bo", vec!["Duet", "Encore", "Solo"])],
+        );
+
+        let searched = shelf.view(&ViewSpec {
+            query: "albumartist:ann",
+            ..shelf.spec(Some(shelf.grouping(Kind::Artist, 1)))
+        });
+        assert_eq!(
+            named(&shelf.laid(Kind::Artist, &searched)),
+            [("Ann", vec!["Duet", "Encore"])],
+        );
     }
 
     #[test]

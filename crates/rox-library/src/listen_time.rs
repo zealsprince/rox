@@ -5,6 +5,8 @@
 //! rox's own from before the table existed. Those count at their track's length when read, so
 //! clearing or pruning `listens` needs nothing done here.
 
+use std::collections::HashMap;
+
 use rusqlite::Connection;
 
 use crate::listen_scope::{self, Artists};
@@ -309,9 +311,24 @@ const SEEN: &str = "SELECT played_at AS at, title, artist FROM listens
      UNION ALL
      SELECT hour, title, artist FROM listen_time_hourly";
 
-/// What in `[since, until)` was heard for the first time ever. A song is its artist and title
-/// and an artist is its name, both ignoring case, so a relinked or rescanned file isn't new
-/// again. A station's untitled stretch names nothing.
+/// The first name in `artist`, as `text_tags::first_name` reads one. A song goes by it, so a
+/// file whose further artists were read later is the song it was.
+pub(crate) const FIRST_ARTIST: &str =
+    "CASE WHEN instr(artist, ';') > 1 THEN rtrim(substr(artist, 1, instr(artist, ';') - 1))
+          ELSE artist END";
+
+/// The sightings of the artists a track has gained since it was heard.
+const SEEN_SINCE: &str = "SELECT l.played_at AS at, t.artist FROM tracks t
+       JOIN listens l ON l.track_id = t.id
+      WHERE instr(t.artist, ';') > 0 AND t.artist <> l.artist
+     UNION ALL
+     SELECT h.hour, t.artist FROM tracks t
+       JOIN listen_time_hourly h ON h.track_id = t.id
+      WHERE instr(t.artist, ';') > 0 AND t.artist <> h.artist";
+
+/// What in `[since, until)` was heard for the first time ever. A song is its first artist and
+/// title and an artist is its name, both ignoring case, so a relinked or rescanned file isn't
+/// new again. A station's untitled stretch names nothing.
 pub fn first_heard(
     conn: &Connection,
     since: i64,
@@ -323,48 +340,65 @@ pub fn first_heard(
             "SELECT COUNT(*) FROM (
                  SELECT MIN(at) AS first FROM ({SEEN})
                   WHERE title <> ''
-                  GROUP BY lower(artist), lower(title))
+                  GROUP BY lower({FIRST_ARTIST}), lower(title))
               WHERE first >= ?1 AND first < ?2"
         ))?
         .query_row([since, until], |row| row.get::<_, i64>(0))?;
 
-    let artists = conn
-        .prepare_cached(&format!(
-            "SELECT COUNT(*) FROM (
-                 SELECT MIN(at) AS first FROM ({SEEN})
-                  WHERE artist <> ''
-                  GROUP BY lower(artist))
-              WHERE first >= ?1 AND first < ?2"
-        ))?
-        .query_row([since, until], |row| row.get::<_, i64>(0))?;
+    // Split here, since SQLite can't: when each artist was first heard, by folded name.
+    let mut first: HashMap<String, i64> = HashMap::new();
+    {
+        let mut stmt = conn.prepare_cached(&format!(
+            "SELECT artist, MIN(at) FROM ({SEEN}) WHERE artist <> '' GROUP BY artist
+             UNION ALL
+             SELECT artist, MIN(at) FROM ({SEEN_SINCE}) GROUP BY artist"
+        ))?;
+        let mut rows = stmt.query([])?;
+
+        while let Some(row) = rows.next()? {
+            let (value, at): (String, i64) = (row.get(0)?, row.get(1)?);
+            for name in listens::names_in(Rollup::Artist, &value) {
+                let seen = first.entry(name.to_ascii_lowercase()).or_insert(at);
+                *seen = (*seen).min(at);
+            }
+        }
+    }
+    first.retain(|_, at| (since..until).contains(at));
 
     let mut stmt = conn.prepare_cached(&format!(
-        "WITH new AS (
-             SELECT lower(artist) AS who FROM ({SEEN})
-              WHERE artist <> ''
-              GROUP BY who
-             HAVING MIN(at) >= ?1 AND MIN(at) < ?2)
-         SELECT MIN(l.artist), SUM(l.ms) AS spent
-           FROM ({SPENT}) l JOIN new ON new.who = lower(l.artist)
-          GROUP BY lower(l.artist)
-         HAVING spent > 0
-          ORDER BY spent DESC, MIN(l.artist) LIMIT ?5"
+        "SELECT l.artist, SUM(l.ms) AS spent FROM ({SPENT}) l
+          WHERE l.artist <> ''
+          GROUP BY l.artist
+         HAVING spent > 0"
     ))?;
-
-    let mut params = spent_params(since, until, began(conn)?).to_vec();
-    params.push((limit as i64).into());
-
-    let rows = stmt.query_map(rusqlite::params_from_iter(params), |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, i64>(1)?.max(0) as u64,
-        ))
+    let rows = stmt.query_map(spent_params(since, until, began(conn)?), |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
     })?;
+
+    let mut spent: HashMap<String, (String, u64)> = HashMap::new();
+    for row in rows {
+        let (value, ms) = row?;
+        for name in listens::names_in(Rollup::Artist, &value) {
+            let key = name.to_ascii_lowercase();
+            if !first.contains_key(&key) {
+                continue;
+            }
+
+            let (shown, sum) = spent.entry(key).or_insert_with(|| (name.clone(), 0));
+            *sum += ms.max(0) as u64;
+            if name < *shown {
+                *shown = name;
+            }
+        }
+    }
+    let mut top_artists: Vec<(String, u64)> = spent.into_values().collect();
+    top_artists.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    top_artists.truncate(limit);
 
     Ok(FirstHeard {
         songs: songs.max(0) as u64,
-        artists: artists.max(0) as u64,
-        top_artists: rows.collect::<Result<_, _>>()?,
+        artists: first.len() as u64,
+        top_artists,
     })
 }
 

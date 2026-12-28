@@ -3,11 +3,14 @@ use std::path::Path;
 
 use rusqlite::{Connection, params};
 
+use crate::text_tags::{list_parts, paired};
+
 pub const VARIOUS_ARTISTS: &str = "Various Artists";
 
 struct Member {
     id: i64,
     artist: String,
+    artist_sort: String,
     album_artist: String,
     settled: bool,
     /// The file's own compilation tag, None when it has none.
@@ -46,9 +49,58 @@ fn is_compilation(album: &str, members: &[Member]) -> bool {
         return false;
     }
 
-    !artists
+    shared(&artists).is_none()
+}
+
+/// The first name every one of these folded credits holds.
+fn shared(credit: &[String]) -> Option<&str> {
+    credit
         .iter()
-        .any(|name| artists.iter().all(|credit| credits(credit, name)))
+        .flat_map(|one| list_parts(one))
+        .find(|name| credit.iter().all(|credit| credits(credit, name)))
+}
+
+/// What the tracks of a folder's album that name no album artist go under, where some track is
+/// by several artists: the artist every track shares, or each track's own first. Under its
+/// whole list a track with a guest would leave the album. `None` where the tracks name the same
+/// artists, so the album is by all of them.
+fn led_by(album: &str, members: &[Member]) -> Option<Vec<(String, String)>> {
+    if album.is_empty()
+        || !members.iter().any(|m| m.artist.contains(';'))
+        || !members.iter().all(Member::borrowed)
+        || members.iter().all(|m| m.artist == members[0].artist)
+    {
+        return None;
+    }
+
+    let credit: Vec<String> = members
+        .iter()
+        .map(|m| m.artist.to_lowercase())
+        .filter(|a| !a.is_empty())
+        .collect();
+    let shared = shared(&credit);
+
+    Some(
+        members
+            .iter()
+            .map(|m| {
+                if !m.artist.contains(';') {
+                    return (m.artist.clone(), m.artist_sort.clone());
+                }
+
+                let names = paired(&m.artist, &m.artist_sort);
+                let lead = names
+                    .iter()
+                    .find(|(name, _)| shared.is_some_and(|shared| name.to_lowercase() == shared))
+                    .or(names.first());
+
+                match lead {
+                    Some((name, sort)) => (name.to_string(), sort.to_string()),
+                    None => (m.artist.clone(), m.artist_sort.clone()),
+                }
+            })
+            .collect(),
+    )
 }
 
 fn credits(credit: &str, name: &str) -> bool {
@@ -80,11 +132,27 @@ fn settle(conn: &Connection, rows: Vec<(String, String, Member)>) -> rusqlite::R
           WHERE id = ?1",
     )?;
 
+    let mut lead = conn.prepare_cached(
+        "UPDATE tracks SET album_artist = ?2, album_artist_sort = ?3, album_artist_settled = 1
+          WHERE id = ?1",
+    )?;
+
     let mut changed = 0;
     for ((_, album), members) in &groups {
         if is_compilation(album, members) {
-            for member in members.iter().filter(|m| !m.settled) {
+            let joined = |m: &Member| m.settled && m.album_artist == VARIOUS_ARTISTS;
+            for member in members.iter().filter(|m| !joined(m)) {
                 changed += join.execute(params![member.id, VARIOUS_ARTISTS])?;
+            }
+        } else if let Some(leads) = led_by(album, members) {
+            for (member, (name, sort)) in members.iter().zip(leads) {
+                if member.album_artist == name {
+                    continue;
+                }
+                changed += match name == member.artist {
+                    true => release.execute(params![member.id])?,
+                    false => lead.execute(params![member.id, name, sort])?,
+                };
             }
         } else {
             for member in members.iter().filter(|m| m.settled) {
@@ -96,7 +164,7 @@ fn settle(conn: &Connection, rows: Vec<(String, String, Member)>) -> rusqlite::R
 }
 
 const SELECT: &str = "SELECT id, path, album, artist, album_artist, album_artist_settled,
-                               compilation
+                               compilation, artist_sort
                         FROM tracks WHERE source = 'local'";
 
 fn read_row(row: &rusqlite::Row) -> rusqlite::Result<(String, String, Member)> {
@@ -110,6 +178,7 @@ fn read_row(row: &rusqlite::Row) -> rusqlite::Result<(String, String, Member)> {
             album_artist: row.get(4)?,
             settled: row.get(5)?,
             flag: row.get(6)?,
+            artist_sort: row.get(7)?,
         },
     ))
 }
@@ -525,6 +594,50 @@ mod tests {
         assert_eq!(
             settle_folders(&mut conn, [dir_at("/m/ost").as_path()]).unwrap(),
             0
+        );
+    }
+
+    #[test]
+    fn a_guest_on_one_track_keeps_the_album_under_the_artist_every_track_shares() {
+        let conn = library(&[
+            borrowed("/m/a/1.flac", "Bladee", "Eversince"),
+            borrowed("/m/a/2.flac", "Bladee; Ecco2k", "Eversince"),
+            borrowed("/m/a/3.flac", "Ecco2k; Bladee", "Eversince"),
+        ]);
+        settle_all(&conn).unwrap();
+
+        let under = |conn: &Connection| -> Vec<String> {
+            album_artists(conn).into_iter().map(|row| row.1).collect()
+        };
+        assert_eq!(under(&conn), ["Bladee"; 3]);
+        assert_eq!(settle_all(&conn).unwrap(), 0, "a second pass finds it done");
+
+        // With the same artists on every track, the album is by all of them.
+        conn.execute_batch(
+            "UPDATE tracks SET artist = 'Bladee; Ecco2k';
+             UPDATE tracks SET album_artist = artist WHERE NOT album_artist_settled;",
+        )
+        .unwrap();
+        settle_all(&conn).unwrap();
+        assert_eq!(under(&conn), ["Bladee; Ecco2k"; 3]);
+        assert_eq!(settle_all(&conn).unwrap(), 0);
+    }
+
+    #[test]
+    fn tracks_led_by_one_artist_with_other_guests_are_no_compilation() {
+        let conn = library(&[
+            borrowed("/m/a/1.flac", "Ann; Bo", "Record"),
+            borrowed("/m/a/2.flac", "Ann; Cy", "Record"),
+            track("/m/b/1.flac", "Ann; Bo", "Ann; Bo", "Tagged"),
+            track("/m/b/2.flac", "Ann", "Ann; Bo", "Tagged"),
+        ]);
+        settle_all(&conn).unwrap();
+
+        let under: Vec<String> = album_artists(&conn).into_iter().map(|row| row.1).collect();
+        assert_eq!(
+            under,
+            ["Ann", "Ann", "Ann; Bo", "Ann; Bo"],
+            "an album artist from the tags stands"
         );
     }
 }

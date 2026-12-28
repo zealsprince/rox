@@ -139,7 +139,13 @@ impl Head {
             }
 
             Head::Artist { album_artist, .. } => {
-                among(&|i| projection.album_artist[i] == album_artist)
+                let artists = &projection.album_artists;
+
+                among(&|i| {
+                    artists
+                        .held(&projection.album_artist[i])
+                        .contains(&album_artist)
+                })
             }
 
             Head::Album {

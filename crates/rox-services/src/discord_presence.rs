@@ -12,6 +12,7 @@ use rox_core::settings::{
     DEFAULT_PRESENCE_FIRST_LINE, DEFAULT_PRESENCE_HOVER, DEFAULT_PRESENCE_SECOND_LINE,
     DiscordSettings, DiscordStatusLine, Settings,
 };
+use rox_library::text_tags::first_name;
 
 use crate::catalog::Library;
 use crate::player::Player;
@@ -136,10 +137,10 @@ impl PresenceSample {
             artist: if meta.artist.is_empty() {
                 rox_i18n::t!("discord-unknown-artist").to_string()
             } else {
-                meta.artist
+                first_name(&meta.artist).to_string()
             },
             album: meta.album,
-            album_artist: meta.album_artist,
+            album_artist: first_name(&meta.album_artist).to_string(),
             genre: meta.genre,
             year: number(meta.year),
             track: number(meta.track_no),

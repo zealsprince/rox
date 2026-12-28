@@ -9,6 +9,7 @@ use souvlaki::{
 use super::{MediaCommand, NowPlayingMeta, PlayerOptions};
 use rox_core::APP_ID;
 use rox_library::cue::TrackKey;
+use rox_library::text_tags::first_name;
 
 const SEEK_STEP: f64 = 5.0;
 
@@ -54,7 +55,7 @@ impl Controls {
         let _ = self.controls.set_metadata(match track {
             Some((_, m)) => MediaMetadata {
                 title: Some(&m.title),
-                artist: Some(&m.artist),
+                artist: Some(first_name(&m.artist)),
                 album: Some(&m.album),
                 duration: m.duration,
                 cover_url: cover.as_deref(),

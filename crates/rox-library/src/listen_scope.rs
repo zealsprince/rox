@@ -97,30 +97,29 @@ fn params(
     ])
 }
 
-/// Every spelling the listening holds of an artist's name: the name itself, and with `fold`
-/// the ones that differ from it only by case.
+/// Every artist value the listening holds an artist's name in: the name itself, the lists of
+/// several artists it's one of, and with `fold` the ones that differ from those only by case.
 pub fn spellings(conn: &Connection, name: &str, fold: bool) -> rusqlite::Result<Vec<String>> {
-    if !fold {
-        return Ok(vec![name.to_string()]);
-    }
-
     let mut stmt = conn.prepare_cached(
-        "SELECT COALESCE(t.artist, l.artist) FROM listens l LEFT JOIN tracks t ON t.id = l.track_id
+        "SELECT COALESCE(t.artist, l.artist) AS name FROM listens l
+           LEFT JOIN tracks t ON t.id = l.track_id
+          WHERE ?1 OR instr(name, ';') > 0
          UNION
-         SELECT COALESCE(t.artist, h.artist) FROM listen_time_hourly h
-           LEFT JOIN tracks t ON t.id = h.track_id",
+         SELECT COALESCE(t.artist, h.artist) AS name FROM listen_time_hourly h
+           LEFT JOIN tracks t ON t.id = h.track_id
+          WHERE ?1 OR instr(name, ';') > 0",
     )?;
-    let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+    let rows = stmt.query_map([fold], |row| row.get::<_, String>(0))?;
 
     let mut out = Vec::new();
     for spelled in rows {
         let spelled = spelled?;
-        if crate::value_eq(&spelled, name, true) {
+        if crate::projection::artist_has(&spelled, name, fold) {
             out.push(spelled);
         }
     }
 
-    if out.is_empty() {
+    if !out.iter().any(|spelled| spelled == name) {
         out.push(name.to_string());
     }
     Ok(out)

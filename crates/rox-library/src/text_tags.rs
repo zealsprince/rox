@@ -462,6 +462,60 @@ pub fn list_parts(value: &str) -> Vec<&str> {
     out
 }
 
+/// The names in a joined value, each with its own part of the joined sort names. Only as many
+/// sort names as names say whose is whose, so any other count gives every name an empty one.
+pub fn paired<'a>(names: &'a str, sorts: &'a str) -> Vec<(&'a str, &'a str)> {
+    let split = |value: &'a str| -> Vec<&'a str> {
+        value
+            .split(';')
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .collect()
+    };
+    let names = split(names);
+    let sorts = split(sorts);
+    let sorted = names.len() == sorts.len();
+
+    names
+        .into_iter()
+        .enumerate()
+        .map(|(at, name)| (name, if sorted { sorts[at] } else { "" }))
+        .collect()
+}
+
+/// The first name in an artist value, for a service that takes one. A value that is one name
+/// comes back as it is.
+pub fn first_name(value: &str) -> &str {
+    if !value.contains(';') {
+        return value;
+    }
+
+    list_parts(value).first().copied().unwrap_or(value)
+}
+
+/// The names in an artist value, none for an empty one. A value that is one name is given as it
+/// is.
+pub fn names_of(value: &str) -> Vec<&str> {
+    match value.contains(';') {
+        true => list_parts(value),
+        false => Some(value)
+            .filter(|name| !name.is_empty())
+            .into_iter()
+            .collect(),
+    }
+}
+
+/// What a file's values under one key read as. A lone value stays as the file has it, and
+/// several are joined.
+pub(crate) fn whole_or_joined<'a>(values: impl Iterator<Item = &'a str>) -> String {
+    let values: Vec<&str> = values.filter(|value| !value.is_empty()).collect();
+
+    match values.as_slice() {
+        [only] => only.to_string(),
+        _ => join(values.into_iter()),
+    }
+}
+
 /// No splitting: a name can hold the commas and slashes genres split on.
 pub(crate) fn join<'a>(values: impl Iterator<Item = &'a str>) -> String {
     let mut out: Vec<&str> = Vec::new();

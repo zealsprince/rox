@@ -16,6 +16,7 @@ use rox_core::settings::Settings;
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_library::lyrics;
+use rox_library::text_tags::first_name;
 use rox_library::writer::{self, CLONE_SUFFIX, Field};
 use rox_panel_api::panel::{self, AppState};
 use rox_panel_kit::ui::{
@@ -329,8 +330,10 @@ impl RenameFiles {
                     let v = projection.resolve(row);
                     let mut values = vec![
                         (Field::Title, v.title.to_owned()),
-                        (Field::Artist, v.artist.to_owned()),
-                        (Field::AlbumArtist, v.album_artist.to_owned()),
+                        // One name each: a folder is one artist's, and stays where it was when a
+                        // file gains more of them.
+                        (Field::Artist, first_name(v.artist).to_owned()),
+                        (Field::AlbumArtist, first_name(v.album_artist).to_owned()),
                         (Field::Album, v.album.to_owned()),
                         (Field::Genre, v.genre.to_owned()),
                     ];

@@ -1,6 +1,7 @@
 use gpui::{Context, Entity, Subscription};
 
 use rox_core::settings::{self, Settings};
+use rox_library::text_tags::first_name;
 use rox_net::listenbrainz::{self, Listen};
 
 use crate::lastfm::{Crossed, Scrobbler, Started, save_account};
@@ -161,7 +162,7 @@ impl ListenBrainz {
             return;
         }
         let listen = Listen::new(
-            event.artist.clone(),
+            first_name(&event.artist).to_string(),
             event.title.clone(),
             event.album.clone(),
             event.duration_secs,
@@ -192,7 +193,7 @@ impl ListenBrainz {
         enqueue(
             &mut self.backlog,
             Listen::new(
-                event.artist.clone(),
+                first_name(&event.artist).to_string(),
                 event.title.clone(),
                 event.album.clone(),
                 event.duration_secs,

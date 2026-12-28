@@ -1062,27 +1062,22 @@ fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
         if let Some(t) = tag.title().filter(|t| !t.is_empty()) {
             row.title = t.into_owned();
         }
-        row.artist = text(tag.artist());
+        // A file can hold several artists, each with a sort name of its own.
+        let listed = |key| crate::text_tags::whole_or_joined(tag.get_strings(key));
+        row.artist = listed(lofty::tag::ItemKey::TrackArtist);
 
-        row.album_artist = tag
-            .get_string(lofty::tag::ItemKey::AlbumArtist)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(&row.artist)
-            .to_string();
+        row.album_artist = match listed(lofty::tag::ItemKey::AlbumArtist) {
+            none if none.is_empty() => row.artist.clone(),
+            named => named,
+        };
         row.album = text(tag.album());
 
         row.title_sort = tag
             .get_string(lofty::tag::ItemKey::TrackTitleSortOrder)
             .unwrap_or_default()
             .to_string();
-        row.artist_sort = tag
-            .get_string(lofty::tag::ItemKey::TrackArtistSortOrder)
-            .unwrap_or_default()
-            .to_string();
-        row.album_artist_sort = tag
-            .get_string(lofty::tag::ItemKey::AlbumArtistSortOrder)
-            .unwrap_or_default()
-            .to_string();
+        row.artist_sort = listed(lofty::tag::ItemKey::TrackArtistSortOrder);
+        row.album_artist_sort = listed(lofty::tag::ItemKey::AlbumArtistSortOrder);
 
         if row.album_artist_sort.is_empty() && row.album_artist == row.artist {
             row.album_artist_sort = row.artist_sort.clone();

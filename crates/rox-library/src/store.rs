@@ -719,6 +719,11 @@ pub fn apply_changes(
             value
         };
 
+        // Stored the way the scanner joins the values a save writes.
+        let names = crate::writer::list_values(&change.field, value)
+            .map(|names| crate::text_tags::join(names.into_iter()));
+        let value = names.as_deref().unwrap_or(value);
+
         if change.field == Field::Composer {
             conn.execute(
                 "UPDATE tracks SET composer = ?2 WHERE id = ?1",

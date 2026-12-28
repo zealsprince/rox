@@ -3431,6 +3431,7 @@ fn tied_sort_keys_hold_their_places_when_the_table_grows() {
             sort: Vec::new(),
             sort_lower: Vec::new(),
             elsewhere: Vec::new(),
+            parts: HashMap::new(),
         };
         for i in 0..n {
             table.push_symbol(&format!("Name{i:06}"), "");
@@ -4718,4 +4719,143 @@ fn the_new_fields_read_back_as_the_rules_that_print_them() {
         assert_eq!(rules.len(), 1, "{query}");
         assert_eq!(print_rules(&rules), query);
     }
+}
+
+/// Three tracks: one by two artists, one by each of them alone, and one by a third with a
+/// semicolon after the name.
+fn joined_artists() -> Vec<TrackRow> {
+    let by = |path: &str, title: &str, artist: &str, sort: &str| TrackRow {
+        album: "Record".into(),
+        album_artist: artist.into(),
+        artist_sort: sort.into(),
+        album_artist_sort: sort.into(),
+        ..track(path, title, artist, 2020)
+    };
+
+    vec![
+        by("/m/1.flac", "Both", "The Alphas; Beta", "Alphas, The; Beta"),
+        by("/m/2.flac", "Own", "Beta", ""),
+        by("/m/3.flac", "Uneven", "Gamma; Delta", "Gamma and Delta"),
+        by("/m/4.flac", "Comma", "Earth, Wind & Fire", ""),
+    ]
+}
+
+fn artist_names(p: &Projection) -> Vec<&str> {
+    let mut names: Vec<&str> = p
+        .distinct_artists()
+        .iter()
+        .map(|hit| p.album_artists.strings[hit.album_artist as usize].as_str())
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+#[test]
+fn each_artist_of_a_track_is_an_artist_and_the_joined_value_is_none() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_db, conn) = sorted_library(&tmp, "joined-artists", &joined_artists());
+
+    for fold in [false, true] {
+        let p = Projection::load_serial(&conn, fold).unwrap();
+
+        assert_eq!(
+            artist_names(&p),
+            ["Beta", "Delta", "Earth, Wind & Fire", "Gamma", "The Alphas"]
+        );
+        let found = p.search_artists("beta");
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            p.album_artists.strings[found[0].album_artist as usize],
+            "Beta"
+        );
+
+        let sort_of = |name: &str| {
+            let sym = p.artists.find(name, fold).unwrap();
+            p.artists.sort_name(sym as usize).to_string()
+        };
+        assert_eq!(
+            sort_of("The Alphas"),
+            "Alphas, The",
+            "each its own by place"
+        );
+        assert_eq!(sort_of("Beta"), "Beta");
+        assert_eq!(sort_of("Gamma"), "", "one sort name for two is neither's");
+
+        assert_eq!(
+            p.distinct_albums().len(),
+            4,
+            "an album goes by its whole album artist"
+        );
+    }
+}
+
+#[test]
+fn an_artist_filter_finds_a_track_under_each_name_and_under_the_whole_value() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_db, conn) = sorted_library(&tmp, "joined-filter", &joined_artists());
+    let p = Projection::load_serial(&conn, false).unwrap();
+
+    for field in [FilterField::Artist, FilterField::AlbumArtist] {
+        let titles = |pick: &str| -> Vec<&str> {
+            let mask = p.filter_mask(&FilterSet {
+                fields: vec![(field, vec![pick.to_string()])],
+                ids: None,
+            });
+            let mask = mask.unwrap();
+            (0..p.len())
+                .filter(|&row| mask[row])
+                .map(|row| p.title.get(row))
+                .collect()
+        };
+
+        assert_eq!(titles("Beta"), ["Both", "Own"]);
+        assert_eq!(titles("The Alphas"), ["Both"]);
+        assert_eq!(titles("The Alphas; Beta"), ["Both"]);
+        assert_eq!(titles("Alphas"), Vec::<&str>::new());
+        assert_eq!(titles("Earth"), Vec::<&str>::new());
+    }
+}
+
+#[test]
+fn a_song_by_several_artists_is_found_by_any_one_of_them() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut rows = joined_artists();
+    rows.push(track("/m/5.flac", "Both", "Beta", 2021));
+    let (_db, conn) = sorted_library(&tmp, "joined-locals", &rows);
+    let p = Projection::load_serial(&conn, false).unwrap();
+
+    let path = |artist: &str| {
+        p.find_locals(&[(artist, "Both")])[0].map(|row| p.file_name.get(row as usize).to_string())
+    };
+    assert_eq!(path("the alphas").as_deref(), Some("1.flac"));
+    assert_eq!(path("The Alphas; Beta").as_deref(), Some("1.flac"));
+    assert_eq!(
+        path("Beta").as_deref(),
+        Some("5.flac"),
+        "the track by that artist alone comes first"
+    );
+}
+
+#[test]
+fn a_track_that_gains_artists_lists_them_without_a_reload() {
+    let tmp = tempfile::tempdir().unwrap();
+    let alone = |artist: &str| TrackRow {
+        album_artist: artist.into(),
+        ..track("/m/1.flac", "Song", artist, 2020)
+    };
+    let (_db, mut conn) = sorted_library(&tmp, "joined-patch", &[alone("Alpha")]);
+    let mut p = Projection::load_serial(&conn, false).unwrap();
+    assert_eq!(artist_names(&p), ["Alpha"]);
+    assert!(!p.artists.any_joined());
+
+    store::insert_batch(&mut conn, &[alone("Alpha; Beta")]).unwrap();
+    let id = p.db_id[0];
+    let shard = shard_for_ids(&conn, &[id], false).unwrap();
+    let index = HashMap::from([(id, 0)]);
+    p.apply_upserts(shard, &index, &HashMap::new(), &HashMap::new())
+        .unwrap();
+
+    assert_eq!(artist_names(&p), ["Alpha", "Beta"]);
+    let sym = p.artists.find("Alpha; Beta", false).unwrap();
+    assert_eq!(p.artists.held(&sym).len(), 2);
 }

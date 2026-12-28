@@ -37,7 +37,7 @@ pub fn backlog(projection: &Projection, scope: Scope) -> Vec<String> {
 fn collect(table: &SymTable, scope: Scope, seen: &mut HashSet<String>, out: &mut Vec<String>) {
     for sym in 0..table.strings.len() {
         let name = &table.strings[sym];
-        if name.is_empty() {
+        if name.is_empty() || table.is_joined(sym as u32) {
             continue;
         }
 
@@ -70,7 +70,7 @@ pub fn coverage(projection: Option<&Projection>) -> Coverage {
     for table in [&projection.artists, &projection.album_artists] {
         for sym in 0..table.strings.len() {
             let name = &table.strings[sym];
-            if name.is_empty() || !seen.insert(name.as_str()) {
+            if name.is_empty() || table.is_joined(sym as u32) || !seen.insert(name.as_str()) {
                 continue;
             }
             out.total += 1;
@@ -255,6 +255,7 @@ mod tests {
             sort,
             sort_lower,
             elsewhere: Vec::new(),
+            parts: Default::default(),
         }
     }
 

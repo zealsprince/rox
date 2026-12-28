@@ -53,6 +53,7 @@ const ARTIST_SPLITS: &[&str] = &[
     " vs ",
     " & ",
     ",",
+    ";",
 ];
 
 pub fn key(artist: &str, title: &str) -> Option<String> {

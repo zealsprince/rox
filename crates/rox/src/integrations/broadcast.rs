@@ -1,6 +1,7 @@
 use gpui::App;
 
 use rox_library::cue::TrackKey;
+use rox_library::text_tags::first_name;
 use rox_panel_api::panel::AppState;
 use rox_playback::broadcast;
 
@@ -52,7 +53,7 @@ pub fn start(state: &AppState, cx: &mut App) {
         let song = if artist.is_empty() {
             title
         } else {
-            format!("{artist} - {title}")
+            format!("{} - {title}", first_name(&artist))
         };
         broadcast::set_song(super::outbound::song(&song));
     })

@@ -117,12 +117,10 @@ impl FilterSet {
                 return true;
             }
             match field {
-                FilterField::Artist => values
-                    .iter()
-                    .any(|v| crate::value_eq(v, fields.artist, fold)),
+                FilterField::Artist => values.iter().any(|v| artist_has(fields.artist, v, fold)),
                 FilterField::AlbumArtist => values
                     .iter()
-                    .any(|v| crate::value_eq(v, fields.album_artist, fold)),
+                    .any(|v| artist_has(fields.album_artist, v, fold)),
                 FilterField::Album => values
                     .iter()
                     .any(|v| crate::value_eq(v, fields.album, fold)),
@@ -183,6 +181,16 @@ pub fn composer_has(s: &str, pick: &str, fold: bool) -> bool {
     composer_items(s).any(|item| crate::value_eq(item, pick, fold))
 }
 
+/// Whether an artist value is `pick` or holds it. An album goes by its whole album artist, so
+/// the joined value is a pick as well.
+pub fn artist_has(s: &str, pick: &str, fold: bool) -> bool {
+    crate::value_eq(s, pick, fold)
+        || (s.contains(';')
+            && crate::text_tags::list_parts(s)
+                .iter()
+                .any(|name| crate::value_eq(name, pick, fold)))
+}
+
 pub(super) fn blank_comments() -> SymTable {
     SymTable {
         strings: vec![String::new()],
@@ -190,6 +198,7 @@ pub(super) fn blank_comments() -> SymTable {
         sort: Vec::new(),
         sort_lower: Vec::new(),
         elsewhere: Vec::new(),
+        parts: HashMap::new(),
     }
 }
 

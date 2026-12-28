@@ -1299,6 +1299,7 @@ fn track_actions_erased(
         extras.artist,
         extras.showing,
         extras.pages,
+        window,
         cx,
     );
     let genres = match extras.genre {
@@ -1496,7 +1497,7 @@ pub fn cover_items(
     let editor_state = state.clone();
 
     let genres = state.library.read(cx).shared_genres(&[id]);
-    let menu = show_items(menu, state, &[id], None, None, false, cx);
+    let menu = show_items(menu, state, &[id], None, None, false, window, cx);
 
     genre_item(menu, state, genres, None, window, cx)
         .when_some(go_to, |menu, item| menu.item(item))
@@ -1513,8 +1514,9 @@ pub fn cover_items(
 }
 
 /// "Show Album" and "Show Artist", or "Filter Album" and "Filter Artist" where the click filters
-/// the workspace. Each is left out when the tracks share none and where the view is `showing` it
-/// already. `pages` is for a view that opens the page itself.
+/// the workspace. Several artists go in a submenu. Each is left out when the tracks share none and
+/// where the view is `showing` it already. `pages` is for a view that opens the page itself.
+#[allow(clippy::too_many_arguments)]
 fn show_items(
     menu: PopupMenu,
     state: &AppState,
@@ -1522,39 +1524,54 @@ fn show_items(
     artist: Option<String>,
     showing: Option<Pin>,
     pages: bool,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> PopupMenu {
     let filters = !pages && crate::query::shared_query::filters(&state.query, cx);
     let library = state.library.read(cx);
     let album = library
         .shared_album(ids)
-        .map(|(artist, title)| Pin::Album { artist, title });
-    let artist = artist
-        .filter(|name| !name.is_empty())
-        .or_else(|| library.shared_artist(ids))
-        .map(Pin::Artist);
+        .map(|(artist, title)| Pin::Album { artist, title })
+        .filter(|pin| showing.as_ref() != Some(pin));
+    let mut artists = match artist.filter(|name| !name.is_empty()) {
+        Some(name) => vec![name],
+        None => library.shared_artists(ids),
+    };
+    artists.retain(|name| !matches!(&showing, Some(Pin::Artist(shown)) if shown == name));
 
-    [album, artist]
-        .into_iter()
-        .flatten()
-        .filter(|pin| showing.as_ref() != Some(pin))
-        .fold(menu, |menu, pin| {
-            let (label, icon) = match (&pin, filters) {
-                (Pin::Artist(_), true) => (rox_i18n::t!("panel-filter-artist"), icons::USER),
-                (Pin::Artist(_), false) => (rox_i18n::t!("panel-show-artist"), icons::USER),
-                (_, true) => (rox_i18n::t!("panel-filter-album"), icons::DISC),
-                (_, false) => (rox_i18n::t!("panel-show-album"), icons::DISC),
-            };
-            let state = state.clone();
+    let menu = menu.when_some(album, |menu, pin| {
+        let label = match filters {
+            true => rox_i18n::t!("panel-filter-album"),
+            false => rox_i18n::t!("panel-show-album"),
+        };
+        let state = state.clone();
 
-            menu.item(
-                PopupMenuItem::new(label)
-                    .icon(Icon::default().path(icon))
-                    .on_click(move |_, window, cx| {
-                        crate::openers::show_page(state.clone(), pin.clone(), window, cx)
-                    }),
-            )
-        })
+        menu.item(
+            PopupMenuItem::new(label)
+                .icon(Icon::default().path(icons::DISC))
+                .on_click(move |_, window, cx| {
+                    crate::openers::show_page(state.clone(), pin.clone(), window, cx)
+                }),
+        )
+    });
+
+    let label = match filters {
+        true => rox_i18n::t!("panel-filter-artist"),
+        false => rox_i18n::t!("panel-show-artist"),
+    };
+    let state = state.clone();
+    names_item(
+        menu,
+        label,
+        icons::USER,
+        artists,
+        move |name, window, cx| {
+            let pin = Pin::Artist(name.to_string());
+            crate::openers::show_page(state.clone(), pin, window, cx)
+        },
+        window,
+        cx,
+    )
 }
 
 /// "Show Genre", with the names in a submenu when there are several. `showing` is left out.
@@ -1568,24 +1585,47 @@ fn genre_item(
 ) -> PopupMenu {
     names.retain(|name| !name.is_empty() && showing.as_ref() != Some(name));
 
-    let item = |label: SharedString, name: String, state: AppState| {
-        PopupMenuItem::new(label).on_click(move |_, window, cx| {
-            crate::openers::show_genre(state.clone(), name.clone(), window, cx)
-        })
+    let state = state.clone();
+    names_item(
+        menu,
+        rox_i18n::t!("panel-show-genre"),
+        icons::TAG,
+        names,
+        move |name, window, cx| {
+            crate::openers::show_genre(state.clone(), name.to_string(), window, cx)
+        },
+        window,
+        cx,
+    )
+}
+
+/// An item that acts on a name, with the names in a submenu when there are several. No item for
+/// none.
+pub fn names_item(
+    menu: PopupMenu,
+    label: SharedString,
+    icon: &'static str,
+    names: Vec<String>,
+    pick: impl Fn(&str, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> PopupMenu {
+    let pick = Rc::new(pick);
+    let item = move |label: SharedString, name: String| {
+        let pick = pick.clone();
+        PopupMenuItem::new(label).on_click(move |_, window, cx| pick(&name, window, cx))
     };
-    let label = rox_i18n::t!("panel-show-genre");
-    let icon = Icon::default().path(icons::TAG);
+    let icon = Icon::default().path(icon);
 
     match names.as_slice() {
         [] => menu,
 
-        [name] => menu.item(item(label, name.clone(), state.clone()).icon(icon)),
+        [name] => menu.item(item(label, name.clone()).icon(icon)),
 
         _ => {
-            let state = state.clone();
             let submenu = PopupMenu::build(window, cx, move |submenu, _, _| {
                 names.into_iter().fold(submenu, |submenu, name| {
-                    submenu.item(item(name.clone().into(), name, state.clone()))
+                    submenu.item(item(name.clone().into(), name))
                 })
             });
 

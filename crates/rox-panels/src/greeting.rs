@@ -123,7 +123,7 @@ impl Totals {
             totals.tracks += 1;
             totals.total_ms += u64::from(projection.duration_ms[ix]);
             albums.insert((projection.album_artist[ix], projection.album[ix]));
-            artists.insert(projection.album_artist[ix]);
+            artists.extend(projection.album_artists.held(&projection.album_artist[ix]));
         }
 
         totals.albums = albums.len();

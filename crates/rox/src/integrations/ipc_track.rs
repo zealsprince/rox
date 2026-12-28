@@ -8,6 +8,7 @@ use rox_library::cue::TrackKey;
 use rox_library::listens::{self, Cursor};
 use rox_library::lyrics::{self, Lyrics, Subject};
 use rox_library::rusqlite::Connection;
+use rox_library::text_tags::first_name;
 use rox_library::track_row::{self, StoredTrack};
 use rox_library::{embeddings, replaygain, store, tempo, writer};
 use rox_net::providers::TrackQuery;
@@ -497,6 +498,7 @@ fn artist_json(conn: &Connection, name: &str) -> Option<Value> {
         return None;
     }
 
+    let name = first_name(name);
     let meta = track_row::artist_meta(conn, name).ok().flatten();
     let stored = artists::stored(name);
     let info = stored.as_ref().map(|s| &s.info);

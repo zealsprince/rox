@@ -7,6 +7,7 @@ use gpui::{Image, ImageFormat};
 use serde::{Deserialize, Serialize};
 
 use rox_core::settings::artists_dir;
+use rox_library::text_tags::first_name;
 use rox_net::providers::theaudiodb::ArtistProfile;
 use rox_net::providers::{self, lastfm::ArtistInfo};
 use rox_plugins::manifest::ProviderDomain;
@@ -161,7 +162,7 @@ fn now() -> u64 {
 }
 
 pub fn get(name: &str, force: bool) -> Result<Option<Artist>, String> {
-    let name = name.trim();
+    let name = first_name(name.trim());
     if name.is_empty() {
         return Ok(None);
     }
@@ -285,7 +286,7 @@ fn complete(
 }
 
 pub fn portrait_thumb(name: &str) -> Result<Option<Vec<u8>>, String> {
-    let name = name.trim();
+    let name = first_name(name.trim());
     if name.is_empty() {
         return Ok(None);
     }
@@ -369,7 +370,7 @@ pub struct StoredArtist {
 }
 
 pub fn stored(name: &str) -> Option<StoredArtist> {
-    let name = name.trim();
+    let name = first_name(name.trim());
     if name.is_empty() {
         return None;
     }

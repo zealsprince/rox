@@ -21,7 +21,7 @@ use rox_library::order::{Cut, Index, Units};
 use rox_library::playlist_folders::{self, Folders, Item};
 use rox_library::playlist_undo::{self, Change};
 use rox_library::playlists;
-use rox_library::projection::{self, Builder, Patch, Projection, RowView};
+use rox_library::projection::{self, Builder, Patch, Projection, RowView, SymTable};
 use rox_library::rusqlite::{self, Connection};
 use rox_library::scanner::{self, ScanSummary};
 use rox_library::store;
@@ -74,6 +74,28 @@ fn shared(rows: &[u32], column: &[u32]) -> Option<u32> {
     rows.iter()
         .all(|&row| column[row as usize] == first)
         .then_some(first)
+}
+
+/// The single names every one of `rows` has in `column`, in the order the first has them.
+fn shared_names(rows: &[u32], column: &[u32], table: &SymTable) -> Vec<String> {
+    let Some(&first) = rows.first() else {
+        return Vec::new();
+    };
+    let mut names = table.held(&column[first as usize]).to_vec();
+    let mut last = column[first as usize];
+    for &row in rows {
+        let sym = column[row as usize];
+        if sym != last {
+            names.retain(|name| table.held(&sym).contains(name));
+            last = sym;
+        }
+    }
+
+    names
+        .into_iter()
+        .map(|name| table.strings[name as usize].clone())
+        .filter(|name| !name.is_empty())
+        .collect()
 }
 
 fn meta_from_row(row: &RowView<'_>) -> store::TrackMeta {
@@ -2169,22 +2191,28 @@ impl Library {
         (!title.is_empty()).then(|| (artist.clone(), title.clone()))
     }
 
-    /// The artist all of `ids` are by: their album artist, or their own where the album artist
-    /// is missing, differs, or only says it's a compilation.
-    pub fn shared_artist(&self, ids: &[i64]) -> Option<String> {
-        let (projection, rows) = self.listed_rows(ids)?;
-        let album_artist = shared(&rows, &projection.album_artist)
-            .map(|sym| &projection.album_artists.strings[sym as usize])
-            .filter(|name| !name.is_empty());
-        let artist = shared(&rows, &projection.artist)
-            .map(|sym| &projection.artists.strings[sym as usize])
-            .filter(|name| !name.is_empty());
+    /// The artists all of `ids` are by: their album artists, or their own where the album artist
+    /// is missing, differs, or only says it's a compilation. Empty when they share none.
+    pub fn shared_artists(&self, ids: &[i64]) -> Vec<String> {
+        let Some((projection, rows)) = self.listed_rows(ids) else {
+            return Vec::new();
+        };
+        let album_artists =
+            shared_names(&rows, &projection.album_artist, &projection.album_artists);
+        let compiled = matches!(album_artists.as_slice(), [name] if name.eq_ignore_ascii_case(VARIOUS_ARTISTS));
+        if !album_artists.is_empty() && !compiled {
+            return album_artists;
+        }
 
-        album_artist
-            .filter(|name| !name.eq_ignore_ascii_case(VARIOUS_ARTISTS))
-            .or(artist)
-            .or(album_artist)
-            .cloned()
+        match shared_names(&rows, &projection.artist, &projection.artists) {
+            artists if artists.is_empty() => album_artists,
+            artists => artists,
+        }
+    }
+
+    /// The first of `shared_artists`.
+    pub fn shared_artist(&self, ids: &[i64]) -> Option<String> {
+        self.shared_artists(ids).into_iter().next()
     }
 
     fn listed_rows(&self, ids: &[i64]) -> Option<(&Projection, Vec<u32>)> {
@@ -5881,7 +5909,9 @@ mod tests {
                             (4, 'local', '/m/4', 'T', 'Cy', 'Various Artists', 'Mix', '', 0, 1, 2, 0, 0, 0),
                             (5, 'local', '/m/5', 'T', '', '', '', '', 0, 0, 0, 0, 0, 0),
                             (6, 'plugin:demo', 'x/1', 'T', 'Dee', 'Dee', 'Far', '', 0, 1, 1, 0, 0, 0),
-                            (7, 'plugin:demo', 'x/2', 'T', 'Dee', 'Dee', 'Far', '', 0, 1, 2, 0, 0, 0)",
+                            (7, 'plugin:demo', 'x/2', 'T', 'Dee', 'Dee', 'Far', '', 0, 1, 2, 0, 0, 0),
+                            (8, 'local', '/m/8', 'T', 'Eve; Fay', 'Eve; Fay', 'Duo', '', 0, 1, 1, 0, 0, 0),
+                            (9, 'local', '/m/9', 'T', 'Fay', 'Fay', 'Solo', '', 0, 1, 1, 0, 0, 0)",
                 )
                 .unwrap();
                 let projection = Arc::new(Projection::load_serial(&conn, true).unwrap());
@@ -5910,6 +5940,11 @@ mod tests {
                 assert_eq!(album(&[5]), None, "a track on no album names none");
                 assert_eq!(album(&[99]), None, "nor does one the library hasn't got");
                 assert_eq!(album(&[]), None);
+
+                assert_eq!(library.shared_artists(&[8]), ["Eve", "Fay"]);
+                assert_eq!(library.shared_artists(&[8, 9]), ["Fay"]);
+                assert!(library.shared_artists(&[1, 8]).is_empty());
+                assert_eq!(ids(library.artist_rows("Fay")), [8, 9]);
 
                 // An album only a plugin has is an album like another.
                 assert_eq!(album(&[6]), named("Dee", "Far"));

@@ -44,8 +44,8 @@ fn matched_prefix_len(label: &str, typed: &str) -> usize {
 fn ranked<'a>(table: &'a SymTable, typed: &str) -> Vec<&'a String> {
     let mut prefixed = Vec::new();
     let mut contained = Vec::new();
-    for (value, lower) in table.strings.iter().zip(&table.lower) {
-        if value.is_empty() {
+    for (sym, (value, lower)) in table.strings.iter().zip(&table.lower).enumerate() {
+        if value.is_empty() || table.is_joined(sym as u32) {
             continue;
         }
         if lower.starts_with(typed) {
@@ -228,7 +228,11 @@ impl CompletionProvider for FieldSuggestions {
         };
         let full = text.to_string();
 
-        let seg_start = if self.field == Field::Genre {
+        let holds_list = matches!(
+            self.field,
+            Field::Genre | Field::Artist | Field::AlbumArtist
+        );
+        let seg_start = if holds_list {
             full.rfind(';').map_or(0, |i| {
                 let seg = &full[i + 1..];
                 i + 1 + (seg.len() - seg.trim_start().len())
@@ -1084,6 +1088,7 @@ mod tests {
             sort: Vec::new(),
             sort_lower: Vec::new(),
             elsewhere: Vec::new(),
+            parts: Default::default(),
         };
 
         let slashed = table(&[

@@ -143,6 +143,13 @@ impl Projection {
                 .map(|s| values.iter().any(|v| crate::value_eq(v, s, fold)))
                 .collect()
         };
+        let artist_ok = |table: &SymTable, values: &[String]| -> Vec<bool> {
+            table
+                .strings
+                .iter()
+                .map(|s| values.iter().any(|v| artist_has(s, v, fold)))
+                .collect()
+        };
         let checks: Vec<Check> = filter
             .fields
             .iter()
@@ -150,11 +157,11 @@ impl Projection {
             .map(|(field, values)| match field {
                 FilterField::Artist => Check::Sym {
                     column: &self.artist,
-                    ok: sym_ok(&self.artists, values),
+                    ok: artist_ok(&self.artists, values),
                 },
                 FilterField::AlbumArtist => Check::Sym {
                     column: &self.album_artist,
-                    ok: sym_ok(&self.album_artists, values),
+                    ok: artist_ok(&self.album_artists, values),
                 },
                 FilterField::Album => Check::Sym {
                     column: &self.album,
@@ -355,12 +362,13 @@ impl Projection {
                 if !self.is_browsable(row) {
                     continue;
                 }
-                let sym = self.album_artist[row as usize];
-                if seen.insert(sym) {
-                    out.push(ArtistHit {
-                        album_artist: sym,
-                        row,
-                    });
+                for &sym in self.album_artists.held(&self.album_artist[row as usize]) {
+                    if seen.insert(sym) {
+                        out.push(ArtistHit {
+                            album_artist: sym,
+                            row,
+                        });
+                    }
                 }
             }
             out
@@ -438,6 +446,7 @@ impl Projection {
                     sort: Vec::new(),
                     sort_lower: Vec::new(),
                     elsewhere: Vec::new(),
+                    parts: HashMap::new(),
                 });
             }
             let mut order: Vec<String> = Vec::new();
@@ -473,6 +482,7 @@ impl Projection {
                 sort: Vec::new(),
                 sort_lower: Vec::new(),
                 elsewhere: Vec::new(),
+                parts: HashMap::new(),
             })
         })
     }

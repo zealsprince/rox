@@ -19,6 +19,7 @@ use rox_library::members::{self, PluginTrack};
 use rox_library::rusqlite::Connection;
 use rox_library::source_plays::Counted;
 use rox_library::store;
+use rox_library::text_tags::first_name;
 use rox_net::providers::{LyricsCandidate, MetadataCandidate, TrackQuery};
 use rox_playback::continuation::{self, Pick};
 use rox_playback::failure::{Link, Refused};
@@ -3667,7 +3668,7 @@ pub fn find_track(
     cx: &mut App,
 ) -> Task<Result<Option<TrackKey>, String>> {
     let source = source.to_string();
-    let searched = search_text(&source, format!("{artist} {title}"), cx);
+    let searched = search_text(&source, format!("{} {title}", first_name(&artist)), cx);
 
     cx.spawn(async move |cx| {
         let page = searched.await?;

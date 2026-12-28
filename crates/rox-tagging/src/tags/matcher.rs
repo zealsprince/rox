@@ -6,6 +6,7 @@ use gpui_component::Sizable as _;
 use gpui_component::input::{Input, InputEvent, InputState};
 
 use rox_library::cue::TrackKey;
+use rox_library::text_tags::{first_name, list_parts};
 use rox_library::writer::{self, Change, Edit, Field};
 
 use crate::matching::{Phase, confidence_badge, confidence_bar, note, open_or_focus};
@@ -48,6 +49,12 @@ const FIELDS: &[(Field, &str, Pull)] = &[
 const DEFAULT_SIZE: (f32, f32) = (760., 560.);
 
 const SEARCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(350);
+
+/// Whether a match has fewer names than the file does. A service credits several artists in one
+/// line of text, which would put them all in one name.
+fn loses_names(current: &str, fetched: &str) -> bool {
+    current.contains(';') && list_parts(fetched).len() < list_parts(current).len()
+}
 
 type MatchKey = (TrackKey, Option<EntityId>);
 
@@ -155,7 +162,7 @@ impl TagMatch {
         let artist_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder_key("head-piece-artist", window, cx)
-                .default_value(artist)
+                .default_value(first_name(&artist).to_string())
         });
         let title_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -312,7 +319,9 @@ impl TagMatch {
         };
         for (i, (_, _, pull)) in FIELDS.iter().enumerate() {
             let fetched = pull(candidate);
-            self.armed[i] = !fetched.is_empty() && fetched != self.current[i];
+            self.armed[i] = !fetched.is_empty()
+                && fetched != self.current[i]
+                && !loses_names(&self.current[i], &fetched);
         }
     }
 
@@ -779,5 +788,20 @@ impl TagMatch {
                         ))
                     }),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::loses_names;
+
+    #[test]
+    fn a_credit_in_one_line_leaves_a_list_of_artists_alone() {
+        assert!(loses_names("Ann; Bo", "Ann & Bo"));
+        assert!(loses_names("Ann; Bo; Cy", "Ann; Bo"));
+
+        assert!(!loses_names("Ann; Bo", "Ann; Cy"));
+        assert!(!loses_names("Ann", "Ann & Bo"));
+        assert!(!loses_names("", "Ann"));
     }
 }

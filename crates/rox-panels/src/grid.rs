@@ -20,6 +20,7 @@ use rox_core::QUEUE_CAP;
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_library::order::{Cut, Kind, Order};
 use rox_library::projection::{Projection, QUERY_FIELDS, QueryField, SortKey};
+use rox_library::text_tags::{first_name, names_of};
 use rox_panel_api::actions::{FocusSearch, JumpToPlaying, PickOrder, TypeAheadNext, TypeAheadPrev};
 use rox_panel_api::library_wait::{self, Face, LibraryWait};
 use rox_panel_api::order::{OrderControl, Ordered, by_listens};
@@ -871,10 +872,16 @@ impl GridPanel {
     /// Selects the album by `artist` called `title` and scrolls to it, as a click on its tile
     /// would. False when the grid doesn't show it.
     pub fn reveal_album(&mut self, artist: &str, title: &str, cx: &mut Context<Self>) -> bool {
-        let Some(ix) = (0..self.cells.len()).find(|&ix| {
-            self.cell_album(ix, cx)
-                .is_some_and(|(a, t)| a == artist && t == title)
-        }) else {
+        // An older pin holds the first of several album artists alone.
+        let find = |by: &dyn Fn(&str) -> bool| {
+            (0..self.cells.len()).find(|&ix| {
+                self.cell_album(ix, cx)
+                    .is_some_and(|(held, t)| t == title && by(&held))
+            })
+        };
+        let found =
+            find(&|held| held == artist).or_else(|| find(&|held| first_name(held) == artist));
+        let Some(ix) = found else {
             return false;
         };
 
@@ -2278,18 +2285,21 @@ impl GridPanel {
                         {
                             Some(artist) => {
                                 let artist_panel = weak.clone();
-                                menu.separator().item(
-                                    PopupMenuItem::new(rox_i18n::t!("library-filter-by-artist"))
-                                        .icon(Icon::default().path(icons::MIC))
-                                        .on_click(move |_, _, cx| {
-                                            let Some(this) = artist_panel.upgrade() else {
-                                                return;
-                                            };
-                                            let artist = artist.clone();
-                                            this.update(cx, |this, cx| {
-                                                this.jump_to_query("artist", &artist, cx)
-                                            });
-                                        }),
+                                panel::names_item(
+                                    menu.separator(),
+                                    rox_i18n::t!("library-filter-by-artist"),
+                                    icons::MIC,
+                                    names_of(&artist).into_iter().map(str::to_string).collect(),
+                                    move |artist, _, cx| {
+                                        let Some(this) = artist_panel.upgrade() else {
+                                            return;
+                                        };
+                                        this.update(cx, |this, cx| {
+                                            this.jump_to_query("artist", artist, cx)
+                                        });
+                                    },
+                                    window,
+                                    cx,
                                 )
                             }
                             None => menu,

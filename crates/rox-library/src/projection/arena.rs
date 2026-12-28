@@ -107,6 +107,8 @@ impl Arena {
 #[derive(Default)]
 pub(super) struct Interner {
     fold: bool,
+    /// Whether a value can hold several names, each then interned beside the value.
+    names: bool,
     map: HashMap<Box<str>, u32>,
     pub(super) table: Vec<String>,
     variants: Vec<HashMap<String, u32>>,
@@ -124,6 +126,14 @@ impl Interner {
         }
     }
 
+    /// As `folded`, for values that hold several names joined with "; ".
+    pub(super) fn names(fold: bool) -> Self {
+        Interner {
+            names: true,
+            ..Self::folded(fold)
+        }
+    }
+
     pub(super) fn intern(&mut self, s: &str, sort: &str) -> u32 {
         self.intern_row(s, sort, true)
     }
@@ -131,6 +141,16 @@ impl Interner {
     // A plugin's casing and sort name are untrusted. They only count for a name none of the
     // user's own files or servers carry, so a plugin can't restyle or reorder the user's names.
     pub(super) fn intern_row(&mut self, s: &str, sort: &str, owned: bool) -> u32 {
+        if self.names && s.contains(';') {
+            for (name, sort) in crate::text_tags::paired(s, sort) {
+                self.intern_one(name, sort, owned);
+            }
+        }
+
+        self.intern_one(s, sort, owned)
+    }
+
+    fn intern_one(&mut self, s: &str, sort: &str, owned: bool) -> u32 {
         let sym = self.intern_name(s, 1, owned);
         self.owned[sym as usize] |= owned;
 
@@ -142,6 +162,10 @@ impl Interner {
             *votes.entry(sort.to_string()).or_default() += 1;
         }
         sym
+    }
+
+    pub(super) fn splits(&self, s: &str) -> bool {
+        self.names && s.contains(';')
     }
 
     fn intern_name(&mut self, s: &str, weight: u32, owned: bool) -> u32 {
@@ -277,6 +301,9 @@ pub struct SymTable {
     pub sort_lower: Vec<String>,
     /// Marks the names only plugins carry, empty when there are none.
     pub elsewhere: Vec<bool>,
+    /// The names inside each value that holds several, by symbol. Every name has a symbol of its
+    /// own, whether or not some row holds it alone.
+    pub parts: HashMap<u32, Box<[u32]>>,
 }
 
 impl From<Interner> for SymTable {
@@ -289,6 +316,15 @@ impl From<Interner> for SymTable {
             std::mem::take(&mut interner.table)
         };
         let lower = strings.par_iter().map(|s| crate::fold::fold(s)).collect();
+
+        let mut parts = HashMap::new();
+        if interner.names {
+            for (sym, value) in strings.iter().enumerate() {
+                if let Some(held) = parts_of(value, sym as u32, interner.fold, &interner.map) {
+                    parts.insert(sym as u32, held);
+                }
+            }
+        }
 
         let sort: Vec<String> = (0..strings.len())
             .map(|sym| interner.pick_sort(sym).0)
@@ -311,8 +347,31 @@ impl From<Interner> for SymTable {
             sort,
             sort_lower,
             elsewhere,
+            parts,
         }
     }
+}
+
+/// The symbols of the names inside `value`, `None` for a value that is one name.
+fn parts_of(value: &str, sym: u32, fold: bool, map: &HashMap<Box<str>, u32>) -> Option<Box<[u32]>> {
+    if !value.contains(';') {
+        return None;
+    }
+
+    let mut held: Vec<u32> = Vec::new();
+    for name in crate::text_tags::list_parts(value) {
+        let at = match fold {
+            true => map.get(name.to_lowercase().as_str()),
+            false => map.get(name),
+        };
+        if let Some(&at) = at
+            && !held.contains(&at)
+        {
+            held.push(at);
+        }
+    }
+
+    (!held.is_empty() && held != [sym]).then(|| held.into())
 }
 
 impl SymTable {
@@ -323,7 +382,66 @@ impl SymTable {
             .chain(self.sort.iter())
             .chain(self.sort_lower.iter())
             .map(|s| s.capacity() + 24)
-            .sum()
+            .sum::<usize>()
+            + self
+                .parts
+                .values()
+                .map(|held| held.len() * 4 + 24)
+                .sum::<usize>()
+    }
+
+    /// The symbols of the names a value holds: its own for a value that is one name.
+    pub fn held<'a>(&'a self, sym: &'a u32) -> &'a [u32] {
+        match self.parts.get(sym) {
+            Some(held) => held,
+            None => std::slice::from_ref(sym),
+        }
+    }
+
+    /// Whether a value holds several names, and so is no name itself.
+    pub fn is_joined(&self, sym: u32) -> bool {
+        self.parts.contains_key(&sym)
+    }
+
+    pub fn any_joined(&self) -> bool {
+        !self.parts.is_empty()
+    }
+
+    /// Notes the names inside a value just added, which are in the table already.
+    pub(super) fn link_parts(&mut self, sym: u32, fold: bool, map: &HashMap<Box<str>, u32>) {
+        if let Some(held) = parts_of(&self.strings[sym as usize], sym, fold, map) {
+            self.parts.insert(sym, held);
+        }
+    }
+
+    /// A joined value with no sort name of its own sorts by those of its names, so an album by
+    /// two artists stays beside the first one's others.
+    pub(super) fn sort_joined(&mut self) {
+        let fills: Vec<(usize, String)> = self
+            .parts
+            .iter()
+            .filter(|&(&sym, held)| {
+                self.sort_name(sym as usize).is_empty()
+                    && held
+                        .iter()
+                        .any(|&at| !self.sort_name(at as usize).is_empty())
+            })
+            .map(|(&sym, held)| {
+                let names: Vec<&str> = held
+                    .iter()
+                    .map(|&at| match self.sort_name(at as usize) {
+                        "" => self.strings[at as usize].as_str(),
+                        sort => sort,
+                    })
+                    .collect();
+
+                (sym as usize, names.join("; "))
+            })
+            .collect();
+
+        for (sym, sort) in fills {
+            self.set_sort(sym, &sort);
+        }
     }
 
     /// The symbol shown as `name`. With `fold` any casing of it finds the symbol, since the

@@ -43,8 +43,8 @@ struct Track {
     row: u32,
     /// Its original year, or its own without one. 0 for none.
     year: u16,
-    /// Its place among the genre's artists.
-    artist: Option<usize>,
+    /// The places of its artists among the genre's.
+    artists: Vec<usize>,
 }
 
 /// All of a genre, which the page narrows down.
@@ -90,10 +90,10 @@ fn spelled(projection: &Projection, name: &str) -> String {
     }
 }
 
-/// Finds the artist a track counts under: its album artist, or its own where that's missing or
-/// only says it's a compilation.
+/// Finds the artists a track counts under: its album artists, or its own where those are missing
+/// or only say it's a compilation.
 struct Filed {
-    /// Per album artist, whether tracks go by it and which artist it is.
+    /// Per album artist, which artist it is, if tracks go by it.
     album_artists: Vec<Option<usize>>,
     artists: Vec<Option<usize>>,
     /// Per album artist, whether the track's own artist counts before it.
@@ -122,16 +122,32 @@ impl Filed {
         }
     }
 
-    fn artist(&self, projection: &Projection, row: u32) -> Option<usize> {
+    /// Each one's number, name and sort name.
+    fn artists<'a>(
+        &'a self,
+        projection: &'a Projection,
+        row: u32,
+    ) -> impl Iterator<Item = (usize, &'a str, &'a str)> + 'a {
         let (filed, own) = (
-            projection.album_artist[row as usize] as usize,
-            projection.artist[row as usize] as usize,
+            &projection.album_artist[row as usize],
+            &projection.artist[row as usize],
         );
+        let passes =
+            self.passes[*filed as usize] && !projection.artists.strings[*own as usize].is_empty();
+        let (table, sym, numbers) = match passes {
+            true => (&projection.artists, own, &self.artists),
+            false => (&projection.album_artists, filed, &self.album_artists),
+        };
 
-        match self.passes[filed] && !projection.artists.strings[own].is_empty() {
-            true => self.artists[own],
-            false => self.album_artists[filed],
-        }
+        table.held(sym).iter().filter_map(move |&name| {
+            let at = name as usize;
+
+            Some((
+                numbers[at]?,
+                table.strings[at].as_str(),
+                table.sort_name(at),
+            ))
+        })
     }
 }
 
@@ -155,13 +171,20 @@ impl Whole {
                 *dated.entry(year).or_default() += 1;
             }
 
-            let artist = filed.artist(projection, row).map(|number| {
-                *places.entry(number).or_insert_with(|| {
-                    artists.push(artist_name(projection, row));
-                    artists.len() - 1
+            let by = filed
+                .artists(projection, row)
+                .map(|(number, name, sort)| {
+                    *places.entry(number).or_insert_with(|| {
+                        artists.push(Name::of(name, sort));
+                        artists.len() - 1
+                    })
                 })
+                .collect();
+            tracks.push(Track {
+                row,
+                year,
+                artists: by,
             });
-            tracks.push(Track { row, year, artist });
         }
 
         let related = related(projection, name, &filed, &places);
@@ -176,18 +199,6 @@ impl Whole {
 
     fn artist(&self, name: &str) -> Option<usize> {
         self.artists.iter().position(|artist| artist.text == name)
-    }
-}
-
-/// The name of the artist `row` counts under, by the same rule as [`Filed::artist`].
-fn artist_name(projection: &Projection, row: u32) -> Name {
-    let track = projection.resolve(row);
-    let passes =
-        track.album_artist.is_empty() || track.album_artist.eq_ignore_ascii_case(VARIOUS_ARTISTS);
-
-    match passes && !track.artist.is_empty() {
-        true => Name::of(track.artist, track.artist_sort),
-        false => Name::of(track.album_artist, track.album_artist_sort),
     }
 }
 
@@ -210,10 +221,10 @@ fn related(
 ) -> Vec<String> {
     let mut held: HashSet<(usize, u32)> = HashSet::new();
     for row in (0..projection.len() as u32).filter(|&row| projection.is_browsable(row)) {
-        if let Some(artist) = filed.artist(projection, row)
-            && places.contains_key(&artist)
-        {
-            held.insert((artist, projection.genre[row as usize]));
+        for (artist, ..) in filed.artists(projection, row) {
+            if places.contains_key(&artist) {
+                held.insert((artist, projection.genre[row as usize]));
+            }
         }
     }
 
@@ -266,7 +277,7 @@ impl Genre {
             .filter(|&at| {
                 tracks
                     .iter()
-                    .any(|track| track.artist == Some(at) && narrow.holds(track.year))
+                    .any(|track| track.artists.contains(&at) && narrow.holds(track.year))
             });
         if artist.is_none() {
             narrow.artist = None;
@@ -277,7 +288,7 @@ impl Genre {
         let mut shown: Vec<u32> = Vec::new();
         let mut showing: HashSet<usize> = HashSet::new();
         for track in tracks {
-            let picked = artist.is_none() || track.artist == artist;
+            let picked = artist.is_none_or(|at| track.artists.contains(&at));
             if picked {
                 *by_year.entry(track.year).or_default() += 1;
             }
@@ -285,12 +296,12 @@ impl Genre {
                 continue;
             }
 
-            if let Some(at) = track.artist {
+            for &at in &track.artists {
                 by_artist[at] += 1;
             }
             if picked {
                 shown.push(track.row);
-                showing.extend(track.artist);
+                showing.extend(&track.artists);
             }
         }
 

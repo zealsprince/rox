@@ -14,6 +14,7 @@ use rox_library::listen_time;
 use rox_library::listen_trends::{self, AlbumOf, SpanName, SpanPlays, SpanSongs};
 use rox_library::listens::{NamePlays, Rollup};
 use rox_library::rusqlite::{self, Connection};
+use rox_library::text_tags::list_parts;
 
 pub use rox_library::listen_trends::DayListen;
 
@@ -438,7 +439,8 @@ fn year_trends_on<Tz: TimeZone>(
             days_so_far(years.year(ix), today),
             songs[ix],
             plays[ix],
-            top,
+            // Time on a track by two of the top artists is in both of their sums.
+            top.min(clocks[ix].total),
         )
     };
 
@@ -568,17 +570,21 @@ fn moments_of(
     let mut order: Vec<&str> = Vec::new();
     let mut by_artist: HashMap<&str, Vec<usize>> = HashMap::new();
     for (ix, listen) in listens.iter().enumerate() {
-        if listen.artist.is_empty() {
-            continue;
-        }
+        // A track by several artists is a listen of each.
+        let names = match listen.artist.contains(';') {
+            true => list_parts(&listen.artist),
+            false => vec![listen.artist.as_str()],
+        };
 
-        by_artist
-            .entry(&listen.artist)
-            .or_insert_with(|| {
-                order.push(&listen.artist);
-                Vec::new()
-            })
-            .push(ix);
+        for name in names.into_iter().filter(|name| !name.is_empty()) {
+            by_artist
+                .entry(name)
+                .or_insert_with(|| {
+                    order.push(name);
+                    Vec::new()
+                })
+                .push(ix);
+        }
     }
 
     let mut arrivals: Vec<(u64, i64, &str)> = Vec::new();
@@ -778,13 +784,13 @@ fn artist_weeks<Tz: TimeZone>(
             continue;
         }
 
-        let Some(&ix) = at.get(&listen_trends::merged_key(&name, ask.fold)) else {
-            continue;
-        };
         let week = (lead + local.ordinal0() as usize) / 7;
-
-        if let Some(amount) = out[ix].amounts.get_mut(week) {
-            *amount += ms;
+        for key in listen_trends::rollup_keys(Rollup::Artist, &name, ask.fold) {
+            if let Some(&ix) = at.get(&key)
+                && let Some(amount) = out[ix].amounts.get_mut(week)
+            {
+                *amount += ms;
+            }
         }
     }
 
@@ -900,15 +906,17 @@ pub fn lifetime<Tz: TimeZone>(
         .collect();
 
     for row in &artists {
-        let Some(&ix) = at.get(&listen_trends::merged_key(&row.name, ask.fold)) else {
-            continue;
-        };
-        let line = &mut lifelines[ix];
+        for key in listen_trends::rollup_keys(Rollup::Artist, &row.name, ask.fold) {
+            let Some(&ix) = at.get(&key) else {
+                continue;
+            };
+            let line = &mut lifelines[ix];
 
-        line.first = line.first.min(row.first);
-        line.last = line.last.max(row.last);
-        if let Some(&year) = line_of.get(&row.span) {
-            line.years[year] += row.ms;
+            line.first = line.first.min(row.first);
+            line.last = line.last.max(row.last);
+            if let Some(&year) = line_of.get(&row.span) {
+                line.years[year] += row.ms;
+            }
         }
     }
 

@@ -31,6 +31,7 @@ use rox_library::cue::{Origin, TrackKey};
 use rox_library::order::{Cut, Kind, Order, Units};
 use rox_library::projection::{Projection, QUERY_FIELDS, QueryField};
 use rox_library::text_tags::TextTag;
+use rox_library::text_tags::names_of;
 use rox_library::view::{self, CollapseState, Group, GroupName, Grouping, Row, View, ViewSpec};
 use rox_services::backdrop::WindowBackdrop;
 use rox_services::whole_pick;
@@ -1207,11 +1208,12 @@ impl TrackTable {
         }
         let name = {
             let projection = self.projection(cx)?;
-            let v = projection.resolve(self.groups.get(g as usize)?.first);
+            let group = self.groups.get(g as usize)?;
+            let v = projection.resolve(group.first);
             if v.album_artist.is_empty() {
                 v.artist.to_string()
             } else {
-                v.album_artist.to_string()
+                projection.album_artists.strings[group.key as usize].clone()
             }
         };
         self.state
@@ -1308,6 +1310,10 @@ impl TrackTable {
             (Some(group), Some(projection)) => {
                 let v = projection.resolve(group.first);
                 let name = match self.group_by {
+                    // A track by several is under each, so its own tag can't name the group.
+                    Kind::Artist if !v.album_artist.is_empty() => {
+                        projection.album_artists.strings[group.key as usize].clone()
+                    }
                     Kind::Album | Kind::Artist => {
                         if v.album_artist.is_empty() {
                             v.artist.to_string()
@@ -1338,6 +1344,9 @@ impl TrackTable {
                 };
 
                 let name_reading = match self.group_by {
+                    Kind::Artist if !v.album_artist.is_empty() => {
+                        projection.album_artists.sort_name(group.key as usize)
+                    }
                     Kind::Album | Kind::Artist => {
                         if v.album_artist.is_empty() {
                             v.artist_sort
@@ -2060,17 +2069,22 @@ impl TableDelegate for TrackTable {
             }
             if !jump_artist.is_empty() {
                 let artist_panel = panel.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(rox_i18n::t!("library-filter-by-artist"))
-                        .icon(Icon::default().path(icons::MIC))
-                        .on_click(move |_, _, cx| {
-                            let Some(panel) = artist_panel.upgrade() else {
-                                return;
-                            };
-                            let artist = jump_artist.clone();
-                            panel
-                                .update(cx, |panel, cx| panel.jump_to_query("artist", &artist, cx));
-                        }),
+                menu = panel::names_item(
+                    menu,
+                    rox_i18n::t!("library-filter-by-artist"),
+                    icons::MIC,
+                    names_of(&jump_artist)
+                        .into_iter()
+                        .map(str::to_string)
+                        .collect(),
+                    move |artist, _, cx| {
+                        let Some(panel) = artist_panel.upgrade() else {
+                            return;
+                        };
+                        panel.update(cx, |panel, cx| panel.jump_to_query("artist", artist, cx));
+                    },
+                    window,
+                    cx,
                 );
             }
             menu

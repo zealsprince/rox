@@ -7,6 +7,7 @@ use gpui_component::menu::{ContextMenu, ContextMenuExt, PopupMenu};
 
 use rox_core::QUEUE_CAP;
 use rox_library::listens::{Rollup, TrackPlays};
+use rox_library::projection::artist_has;
 use rox_panel_api::panel::{self, AppState};
 use rox_services::catalog::{Library, LocalCopy};
 use rox_services::{plugins, unknown_resolver};
@@ -378,9 +379,15 @@ pub(crate) fn heard_by_artist(
     // Names match whatever their case, as a folded top list merges them.
     let key = |name: &str| name.to_lowercase();
 
+    // A song by several artists goes with the one named, or under them all.
+    let filed = |artist: &str| {
+        let named = lead.iter().find(|name| artist_has(artist, name, true));
+        key(named.copied().unwrap_or(artist))
+    };
+
     let mut order: Vec<(String, u64)> = lead.iter().map(|name| (key(name), u64::MAX)).collect();
     for &(artist, ms, _) in heard {
-        let artist = key(artist);
+        let artist = filed(artist);
         match order.iter_mut().find(|(name, _)| *name == artist) {
             Some((_, time)) => *time = time.saturating_add(ms),
             None => order.push((artist, ms)),
@@ -392,7 +399,7 @@ pub(crate) fn heard_by_artist(
 
     let mut ids = Vec::new();
     for (name, _) in &order {
-        let theirs = heard.iter().filter(|(artist, ..)| key(artist) == *name);
+        let theirs = heard.iter().filter(|(artist, ..)| filed(artist) == *name);
         ids.extend(theirs.filter_map(|&(.., id)| id));
     }
     ids.truncate(cap);

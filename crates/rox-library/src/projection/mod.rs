@@ -423,11 +423,12 @@ impl Projection {
     fn fill_artist_sorts(&mut self, conn: &rusqlite::Connection) -> rusqlite::Result<()> {
         let meta = crate::artist_meta::load_all(conn)?;
 
-        if meta.is_empty() {
-            return Ok(());
+        if !meta.is_empty() {
+            self.artists.fill_from_meta(&meta);
+            self.album_artists.fill_from_meta(&meta);
         }
-        self.artists.fill_from_meta(&meta);
-        self.album_artists.fill_from_meta(&meta);
+        self.artists.sort_joined();
+        self.album_artists.sort_joined();
         Ok(())
     }
 
@@ -508,8 +509,8 @@ impl Projection {
     }
 
     fn merge(shards: Vec<Builder>, fold: bool) -> Self {
-        let mut artists = Interner::folded(fold);
-        let mut album_artists = Interner::folded(fold);
+        let mut artists = Interner::names(fold);
+        let mut album_artists = Interner::names(fold);
         let mut albums = Interner::folded(fold);
         let mut genres = Interner::folded(fold);
         let mut codecs = Interner::default();

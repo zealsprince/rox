@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
+use rox_library::text_tags::{first_name, list_parts};
 use rox_net::providers::normalize;
 
 #[derive(Clone)]
@@ -34,13 +35,23 @@ impl Index {
             if let Some(lead) = lead_of(&row_artist, &artist) {
                 index.entry(lead).or_default().push(entry.clone());
             }
+            if row_artist.contains(';') {
+                for name in list_parts(&row_artist) {
+                    let name = normalize(name);
+                    if !name.is_empty() && name != artist {
+                        index.entry(name).or_default().push(entry.clone());
+                    }
+                }
+            }
             index.entry(artist).or_default().push(entry);
         }
         Index(index)
     }
 
     pub fn resolve(&self, artist: &str, title: &str) -> Vec<i64> {
-        let Some(entries) = self.0.get(&normalize(artist)) else {
+        // A song asked for under all its artists can be filed under the first alone.
+        let whole = self.0.get(&normalize(artist));
+        let Some(entries) = whole.or_else(|| self.0.get(&normalize(first_name(artist)))) else {
             return Vec::new();
         };
 
@@ -201,6 +212,18 @@ mod tests {
             ),
             (5, "Air".into(), "La Femme d'Argent (Live)".into()),
         ])
+    }
+
+    #[test]
+    fn a_song_by_several_artists_is_found_by_each_and_by_the_first_alone() {
+        let index = Index::build(vec![(1, "Ann; Bo".into(), "Duet".into())]);
+        for artist in ["Ann", "Bo", "Ann; Bo"] {
+            assert_eq!(index.resolve(artist, "Duet"), [1], "{artist}");
+        }
+
+        let index = Index::build(vec![(2, "Ann".into(), "Duet".into())]);
+        assert_eq!(index.resolve("Ann; Bo", "Duet"), [2]);
+        assert!(index.resolve("Bo; Ann", "Duet").is_empty());
     }
 
     #[test]

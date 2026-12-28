@@ -10,6 +10,7 @@ use gpui_component::menu::PopupMenu;
 use gpui_component::{Sizable, Size};
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_library::cue::{Origin, SourceId, TrackKey};
+use rox_library::text_tags::first_name;
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -1741,7 +1742,7 @@ impl TrackInfoPanel {
             let counts = self.scrobbles_for(
                 ScrobbleAsk {
                     username,
-                    artist,
+                    artist: first_name(&artist).to_string(),
                     title: tag_title.filter(|_| wants_track),
                     artist_count: wants_artist,
                 },

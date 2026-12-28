@@ -2176,7 +2176,7 @@ impl MetadataPanel {
                 total_ms += u64::from(projection.duration_ms[ix]);
                 plays += u64::from(projection.plays[ix].load(Ordering::Relaxed));
                 albums.insert((projection.album_artist[ix], projection.album[ix]));
-                artists.insert(projection.album_artist[ix]);
+                artists.extend(projection.album_artists.held(&projection.album_artist[ix]));
                 genre_syms.insert(projection.genre[ix]);
             }
 
@@ -3717,14 +3717,22 @@ fn value_cell(
             .truncate()
             .child(panel::named(value, reading, readings));
     };
-    let terms: Vec<String> = match search {
+    let terms: Vec<(String, &str)> = match search {
         Search::Pick(FilterField::Genre) => rox_library::genre::split(value)
-            .map(str::to_string)
+            .map(|genre| (genre.to_string(), reading))
             .collect(),
-        _ => vec![value.to_string()],
+
+        Search::Pick(FilterField::Artist | FilterField::AlbumArtist) if value.contains(';') => {
+            rox_library::text_tags::paired(value, reading)
+                .into_iter()
+                .map(|(name, reading)| (name.to_string(), reading))
+                .collect()
+        }
+
+        _ => vec![(value.to_string(), reading)],
     };
     let mut row = div().flex().flex_row().min_w_0().overflow_hidden();
-    for (ix, term) in terms.into_iter().enumerate() {
+    for (ix, (term, reading)) in terms.into_iter().enumerate() {
         if ix > 0 {
             row = row.child(
                 div()

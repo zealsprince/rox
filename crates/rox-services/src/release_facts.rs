@@ -5,6 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use rox_core::settings::artists_dir;
+use rox_library::text_tags::first_name;
 use rox_net::providers::musicbrainz::ReleaseFacts;
 use rox_net::providers::{self, TrackQuery};
 
@@ -19,7 +20,7 @@ struct Entry {
 fn file_for(query: &TrackQuery) -> PathBuf {
     let key = format!(
         "{}\n{}\n{}",
-        providers::normalize(&query.artist),
+        providers::normalize(first_name(&query.artist)),
         providers::normalize(&query.title),
         providers::normalize(&query.album)
     );
@@ -59,7 +60,11 @@ pub fn get(query: &TrackQuery) -> Result<Option<ReleaseFacts>, String> {
     if !providers::metadata_online() || fresh {
         return Ok(cached.and_then(|entry| entry.facts));
     }
-    match providers::musicbrainz::release_facts(query) {
+    let asked = TrackQuery {
+        artist: first_name(&query.artist).to_string(),
+        ..query.clone()
+    };
+    match providers::musicbrainz::release_facts(&asked) {
         Ok(facts) => {
             let entry = Entry {
                 fetched: now(),

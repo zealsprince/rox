@@ -27,8 +27,10 @@ pub struct GroupSpec {
 /// [`crate::links::apart`].
 pub fn match_duplicates(projection: &Projection, apart: &HashSet<i64>) -> Vec<GroupSpec> {
     let key = |i: usize| -> (&str, &str) {
+        // The first artist, so a copy tagged with the guests pairs with one that isn't.
+        let lead = projection.artists.held(&projection.artist[i])[0];
         (
-            projection.artists.lower[projection.artist[i] as usize].as_str(),
+            projection.artists.lower[lead as usize].as_str(),
             projection.title_lower.get(i),
         )
     };

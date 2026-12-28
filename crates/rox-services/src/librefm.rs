@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use gpui::{Context, Entity, Subscription};
 
 use rox_core::settings::Settings;
+use rox_library::text_tags::first_name;
 use rox_net::lastfm::AuthPhase;
 use rox_net::librefm::{self, API_KEY, AUTH_URL};
 
@@ -172,7 +173,7 @@ fn track_params(
     let mut params = BTreeMap::new();
     params.insert("api_key".to_string(), API_KEY.to_string());
     params.insert("sk".to_string(), session_key.to_string());
-    params.insert("artist".to_string(), artist.to_string());
+    params.insert("artist".to_string(), first_name(artist).to_string());
     params.insert("track".to_string(), title.to_string());
     if !album.is_empty() {
         params.insert("album".to_string(), album.to_string());

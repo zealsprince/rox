@@ -110,13 +110,19 @@ pub fn reattach(conn: &Connection) -> rusqlite::Result<Option<usize>> {
     )?;
 
     // A service's playlist holds its own source's tracks only, so no local file stands in there.
+    let (by_t, by_c) = (
+        crate::listens::artist_matches("t.artist", "playlist_tracks.artist"),
+        crate::listens::artist_matches("c.artist", "playlist_tracks.artist"),
+    );
     let by_tags = update_if_any(
         conn,
         "playlist_tracks",
-        "UPDATE playlist_tracks SET (track_id, path, source) = (
+        &format!(
+            "UPDATE playlist_tracks SET (track_id, path, source) = (
              SELECT t.id, t.path, t.source FROM tracks t WHERE t.source = 'local'
-               AND t.title = playlist_tracks.title AND t.artist = playlist_tracks.artist
-               AND t.album = playlist_tracks.album)",
+               AND t.title = playlist_tracks.title AND {by_t}
+               AND t.album = playlist_tracks.album)"
+        ),
         &format!(
             "{DANGLING}
                AND NOT (playlist_tracks.title = '' AND playlist_tracks.artist = ''
@@ -124,7 +130,7 @@ pub fn reattach(conn: &Connection) -> rusqlite::Result<Option<usize>> {
                AND playlist_tracks.playlist_id NOT IN
                    (SELECT id FROM playlists WHERE source IS NOT NULL)
                AND (SELECT COUNT(*) FROM tracks c WHERE c.source = 'local'
-                    AND c.title = playlist_tracks.title AND c.artist = playlist_tracks.artist
+                    AND c.title = playlist_tracks.title AND {by_c}
                     AND c.album = playlist_tracks.album) = 1"
         ),
     )?;

@@ -13,6 +13,7 @@ use rox_core::settings::{data_dir_unmade, lyrics_dir};
 use rox_library::lyrics::held::{self, Bare};
 use rox_library::lyrics::{SaveError, Source, Subject};
 use rox_library::rusqlite::{self, Connection};
+use rox_library::text_tags::first_name;
 use rox_library::{links, store};
 use rox_net::providers::{LookupFailure, LyricsAnswer, TrackQuery};
 use rox_services::catalog::Library;
@@ -445,7 +446,7 @@ fn prepare(
 
 fn query(track: &Bare) -> TrackQuery {
     TrackQuery {
-        artist: track.artist.clone(),
+        artist: first_name(&track.artist).to_string(),
         title: track.title.clone(),
         album: track.album.clone(),
         duration_secs: (track.duration_ms > 0).then(|| f64::from(track.duration_ms) / 1000.0),

@@ -278,7 +278,7 @@ impl StatusPanel {
             tracks += 1;
             total_ms += u64::from(projection.duration_ms[ix]);
             albums.insert((projection.album_artist[ix], projection.album[ix]));
-            artists.insert(projection.album_artist[ix]);
+            artists.extend(projection.album_artists.held(&projection.album_artist[ix]));
             genre_syms.insert(projection.genre[ix]);
             plays += u64::from(projection.plays[ix].load(Ordering::Relaxed));
             if first_ix.is_none() {
@@ -429,7 +429,7 @@ fn scope_totals(
         total_ms += u64::from(projection.duration_ms[ix]);
         plays += u64::from(projection.plays[ix].load(Ordering::Relaxed));
         albums.insert((projection.album_artist[ix], projection.album[ix]));
-        artists.insert(projection.album_artist[ix]);
+        artists.extend(projection.album_artists.held(&projection.album_artist[ix]));
         genre_syms.insert(projection.genre[ix]);
     }
     let rows = totals_rows(

@@ -10,6 +10,7 @@ use std::time::Duration;
 use gpui::{AsyncApp, Entity, SharedString};
 use rox_library::art::{self, Cover};
 use rox_library::cue::TrackKey;
+use rox_library::text_tags::first_name;
 use rox_library::writer::{self, Edit, PicChange, PicKind};
 use rox_net::providers::{self, ArtCandidate, TrackQuery};
 
@@ -62,7 +63,7 @@ impl Album {
 
     fn query(&self) -> TrackQuery {
         TrackQuery {
-            artist: self.artist.clone(),
+            artist: first_name(&self.artist).to_string(),
             title: String::new(),
             album: self.title.clone(),
             duration_secs: None,

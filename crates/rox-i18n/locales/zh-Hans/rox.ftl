@@ -4216,7 +4216,7 @@ tag-genres-album-too = { $count ->
    *[other] 给这首曲目的整张专辑和另外 { $count } 首曲目打上标签
 }
 tag-genres-apply = 应用
-tag-genres-manual-hint = Enter 应用输入内容，Ctrl+Z 撤销。队列会给出流派建议。
+tag-genres-manual-hint = 1-8 选择一行，Shift+1-8 添加到输入框，Ctrl+1-8 应用到整张专辑，Enter 应用输入内容，L 查询 Last.fm，Ctrl+Z 撤销
 tag-genres-queue-ask = 开始队列？
 tag-genres-queue-ask-body = 按数字键或点击建议会立即把该流派写入文件，并转到下一首曲目。应用你输入的流派也一样。“撤销”会还原上一次写入。
 tag-genres-write-ask = 将流派设为 { $genre }？
@@ -4229,6 +4229,8 @@ tag-genres-col-match = 匹配
 tag-genres-col-why = 原因
 tag-genres-current-genre = 流派：{ $genre }
 tag-genres-idle = 当前没有播放。开始队列以逐首处理未设置流派的曲目，或播放一首来重新设置。
+tag-genres-idle-selected = 未选中任何内容。选中一首曲目来设置流派，或开始队列以逐首处理未设置流派的曲目。
+tag-genres-follow = 跟随
 tag-genres-no-genre = 尚无流派
 tag-genres-stop = 停止队列
 tag-genres-untagged-count = { $count ->

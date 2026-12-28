@@ -4430,7 +4430,7 @@ tag-genres-album-too = { $count ->
    *[other] Étiqueter tout l'album de la piste et ses { $count } voisines
 }
 tag-genres-apply = Appliquer
-tag-genres-manual-hint = Entrée applique ce que tu as tapé, Ctrl+Z annule. La file suggère des genres.
+tag-genres-manual-hint = 1-8 choisissent une ligne, Maj+1-8 l'ajoutent au champ, Ctrl+1-8 pour tout l'album, Entrée applique ce que tu as tapé, L interroge Last.fm, Ctrl+Z annule
 tag-genres-queue-ask = Lancer la file ?
 tag-genres-queue-ask-body = Appuyer sur un chiffre ou cliquer sur une suggestion écrit aussitôt ce genre dans le fichier et passe à la piste suivante. Appliquer un genre que tu as tapé fait de même. Annuler rétablit le dernier.
 tag-genres-write-ask = Changer le genre en { $genre } ?
@@ -4444,6 +4444,8 @@ tag-genres-col-match = Score
 tag-genres-col-why = Pourquoi
 tag-genres-current-genre = Genre : { $genre }
 tag-genres-idle = Rien ne joue. Lance la file pour parcourir les pistes sans genre, ou joue quelque chose pour le réétiqueter.
+tag-genres-idle-selected = Rien n'est sélectionné. Sélectionne une piste pour l'étiqueter, ou lance la file pour parcourir les pistes sans genre.
+tag-genres-follow = Suivre
 tag-genres-no-genre = Pas encore de genre
 tag-genres-stop = Arrêter la file
 tag-genres-untagged-count = { $count ->

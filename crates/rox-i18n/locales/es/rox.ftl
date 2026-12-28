@@ -4434,7 +4434,7 @@ tag-genres-album-too = { $count ->
    *[other] Etiquetar todo el álbum de la pista y sus { $count } vecinas
 }
 tag-genres-apply = Aplicar
-tag-genres-manual-hint = Enter aplica lo escrito, Ctrl+Z deshace. La cola sugiere géneros.
+tag-genres-manual-hint = 1-8 eligen una fila, Mayús+1-8 la añaden al cuadro, Ctrl+1-8 la aplican a todo el álbum, Enter aplica lo escrito, L consulta Last.fm, Ctrl+Z deshace
 tag-genres-queue-ask = ¿Iniciar la cola?
 tag-genres-queue-ask-body = Pulsar un número o hacer clic en una sugerencia escribe ese género en el archivo al momento y pasa a la siguiente pista. Aplicar uno escrito por ti hace lo mismo. Deshacer revierte el último.
 tag-genres-write-ask = ¿Cambiar el género a { $genre }?
@@ -4448,6 +4448,8 @@ tag-genres-col-match = Coincidencia
 tag-genres-col-why = Por qué
 tag-genres-current-genre = Género: { $genre }
 tag-genres-idle = No suena nada. Inicia la cola para recorrer las pistas sin género, o reproduce algo para reetiquetarlo.
+tag-genres-idle-selected = No hay nada seleccionado. Selecciona una pista para etiquetarla, o inicia la cola para recorrer las pistas sin género.
+tag-genres-follow = Seguir
 tag-genres-no-genre = Aún sin género
 tag-genres-stop = Detener cola
 tag-genres-untagged-count = { $count ->

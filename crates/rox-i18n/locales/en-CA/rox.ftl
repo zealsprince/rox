@@ -4409,7 +4409,7 @@ tag-genres-album-too = { $count ->
    *[other] Tag the track's whole album and its { $count } siblings
 }
 tag-genres-apply = Apply
-tag-genres-manual-hint = Enter applies what you typed, Ctrl+Z undoes. The queue suggests genres.
+tag-genres-manual-hint = 1-8 pick a row, Shift+1-8 add it to the box, Ctrl+1-8 pick it for the whole album, Enter applies what you typed, L looks up on Last.fm, Ctrl+Z undoes
 tag-genres-queue-ask = Begin the queue?
 tag-genres-queue-ask-body = Pressing a number key or clicking a suggestion writes that genre to the file right away and moves on to the next track. So does applying one you typed. Undo takes back the last one.
 tag-genres-write-ask = Set the genre to { $genre }?
@@ -4423,6 +4423,8 @@ tag-genres-col-match = Match
 tag-genres-col-why = Why
 tag-genres-current-genre = Genre: { $genre }
 tag-genres-idle = Nothing is playing. Begin the queue to work through the untagged tracks, or play something to retag it.
+tag-genres-idle-selected = Nothing is selected. Select a track to tag it, or begin the queue to work through the untagged tracks.
+tag-genres-follow = Follow
 tag-genres-no-genre = No genre yet
 tag-genres-stop = Stop queue
 tag-genres-untagged-count = { $count ->

@@ -4350,7 +4350,7 @@ tag-genres-album-too = { $count ->
    *[other] Das ganze Album des Titels und seine { $count } Nachbarn taggen
 }
 tag-genres-apply = Übernehmen
-tag-genres-manual-hint = Enter übernimmt das Getippte, Strg+Z macht rückgängig. Die Warteschlange schlägt Genres vor.
+tag-genres-manual-hint = 1-8 wählen eine Zeile, Umschalt+1-8 fügen sie dem Feld hinzu, Strg+1-8 für das ganze Album, Enter übernimmt das Getippte, L fragt Last.fm, Strg+Z macht rückgängig
 tag-genres-queue-ask = Warteschlange starten?
 tag-genres-queue-ask-body = Eine Zifferntaste oder ein Klick auf einen Vorschlag schreibt das Genre sofort in die Datei und geht zum nächsten Titel. Das gilt auch für ein getipptes Genre. Rückgängig nimmt das letzte zurück.
 tag-genres-write-ask = Genre auf { $genre } setzen?
@@ -4364,6 +4364,8 @@ tag-genres-col-match = Treffer
 tag-genres-col-why = Warum
 tag-genres-current-genre = Genre: { $genre }
 tag-genres-idle = Es läuft nichts. Starte die Warteschlange, um die Titel ohne Genre durchzugehen, oder spiel etwas ab, um es neu zu taggen.
+tag-genres-idle-selected = Nichts ausgewählt. Wähle einen Titel aus, um ihn zu taggen, oder starte die Warteschlange, um die Titel ohne Genre durchzugehen.
+tag-genres-follow = Folgen
 tag-genres-no-genre = Noch kein Genre
 tag-genres-stop = Warteschlange beenden
 tag-genres-untagged-count = { $count ->

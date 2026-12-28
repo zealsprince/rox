@@ -4432,7 +4432,7 @@ tag-genres-album-too = { $count ->
    *[other] Позначити весь альбом треку і { $count } сусіднього треку
 }
 tag-genres-apply = Застосувати
-tag-genres-manual-hint = Enter застосовує набране, Ctrl+Z скасовує. Черга пропонує жанри.
+tag-genres-manual-hint = 1-8 обирають рядок, Shift+1-8 додають його в поле, Ctrl+1-8 застосовують його до всього альбому, Enter застосовує набране, L запитує Last.fm, Ctrl+Z скасовує
 tag-genres-queue-ask = Запустити чергу?
 tag-genres-queue-ask-body = Натискання цифри або клацання варіанта одразу записує жанр у файл і відкриває наступний трек. Те саме стається, якщо застосувати набраний жанр. «Скасувати» повертає останній.
 tag-genres-write-ask = Змінити жанр на { $genre }?
@@ -4448,6 +4448,8 @@ tag-genres-col-match = Збіг
 tag-genres-col-why = Чому
 tag-genres-current-genre = Жанр: { $genre }
 tag-genres-idle = Нічого не грає. Запустіть чергу, щоб пройти треки без жанру, або увімкніть щось, щоб позначити заново.
+tag-genres-idle-selected = Нічого не вибрано. Виберіть трек, щоб позначити його, або запустіть чергу, щоб пройти треки без жанру.
+tag-genres-follow = Стежити
 tag-genres-no-genre = Жанру ще немає
 tag-genres-stop = Зупинити чергу
 tag-genres-untagged-count = { $count ->

@@ -3,9 +3,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::{
-    AnyElement, App, AsyncApp, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, Global,
-    KeyDownEvent, ObjectFit, ScrollHandle, SharedString, Stateful, Subscription, Window,
-    WindowHandle, div, img, prelude::*, px, size, svg,
+    AnyElement, AnyWindowHandle, App, AsyncApp, Bounds, ClickEvent, Context, Div, Entity,
+    FocusHandle, Global, KeyDownEvent, ObjectFit, ScrollHandle, SharedString, Stateful,
+    Subscription, Window, WindowHandle, div, img, prelude::*, px, size, svg,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::scroll::Scrollbar;
@@ -24,6 +24,7 @@ use rox_library::text_tags::first_name;
 use rox_library::writer::{self, Change, Field};
 use rox_net::providers;
 use rox_panel_api::panel::{self, AppState};
+use rox_panel_api::source::{TrackSource, source_choices};
 use rox_panel_api::suggest;
 use rox_panel_kit::PlaceholderKey as _;
 use rox_panel_kit::ui::{
@@ -31,6 +32,7 @@ use rox_panel_kit::ui::{
 };
 use rox_services::backdrop::WindowBackdrop;
 use rox_services::catalog::LibraryEvent;
+use rox_services::selection::SelectionEvent;
 use rox_services::thumbs::Thumb;
 
 const ROW_CAP: usize = 8;
@@ -114,8 +116,11 @@ struct Written {
 
 pub struct GenreTagger {
     state: AppState,
+    window: AnyWindowHandle,
     projection: Option<Arc<Projection>>,
     mode: Mode,
+    /// The track shown outside the queue.
+    source: TrackSource,
     items: Vec<Pending>,
     pos: usize,
     subject: Option<Pending>,
@@ -144,6 +149,7 @@ pub struct GenreTagger {
     _backdrop_changed: Subscription,
     _library_changed: Subscription,
     _player_changed: Subscription,
+    _selection_changed: Subscription,
     _input_events: Vec<Subscription>,
 }
 
@@ -151,9 +157,14 @@ impl GenreTagger {
     fn new(state: AppState, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let _backdrop_changed = cx.observe(&state.now_art, |_, _, cx| cx.notify());
         let _player_changed = cx.observe_in(&state.player, window, |this, _, window, cx| {
-            this.follow_player(window, cx);
+            this.follow(window, cx);
             cx.notify();
         });
+        let _selection_changed = cx.subscribe_in(
+            &state.selection,
+            window,
+            |this: &mut Self, _, _: &SelectionEvent, window, cx| this.follow(window, cx),
+        );
         let _library_changed = cx.subscribe_in(
             &state.library,
             window,
@@ -190,8 +201,10 @@ impl GenreTagger {
         )];
         let mut this = GenreTagger {
             state,
+            window: window.window_handle(),
             projection: None,
             mode: Mode::Watching,
+            source: TrackSource::default(),
             items: Vec::new(),
             pos: 0,
             subject: None,
@@ -220,6 +233,7 @@ impl GenreTagger {
             _backdrop_changed,
             _library_changed,
             _player_changed,
+            _selection_changed,
             _input_events,
         };
         this.rebuild(window, cx);
@@ -253,7 +267,7 @@ impl GenreTagger {
                 }
             }
             Mode::Watching => {
-                let subject = self.playing_subject(cx);
+                let subject = self.watched(cx);
                 if subject.map(|p| p.id) != self.subject.map(|p| p.id) {
                     self.seat(window, cx);
                 } else {
@@ -265,10 +279,16 @@ impl GenreTagger {
         }
     }
 
-    fn playing_subject(&self, cx: &App) -> Option<Pending> {
+    fn watched(&self, cx: &App) -> Option<Pending> {
         let projection = self.projection.as_ref()?;
-        let key = self.state.player.read(cx).now_playing()?.key;
-        let id = self.state.library.read(cx).id_for_key(&key)?;
+        let id = match self.source {
+            TrackSource::Playing => {
+                let key = self.state.player.read(cx).now_playing()?.key;
+                self.state.library.read(cx).id_for_key(&key)?
+            }
+
+            TrackSource::Selected => *self.state.selection.read(cx).tracks().first()?,
+        };
         let row = projection.db_id.iter().position(|&db| db == id)? as u32;
         Some(pending_at(projection, row))
     }
@@ -280,14 +300,29 @@ impl GenreTagger {
         }
     }
 
-    fn follow_player(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.mode != Mode::Watching {
             return;
         }
-        let subject = self.playing_subject(cx);
+        let subject = self.watched(cx);
         if subject.map(|p| p.id) != self.subject.map(|p| p.id) {
             self.seat(window, cx);
         }
+    }
+
+    fn pick_source(&mut self, source: TrackSource, cx: &mut Context<Self>) {
+        self.source = source;
+        cx.notify();
+
+        // The click still has the window borrowed.
+        let (this, handle) = (cx.entity(), self.window);
+        cx.defer(move |cx| {
+            handle
+                .update(cx, |_, window, cx| {
+                    this.update(cx, |this, cx| this.follow(window, cx));
+                })
+                .ok();
+        });
     }
 
     fn seat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -305,7 +340,7 @@ impl GenreTagger {
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.subject = match self.mode {
             Mode::Queue => self.items.get(self.pos).copied(),
-            Mode::Watching => self.playing_subject(cx),
+            Mode::Watching => self.watched(cx),
         };
         self.before = self.genre_of(self.subject);
         let Some(item) = self.subject else {
@@ -325,10 +360,11 @@ impl GenreTagger {
         }
         if self.mode == Mode::Queue {
             self.play(cx);
-            self.request(window, cx);
-            if self.auto_lookup {
-                self.look_up(window, cx);
-            }
+        }
+
+        self.request(window, cx);
+        if self.auto_lookup {
+            self.look_up(window, cx);
         }
         cx.notify();
     }
@@ -412,6 +448,11 @@ impl GenreTagger {
             cx.notify();
             return;
         }
+        if !providers::lastfm::has_key() {
+            self.lookup_note = Some(rox_i18n::t!("lastfm-import-blocked-no-key"));
+            cx.notify();
+            return;
+        }
         let generation = self.generation;
         self.looking_up = true;
         self.lookup_note = None;
@@ -472,7 +513,7 @@ impl GenreTagger {
         let Some(genre) = self.suggestions.get(n).map(|s| s.genre.clone()) else {
             return;
         };
-        self.apply(genre, album, window, cx);
+        self.answer(genre, album, window, cx);
     }
 
     fn add_to_box(&mut self, value: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -850,7 +891,7 @@ impl GenreTagger {
             ),
         };
         if let Some(n) = digit {
-            if self.mode == Mode::Queue && (1..=ROW_CAP as u32).contains(&n) {
+            if (1..=ROW_CAP as u32).contains(&n) {
                 let i = n as usize - 1;
                 if shift {
                     if let Some(value) = self.suggestions.get(i).map(|s| s.genre.clone()) {
@@ -874,7 +915,7 @@ impl GenreTagger {
             self.answer(typed, album, window, cx);
             return;
         }
-        if key == "l" && self.mode == Mode::Queue {
+        if key == "l" {
             self.look_up(window, cx);
             return;
         }
@@ -903,12 +944,28 @@ impl GenreTagger {
             .gap(tokens::SPACE_MD)
             .child(count);
         match self.mode {
-            Mode::Watching => row.child(small_button(
-                rox_i18n::t!("tag-genres-begin"),
-                icons::PLAY,
-                self.items.is_empty() || self.applying,
-                cx.listener(|this, _, _, cx| this.ask_queue(cx)),
-            )),
+            Mode::Watching => row
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(tokens::SPACE_XS)
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(palette::text_muted())
+                                .child(rox_i18n::t!("tag-genres-follow")),
+                        )
+                        .child(source_choices(self.source, Self::pick_source, cx)),
+                )
+                .child(small_button(
+                    rox_i18n::t!("tag-genres-begin"),
+                    icons::PLAY,
+                    self.items.is_empty() || self.applying,
+                    cx.listener(|this, _, _, cx| this.ask_queue(cx)),
+                )),
+
             Mode::Queue => row
                 .child(panel::transport_nudges(&self.state.player.clone(), cx))
                 .child(small_button(
@@ -1153,7 +1210,7 @@ impl GenreTagger {
                     return;
                 }
                 let album = this.album_too;
-                this.apply(genre, album, window, cx);
+                this.answer(genre, album, window, cx);
             }))
             .child(
                 div()
@@ -1286,9 +1343,8 @@ impl GenreTagger {
             .flex_col()
             .gap(tokens::SPACE_MD)
             .child(self.track_card(cx).flex_none())
-            .when(self.mode == Mode::Queue, |d| {
-                d.child(self.lookup_row(cx)).child(self.ranking(cx))
-            })
+            .child(self.lookup_row(cx))
+            .child(self.ranking(cx))
             .children(self.album_switch(cx))
             .child(self.answer_row(cx))
     }
@@ -1323,6 +1379,8 @@ impl GenreTagger {
             rox_i18n::t!("tag-genres-library-loading")
         } else if self.mode == Mode::Queue || self.items.is_empty() {
             rox_i18n::t!("tag-genres-empty")
+        } else if self.source == TrackSource::Selected {
+            rox_i18n::t!("tag-genres-idle-selected")
         } else {
             rox_i18n::t!("tag-genres-idle")
         };

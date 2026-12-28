@@ -4217,7 +4217,7 @@ tag-genres-album-too = { $count ->
    *[other] この曲のアルバム全体と隣の { $count } 曲にも付ける
 }
 tag-genres-apply = 適用
-tag-genres-manual-hint = Enter で入力を適用、Ctrl+Z で取り消し。キューではジャンルの候補が表示されます。
+tag-genres-manual-hint = 1-8 で行を選択、Shift+1-8 で入力欄に追加、Ctrl+1-8 でアルバム全体に適用、Enter で入力を適用、L で Last.fm を検索、Ctrl+Z で取り消し
 tag-genres-queue-ask = キューを開始しますか？
 tag-genres-queue-ask-body = 数字キーを押すか候補をクリックすると、そのジャンルがすぐにファイルに書き込まれ、次の曲に進みます。入力したジャンルを適用した場合も同じです。「取り消し」で直前の書き込みを元に戻せます。
 tag-genres-write-ask = ジャンルを { $genre } にしますか？
@@ -4230,6 +4230,8 @@ tag-genres-col-match = 一致
 tag-genres-col-why = 理由
 tag-genres-current-genre = ジャンル: { $genre }
 tag-genres-idle = 何も再生していません。キューを開始して未設定の曲を順に進めるか、何かを再生して付け直してください。
+tag-genres-idle-selected = 何も選択していません。曲を選択してタグを付けるか、キューを開始して未設定の曲を順に進めてください。
+tag-genres-follow = 追従
 tag-genres-no-genre = ジャンル未設定
 tag-genres-stop = キューを停止
 tag-genres-untagged-count = { $count ->

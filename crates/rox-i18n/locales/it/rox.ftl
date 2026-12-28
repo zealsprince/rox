@@ -4406,7 +4406,7 @@ tag-genres-album-too = { $count ->
    *[other] Etichetta l'intero album della traccia e le sue { $count } vicine
 }
 tag-genres-apply = Applica
-tag-genres-manual-hint = Invio applica quello che hai scritto, Ctrl+Z annulla. La coda suggerisce i generi.
+tag-genres-manual-hint = 1-8 scelgono una riga, Maiusc+1-8 la aggiungono al campo, Ctrl+1-8 per tutto l'album, Invio applica quello che hai scritto, L consulta Last.fm, Ctrl+Z annulla
 tag-genres-queue-ask = Avviare la coda?
 tag-genres-queue-ask-body = Premere un numero o fare clic su un suggerimento scrive subito quel genere nel file e passa alla traccia successiva. Lo stesso vale per un genere scritto da te. Annulla ripristina l'ultimo.
 tag-genres-write-ask = Impostare il genere su { $genre }?
@@ -4420,6 +4420,8 @@ tag-genres-col-match = Punteggio
 tag-genres-col-why = Perché
 tag-genres-current-genre = Genere: { $genre }
 tag-genres-idle = Non c'è nulla in riproduzione. Avvia la coda per scorrere le tracce senza genere, o riproduci qualcosa per rietichettarlo.
+tag-genres-idle-selected = Nessuna selezione. Seleziona una traccia per etichettarla, o avvia la coda per scorrere le tracce senza genere.
+tag-genres-follow = Segui
 tag-genres-no-genre = Ancora senza genere
 tag-genres-stop = Ferma coda
 tag-genres-untagged-count = { $count ->

@@ -4367,7 +4367,7 @@ tag-genres-album-too = { $count ->
    *[other] Marcar o álbum inteiro da faixa e suas { $count } vizinhas
 }
 tag-genres-apply = Aplicar
-tag-genres-manual-hint = Enter aplica o que você digitou, Ctrl+Z desfaz. A fila sugere gêneros.
+tag-genres-manual-hint = 1-8 escolhem uma linha, Shift+1-8 a adicionam à caixa, Ctrl+1-8 aplicam ao álbum inteiro, Enter aplica o que você digitou, L consulta o Last.fm, Ctrl+Z desfaz
 tag-genres-queue-ask = Iniciar a fila?
 tag-genres-queue-ask-body = Pressionar um número ou clicar em uma sugestão grava esse gênero no arquivo na hora e passa para a próxima faixa. Aplicar um gênero digitado faz o mesmo. Desfazer reverte o último.
 tag-genres-write-ask = Mudar o gênero para { $genre }?
@@ -4381,6 +4381,8 @@ tag-genres-col-match = Afinidade
 tag-genres-col-why = Por quê
 tag-genres-current-genre = Gênero: { $genre }
 tag-genres-idle = Nada está tocando. Inicie a fila para percorrer as faixas sem gênero, ou toque algo para marcar de novo.
+tag-genres-idle-selected = Nada selecionado. Selecione uma faixa para marcá-la, ou inicie a fila para percorrer as faixas sem gênero.
+tag-genres-follow = Seguir
 tag-genres-no-genre = Ainda sem gênero
 tag-genres-stop = Parar fila
 tag-genres-untagged-count = { $count ->

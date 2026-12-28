@@ -112,7 +112,7 @@ pub fn source_rows<'a, P: 'static>(
     )
 }
 
-fn source_choices<P: 'static>(
+pub fn source_choices<P: 'static>(
     current: TrackSource,
     on_pick: impl Fn(&mut P, TrackSource, &mut Context<P>) + Clone + 'static,
     cx: &mut Context<P>,

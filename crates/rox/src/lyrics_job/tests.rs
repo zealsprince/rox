@@ -74,6 +74,7 @@ impl Fixture {
             dir: &self.sheets,
             interval: Duration::ZERO,
             gap: Duration::ZERO,
+            pacer: &Mutex::default(),
             backoff,
             providers: &|| vec!["lrclib".into()],
             ask: &|query| {
@@ -300,6 +301,7 @@ fn a_provider_switched_off_ends_the_run_without_marking_the_track() {
         dir: &library.sheets,
         interval: Duration::ZERO,
         gap: Duration::ZERO,
+        pacer: &Mutex::default(),
         backoff: NO_WAIT,
         providers: &|| match on.replace(false) {
             true => vec!["lrclib".into()],
@@ -334,6 +336,7 @@ fn requests_keep_their_distance() {
         dir: &library.sheets,
         interval: Duration::from_millis(60),
         gap: Duration::from_millis(20),
+        pacer: &Mutex::default(),
         backoff: NO_WAIT,
         providers: &|| vec!["lrclib".into()],
         ask: &|_| {
@@ -349,4 +352,130 @@ fn requests_keep_their_distance() {
     let started = Instant::now();
     run(&library.db, &desk, &Progress::default()).unwrap();
     assert!(started.elapsed() >= Duration::from_millis(120));
+}
+
+#[test]
+fn a_lookup_of_one_track_takes_turns_with_a_run() {
+    let pacer = Mutex::default();
+    let ask_twice = || {
+        let desk = Desk {
+            dir: Path::new(""),
+            interval: Duration::from_millis(60),
+            gap: Duration::ZERO,
+            pacer: &pacer,
+            backoff: NO_WAIT,
+            providers: &Vec::new,
+            ask: &|_| panic!("only the turns are taken here"),
+            target: &|_| Source::Tag,
+            saved: &|_| {},
+        };
+        assert!((0..2).all(|_| wait_turn(&desk, &Progress::default())));
+    };
+
+    let started = Instant::now();
+    std::thread::scope(|scope| {
+        scope.spawn(ask_twice);
+        scope.spawn(ask_twice);
+    });
+    assert!(started.elapsed() >= Duration::from_millis(180));
+}
+
+/// A lookup of one track, by the words a caller gets.
+fn look_up(library: &Fixture, title: &str, server: &Server, pacer: &Mutex<Pacer>) -> String {
+    let target = LyricsTarget {
+        subject: library.subject(title),
+        query: TrackQuery {
+            artist: "Artist".into(),
+            title: title.into(),
+            album: "Album".into(),
+            duration_secs: Some(200.0),
+        },
+        plugin: None,
+    };
+    let desk = Desk {
+        dir: &library.sheets,
+        interval: Duration::ZERO,
+        gap: Duration::ZERO,
+        pacer,
+        backoff: NO_WAIT,
+        providers: &|| vec!["lrclib".into()],
+        ask: &|query| providers::sweep_lyrics(query, Some(&server.url), &[]),
+        target: &|subject| match title {
+            "unsaveable" => Source::Sidecar(library.root.join("gone/unsaveable.lrc")),
+            _ => Source::Store(rox_library::lyrics::store_file(&library.sheets, subject)),
+        },
+        saved: &|_| {},
+    };
+
+    use single::Outcome;
+    match single::look_up(&target, &[], &desk) {
+        Ok(Outcome::Held { sheet, saved }) => format!("held {saved} {}", sheet.plain()),
+        Ok(Outcome::Unsaved { sheet, .. }) => format!("unsaved {}", sheet.plain()),
+        Ok(Outcome::Marked) => "marked".into(),
+        Ok(Outcome::Unsure(count)) => format!("unsure {count}"),
+        Ok(Outcome::NoMatch) => "no match".into(),
+        Err(reason) => reason,
+    }
+}
+
+#[test]
+fn one_track_is_looked_up_saved_and_then_held() {
+    let library = Fixture::new(&["one"]);
+    let pacer = Mutex::default();
+    let server = Server::new(vec![hit("one")]);
+    assert_eq!(
+        look_up(&library, "one", &server, &pacer),
+        "held true one sung"
+    );
+    assert_eq!(library.sheet("one").unwrap(), "[00:01.00]one sung");
+
+    assert_eq!(
+        look_up(&library, "one", &server, &pacer),
+        "held false one sung"
+    );
+    assert_eq!(server.asked(), ["one"], "a sheet that's there asks nobody");
+}
+
+#[test]
+fn a_lookup_of_one_track_says_why_it_saved_nothing() {
+    let library = Fixture::new(&["one", "marked", "unsaveable", "gone"]);
+    let pacer = Mutex::default();
+    let server = Server::new(vec![
+        hit("Another Song Entirely"),
+        miss(),
+        response("500 Internal Server Error", "", ""),
+        hit("unsaveable"),
+        response("429 Too Many Requests", "Retry-After: 60\r\n", ""),
+    ]);
+
+    assert_eq!(look_up(&library, "one", &server, &pacer), "unsure 1");
+    assert_eq!(look_up(&library, "one", &server, &pacer), "no match");
+    assert_eq!(
+        look_up(&library, "one", &server, &pacer),
+        "the lookup failed: service returned 500"
+    );
+    assert!(library.sheet("one").is_none());
+
+    assert_eq!(
+        look_up(&library, "unsaveable", &server, &pacer),
+        "unsaved unsaveable sung"
+    );
+
+    rox_library::lyrics::set_marked_none(&library.subject("marked"), &library.sheets, true)
+        .unwrap();
+    assert_eq!(look_up(&library, "marked", &server, &pacer), "marked");
+
+    std::fs::remove_file(library.root.join("gone.flac")).unwrap();
+    let gone = look_up(&library, "gone", &server, &pacer);
+    assert!(gone.contains("isn't there"), "{gone}");
+
+    let busy = look_up(&library, "one", &server, &pacer);
+    assert_eq!(busy, "the lookup failed: service returned 429");
+    let held_off = look_up(&library, "one", &server, &pacer);
+    assert!(held_off.contains("asked rox to wait"), "{held_off}");
+    assert_eq!(
+        server.asked().len(),
+        5,
+        "nothing goes out until the wait ends"
+    );
 }

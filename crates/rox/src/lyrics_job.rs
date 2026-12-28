@@ -21,6 +21,7 @@ use rox_services::lyrics::{self, LyricsTarget};
 use rox_services::lyrics_lookup::{Found, judge};
 
 mod asked;
+pub mod single;
 #[cfg(test)]
 mod tests;
 
@@ -50,6 +51,13 @@ const SAVE_FAILURES: usize = 10;
 const SETTLE: Duration = Duration::from_secs(30);
 
 const CANCEL_SLICE: Duration = Duration::from_millis(100);
+
+/// Shared by a run and the lookups of one track, so both together keep to `PACE`.
+static PACER: Mutex<Pacer> = Mutex::new(Pacer {
+    sent: None,
+    answered: None,
+    quiet_until: None,
+});
 
 #[derive(Default)]
 pub struct Progress {
@@ -173,19 +181,11 @@ pub fn start(library: Entity<Library>, cx: &mut App) {
     let work = cx.background_executor().spawn({
         let progress = progress.clone();
         async move {
-            let desk = Desk {
-                dir: &lyrics_dir(),
-                interval: Duration::from_secs_f32(PACE),
-                gap: GAP,
-                backoff: BACKOFF,
-                providers: &enrichment::lyrics_providers,
-                ask: &enrichment::sweep_lyrics,
-                target: &lyrics::save_target,
-                saved: &|subject| {
-                    saved.try_send(subject).ok();
-                },
+            let dir = lyrics_dir();
+            let saved = |subject| {
+                saved.try_send(subject).ok();
             };
-            run(&db_path, &desk, &progress)
+            run(&db_path, &Desk::live(&dir, &saved), &progress)
         }
     });
 
@@ -278,11 +278,29 @@ struct Desk<'a> {
     dir: &'a Path,
     interval: Duration,
     gap: Duration,
+    pacer: &'a Mutex<Pacer>,
     backoff: [Duration; 3],
     providers: &'a dyn Fn() -> Vec<String>,
     ask: &'a dyn Fn(&TrackQuery) -> Result<LyricsAnswer, LookupFailure>,
     target: &'a dyn Fn(&Subject) -> Source,
     saved: &'a dyn Fn(Subject),
+}
+
+impl<'a> Desk<'a> {
+    /// The providers the user switched on, and the place they save lyrics to.
+    fn live(dir: &'a Path, saved: &'a dyn Fn(Subject)) -> Desk<'a> {
+        Desk {
+            dir,
+            interval: Duration::from_secs_f32(PACE),
+            gap: GAP,
+            pacer: &PACER,
+            backoff: BACKOFF,
+            providers: &enrichment::lyrics_providers,
+            ask: &enrichment::sweep_lyrics,
+            target: &lyrics::save_target,
+            saved,
+        }
+    }
 }
 
 fn run(db_path: &Path, desk: &Desk, progress: &Progress) -> Result<(), Halt> {
@@ -297,7 +315,6 @@ fn run(db_path: &Path, desk: &Desk, progress: &Progress) -> Result<(), Halt> {
     progress.total.store(work.len(), Ordering::Relaxed);
     progress.pace.begin();
 
-    let mut pacer = Pacer::default();
     let mut failures = 0;
     let mut save_failures = 0;
     for id in work {
@@ -327,7 +344,7 @@ fn run(db_path: &Path, desk: &Desk, progress: &Progress) -> Result<(), Halt> {
             return Err(Halt::Off);
         }
 
-        let heard = ask(&target.query, desk, &mut pacer, progress)?;
+        let heard = ask(&target.query, desk, progress)?;
         if !matches!(heard, Heard::Cancelled) {
             progress.done.fetch_add(1, Ordering::Relaxed);
         }
@@ -451,19 +468,12 @@ enum Heard {
     Cancelled,
 }
 
-fn ask(
-    query: &TrackQuery,
-    desk: &Desk,
-    pacer: &mut Pacer,
-    progress: &Progress,
-) -> Result<Heard, Halt> {
+fn ask(query: &TrackQuery, desk: &Desk, progress: &Progress) -> Result<Heard, Halt> {
     let mut waits = desk.backoff.iter();
     loop {
-        if !pacer.wait(desk, progress) {
+        let Some(answer) = ask_paced(query, desk, progress) else {
             return Ok(Heard::Cancelled);
-        }
-        let answer = (desk.ask)(query);
-        pacer.answered = Some(Instant::now());
+        };
 
         let (error, asked_for) = match answer {
             Ok(LyricsAnswer { found, failed }) => {
@@ -495,6 +505,28 @@ fn ask(
     }
 }
 
+/// One request, in its turn. None when the run was stopped before it went out.
+fn ask_paced(
+    query: &TrackQuery,
+    desk: &Desk,
+    progress: &Progress,
+) -> Option<Result<LyricsAnswer, LookupFailure>> {
+    if !wait_turn(desk, progress) {
+        return None;
+    }
+    let answer = (desk.ask)(query);
+
+    let mut pacer = desk.pacer.lock().unwrap();
+    let now = Instant::now();
+    pacer.answered = Some(now);
+    pacer.quiet_until = match &answer {
+        Err(LookupFailure::Busy { wait, .. }) => now.checked_add(wait.unwrap_or(BACKOFF[0])),
+        _ => None,
+    };
+
+    Some(answer)
+}
+
 /// Up to 30% longer, as LRCLIB asks, so clients turned away together don't come back together.
 fn jittered(wait: Duration) -> Duration {
     let nanos = SystemTime::now()
@@ -508,20 +540,42 @@ fn jittered(wait: Duration) -> Duration {
 struct Pacer {
     sent: Option<Instant>,
     answered: Option<Instant>,
+    /// When a provider that turned a request away will take the next. A run waits it out by
+    /// itself, and a lookup of one track is refused until then.
+    quiet_until: Option<Instant>,
 }
 
 impl Pacer {
-    fn wait(&mut self, desk: &Desk, progress: &Progress) -> bool {
-        let now = Instant::now();
+    fn due(&self, desk: &Desk) -> Option<Instant> {
         let next = [
             self.sent.map(|at| at + desk.interval),
             self.answered.map(|at| at + desk.gap),
         ];
-        let due = next.into_iter().flatten().max().unwrap_or(now);
 
-        let going = pause(due.saturating_duration_since(now), progress);
-        self.sent = Some(Instant::now());
-        going
+        next.into_iter().flatten().max()
+    }
+}
+
+/// Takes the next slot for a request. Somebody else can take it during the wait, so it's looked
+/// at again after each. False when the run was stopped.
+fn wait_turn(desk: &Desk, progress: &Progress) -> bool {
+    loop {
+        let left = {
+            let mut pacer = desk.pacer.lock().unwrap();
+            let now = Instant::now();
+            let left = pacer
+                .due(desk)
+                .map_or(Duration::ZERO, |due| due.saturating_duration_since(now));
+            if left.is_zero() && progress.keep_going() {
+                pacer.sent = Some(now);
+                return true;
+            }
+            left
+        };
+
+        if !pause(left, progress) {
+            return false;
+        }
     }
 }
 

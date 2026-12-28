@@ -58,7 +58,8 @@ did without a second round trip.
 | `queue.jump`                                               | `{"id": n}`                                   | null                                                                   |
 | `library.search`                                           | `{"query": "..", "limit": 1..500}`            | total hit count plus a track row per hit                                |
 | `library.now_playing`                                      |                                               | the playing track's row with its clock, null while nothing plays        |
-| `library.track`                                            | `{"key": "..", "include": [..]?, "limit": 1..50?}` | the track's row under `track`, plus each [section](#librarytrack) asked for |
+| `library.track`                                            | `{"key": "..", "include": [..]?, "limit": 1..50?, "timing": bool?}` | the track's row under `track`, plus each [section](#librarytrack) asked for |
+| `library.look_up_lyrics`                                   | `{"key": ".."?, "timing": bool?}`             | one track's lyrics, looked up online when rox has none; see [looking up lyrics](#librarylook_up_lyrics) |
 | `library.history`                                          | `{"key": ".."?, "limit": 1..500?, "before": cursor?}` | listens newest first and a `next` cursor; see [history](#libraryhistory) |
 | `library.artwork`                                          | `{"path": ".."}`                              | `{"mime": "..", "data_base64": ".."}`                                   |
 | `library.rescan`                                           |                                               | `{"started": true}`; an error while busy or without library folders     |
@@ -69,7 +70,7 @@ did without a second round trip.
 | `settings.get`                                             | `{"key": ".."}`                               | `{"key", "value"}`                                                     |
 | `settings.set`                                             | `{"key": "..", "value": ..}`                  | `{"key", "value"}`, once the file is written and the app follows       |
 | `tasks.status`                                             |                                               | the analysis passes: switch state, tracks to do, progress while running |
-| `tasks.start`                                              | `{"pass": "acoustic"/"replaygain"/"tempo"/"sortnames"/"romanize"/"recordings"}` | what the pass took on: count, workers, estimate, save mode              |
+| `tasks.start`                                              | `{"pass": "acoustic"/"replaygain"/"tempo"/"sortnames"/"romanize"/"recordings"/"lyrics"}` | what the pass took on: count, workers, estimate, save mode              |
 | `tasks.stop`                                               | `{"pass": ..}`                                | `{"stopping": true}`; the pass drops out at the next file               |
 | `workspace.import`                                         | `{"path": ".."}`                              | `{"name": ".."}`, the name it was stored under                          |
 | `workspace.save`                                           | `{"name": ".."}`                              | `{"name": ".."}`; the live look saved under a name no workspace holds yet |
@@ -257,7 +258,7 @@ them is fetched from the network:
 | Include      | Holds                                                                                   |
 | ------------ | --------------------------------------------------------------------------------------- |
 | `tags`       | every tag in the file, read on demand: `[{"key": "title", "value": ".."}, {"key": "TBPM", "value": "128"}, ..]`. Named fields use the row's names; everything else keeps the key its format writes. A binary frame has a null `value` and a `binary_bytes` size |
-| `lyrics`     | the sheet the Lyrics panel would show: `source` (`sidecar`, `store`, or `embedded`), `file`, `synced` (`none`, `line`, or `word`), the raw `text`, and for a synced sheet `lines` with `at`, `end`, `text`, and per-word `words` |
+| `lyrics`     | the sheet the Lyrics panel would show: `source` (`sidecar`, `store`, or `embedded`), `file`, `synced` (`none`, `line`, or `word`), the raw `text`, and for a synced sheet `lines` with `at`, `end`, `text`, and per-word `words`. With `"timing": false`, `text` is the plain words and `lines` is left out |
 | `acoustic`   | the live model, whether the track has an acoustic description, and its nearest `neighbours` as keys with a `distance`, one minus the cosine similarity, so 0 is identical. `limit` sets how many, 10 by default |
 | `enrichment` | what rox has stored about the `artist`, `album_artist`, `album`, and each of the `genres`: sort names and who gave them, the cached biography with its tags, country, years, and which pictures are on disk, the cached release facts, and genre aliases. `plugin_text` marks a biography a plugin supplied |
 | `stats`      | `plays` and `last_played` (unix seconds, null if never)                                  |
@@ -267,10 +268,43 @@ section that can't be answered is null, and `reasons` says why: a remote track o
 cue track has no file of its own to read tags from, and a track with no stored sheet
 has no lyrics.
 
+`timing` is true unless it's sent as false, which gives the lyrics to read: one line per
+row in the order they're sung, a blank row between verses, and no stamps, headers, voice
+marks, readings or translations. Background vocals are a row under the line they back.
+`synced` still says what timing the sheet has.
+
 ```
 → {"id": 4, "method": "library.track", "params": {"key": "/music/Homogenic/02 Joga.flac", "include": ["stats", "acoustic"], "limit": 2}}
 ← {"jsonrpc": "2.0", "id": 4, "result": {"track": {"id": 812, "key": "/music/Homogenic/02 Joga.flac", "title": "Joga", "artist": "Björk", "bpm": 92.4, "bpm_source": "analyzed", ..}, "stats": {"plays": 14, "last_played": 1761000000}, "acoustic": {"model": "builtin-v1", "embedded": true, "neighbours": [{"key": "/music/Post/05 Hyperballad.flac", "title": "Hyperballad", "artist": "Björk", "distance": 0.0821}, ..]}, "reasons": {}}}
 ```
+
+## library.look_up_lyrics
+
+Answers one track's lyrics, and looks them up when rox has none. `key` is any key
+`library.track` takes, and without one it's the playing track. `timing` works as it does
+there. A sheet rox already has is answered as it is and nobody is asked. Otherwise the
+track's own source is asked first when it's a plugin or a Subsonic server, and then the
+providers switched on under Settings > Providers. Only a match rox is sure of is saved, by the
+rule the lyrics pass uses and in the place Settings > Providers names, never over lyrics
+that are there.
+
+```
+→ {"id": 6, "method": "library.look_up_lyrics", "params": {"key": "/music/Homogenic/02 Joga.flac", "timing": false}}
+← {"jsonrpc": "2.0", "id": 6, "result": {"key": "/music/Homogenic/02 Joga.flac", "artist": "Björk", "title": "Joga", "found": true, "saved": true, "lyrics": {"source": "store", "file": "..", "synced": "line", "text": ".."}, "reason": null, "note": null}}
+```
+
+`found` is false with a null `lyrics` when nobody had a match, when no match was sure
+enough, and when the track is marked as having no lyrics, and `reason` says which. A sure
+match that couldn't be written comes back with `saved` false, a null `source`, and the
+error in `reason`. `note` is set on a cue track that has lyrics, since one sheet covers its
+whole file. A cue track without any isn't looked up, for the same reason.
+
+A lookup that can't be made is a `-32000` error with the reason: no provider is switched
+on, the provider can't be reached or asked rox to wait, the station hasn't named a song,
+the track has no artist or title, its file isn't there, nothing is playing, or another
+lookup is still running. One lookup runs at a time. It can go out during the lyrics pass, and
+the two share one request a second. After 25 seconds the answer is an error too, and the
+lookup goes on and saves what it finds.
 
 ## library.history
 
@@ -443,17 +477,22 @@ commands:
   jump <id>                  play a queued entry now
   search [--limit N] <terms> search the library
   now                        the playing track's full tags
-  track [--include a,b] <key>
+  track [--include a,b] [--plain] <key>
                              everything stored about one track, by path or
                              a key off `search --json`; sections: tags,
-                             lyrics, acoustic, enrichment, stats
+                             lyrics, acoustic, enrichment, stats. --plain
+                             takes the timing and marks out of the lyrics
+  lyrics-lookup [--plain] [key]
+                             the lyrics of one track, or of the playing one.
+                             With none in rox it asks the providers that are
+                             switched on and saves a match it's sure of
   history [--limit N] [--before C] [key]
                              what was played, newest first; --before takes
                              the cursor a page ends with
   rescan                     scan the library folders again
   tasks                      the long analysis passes and their progress
   task-start <pass>          start a pass: acoustic, replaygain, tempo,
-                             sortnames, romanize, recordings
+                             sortnames, romanize, recordings, lyrics
   task-stop <pass>           stop a running pass at the next file
   watch                      follow playback, track, and queue events
   art <path> <out-file>      save a track's cover art

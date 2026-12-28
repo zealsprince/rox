@@ -97,6 +97,8 @@ pub struct Line {
     pub translations: Vec<Translation>,
     /// The `[bg:]` rows under the line. Each has its own word times, and always an `at`.
     pub background: Vec<Line>,
+    /// A blank row stands above it in a synced sheet, whose blank rows make no line of their own.
+    pub after_blank: bool,
 }
 
 impl Line {
@@ -222,6 +224,26 @@ impl Lyrics {
         }
     }
 
+    /// The words as they're sung, one line per row with a blank one between verses: no stamps,
+    /// headers, voices, readings or translations. Background vocals follow the line they back.
+    pub fn plain(&self) -> String {
+        let mut rows: Vec<String> = Vec::new();
+        for line in &self.lines {
+            if self.synced {
+                if line.after_blank {
+                    rows.push(String::new());
+                }
+                rows.push(line.text.clone());
+                rows.extend(line.background.iter().map(|row| row.text.clone()));
+            } else {
+                rows.extend(unsynced_words(&line.text));
+            }
+        }
+
+        rows.dedup_by(|next, last| next.trim().is_empty() && last.trim().is_empty());
+        rows.join("\n").trim_matches('\n').to_string()
+    }
+
     /// Every translation language the sheet carries, in the order its `langs` header lists
     /// them and then as they first appear.
     pub fn languages(&self) -> Vec<String> {
@@ -248,6 +270,28 @@ impl Lyrics {
         }
         ordered
     }
+}
+
+/// The words in a row of a sheet that isn't synced, which can still have marks from before its
+/// stamps were taken out. None for a row that holds no words. A `[Chorus: Name]` stays: it only
+/// looks like a header.
+fn unsynced_words(row: &str) -> Option<String> {
+    if xlrc::translation(row).is_some() {
+        return None;
+    }
+    if let Some((key, value)) = xlrc::header(row).filter(|(key, _)| *key != "bg") {
+        let mut meta = Meta::default();
+        let known = xlrc::apply_header(&mut meta, key, value).is_err() || meta.other.is_empty();
+        return (!known).then(|| row.to_string());
+    }
+
+    let words = xlrc::background(row).unwrap_or(row);
+    let voice = voice_mark(words.trim_start()).filter(|mark| mark.tagged);
+    let words = match voice {
+        Some(mark) => words.trim_start()[mark.len..].trim_start(),
+        None => words,
+    };
+    Some(scan_body(words, 0, &mut Vec::new()).text)
 }
 
 pub fn load(subject: &Subject, store_dir: Option<&Path>) -> Option<Lyrics> {
@@ -584,11 +628,13 @@ pub fn parse_sheet(text: &str) -> Sheet {
     // The lines the last timed row made, which the translation rows under it attach to.
     let mut parent = 0..0;
     let mut tagged_voices = false;
+    let mut after_blank = false;
 
     for (ix, raw) in text.lines().enumerate() {
         let row = ix + 1;
         let line = raw.trim_end();
         if line.trim().is_empty() {
+            after_blank = true;
             continue;
         }
 
@@ -688,8 +734,10 @@ pub fn parse_sheet(text: &str) -> Sheet {
                 ruby: body.ruby.clone(),
                 translations: Vec::new(),
                 background: Vec::new(),
+                after_blank,
             });
         }
+        after_blank = false;
         parent = from..timed.len();
     }
     warnings.sort_by_key(|(row, _)| *row);
@@ -1490,6 +1538,41 @@ mod tests {
         assert_ne!(
             store_file(dir, &one),
             store_file(dir, &Subject::remote("subsonic-1|abc"))
+        );
+    }
+
+    fn plain(text: &str) -> String {
+        Lyrics::from_text(text.to_string(), Source::Tag).plain()
+    }
+
+    #[test]
+    fn plain_keeps_the_words_and_the_breaks_between_verses() {
+        let sheet = "[ti:Song]\r\n[offset:100]\r\n\r\n\
+            [00:01.00][v:A]<00:01.00>Bring <00:01.50>me <00:01.90>\r\n\
+            [bg:<00:02.00>ooh <00:02.50>]\r\n[>de]Bring mich\r\n\
+            [00:03.00]v2: 歌[うた] <3\r\n\r\n[00:05.00]second verse\r\n\
+            [00:07.00]\r\n\r\n[00:09.00][Chorus] third\r\n[00:12.00]\r\n";
+        assert_eq!(
+            plain(sheet),
+            "Bring me\nooh\n歌 <3\n\nsecond verse\n\n[Chorus] third"
+        );
+    }
+
+    #[test]
+    fn plain_repeats_a_line_wherever_its_stamps_sing_it() {
+        let sheet = "[00:01.00]one\n\n[00:02.00][00:06.00]chorus\n\n[00:04.00]two";
+        assert_eq!(plain(sheet), "one\n\nchorus\n\ntwo\n\nchorus");
+    }
+
+    #[test]
+    fn plain_takes_the_marks_off_an_unsynced_sheet_and_leaves_its_words() {
+        assert_eq!(
+            plain("[ar:Name]\n[v:A]One\n[bg:ooh]\n[>en]Uno\n\n\n[Chorus: Name]\n two\n"),
+            "One\nooh\n\n[Chorus: Name]\n two"
+        );
+        assert_eq!(
+            plain("just words\nv1: and more"),
+            "just words\nv1: and more"
         );
     }
 

@@ -127,10 +127,15 @@ commands:
   jump <id>                  play a queued entry now
   search [--limit N] <terms> search the library
   now                        the playing track's full tags
-  track [--include a,b] <key>
+  track [--include a,b] [--plain] <key>
                              everything stored about one track, by path or
                              a key off `search --json`; sections: tags,
-                             lyrics, acoustic, enrichment, stats
+                             lyrics, acoustic, enrichment, stats. --plain
+                             takes the timing and marks out of the lyrics
+  lyrics-lookup [--plain] [key]
+                             the lyrics of one track, or of the playing one.
+                             With none in rox it asks the providers that are
+                             switched on and saves a match it's sure of
   history [--limit N] [--before C] [key]
                              what was played, newest first; --before takes
                              the cursor a page ends with
@@ -383,6 +388,7 @@ fn run(
         "search" => ("library.search".into(), search_params(args)?),
         "now" => ("library.now_playing".into(), json!({})),
         "track" => ("library.track".into(), track_params(args)?),
+        "lyrics-lookup" => ("library.look_up_lyrics".into(), lookup_params(args)?),
         "history" => ("library.history".into(), history_params(args)?),
         "rescan" => ("library.rescan".into(), json!({})),
         "tasks" => ("tasks.status".into(), json!({})),
@@ -658,6 +664,7 @@ fn run(
         "search" => print_search(&result),
         "now" => print_now(&result),
         "track" => print_track(&result),
+        "lyrics-lookup" => print_lookup(&result),
         "history" => print_history(&result),
         "rescan" => outln!("scan started"),
         "tasks" => print_tasks(&result),
@@ -1198,6 +1205,7 @@ fn pitch_params(args: &[String]) -> Result<Value, String> {
 
 fn track_params(args: &[String]) -> Result<Value, String> {
     let mut include: Vec<&str> = Vec::new();
+    let mut plain = false;
     let mut key = None;
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
@@ -1206,6 +1214,8 @@ fn track_params(args: &[String]) -> Result<Value, String> {
                 .next()
                 .ok_or("--include takes section names, comma separated")?;
             include.extend(names.split(',').map(str::trim).filter(|n| !n.is_empty()));
+        } else if arg == "--plain" {
+            plain = true;
         } else if key.is_none() {
             key = Some(add_arg(arg));
         } else {
@@ -1217,6 +1227,23 @@ fn track_params(args: &[String]) -> Result<Value, String> {
     let mut params = json!({ "key": key });
     if !include.is_empty() {
         params["include"] = json!(include);
+    }
+    if plain {
+        params["timing"] = json!(false);
+    }
+    Ok(params)
+}
+
+fn lookup_params(args: &[String]) -> Result<Value, String> {
+    let mut params = json!({});
+    for arg in args {
+        if arg == "--plain" {
+            params["timing"] = json!(false);
+        } else if params.get("key").is_none() {
+            params["key"] = json!(add_arg(arg));
+        } else {
+            return Err(format!("lyrics-lookup takes one key; {arg} is a second"));
+        }
     }
     Ok(params)
 }
@@ -1306,12 +1333,8 @@ fn print_track(result: &Value) {
     }
     let lyrics = &result["lyrics"];
     if !lyrics.is_null() {
-        outln!(
-            "\nlyrics ({}, {} timing)\n{}",
-            lyrics["source"].as_str().unwrap_or_default(),
-            lyrics["synced"].as_str().unwrap_or("no"),
-            lyrics["text"].as_str().unwrap_or_default().trim_end(),
-        );
+        outln!("");
+        print_lyrics(lyrics);
     }
     let acoustic = &result["acoustic"];
     if !acoustic.is_null() {
@@ -1382,6 +1405,36 @@ fn print_track(result: &Value) {
     if let Some(reasons) = result["reasons"].as_object() {
         for (section, reason) in reasons {
             outln!("\n{section}: {}", reason.as_str().unwrap_or_default());
+        }
+    }
+}
+
+fn print_lyrics(lyrics: &Value) {
+    outln!(
+        "lyrics ({}, {} timing)\n{}",
+        lyrics["source"].as_str().unwrap_or("not saved"),
+        lyrics["synced"].as_str().unwrap_or("no"),
+        lyrics["text"].as_str().unwrap_or_default().trim_end(),
+    );
+}
+
+fn print_lookup(result: &Value) {
+    outln!(
+        "{} - {}{}",
+        result["artist"].as_str().unwrap_or_default(),
+        result["title"].as_str().unwrap_or_default(),
+        match result["saved"].as_bool().unwrap_or(false) {
+            true => "  (found and saved)",
+            false => "",
+        },
+    );
+    if !result["lyrics"].is_null() {
+        print_lyrics(&result["lyrics"]);
+    }
+
+    for field in ["reason", "note"] {
+        if let Some(line) = result[field].as_str() {
+            outln!("{line}");
         }
     }
 }
@@ -1646,8 +1699,24 @@ mod tests {
             track_params(&args(&["radio|http://127.0.0.1:8767/stream"])).unwrap(),
             json!({ "key": "radio|http://127.0.0.1:8767/stream" })
         );
+        assert_eq!(
+            track_params(&args(&["--plain", "--include", "lyrics", "/m/a.flac"])).unwrap(),
+            json!({ "key": "/m/a.flac", "include": ["lyrics"], "timing": false })
+        );
         assert!(track_params(&args(&[])).is_err());
         assert!(track_params(&args(&["/m/a.flac", "/m/b.flac"])).is_err());
+    }
+
+    #[test]
+    fn a_lyrics_lookup_takes_one_key_or_none() {
+        let args = |list: &[&str]| list.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+
+        assert_eq!(lookup_params(&args(&[])).unwrap(), json!({}));
+        assert_eq!(
+            lookup_params(&args(&["--plain", "/m/a.flac"])).unwrap(),
+            json!({ "key": "/m/a.flac", "timing": false })
+        );
+        assert!(lookup_params(&args(&["/m/a.flac", "/m/b.flac"])).is_err());
     }
 
     #[test]

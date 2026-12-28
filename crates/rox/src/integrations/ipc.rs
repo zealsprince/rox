@@ -114,9 +114,10 @@ fn publish_events(state: &AppState, events: rox_ipc::Events, cx: &mut App) {
 
 /// Methods that read the library's file, refused while its open is in flight: before then the
 /// file may be mid-upgrade or still locked by another program.
-const READS_LIBRARY: [&str; 7] = [
+const READS_LIBRARY: [&str; 8] = [
     "library.search",
     "library.track",
+    "library.look_up_lyrics",
     "library.history",
     "library.folders",
     "queue.list",
@@ -141,6 +142,7 @@ fn dispatch(state: &AppState, request: Request, cx: &mut App) {
         "library.search" => return search(state, request, cx),
         "library.artwork" => return artwork(request, cx),
         "library.track" => return super::ipc_track::track(state, request, cx),
+        "library.look_up_lyrics" => return super::ipc_lyrics::look_up(state, request, cx),
         "library.history" => return super::ipc_track::history(state, request, cx),
         "queue.list" => return super::ipc_track::queue_list(state, request, cx),
         "plugins.browse" => return super::ipc_plugins::browse(state, request, cx),
@@ -518,8 +520,11 @@ fn pass_json(enabled: bool, missing: u64, extra: Value, progress: Option<Value>)
         _ => json!({ "running": false, "enabled": enabled, "missing": missing }),
     };
 
+    // A running pass counts what it took on under `total`, which stands over the library's.
     if let (Some(out), Value::Object(extra)) = (out.as_object_mut(), extra) {
-        out.extend(extra);
+        for (key, value) in extra {
+            out.entry(key).or_insert(value);
+        }
     }
     out
 }
@@ -697,7 +702,7 @@ fn tasks_start(state: &AppState, request: Request, cx: &mut App) {
     }
 }
 
-const NO_LYRICS_PROVIDER: &str =
+pub(super) const NO_LYRICS_PROVIDER: &str =
     "no lyrics provider is switched on; turn on LRCLIB on Settings > Providers first";
 
 fn running_message(pass: &str) -> &'static str {
@@ -1366,6 +1371,20 @@ mod tests {
         ] {
             assert_eq!(running_message(pass), message);
         }
+    }
+
+    #[test]
+    fn a_running_passs_total_isnt_the_librarys() {
+        let extra = json!({ "total": 900, "no_match": 4 });
+        let running = pass_json(
+            true,
+            6,
+            extra.clone(),
+            Some(json!({ "done": 2, "total": 6 })),
+        );
+        assert_eq!(running["total"], 6);
+        assert_eq!(running["no_match"], 4);
+        assert_eq!(pass_json(true, 6, extra, None)["total"], 900);
     }
 
     #[test]

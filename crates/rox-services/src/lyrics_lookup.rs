@@ -239,7 +239,8 @@ impl LyricsLookup {
     }
 }
 
-fn named(target: &LyricsTarget) -> bool {
+/// Whether there's an artist and a title to ask the providers by.
+pub fn named(target: &LyricsTarget) -> bool {
     !target.query.artist.is_empty() && !target.query.title.is_empty()
 }
 

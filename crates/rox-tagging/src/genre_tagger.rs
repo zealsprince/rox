@@ -959,12 +959,17 @@ impl GenreTagger {
                         )
                         .child(source_choices(self.source, Self::pick_source, cx)),
                 )
-                .child(small_button(
-                    rox_i18n::t!("tag-genres-begin"),
-                    icons::PLAY,
-                    self.items.is_empty() || self.applying,
-                    cx.listener(|this, _, _, cx| this.ask_queue(cx)),
-                )),
+                .child(
+                    small_button(
+                        rox_i18n::t!("tag-genres-begin"),
+                        icons::PLAY,
+                        self.items.is_empty() || self.applying,
+                        cx.listener(|this, _, _, cx| this.ask_queue(cx)),
+                    )
+                    // As tall as the button group beside it.
+                    .text_sm()
+                    .py(tokens::SPACE_XS),
+                ),
 
             Mode::Queue => row
                 .child(panel::transport_nudges(&self.state.player.clone(), cx))

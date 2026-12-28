@@ -7,11 +7,24 @@ use lofty::picture::{MimeType, Picture, PictureInformation};
 use lofty::prelude::*;
 
 use super::commit::{Refusal, WriteError};
+use super::pictures::front_rank;
 use super::vorbis::{is_picture_key, verify_comments};
 use super::{Change, PicChange, parse_opts};
 use crate::ogg;
 
-pub(super) fn apply_pictures_ogg(store: &mut impl OggPictureStorage, pictures: &[PicChange]) {
+/// Where the front cover goes among a file's pictures.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum FrontAt {
+    Start,
+    /// Android ignores the types in a FLAC file and shows the last picture as its cover.
+    End,
+}
+
+pub(super) fn apply_pictures_ogg(
+    store: &mut impl OggPictureStorage,
+    pictures: &[PicChange],
+    front: FrontAt,
+) {
     for change in pictures {
         for &pic_type in change.kind.owned_types() {
             store.remove_picture_type(pic_type);
@@ -24,6 +37,21 @@ pub(super) fn apply_pictures_ogg(store: &mut impl OggPictureStorage, pictures: &
 
             let info = PictureInformation::from_picture(&picture).unwrap_or_default();
             let _ = store.insert_picture(picture, Some(info));
+        }
+    }
+
+    if !pictures.is_empty() {
+        let mut held = store.pictures().to_vec();
+        held.sort_by_key(|(picture, _)| {
+            let rank = front_rank(picture.pic_type());
+            match front {
+                FrontAt::Start => rank,
+                FrontAt::End => u8::MAX - rank,
+            }
+        });
+
+        for (ix, (picture, info)) in held.into_iter().enumerate() {
+            store.set_picture(ix, picture, info);
         }
     }
 }

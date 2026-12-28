@@ -2047,6 +2047,54 @@ fn cover_set_replace_remove_round_trips() {
     }
 }
 
+/// Players that ignore the picture types take the first one, and Android takes a FLAC file's last.
+#[test]
+fn the_front_cover_goes_where_untyped_readers_look() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scratch(&tmp, "cover-order");
+    let front = PicKind::Front;
+    let others = [PicKind::Back, PicKind::Media, PicKind::Artist];
+
+    for (path, last) in [
+        (mp3_file(&dir, "track.mp3"), false),
+        (flac_file(&dir, "track.flac"), true),
+        (
+            opus_with(&dir, "track.opus", &opus_tags(b"libopus", &[], b"")),
+            false,
+        ),
+    ] {
+        let place = |step: &str| {
+            let kinds: Vec<PicKind> = read_pictures(&path)
+                .unwrap()
+                .into_iter()
+                .map(|(kind, ..)| kind)
+                .collect();
+            let found = match last {
+                true => kinds.last(),
+                false => kinds.first(),
+            };
+            assert_eq!(found, Some(&front), "{step}: {}", path.display());
+
+            let rest: Vec<PicKind> = kinds.into_iter().filter(|kind| *kind != front).collect();
+            assert_eq!(rest, others, "{step}: {}", path.display());
+        };
+
+        let all: Vec<PicChange> = PicKind::ALL
+            .into_iter()
+            .zip(1u8..)
+            .map(|(kind, marker)| set_pic(kind, jpeg(marker)))
+            .collect();
+        commit_with(&path, &[], &all).unwrap();
+        place("all four at once");
+
+        commit_with(&path, &[], &[set_pic(front, jpeg(0x44))]).unwrap();
+        place("the front replaced");
+
+        commit_with(&path, &[], &[set_pic(PicKind::Artist, jpeg(0x55))]).unwrap();
+        place("the artist replaced");
+    }
+}
+
 #[test]
 fn cover_replace_on_unsync_mp3() {
     let image = [

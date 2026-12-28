@@ -71,7 +71,7 @@ use self::pictures::{apply_pictures, set_front_picture};
 mod text;
 
 mod opus;
-use self::opus::{apply_pictures_ogg, parse_opus, parse_opus_with};
+use self::opus::{FrontAt, apply_pictures_ogg, parse_opus, parse_opus_with};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Field {
@@ -471,7 +471,7 @@ fn write_tags(
             // lofty would re-encode an ID3 tag in front of the stream. Left out of the save, its
             // bytes stay where they are and only the FLAC blocks behind it are rewritten.
             drop(flac.remove_id3v2());
-            apply_pictures_ogg(&mut flac, pictures);
+            apply_pictures_ogg(&mut flac, pictures, FrontAt::End);
             file.rewind().map_err(|e| format!("rewind: {e}"))?;
             flac.save_to(&mut file, WriteOptions::default())
                 .map_err(|e| format!("write: {e}").into())
@@ -481,7 +481,7 @@ fn write_tags(
             let tag = opus.vorbis_comments_mut();
             restore_number_keys(tag, &ogg::Stream::read(tmp)?.tags);
             write_vorbis(tag, changes);
-            apply_pictures_ogg(tag, pictures);
+            apply_pictures_ogg(tag, pictures, FrontAt::Start);
             file.rewind().map_err(|e| format!("rewind: {e}"))?;
             opus.save_to(&mut file, WriteOptions::default())
                 .map_err(|e| format!("write: {e}").into())

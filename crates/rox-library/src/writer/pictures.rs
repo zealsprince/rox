@@ -55,6 +55,25 @@ pub(super) fn apply_pictures(generic: &mut Tag, pictures: &[PicChange]) {
             generic.push_picture(picture);
         }
     }
+
+    if !pictures.is_empty() {
+        let mut held = generic.pictures().to_vec();
+        held.sort_by_key(|picture| front_rank(picture.pic_type()));
+
+        for (ix, picture) in held.into_iter().enumerate() {
+            generic.set_picture(ix, picture);
+        }
+    }
+}
+
+/// Sorts the front cover ahead of the other pictures. Android ignores the types and shows the first
+/// picture of an MP3 as its cover.
+pub(super) fn front_rank(kind: PictureType) -> u8 {
+    match kind {
+        PictureType::CoverFront => 0,
+        PictureType::Other => 1,
+        _ => 2,
+    }
 }
 
 pub(super) fn expected_pictures(

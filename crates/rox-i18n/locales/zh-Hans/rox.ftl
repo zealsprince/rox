@@ -1407,6 +1407,7 @@ settings-appearance-ui-scale = 界面缩放
     .description = 主窗口中所有内容的显示大小，包括文字和菜单。“工作区”采用工作区指定的大小；设置、编辑器和其他窗口保持 100%
 settings-appearance-ui-scale-workspace = 工作区
 settings-appearance-default-ui-scale = 工作区界面缩放
+    .description = 此工作区指定的大小。它随工作区一起保存和导出，并在界面缩放设为“工作区”时生效
 settings-appearance-workspace-icons = 工作区图标
     .description = 绘制工作区自带的图标来替换内置图标；关闭后各处都使用内置图标
 

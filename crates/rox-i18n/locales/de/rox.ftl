@@ -1432,6 +1432,7 @@ settings-appearance-ui-scale = UI-Skalierung
     .description = Wie groß alles in den Hauptfenstern gezeichnet wird, Text und Menüs eingeschlossen. Arbeitsfläche nimmt die Größe, die die Arbeitsfläche vorgibt; Einstellungen, Editoren und andere Fenster bleiben bei 100 %
 settings-appearance-ui-scale-workspace = Arbeitsfläche
 settings-appearance-default-ui-scale = UI-Skalierung der Arbeitsfläche
+    .description = Die Größe, die diese Arbeitsfläche vorgibt. Sie wird mit der Arbeitsfläche gespeichert und exportiert und gilt, solange UI-Skalierung auf Arbeitsfläche steht
 settings-appearance-workspace-icons = Arbeitsflächen-Symbole
     .description = Die Symbole zeichnen, die eine Arbeitsfläche anstelle der eingebauten mitbringt; aus behält überall die eingebauten Symbole
 

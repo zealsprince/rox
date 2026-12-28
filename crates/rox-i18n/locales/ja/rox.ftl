@@ -1407,6 +1407,7 @@ settings-appearance-ui-scale = UI スケール
     .description = メインウィンドウの表示倍率。文字やメニューも含みます。「ワークスペース」はワークスペースの指定サイズに従います。設定やエディターなどのウィンドウは 100% のままです
 settings-appearance-ui-scale-workspace = ワークスペース
 settings-appearance-default-ui-scale = ワークスペースの UI スケール
+    .description = このワークスペースの指定サイズ。ワークスペースと一緒に保存、書き出しされ、UI スケールが「ワークスペース」のときに使われます
 settings-appearance-workspace-icons = ワークスペースのアイコン
     .description = ワークスペースが持ち込むアイコンを組み込みのアイコンの代わりに描く。オフにするとどこでも組み込みのアイコンのまま
 

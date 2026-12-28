@@ -1466,6 +1466,7 @@ settings-appearance-ui-scale = UI Scale
     .description = How large everything in the main windows draws, text and menus included. Workspace takes the size the workspace asks for; Settings, editors and other windows stay at 100%
 settings-appearance-ui-scale-workspace = Workspace
 settings-appearance-default-ui-scale = Workspace UI Scale
+    .description = The size this workspace asks for. It's saved and exported with the workspace, and it applies while UI Scale is set to Workspace
 settings-appearance-workspace-icons = Workspace Icons
     .description = Draw the icons a workspace carries in place of the built-in ones; off keeps the built-in icons everywhere
 

@@ -1447,6 +1447,7 @@ settings-appearance-ui-scale = Échelle de l'interface
     .description = La taille de tout ce que dessinent les fenêtres principales, texte et menus compris. Espace de travail prend la taille que celui-ci demande ; les réglages, les éditeurs et les autres fenêtres restent à 100 %
 settings-appearance-ui-scale-workspace = Espace de travail
 settings-appearance-default-ui-scale = Échelle de l'interface de l'espace de travail
+    .description = La taille que demande cet espace de travail. Elle est enregistrée et exportée avec lui, et s'applique tant que Échelle de l'interface est sur Espace de travail
 settings-appearance-workspace-icons = Icônes de l'espace de travail
     .description = Dessiner les icônes qu'un espace de travail apporte à la place des icônes intégrées ; désactivé garde partout les icônes intégrées
 

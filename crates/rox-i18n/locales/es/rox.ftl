@@ -1446,6 +1446,7 @@ settings-appearance-ui-scale = Escala de la interfaz
     .description = Qué tan grande se dibuja todo en las ventanas principales, incluidos el texto y los menús. Espacio de trabajo usa el tamaño que este pide; Ajustes, los editores y las demás ventanas se quedan al 100 %
 settings-appearance-ui-scale-workspace = Espacio de trabajo
 settings-appearance-default-ui-scale = Escala de la interfaz del espacio de trabajo
+    .description = El tamaño que pide este espacio de trabajo. Se guarda y se exporta con él, y se aplica mientras Escala de la interfaz esté en Espacio de trabajo
 settings-appearance-workspace-icons = Iconos del espacio de trabajo
     .description = Dibuja los iconos que trae un espacio de trabajo en lugar de los integrados; desactivado deja los integrados en todas partes
 

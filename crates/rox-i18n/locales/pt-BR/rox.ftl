@@ -1438,6 +1438,7 @@ settings-appearance-ui-scale = Escala da interface
     .description = O tamanho de tudo nas janelas principais, incluindo texto e menus. Espaço de trabalho usa o tamanho que ele pede; Configurações, editores e outras janelas ficam em 100%
 settings-appearance-ui-scale-workspace = Espaço de trabalho
 settings-appearance-default-ui-scale = Escala da interface do espaço de trabalho
+    .description = O tamanho que este espaço de trabalho pede. É salvo e exportado com ele e vale enquanto Escala da interface estiver em Espaço de trabalho
 settings-appearance-workspace-icons = Ícones do espaço de trabalho
     .description = Desenhar os ícones que um espaço de trabalho traz no lugar dos embutidos; desligado mantém os embutidos em todo lugar
 
@@ -2703,8 +2704,8 @@ workspace-apply-shader-count = { $count ->
     [one] Inclui { $count } shader: { $names }
    *[other] Inclui { $count } shaders: { $names }
 }
-workspace-apply-shaders-approve-body = Aprovar deixa que eles rodem nesta máquina. Sem eles, fica mais simples. Nos dois casos eles continuam salvos no workspace.
-workspace-apply-shaders-plain-body = Parte do visual usa shaders. Sem eles, fica mais simples. Nos dois casos eles continuam salvos no workspace.
+workspace-apply-shaders-approve-body = Aprovar deixa que eles rodem nesta máquina. Sem eles, fica mais simples. Nos dois casos eles continuam salvos no espaço de trabalho.
+workspace-apply-shaders-plain-body = Parte do visual usa shaders. Sem eles, fica mais simples. Nos dois casos eles continuam salvos no espaço de trabalho.
 workspace-byline-author = por { $author }
 workspace-byline-version = versão { $version }
 workspace-context-add-panel = Adicionar painel

@@ -926,6 +926,23 @@ impl SettingsWindow {
         )
     }
 
+    fn workspace_ui_scale_control(&self, cx: &mut Context<Self>) -> Div {
+        panel::choices_shared(
+            &[
+                ("50%".into(), UiScale::Half),
+                ("100%".into(), UiScale::Full),
+                ("150%".into(), UiScale::OneAndHalf),
+                ("200%".into(), UiScale::Double),
+            ],
+            declared::DEFAULT_UI_SCALE.now(),
+            |_: &mut Self, scale, cx| {
+                declared::DEFAULT_UI_SCALE.set(scale, cx);
+                cx.notify();
+            },
+            cx,
+        )
+    }
+
     pub(super) fn appearance_page(
         &self,
         q: &Query,
@@ -971,6 +988,11 @@ impl SettingsWindow {
                         declared::UI_SCALE.label,
                         declared::UI_SCALE.search,
                         self.ui_scale_control(cx),
+                    )
+                    .keyed(
+                        declared::DEFAULT_UI_SCALE.label,
+                        declared::DEFAULT_UI_SCALE.search,
+                        self.workspace_ui_scale_control(cx),
                     )
                     .keyed(
                         motion_key,

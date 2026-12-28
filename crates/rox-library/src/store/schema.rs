@@ -88,6 +88,11 @@ pub(super) const MIGRATIONS: &[crate::migrate::Migration] = &[
         up: |_| Ok(()),
         rescan: true,
     },
+    crate::migrate::Migration {
+        name: "shared-fields",
+        up: |conn| conn.execute_batch(crate::links::share::SCHEMA),
+        rescan: false,
+    },
 ];
 
 /// The older of the file's modified date and the day it was scanned, as `intake::Chain::default`

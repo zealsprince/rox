@@ -1839,6 +1839,14 @@ impl Library {
     }
 
     fn after_link_change(&mut self, tracks: &[i64], hearts: bool, cx: &mut Context<Self>) {
+        let shared = self
+            .conn
+            .as_mut()
+            .is_some_and(|c| !share_fields(c).is_empty());
+        if shared {
+            self.reload_projection(cx);
+        }
+
         self.reload_plays(cx);
         if self.reshow_lyrics(tracks) {
             cx.emit(LibraryEvent::Updated);
@@ -4126,6 +4134,10 @@ fn load(refresh: Refresh, inputs: LoadInputs) -> LoadResult {
             None
         }
     };
+    if let Ok(mut conn) = store::open(db_path) {
+        touched.changed.extend(share_fields(&mut conn));
+    }
+
     if let Some(fold) = patch {
         let conn = store::open(db_path)?;
         let removed: HashSet<i64> = touched.removed.iter().copied().collect();
@@ -4191,6 +4203,14 @@ struct Relinked {
     listens: usize,
     hearts: bool,
     rated: Vec<(i64, u8)>,
+}
+
+/// Fills what linked tracks lack from each other. Gives the tracks that changed.
+fn share_fields(conn: &mut Connection) -> Vec<i64> {
+    links::share::share(conn).unwrap_or_else(|e| {
+        log::warn!("library: sharing tags between linked recordings: {e}");
+        Vec::new()
+    })
 }
 
 fn settle_links(conn: &mut Connection, touched: &mut Touched, relinked: &mut Relinked) {

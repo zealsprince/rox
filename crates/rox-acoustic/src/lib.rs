@@ -13,6 +13,7 @@ use std::time::Instant;
 use rox_core::pace::Pace;
 use rox_core::settings::AcousticSave;
 use rox_library::embeddings::{self, Pending};
+use rox_library::links::share;
 use rox_library::{embed_tag, store, writer};
 use rox_viz::analysis::{self, Analyzer};
 
@@ -249,16 +250,42 @@ pub fn run(
     progress.total.store(pending.len(), Ordering::Relaxed);
     progress.pace.begin();
 
-    let mut out = Analyzed::default();
-    for batch in pending.chunks(BATCH) {
-        if !progress.keep_going() {
-            break;
+    // Linked copies of one recording go last, when the first of them has an analysis to share.
+    let ids: Vec<i64> = pending.iter().map(|item| item.id).collect();
+    let waiting = share::can_wait(&conn, &ids).map_err(|e| e.to_string())?;
+    let (copies, firsts): (Vec<Pending>, Vec<Pending>) = pending
+        .into_iter()
+        .partition(|item| waiting.contains(&item.id));
+
+    let analyze_all = |items: &[Pending], conn: &mut _, out: &mut Analyzed| {
+        for batch in items.chunks(BATCH) {
+            if !progress.keep_going() {
+                break;
+            }
+            let (vectors, tagged) =
+                analyze_batch(&extractor, source.id(), batch, workers, save, progress);
+            out.described += vectors.len();
+            out.tagged.extend(tagged);
+            embeddings::upsert_many(conn, source.id(), &vectors).map_err(|e| e.to_string())?;
         }
-        let (vectors, tagged) =
-            analyze_batch(&extractor, source.id(), batch, workers, save, progress);
-        out.described += vectors.len();
-        out.tagged.extend(tagged);
-        embeddings::upsert_many(&mut conn, source.id(), &vectors).map_err(|e| e.to_string())?;
+        Ok::<(), String>(())
+    };
+
+    let mut out = Analyzed::default();
+    analyze_all(&firsts, &mut conn, &mut out)?;
+
+    if !copies.is_empty() && progress.keep_going() {
+        share::share(&mut conn).map_err(|e| e.to_string())?;
+        let left = embeddings::missing(&conn, source.id()).map_err(|e| e.to_string())?;
+        let left: Vec<Pending> = left
+            .into_iter()
+            .filter(|item| waiting.contains(&item.id))
+            .collect();
+
+        let shared = copies.len().saturating_sub(left.len());
+        out.described += shared;
+        progress.done.fetch_add(shared, Ordering::Relaxed);
+        analyze_all(&left, &mut conn, &mut out)?;
     }
     Ok(out)
 }

@@ -2,6 +2,8 @@ use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
+pub mod share;
+
 /// A track the user unlinked or left out of the duplicates. `settle` leaves it alone, or the
 /// next scan links it straight back.
 const APART: i64 = 0;

@@ -2338,6 +2338,41 @@ fn schema_44() -> serde_json::Value {
     schema
 }
 
+/// The schema at 45: 44 plus the fields each track holds from a linked one.
+fn schema_45() -> serde_json::Value {
+    let mut schema = schema_44();
+    schema["user_version"] = 45.into();
+
+    let master = schema["master"].as_array_mut().unwrap();
+    let tracks = master
+        .iter_mut()
+        .find(|row| row[0] == "table" && row[1] == "tracks")
+        .unwrap();
+    let last = "intake INTEGER NOT NULL DEFAULT 0";
+    let sql = tracks[3].as_str().unwrap();
+    assert_eq!(sql.matches(last).count(), 1);
+    tracks[3] = sql
+        .replace(last, &format!("{last}, shared INTEGER NOT NULL DEFAULT 0"))
+        .into();
+
+    let by_shared = "CREATE INDEX idx_tracks_shared ON tracks (shared) WHERE shared <> 0";
+    master.push(serde_json::json!([
+        "index",
+        "idx_tracks_shared",
+        "tracks",
+        by_shared
+    ]));
+
+    let columns = schema["tables"]["tracks"].as_array_mut().unwrap();
+    let next = columns.len();
+    columns.push(serde_json::json!([next, "shared", "INTEGER", 1, "0", 0, 0]));
+    schema["indexes"]["idx_tracks_shared"] = serde_json::json!([
+        [0, next, "shared", 0, "BINARY", 1],
+        [1, -1, null, 0, "BINARY", 0],
+    ]);
+    schema
+}
+
 #[test]
 fn every_text_tag_has_a_column_the_ladder_made() {
     let names: Vec<&str> = MORE_TAGS_COLUMNS.iter().map(|(name, ..)| *name).collect();
@@ -2363,7 +2398,7 @@ fn the_more_tags_step_owes_local_files_a_reread() {
 
     init_schema(&conn).unwrap();
 
-    assert_eq!(schema_of(&conn), schema_44());
+    assert_eq!(schema_of(&conn), schema_45());
     let rows: Vec<(String, i64, i64, Option<bool>, String)> = conn
         .prepare(
             "SELECT source, mtime, original_year, compilation, label
@@ -2465,7 +2500,7 @@ fn the_listen_time_step_stamps_when_it_ran_and_keeps_every_listen() {
     init_schema(&conn).unwrap();
     let after = now();
 
-    assert_eq!(schema_of(&conn), schema_44());
+    assert_eq!(schema_of(&conn), schema_45());
     let began = crate::listen_time::began(&conn).unwrap();
     assert!(
         (before..=after).contains(&began),
@@ -2488,9 +2523,9 @@ fn a_fresh_library_ends_at_the_latest_with_every_step_run() {
     let conn = Connection::open(tmp.path().join("library.db")).unwrap();
     init_schema(&conn).unwrap();
 
-    assert_eq!(latest_version(), 44);
+    assert_eq!(latest_version(), 45);
     assert_eq!(LAST_V1_VERSION, 31);
-    assert_eq!(schema_of(&conn), schema_44());
+    assert_eq!(schema_of(&conn), schema_45());
 }
 
 #[test]
@@ -2561,7 +2596,7 @@ fn an_intake_step_that_stops_leaves_the_library_as_it_was() {
     assert_eq!(count(&conn).unwrap(), 500);
 
     init_schema(&conn).unwrap();
-    assert_eq!(schema_of(&conn), schema_44());
+    assert_eq!(schema_of(&conn), schema_45());
 }
 
 #[test]
@@ -2627,7 +2662,7 @@ fn the_folders_step_keeps_the_folders_a_library_at_37_already_has() {
 
     init_schema(&conn).unwrap();
 
-    assert_eq!(schema_of(&conn), schema_44());
+    assert_eq!(schema_of(&conn), schema_45());
     let folders = playlist_folders::load(&conn).unwrap();
     assert_eq!(folders.playlist_path(rain, "Rain"), "Mood / Rain");
 }
@@ -2700,7 +2735,7 @@ fn the_playlists_step_keeps_every_playlist_and_member_and_never_hands_out_their_
 
     init_schema(&conn).unwrap();
 
-    assert_eq!(schema_of(&conn), schema_44());
+    assert_eq!(schema_of(&conn), schema_45());
     assert_eq!(dump(&conn, playlists_sql), playlists_before);
     assert_eq!(dump(&conn, members_sql), members_before);
 
@@ -2758,7 +2793,7 @@ fn a_library_1_36_4_left_runs_only_the_steps_after_it() {
     // The baseline would fail on its first CREATE TABLE, so a clean run means it was skipped.
     init_schema(&conn).unwrap();
 
-    assert_eq!(schema_of(&conn), schema_44());
+    assert_eq!(schema_of(&conn), schema_45());
     let rows: Vec<(String, i64, String)> = conn
         .prepare("SELECT source, mtime, composer FROM tracks ORDER BY source")
         .unwrap()
@@ -2795,7 +2830,7 @@ fn a_library_at_the_latest_step_runs_nothing() {
         .query_row("SELECT mtime FROM tracks", [], |r| r.get(0))
         .unwrap();
     assert_eq!(mtime, 500, "no step ran, so nothing was owed a re-read");
-    assert_eq!(schema_of(&conn), schema_44());
+    assert_eq!(schema_of(&conn), schema_45());
 }
 
 #[test]

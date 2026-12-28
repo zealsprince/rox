@@ -5,6 +5,7 @@ use std::time::Instant;
 
 use gpui::{App, Entity, Global};
 
+use rox_library::links::share;
 use rox_library::store;
 
 use rox_core::settings::Settings;
@@ -186,6 +187,38 @@ fn run(
     progress.total.store(work.len(), Ordering::Relaxed);
     progress.pace.begin();
 
+    // Linked copies of one recording go last, when the first of them has a tempo to share.
+    let ids: Vec<i64> = work.iter().map(|track| track.id).collect();
+    let waiting = share::can_wait(&conn, &ids).map_err(|e| e.to_string())?;
+    let (copies, firsts): (Vec<_>, Vec<_>) = work
+        .into_iter()
+        .partition(|track| waiting.contains(&track.id));
+
+    let (mut conn, mut written) = measure(conn, &firsts, workers, progress)?;
+    if copies.is_empty() || !progress.keep_going() {
+        return Ok(written);
+    }
+
+    share::share(&mut conn).map_err(|e| e.to_string())?;
+    let left: Vec<_> = work_list(&conn, retry_refused)?
+        .into_iter()
+        .filter(|track| waiting.contains(&track.id))
+        .collect();
+
+    let shared = copies.len().saturating_sub(left.len());
+    written += shared;
+    progress.done.fetch_add(shared, Ordering::Relaxed);
+
+    let (_, measured) = measure(conn, &left, workers, progress)?;
+    Ok(written + measured)
+}
+
+fn measure(
+    conn: rox_library::rusqlite::Connection,
+    work: &[store::BpmToMeasure],
+    workers: usize,
+    progress: &Progress,
+) -> Result<(rox_library::rusqlite::Connection, usize), String> {
     let conn = Mutex::new(conn);
     let written = AtomicUsize::new(0);
 
@@ -242,7 +275,7 @@ fn run(
     if let Some(e) = failure.into_inner().unwrap() {
         return Err(e);
     }
-    Ok(written.into_inner())
+    Ok((conn.into_inner().unwrap(), written.into_inner()))
 }
 
 fn flush(

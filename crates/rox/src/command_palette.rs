@@ -53,8 +53,9 @@ const RECENT: usize = 5;
 /// any other.
 const NOT_SWITCHES: &[&str] = &["ab_repeat", "sleep_off", "stop_playback", "toggle_playback"];
 
-/// The mini layout resizes the window to its own size, which can leave the palette no room.
-const CLOSES: &[&str] = &["toggle_mini"];
+/// Commands with a state that close the palette all the same. The speeds are each picked once, and
+/// the mini layout resizes the window to its own size, which can leave the palette no room.
+const CLOSES: &[&str] = &["daycore", "nightcore", "normal_speed", "toggle_mini"];
 
 pub enum PaletteEvent {
     Dismissed,
@@ -1294,6 +1295,8 @@ mod tests {
         for action in [
             "toggle_playback",
             "toggle_mini",
+            "nightcore",
+            "normal_speed",
             "edit_tags",
             "switch_layout:Cinema",
             "set_speed:1.5",

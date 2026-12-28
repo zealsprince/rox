@@ -535,6 +535,10 @@ pub struct Workspace {
     open_menu: Option<usize>,
     menubar_keys: bool,
     menu_top: usize,
+    /// The pointer moved over the collapsed list last, so its keyboard cursor is hidden.
+    menu_pointing: bool,
+    /// A menu has opened from the collapsed list, so the next one needn't wait as long.
+    menu_browsing: bool,
     menu_slot: Option<menubar::NavSlot>,
     menu_sub_slot: Option<usize>,
     menu_group_slot: Option<usize>,
@@ -989,6 +993,8 @@ impl Workspace {
             open_menu: None,
             menubar_keys: false,
             menu_top: 0,
+            menu_pointing: false,
+            menu_browsing: false,
             menu_slot: None,
             menu_sub_slot: None,
             menu_group_slot: None,

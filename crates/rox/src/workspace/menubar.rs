@@ -1,6 +1,9 @@
 use super::*;
 
-use gpui::{Corner, MouseDownEvent, MouseMoveEvent, Point, Stateful, anchored, point};
+use gpui::{Corner, MouseDownEvent, Stateful, anchored, point};
+use gpui_component::menu::SubmenuAim;
+
+use crate::menu_hover::{HoverRow as _, MenuHover};
 use gpui_component::Sizable as _;
 use gpui_component::scroll::Scrollbar;
 use rox_core::settings::MenubarButtons;
@@ -276,6 +279,7 @@ impl Workspace {
         }
         // The keys drop a row the pointer had waiting.
         self.clear_menu_aims();
+        self.menu_pointing = false;
         match event.keystroke.key.as_str() {
             "escape" => self.menu_escape(cx),
             "up" => self.menu_step(-1, cx),
@@ -764,6 +768,7 @@ impl Workspace {
                     let reopen = !this.menu_root;
                     this.close_menus(cx);
                     this.menu_root = reopen;
+                    this.menu_browsing = false;
                 }),
             )
             .when(open, |d| {
@@ -796,7 +801,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let open = self.open_menu == Some(index);
-        let cursor = self.menubar_keys && self.menu_top == index;
+        let cursor = self.menubar_keys && !self.menu_pointing && self.menu_top == index;
         div()
             .id(("menu-root", index))
             .relative()
@@ -804,10 +809,8 @@ impl Workspace {
             .py(tokens::SPACE_XS)
             .cursor_pointer()
             .when(open || cursor, nav_lit)
-            .hover(|d| d.bg(palette::bg_control_hover_opaque()))
-            .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, window, cx| {
-                this.point_at_root(index, ev.position, window, cx);
-            }))
+            .hover_if(self.open_menu.is_none())
+            .tracks_pointer(0, Some(index), cx)
             .flex()
             .flex_row()
             .items_center()
@@ -1359,6 +1362,9 @@ impl Workspace {
             .id(("menu-list", level))
             .flex()
             .flex_col()
+            // gpui counts both edges of a row as inside it, so rows that touch are
+            // both hovered on the line between them.
+            .gap(px(1.))
             .py(tokens::SPACE_XS)
             .when(fit > Pixels::ZERO, |d| d.max_h(fit))
             .overflow_y_scroll()
@@ -1446,13 +1452,9 @@ impl Workspace {
                     |(i, entry)| -> Vec<AnyElement> {
                         match entry {
                             MenuEntry::Item(item) => vec![
-                                self.action_item(*item, cx)
+                                self.action_item(*item, self.open_submenu.is_none(), cx)
                                     .id(("menu-entry", i))
-                                    .on_mouse_move(cx.listener(
-                                        |this, ev: &MouseMoveEvent, window, cx| {
-                                            this.point_at_entry(None, ev.position, window, cx);
-                                        },
-                                    ))
+                                    .tracks_pointer(1, None, cx)
                                     .when(self.nav_on(i, None), nav_lit)
                                     .into_any_element(),
                             ],
@@ -1466,20 +1468,15 @@ impl Workspace {
                                     .iter()
                                     .enumerate()
                                     .map(|(j, def)| {
-                                        self.action_item(panel_menu_item(def), cx)
-                                            .id(("panel-entry", j))
-                                            .on_mouse_move(cx.listener(
-                                                |this, ev: &MouseMoveEvent, window, cx| {
-                                                    this.point_at_entry(
-                                                        None,
-                                                        ev.position,
-                                                        window,
-                                                        cx,
-                                                    );
-                                                },
-                                            ))
-                                            .when(self.nav_on(i, Some(j)), nav_lit)
-                                            .into_any_element()
+                                        self.action_item(
+                                            panel_menu_item(def),
+                                            self.open_submenu.is_none(),
+                                            cx,
+                                        )
+                                        .id(("panel-entry", j))
+                                        .tracks_pointer(1, None, cx)
+                                        .when(self.nav_on(i, Some(j)), nav_lit)
+                                        .into_any_element()
                                     })
                                     .collect(),
                                 Some((label, icon)) => vec![
@@ -1554,7 +1551,7 @@ impl Workspace {
             .child(self.menu_surface_capture(level, cx))
     }
 
-    fn action_item(&self, item: MenuItem, cx: &mut Context<Self>) -> Div {
+    fn action_item(&self, item: MenuItem, hoverable: bool, cx: &mut Context<Self>) -> Div {
         let action = item.action;
         let player = self.state.player.read(cx);
         let checked = menu_item_checked(action, player.speed(), player.keep_pitch());
@@ -1565,7 +1562,7 @@ impl Workspace {
             .px(tokens::SPACE_MD)
             .py(tokens::SPACE_XS)
             .cursor_pointer()
-            .hover(|d| d.bg(palette::bg_control_hover_opaque()))
+            .hover_if(hoverable)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, window, cx| {
@@ -1627,10 +1624,8 @@ impl Workspace {
             .py(tokens::SPACE_XS)
             .cursor_pointer()
             .when(open || self.nav_on(index, None), nav_lit)
-            .hover(|d| d.bg(palette::bg_control_hover_opaque()))
-            .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, window, cx| {
-                this.point_at_entry(Some(index), ev.position, window, cx);
-            }))
+            .hover_if(self.open_submenu.is_none())
+            .tracks_pointer(1, Some(index), cx)
             .flex()
             .flex_row()
             .items_center()
@@ -1661,7 +1656,8 @@ impl Workspace {
                 let list = self
                     .menu_list(level)
                     .children(items.into_iter().enumerate().map(|(row, item)| {
-                        self.action_item(item, cx).when(self.nav_sub(row), nav_lit)
+                        self.action_item(item, true, cx)
+                            .when(self.nav_sub(row), nav_lit)
                     }));
                 d.child(Self::flyout_at(
                     self.flyout_left(self.level(0)),
@@ -1687,10 +1683,8 @@ impl Workspace {
             .py(tokens::SPACE_XS)
             .cursor_pointer()
             .when(open || self.nav_on(index, None), nav_lit)
-            .hover(|d| d.bg(palette::bg_control_hover_opaque()))
-            .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, window, cx| {
-                this.point_at_entry(Some(index), ev.position, window, cx);
-            }))
+            .hover_if(self.open_submenu.is_none())
+            .tracks_pointer(1, Some(index), cx)
             .flex()
             .flex_row()
             .items_center()
@@ -1809,7 +1803,7 @@ impl Workspace {
     ) -> impl IntoElement + use<> {
         let open = self.open_submenu == Some(index);
         let lit = open || self.nav_on(index, None);
-        submenu_shell(index, label, icon, lit, cx).when(open, |d| {
+        submenu_shell(index, label, icon, lit, self.open_submenu.is_none(), cx).when(open, |d| {
             let presets = panel_presets::saved();
             let level = self.level(1);
             let list = self.menu_list(level);
@@ -1838,7 +1832,7 @@ impl Workspace {
     ) -> impl IntoElement + use<> {
         let open = self.open_submenu == Some(index);
         let lit = open || self.nav_on(index, None);
-        submenu_shell(index, label, icon, lit, cx).when(open, |d| {
+        submenu_shell(index, label, icon, lit, self.open_submenu.is_none(), cx).when(open, |d| {
             let level = self.level(1);
             let list = self
                 .menu_list(level)
@@ -1862,7 +1856,7 @@ impl Workspace {
     ) -> impl IntoElement + use<> {
         let open = self.open_submenu == Some(index);
         let lit = open || self.nav_on(index, None);
-        submenu_shell(index, label, icon, lit, cx).when(open, |d| {
+        submenu_shell(index, label, icon, lit, self.open_submenu.is_none(), cx).when(open, |d| {
             let level = self.level(1);
             let list =
                 self.menu_list(level)
@@ -1893,6 +1887,7 @@ impl Workspace {
             this.picked(cx);
             this.run_renderer_panel(&id, target, window, cx);
         }))
+        .hover_if(true)
         .child(
             svg()
                 .path(catalog::RENDERERS_ICON)
@@ -1911,7 +1906,7 @@ impl Workspace {
     ) -> impl IntoElement + use<> {
         let open = self.open_submenu == Some(index);
         let lit = open || self.nav_on(index, None);
-        submenu_shell(index, label, icon, lit, cx).when(open, |d| {
+        submenu_shell(index, label, icon, lit, self.open_submenu.is_none(), cx).when(open, |d| {
             let now = settings::look_history::now();
             let level = self.level(1);
             let list = self.menu_list(level).children(
@@ -1942,6 +1937,7 @@ impl Workspace {
             this.picked(cx);
             restore_kept_look_in_front(path.clone(), cx);
         }))
+        .hover_if(true)
         .child(
             svg()
                 .path(icons::CLOCK)
@@ -1960,19 +1956,24 @@ impl Workspace {
     ) -> impl IntoElement + use<> {
         let open = self.open_submenu == Some(index);
         let lit = open || self.nav_on(index, None);
-        submenu_shell(index, label, icon, lit, cx).when(open, |d| {
+        submenu_shell(index, label, icon, lit, self.open_submenu.is_none(), cx).when(open, |d| {
             let presets = panel_presets::saved();
             let level = self.level(1);
             let mut flyout = self.menu_list(level).child(first_section(BUILT_IN_PANELS));
 
             for (i, section) in catalog::menu_sections().enumerate() {
+                // Rows of the flyout itself close an open group, and wait like its
+                // heads do. Rows inside a group do neither.
+                let loose = section.group.is_none();
+                let hoverable = !loose || self.open_subgroup.is_none();
                 let rows = section
                     .panels
                     .iter()
                     .enumerate()
                     .map(|(row, def)| {
-                        self.panel_window_item(def, cx)
+                        self.panel_window_item(def, hoverable, cx)
                             .when(self.nav_group(i + 1, row), nav_lit)
+                            .when(loose, |d| d.tracks_pointer(2, None, cx))
                     })
                     .collect::<Vec<_>>();
                 flyout = match section.group {
@@ -2066,10 +2067,8 @@ impl Workspace {
             .py(tokens::SPACE_XS)
             .cursor_pointer()
             .when(open || self.nav_on_group(index), nav_lit)
-            .hover(|d| d.bg(palette::bg_control_hover_opaque()))
-            .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, window, cx| {
-                this.point_at_group(index, ev.position, window, cx);
-            }))
+            .hover_if(self.open_subgroup.is_none())
+            .tracks_pointer(2, Some(index), cx)
             .flex()
             .flex_row()
             .items_center()
@@ -2104,11 +2103,17 @@ impl Workspace {
             })
     }
 
-    fn panel_window_item(&self, def: &'static PanelDef, cx: &mut Context<Self>) -> Div {
+    fn panel_window_item(
+        &self,
+        def: &'static PanelDef,
+        hoverable: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
         menu_row(cx.listener(move |this, _, window, cx| {
             this.picked(cx);
             this.open_panel_window(def, window, cx);
         }))
+        .hover_if(hoverable)
         .child(
             svg()
                 .path(def.icon)
@@ -2126,6 +2131,7 @@ impl Workspace {
             this.picked(cx);
             this.run_panel_preset(scope, name.clone(), target, window, cx);
         }))
+        .hover_if(true)
         .child(
             svg()
                 .path(icon)
@@ -2141,6 +2147,7 @@ impl Workspace {
             this.picked(cx);
             this.run_plugin_panel(&plugin, &key, target, window, cx);
         }))
+        .hover_if(true)
         .child(
             svg()
                 .path(panel.icon)
@@ -2158,6 +2165,8 @@ impl Workspace {
 
     fn close_menus(&mut self, cx: &mut Context<Self>) {
         self.clear_menu_aims();
+        self.menu_browsing = false;
+        self.menu_pointing = false;
         self.menu_root = false;
         self.open_menu = None;
         self.menu_slot = None;
@@ -2175,95 +2184,9 @@ impl Workspace {
         self.drop_menu_keys(cx);
     }
 
-    /// A row of the collapsed button's list, whose menus open to the side.
-    fn point_at_root(
-        &mut self,
-        index: usize,
-        at: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let target = self.level(0);
-        if self.open_menu == Some(index) {
-            self.menu_aims[target].on_head(at);
-            return;
-        }
-        if self.open_menu.is_some() {
-            let bounds = self.menu_aims[target].measured();
-            let switch = move |this: &mut Self, _: &mut Window, _: &mut Context<Self>| {
-                this.show_top(Some(index));
-                this.menu_aims[target].on_head(at);
-            };
-            if !self.menu_aims[target].crossing(at, bounds, window, cx, switch) {
-                return;
-            }
-        }
-        self.show_top(Some(index));
-        self.menu_aims[target].on_head(at);
-        cx.notify();
-    }
-
-    /// A row of an open menu. `entry` is the flyout it opens, if it opens one.
-    fn point_at_entry(
-        &mut self,
-        entry: Option<usize>,
-        at: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let target = self.level(1);
-        if self.open_submenu == entry {
-            if entry.is_some() {
-                self.menu_aims[target].on_head(at);
-            }
-            return;
-        }
-        if self.open_submenu.is_some() {
-            let bounds = self.menu_aims[target].measured();
-            let switch = move |this: &mut Self, _: &mut Window, _: &mut Context<Self>| {
-                this.open_flyout(entry);
-                this.menu_aims[target].on_head(at);
-            };
-            if !self.menu_aims[target].crossing(at, bounds, window, cx, switch) {
-                return;
-            }
-        }
-        self.open_flyout(entry);
-        self.menu_aims[target].on_head(at);
-        cx.notify();
-    }
-
-    /// A group's row inside a flyout.
-    fn point_at_group(
-        &mut self,
-        group: usize,
-        at: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let target = self.level(2);
-        if self.open_subgroup == Some(group) {
-            self.menu_aims[target].on_head(at);
-            return;
-        }
-        if self.open_subgroup.is_some() {
-            let bounds = self.menu_aims[target].measured();
-            let switch = move |this: &mut Self, _: &mut Window, _: &mut Context<Self>| {
-                this.open_group(group);
-                this.menu_aims[target].on_head(at);
-            };
-            if !self.menu_aims[target].crossing(at, bounds, window, cx, switch) {
-                return;
-            }
-        }
-        self.open_group(group);
-        self.menu_aims[target].on_head(at);
-        cx.notify();
-    }
-
-    fn open_group(&mut self, group: usize) {
+    fn open_group(&mut self, group: Option<usize>) {
         self.clear_menu_aims();
-        self.open_subgroup = Some(group);
+        self.open_subgroup = group;
         self.reset_menu_scrolls(self.level(2));
         self.menu_group_slot = None;
     }
@@ -2307,10 +2230,8 @@ impl Workspace {
             .py(tokens::SPACE_XS)
             .cursor_pointer()
             .when(open || self.nav_on(index, None), nav_lit)
-            .hover(|d| d.bg(palette::bg_control_hover_opaque()))
-            .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, window, cx| {
-                this.point_at_entry(Some(index), ev.position, window, cx);
-            }))
+            .hover_if(self.open_submenu.is_none())
+            .tracks_pointer(1, Some(index), cx)
             .flex()
             .flex_row()
             .items_center()
@@ -2451,6 +2372,7 @@ fn submenu_shell(
     label: &'static str,
     icon: &'static str,
     lit: bool,
+    hoverable: bool,
     cx: &mut Context<Workspace>,
 ) -> gpui::Stateful<Div> {
     div()
@@ -2460,10 +2382,8 @@ fn submenu_shell(
         .py(tokens::SPACE_XS)
         .cursor_pointer()
         .when(lit, nav_lit)
-        .hover(|d| d.bg(palette::bg_control_hover_opaque()))
-        .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, window, cx| {
-            this.point_at_entry(Some(index), ev.position, window, cx);
-        }))
+        .hover_if(hoverable)
+        .tracks_pointer(1, Some(index), cx)
         .flex()
         .flex_row()
         .items_center()
@@ -2702,7 +2622,6 @@ fn menu_row(on_click: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static)
         .px(tokens::SPACE_MD)
         .py(tokens::SPACE_XS)
         .cursor_pointer()
-        .hover(|d| d.bg(palette::bg_control_hover_opaque()))
         .on_mouse_down(MouseButton::Left, on_click)
         .flex()
         .flex_row()
@@ -3009,4 +2928,41 @@ fn lowered_mark() -> Option<impl IntoElement> {
             ),
         ),
     )
+}
+
+impl MenuHover for Workspace {
+    fn aim(&mut self, depth: usize) -> &mut SubmenuAim {
+        let level = self.level(depth);
+        &mut self.menu_aims[level]
+    }
+
+    fn open_row(&self, depth: usize) -> Option<usize> {
+        match depth {
+            0 => self.open_menu,
+            1 => self.open_submenu,
+            _ => self.open_subgroup,
+        }
+    }
+
+    fn set_open_row(&mut self, depth: usize, row: Option<usize>) {
+        match depth {
+            0 => self.show_top(row),
+            1 => self.open_flyout(row),
+            _ => self.open_group(row),
+        }
+    }
+
+    fn switching(&mut self, depth: usize, row: Option<usize>) {
+        if let (0, Some(index)) = (depth, row) {
+            // The hover fill follows the pointer from here. The keys' cursor would stay
+            // behind on the row it last opened, so it hides until a key is pressed.
+            self.menu_top = index;
+            self.menu_pointing = true;
+            self.menu_browsing |= self.open_menu.is_some();
+        }
+    }
+
+    fn first_open(&self, depth: usize) -> bool {
+        depth == 0 && !self.menu_browsing
+    }
 }

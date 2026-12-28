@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Usage: scripts/flatpak/prepare.sh <version> <commit> <out-dir>, with python3, aiohttp and tomlkit.
-# The checked-in manifest is never touched: it keeps pointing at the newest published tag.
+# Writes a pinned copy of the manifest to <out-dir> and leaves the checked-in one alone.
 set -euo pipefail
 
 version=${1:?usage: $0 <version> <commit> <out-dir>}

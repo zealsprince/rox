@@ -146,8 +146,8 @@ modules:
       # prepare.sh matches on this block: keep url, tag and commit in this order.
       - type: git
         url: https://github.com/zealsprince/rox.git
-        tag: v1.27.0
-        commit: 62bdd0ba6cabaea392a2fc58934deb0a8062608e
+        tag: v2.5.0
+        commit: a73fd3017d9ea7f6c112001aa07a0f2315ed4e0b
       - cargo-sources.json
       - type: archive
         url: https://static.crates.io/crates/gpui/gpui-0.2.2.crate

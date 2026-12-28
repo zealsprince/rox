@@ -12,8 +12,7 @@
 # manifest with the rox source pinned to the release commit and the crate
 # list flatpak-cargo-generator derives from that commit's Cargo.lock. The
 # metainfo is the rox source's own. The checked-in manifest stays
-# untouched and keeps pointing at the newest published tag, so it builds as
-# committed.
+# untouched.
 #
 # On a release run the commit comes from the caller and the packaging files
 # from the same checkout. The manual dispatch rebuilds a published version

@@ -1038,7 +1038,7 @@ impl Player {
         let ceiling = rox_core::settings::volume_ceiling();
         if settings.session.volume > ceiling {
             settings.session.volume = ceiling;
-            Settings::update(move |s| s.session.volume = ceiling);
+            update_settings(move |s| s.session.volume = ceiling);
         }
 
         Self::with_settings(settings, cx)
@@ -3125,7 +3125,7 @@ impl Player {
             self.last_continuation = mode;
         }
         self.continued_rev = None;
-        Settings::update(move |s| s.session.continuation = mode);
+        update_settings(move |s| s.session.continuation = mode);
         cx.notify();
     }
 
@@ -3803,7 +3803,7 @@ impl Player {
         }
         self.settings.speed_keep_pitch = on;
         self.send(Cmd::SetKeepPitch(on));
-        Settings::update(move |s| s.speed_keep_pitch = on);
+        update_settings(move |s| s.speed_keep_pitch = on);
         cx.notify();
     }
 
@@ -3836,7 +3836,7 @@ impl Player {
         }
         self.settings.crossfade_albums = on;
         self.send_crossfade();
-        Settings::update(move |s| s.crossfade_albums = on);
+        update_settings(move |s| s.crossfade_albums = on);
         cx.notify();
     }
 
@@ -3905,7 +3905,7 @@ impl Player {
         }
         self.settings.replay_gain.mode = mode;
         self.send_gain_rule();
-        Settings::update(move |s| s.replay_gain.mode = mode);
+        update_settings(move |s| s.replay_gain.mode = mode);
 
         rox_core::settings::set_gain_mode(mode, cx);
         cx.notify();
@@ -3938,7 +3938,7 @@ impl Player {
             return;
         }
         self.settings.replay_gain.save = save;
-        Settings::update(move |s| s.replay_gain.save = save);
+        update_settings(move |s| s.replay_gain.save = save);
         cx.notify();
     }
 
@@ -3947,7 +3947,7 @@ impl Player {
             return;
         }
         self.settings.replay_gain.auto = auto;
-        Settings::update(move |s| s.replay_gain.auto = auto);
+        update_settings(move |s| s.replay_gain.auto = auto);
         cx.notify();
     }
 
@@ -3988,7 +3988,7 @@ impl Player {
             return;
         }
         self.settings.output.exclusive = on;
-        Settings::update(move |s| s.output.exclusive = on);
+        update_settings(move |s| s.output.exclusive = on);
 
         self.refused_rates.clear();
         self.rebuild_session(cx);
@@ -4005,7 +4005,7 @@ impl Player {
         } else {
             self.settings.output.device = device.clone();
         }
-        Settings::update(move |s| {
+        update_settings(move |s| {
             if exclusive {
                 s.output.exclusive_device = device;
             } else {
@@ -4022,7 +4022,7 @@ impl Player {
             return;
         }
         self.settings.output.rate = rate;
-        Settings::update(move |s| s.output.rate = rate);
+        update_settings(move |s| s.output.rate = rate);
         self.refused_rates.clear();
         self.follow_rate = None;
         self.rebuild_session(cx);
@@ -4034,7 +4034,7 @@ impl Player {
             return;
         }
         self.settings.output.format = format.clone();
-        Settings::update(move |s| s.output.format = format);
+        update_settings(move |s| s.output.format = format);
         self.rebuild_session(cx);
         cx.notify();
     }
@@ -4044,7 +4044,7 @@ impl Player {
             return;
         }
         self.settings.output.period_ms = ms;
-        Settings::update(move |s| s.output.period_ms = ms);
+        update_settings(move |s| s.output.period_ms = ms);
         self.rebuild_session(cx);
         cx.notify();
     }
@@ -4728,7 +4728,7 @@ impl Player {
                 }
 
                 let (player, on_file) = (&this.settings, &this.on_file);
-                Settings::update(|s| {
+                update_settings(|s| {
                     s.session.volume = player.session.volume;
                     s.session.muted = player.session.muted;
                     on_file.put(s, player);
@@ -4744,7 +4744,7 @@ impl Player {
         let muted = !self.settings.session.muted;
         self.settings.session.muted = muted;
         self.send(Cmd::Volume(self.effective_volume()));
-        Settings::update(move |s| s.session.muted = muted);
+        update_settings(move |s| s.session.muted = muted);
         cx.notify();
     }
 
@@ -4765,7 +4765,7 @@ impl Player {
             return;
         }
         self.settings.session.shuffle_mode = mode;
-        Settings::update(move |s| s.session.shuffle_mode = mode);
+        update_settings(move |s| s.session.shuffle_mode = mode);
         if self.settings.session.shuffle {
             self.apply_shuffle_order(cx);
         }
@@ -4787,7 +4787,7 @@ impl Player {
             return;
         }
         self.settings.session.keep_groupings = on;
-        Settings::update(move |s| s.session.keep_groupings = on);
+        update_settings(move |s| s.session.keep_groupings = on);
 
         self.send(Cmd::SetKeepMedleys(on));
         if self.shuffle() && !self.in_order {
@@ -4810,13 +4810,13 @@ impl Player {
         }
         self.settings.session.shuffle = on;
         self.send(Cmd::SetShuffle(on));
-        Settings::update(move |s| s.session.shuffle = on);
+        update_settings(move |s| s.session.shuffle = on);
     }
 
     pub fn shuffle_in_mode(&mut self, mode: ShuffleMode, cx: &mut Context<Self>) {
         self.settings.session.shuffle_mode = mode;
         self.settings.session.shuffle = true;
-        Settings::update(move |s| {
+        update_settings(move |s| {
             s.session.shuffle_mode = mode;
             s.session.shuffle = true;
         });
@@ -4829,7 +4829,7 @@ impl Player {
             return;
         }
         self.settings.session.shuffle = on;
-        Settings::update(move |s| s.session.shuffle = on);
+        update_settings(move |s| s.session.shuffle = on);
         if on {
             self.apply_shuffle_order(cx);
         } else {
@@ -5075,7 +5075,7 @@ impl Player {
         };
         self.settings.session.set_loop_mode(mode);
         self.send(Cmd::SetLoop(mode));
-        Settings::update(|s| s.session.set_loop_mode(mode));
+        update_settings(|s| s.session.set_loop_mode(mode));
         cx.notify();
     }
 
@@ -5240,6 +5240,13 @@ fn saved_settings() -> Settings {
     }
 }
 
+/// Tests must not write the data folder of whoever runs them.
+fn update_settings(change: impl FnOnce(&mut Settings)) {
+    if !cfg!(test) {
+        Settings::update(change);
+    }
+}
+
 fn shared_eq() -> &'static ProcessWide<EqParams> {
     static EQ: OnceLock<ProcessWide<EqParams>> = OnceLock::new();
     EQ.get_or_init(|| {
@@ -5311,7 +5318,7 @@ pub fn eq_gain(band: usize) -> f32 {
 
 pub fn set_eq_enabled(on: bool, cx: &mut App) {
     eq_params().set_enabled(on);
-    Settings::update(move |s| s.eq.enabled = on);
+    update_settings(move |s| s.eq.enabled = on);
     eq_changed(cx);
 }
 
@@ -5435,7 +5442,7 @@ pub fn convolver_enabled() -> bool {
 
 pub fn set_convolver_enabled(on: bool, cx: &mut App) {
     convolver_params().set_enabled(on);
-    Settings::update(move |s| s.eq.convolver.enabled = on);
+    update_settings(move |s| s.eq.convolver.enabled = on);
     eq_changed(cx);
 }
 
@@ -5445,7 +5452,7 @@ pub fn convolver_mode() -> ConvolverMode {
 
 pub fn set_convolver_mode(mode: ConvolverMode, cx: &mut App) {
     convolver_params().set_mode(mode);
-    Settings::update(move |s| s.eq.convolver.mode = mode);
+    update_settings(move |s| s.eq.convolver.mode = mode);
     eq_changed(cx);
 }
 
@@ -5534,7 +5541,7 @@ pub fn convolver_profile() -> BuiltinHesuviProfile {
 
 pub fn set_convolver_profile(profile: BuiltinHesuviProfile, cx: &mut App) {
     convolver_params().set_ir(profile.load_ir());
-    Settings::update(move |s| {
+    update_settings(move |s| {
         s.eq.convolver.profile = profile;
         s.eq.convolver.ir_path = None;
     });
@@ -5552,7 +5559,7 @@ pub fn apply_convolver_ir(path: std::path::PathBuf, cx: &mut App) -> Result<IrLa
     let layout = ir.layout;
     convolver_params().set_ir(Some(ir));
     let path_str = path.to_string_lossy().to_string();
-    Settings::update(move |s| {
+    update_settings(move |s| {
         s.eq.convolver.profile = BuiltinHesuviProfile::None;
         s.eq.convolver.ir_path = Some(path_str);
     });
@@ -5562,7 +5569,7 @@ pub fn apply_convolver_ir(path: std::path::PathBuf, cx: &mut App) -> Result<IrLa
 
 pub fn clear_convolver_ir(cx: &mut App) {
     convolver_params().set_ir(None);
-    Settings::update(move |s| {
+    update_settings(move |s| {
         s.eq.convolver.profile = BuiltinHesuviProfile::None;
         s.eq.convolver.ir_path = None;
     });

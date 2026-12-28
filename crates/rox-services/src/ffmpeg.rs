@@ -39,10 +39,15 @@ const FILE: &str = if cfg!(windows) {
 };
 
 pub fn binary() -> String {
-    let setting = Settings::load().convert.ffmpeg;
+    // Loading the settings makes the data folder, and tests must leave that alone.
+    let setting = match cfg!(test) {
+        true => String::new(),
+        false => Settings::load().convert.ffmpeg,
+    };
+
     resolve(
         &setting,
-        &rox_core::settings::data_dir(),
+        &rox_core::settings::data_dir_unmade(),
         |program| rox_plugins::manifest::find_program(program, None),
         works,
     )

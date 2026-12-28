@@ -6670,6 +6670,7 @@ source-browser-play = Відтворити
 source-browser-play-count = Відтворити треки: { $count }
 lastfm-import-blocked-running = Імпорт уже триває
 lastfm-import-blocked-no-key = У цій збірці немає ключа API для запитів
+lastfm-no-key = Last.fm потребує ключ API, а в цій збірці його немає. Додайте свій у налаштуваннях, у розділі «Інтеграції».
 lastfm-import-blocked-no-account = Спершу під'єднайте обліковий запис Last.fm
 
 ## Canvas

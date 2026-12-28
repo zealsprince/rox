@@ -6270,6 +6270,7 @@ source-browser-play = 播放
 source-browser-play-count = 播放 { $count } 首曲目
 lastfm-import-blocked-running = 已有导入在进行
 lastfm-import-blocked-no-key = 这个版本没有可用来查询的 API 密钥
+lastfm-no-key = Last.fm 需要 API 密钥，而这个版本没有。请在设置的“集成”中添加你自己的密钥。
 lastfm-import-blocked-no-account = 请先连接 Last.fm 账号
 
 ## Canvas

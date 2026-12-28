@@ -64,6 +64,11 @@ fn api_key() -> String {
     }
 }
 
+/// Without a key every lookup here comes back empty without asking Last.fm.
+pub fn has_key() -> bool {
+    !api_key().is_empty()
+}
+
 pub fn artist_info(name: &str, lang: &str) -> Result<Option<ArtistInfo>, String> {
     let key = api_key();
     if key.is_empty() || name.trim().is_empty() {

@@ -6591,6 +6591,7 @@ source-browser-play = Reproducir
 source-browser-play-count = Reproducir { $count } pistas
 lastfm-import-blocked-running = Ya hay una importación en curso
 lastfm-import-blocked-no-key = Esta compilación no tiene clave de API con la que preguntar
+lastfm-no-key = Last.fm necesita una clave de API y esta compilación no tiene ninguna. Añade la tuya en Ajustes, en Integraciones.
 lastfm-import-blocked-no-account = Conecta primero una cuenta de Last.fm
 
 ## Canvas

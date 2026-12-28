@@ -214,6 +214,8 @@ pub struct BiographyPanel {
     held: Option<Arc<HashMap<String, (FilterField, String)>>>,
     loaded: Option<(String, Option<Artist>)>,
     pending: Option<String>,
+    /// The last lookup had no Last.fm key to use.
+    keyless: bool,
     error: Option<(String, SharedString)>,
     blank: bool,
     resolved: ResolvedTrack,
@@ -304,6 +306,7 @@ impl BiographyPanel {
             held: None,
             loaded: None,
             pending: None,
+            keyless: false,
             error: None,
             blank: true,
             resolved: ResolvedTrack::default(),
@@ -465,11 +468,15 @@ impl BiographyPanel {
         let generation = self.generation;
         let name = name.to_string();
         cx.spawn(async move |this, cx| {
-            let result = cx
+            let (result, keyless) = cx
                 .background_executor()
                 .spawn({
                     let name = name.clone();
-                    async move { artists::get(&name, force) }
+                    async move {
+                        let found = artists::get(&name, force);
+                        let keyless = matches!(found, Ok(None)) && !providers::lastfm::has_key();
+                        (found, keyless)
+                    }
                 })
                 .await;
             this.update(cx, |this, cx| {
@@ -477,6 +484,7 @@ impl BiographyPanel {
                     return;
                 }
                 this.pending = None;
+                this.keyless = keyless;
                 match result {
                     Ok(artist) => {
                         this.header_ix = 0;
@@ -1417,10 +1425,11 @@ impl BiographyPanel {
             }
             Some((k, None)) if *k == key => {
                 self.set_blank(!chosen, cx);
-                root.child(quiet(rox_i18n::t!(
-                    "biography-not-found",
-                    name = name.clone()
-                )))
+                root.child(quiet(if self.keyless {
+                    rox_i18n::t!("lastfm-no-key")
+                } else {
+                    rox_i18n::t!("biography-not-found", name = name.clone())
+                }))
             }
             _ => match &self.error {
                 Some((k, error)) if *k == key => {
@@ -2293,7 +2302,13 @@ fn quiet(text: impl Into<SharedString>) -> Div {
         .items_center()
         .justify_center()
         .p(tokens::SPACE_MD)
-        .child(div().text_color(palette::text_faint()).child(text.into()))
+        .child(
+            div()
+                .min_w_0()
+                .text_center()
+                .text_color(palette::text_faint())
+                .child(text.into()),
+        )
 }
 
 fn loading(text: impl Into<SharedString>) -> Div {

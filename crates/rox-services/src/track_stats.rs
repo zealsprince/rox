@@ -82,7 +82,7 @@ pub fn get(
                 .as_ref()
                 .is_none_or(|stats| !stats.tags.is_empty() || !stats.tags_scope.is_empty())
     });
-    if !providers::artist_online() || fresh {
+    if fresh || !providers::artist_online() || !providers::lastfm::has_key() {
         return Ok(cached.and_then(|entry| entry.stats));
     }
     let username = Some(username.trim()).filter(|u| !u.is_empty());

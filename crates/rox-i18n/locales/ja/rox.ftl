@@ -6271,6 +6271,7 @@ source-browser-play = 再生
 source-browser-play-count = { $count } 曲を再生
 lastfm-import-blocked-running = インポートはすでに実行中です
 lastfm-import-blocked-no-key = このビルドには問い合わせ用の API キーがありません
+lastfm-no-key = Last.fm には API キーが必要ですが、このビルドにはありません。設定の「連携」で自分のキーを追加してください。
 lastfm-import-blocked-no-account = 先に Last.fm アカウントを接続してください
 
 ## Canvas

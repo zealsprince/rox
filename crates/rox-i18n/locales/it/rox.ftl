@@ -6551,6 +6551,7 @@ source-browser-play = Riproduci
 source-browser-play-count = Riproduci { $count } tracce
 lastfm-import-blocked-running = Un'importazione è già in corso
 lastfm-import-blocked-no-key = Questa build non ha una chiave API con cui chiedere
+lastfm-no-key = Last.fm richiede una chiave API e questa build non ne ha una. Aggiungi la tua nelle Impostazioni, in Integrazioni.
 lastfm-import-blocked-no-account = Collega prima un account Last.fm
 
 ## Canvas

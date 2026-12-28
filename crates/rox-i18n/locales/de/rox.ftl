@@ -6489,6 +6489,7 @@ source-browser-play = Abspielen
 source-browser-play-count = { $count } Titel abspielen
 lastfm-import-blocked-running = Es läuft bereits ein Import
 lastfm-import-blocked-no-key = Dieser Build hat keinen API-Schlüssel für die Anfrage
+lastfm-no-key = Last.fm braucht einen API-Schlüssel und dieser Build hat keinen. Trage in den Einstellungen unter Integrationen deinen eigenen ein.
 lastfm-import-blocked-no-account = Verbinde zuerst ein Last.fm-Konto
 
 ## Canvas

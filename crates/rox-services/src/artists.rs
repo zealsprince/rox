@@ -180,7 +180,9 @@ pub fn get(name: &str, force: bool) -> Result<Option<Artist>, String> {
 
     let overlay = stale.then(|| ask_plugins(&on, name, &lang)).flatten();
 
-    let online = providers::artist_online();
+    // A lookup without a key finds nothing, and storing that would hide the artist after a key
+    // is added.
+    let online = providers::artist_online() && providers::lastfm::has_key();
     let mut entry = cached;
     let mut dirty = false;
     if online && stale {

@@ -200,16 +200,29 @@ impl AboutWindow {
         cx.notify();
     }
 
-    fn release_buttons(release: &updates::Release, cx: &mut Context<Self>) -> Vec<SmallButton> {
+    fn notes_button(release: &updates::Release, cx: &mut Context<Self>) -> SmallButton {
         let url = release.url.clone();
-        let notes = small_button(
+
+        small_button(
             rox_i18n::t!("about-release-notes"),
             icons::EXTERNAL_LINK,
             false,
             cx.listener(move |_, _, _, cx| {
                 rox_core::desktop::open_url(cx, "about: open release", &url)
             }),
-        );
+        )
+    }
+
+    /// The notes of the release on offer, which stay up while it downloads and once it's ready.
+    fn offered_notes(&self, cx: &mut Context<Self>) -> Option<SmallButton> {
+        match &self.update_check {
+            UpdateCheck::Available(release) => Some(Self::notes_button(release, cx)),
+            _ => None,
+        }
+    }
+
+    fn release_buttons(release: &updates::Release, cx: &mut Context<Self>) -> Vec<SmallButton> {
+        let notes = Self::notes_button(release, cx);
 
         match release.offer() {
             // Nothing this build can install, so no link that reads as one.
@@ -386,12 +399,15 @@ impl Render for AboutWindow {
             {
                 updater::Status::Applied { version } => (
                     Some(rox_i18n::t!("about-version-ready", version = version)),
-                    vec![small_button(
-                        rox_i18n::t!("about-restart-now"),
-                        icons::POWER,
-                        false,
-                        cx.listener(|_, _, _, cx| updater::relaunch(cx)),
-                    )],
+                    self.offered_notes(cx)
+                        .into_iter()
+                        .chain([small_button(
+                            rox_i18n::t!("about-restart-now"),
+                            icons::POWER,
+                            false,
+                            cx.listener(|_, _, _, cx| updater::relaunch(cx)),
+                        )])
+                        .collect(),
                 ),
                 updater::Status::Downloading(progress) => (
                     match &self.update_check {
@@ -401,15 +417,18 @@ impl Render for AboutWindow {
                         )),
                         _ => None,
                     },
-                    vec![small_button(
-                        rox_i18n::t!(
-                            "about-downloading",
-                            percent = (progress.fraction() * 100.).round() as u64
-                        ),
-                        icons::DOWNLOAD,
-                        true,
-                        |_, _, _| {},
-                    )],
+                    self.offered_notes(cx)
+                        .into_iter()
+                        .chain([small_button(
+                            rox_i18n::t!(
+                                "about-downloading",
+                                percent = (progress.fraction() * 100.).round() as u64
+                            ),
+                            icons::DOWNLOAD,
+                            true,
+                            |_, _, _| {},
+                        )])
+                        .collect(),
                 ),
                 updater::Status::Failed { error } => (
                     Some(rox_i18n::t!("about-update-failed", error = error)),

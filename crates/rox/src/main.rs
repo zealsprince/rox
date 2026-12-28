@@ -40,6 +40,9 @@ mod lastfm;
 mod listen_play;
 mod lyrics;
 mod lyrics_job;
+#[cfg(test)]
+mod menu_aim_tests;
+mod menu_hover;
 mod milkdrop_picker;
 mod milkdrop_shipped;
 mod needs;

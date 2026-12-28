@@ -1,0 +1,104 @@
+A menu item can have a tick, so the macOS menu bar shows what is on.
+
+gpui builds each NSMenuItem without a state. rox's Speed and Pitch menus mark
+the current choice, which needs one.
+
+Droppable if gpui's own MenuItem can hold a tick.
+
+--- a/src/platform/app_menu.rs
++++ b/src/platform/app_menu.rs
+@@ -70,6 +70,9 @@
+         /// The OS Action that corresponds to this action, if any
+         /// See [`OsAction`] for more information
+         os_action: Option<OsAction>,
++
++        /// rox patch: whether the item has a tick beside it
++        checked: bool,
+     },
+ }
+ 
+@@ -98,6 +101,7 @@
+             name: name.into(),
+             action: Box::new(action),
+             os_action: None,
++            checked: false,
+         }
+     }
+ 
+@@ -111,9 +115,18 @@
+             name: name.into(),
+             action: Box::new(action),
+             os_action: Some(os_action),
++            checked: false,
+         }
+     }
+ 
++    /// rox patch: puts a tick beside an action's item, which only macOS draws
++    pub fn checked(mut self, on: bool) -> Self {
++        if let Self::Action { checked, .. } = &mut self {
++            *checked = on;
++        }
++        self
++    }
++
+     /// Create an OwnedMenuItem from this MenuItem
+     pub fn owned(self) -> OwnedMenuItem {
+         match self {
+@@ -123,10 +136,12 @@
+                 name,
+                 action,
+                 os_action,
++                checked,
+             } => OwnedMenuItem::Action {
+                 name: name.into(),
+                 action,
+                 os_action,
++                checked,
+             },
+             MenuItem::SystemMenu(os_menu) => OwnedMenuItem::SystemMenu(os_menu.owned()),
+         }
+@@ -177,6 +192,9 @@
+         /// The OS Action that corresponds to this action, if any
+         /// See [`OsAction`] for more information
+         os_action: Option<OsAction>,
++
++        /// rox patch: whether the item has a tick beside it
++        checked: bool,
+     },
+ }
+ 
+@@ -189,10 +207,12 @@
+                 name,
+                 action,
+                 os_action,
++                checked,
+             } => OwnedMenuItem::Action {
+                 name: name.clone(),
+                 action: action.boxed_clone(),
+                 os_action: *os_action,
++                checked: *checked,
+             },
+             OwnedMenuItem::SystemMenu(os_menu) => OwnedMenuItem::SystemMenu(os_menu.clone()),
+         }
+--- a/src/platform/mac/platform.rs
++++ b/src/platform/mac/platform.rs
+@@ -315,6 +315,7 @@
+                     name,
+                     action,
+                     os_action,
++                    checked,
+                 } => {
+                     // Note that this is intentionally using earlier bindings, whereas typically
+                     // later ones take display precedence. See the discussion on
+@@ -409,6 +410,11 @@
+                             .autorelease();
+                     }
+ 
++                    // rox patch: NSControlStateValueOn is 1.
++                    if *checked {
++                        let _: () = msg_send![item, setState: 1 as NSInteger];
++                    }
++
+                     let tag = actions.len() as NSInteger;
+                     let _: () = msg_send![item, setTag: tag];
+                     actions.push(action.boxed_clone());

@@ -951,7 +951,7 @@ impl Workspace {
             this.publish_tray(cx);
 
             let playing = this.state.player.read(cx).is_playing();
-            native_menu::sync_playback(playing, cx);
+            native_menu::sync_playback(&this.state.player, cx);
 
             if crate::backdrop_visual::enabled()
                 && crate::backdrop_visual::note_playing(this.state.player.entity_id(), playing)

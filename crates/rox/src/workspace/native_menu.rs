@@ -2,22 +2,78 @@
 
 use super::*;
 
-#[cfg(target_os = "macos")]
-static MENU_PLAYING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// What the bar shows of the player. It holds the presets and whole minutes the rows can show, so
+/// a slider or a running timer rebuilds the bar only when a row changes.
+#[cfg(any(target_os = "macos", test))]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Playback {
+    playing: bool,
+    ab: AbState,
+    sleep_minutes: Option<u64>,
+    speed: Option<u16>,
+    pitch: Option<&'static str>,
+    keep_pitch: bool,
+}
+
+#[cfg(any(target_os = "macos", test))]
+impl Playback {
+    #[cfg(target_os = "macos")]
+    fn of(player: &Player) -> Self {
+        let ticked = |items: Vec<MenuItem>| {
+            items
+                .into_iter()
+                .map(|item| item.action)
+                .find(|action| menu_item_checked(*action, player))
+        };
+
+        Self {
+            playing: player.is_playing(),
+            ab: player.ab_state(),
+            sleep_minutes: sleep_minutes_left(player.sleep_remaining().map(|left| left.as_secs())),
+            speed: match ticked(speed_items()) {
+                Some(MenuAction::Speed(percent)) => Some(percent),
+                _ => None,
+            },
+            pitch: match ticked(pitch_items()) {
+                Some(MenuAction::Pitch(semitones)) => Some(semitones),
+                _ => None,
+            },
+            keep_pitch: player.keep_pitch(),
+        }
+    }
+
+    /// Whether a row has a tick. The other switches say what a click does in their label.
+    fn ticks(&self, action: MenuAction) -> bool {
+        match action {
+            MenuAction::Speed(percent) => self.speed == Some(percent),
+            MenuAction::Pitch(semitones) => self.pitch == Some(semitones),
+            MenuAction::ToggleKeepPitch => self.keep_pitch,
+            MenuAction::ToggleArtTint => palette::art_tint() == palette::ArtTint::Surfaces,
+            _ => false,
+        }
+    }
+}
 
 #[cfg(target_os = "macos")]
-pub(crate) fn sync_playback(playing: bool, cx: &mut App) {
-    if MENU_PLAYING.swap(playing, std::sync::atomic::Ordering::Relaxed) != playing {
+static SHOWN: std::sync::Mutex<Option<Playback>> = std::sync::Mutex::new(None);
+
+#[cfg(target_os = "macos")]
+pub(crate) fn sync_playback(player: &Entity<Player>, cx: &mut App) {
+    let playback = Playback::of(player.read(cx));
+    let before = SHOWN.lock().unwrap().replace(playback);
+
+    if before != Some(playback) {
         rebuild(cx);
     }
 }
 
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn sync_playback(_playing: bool, _cx: &mut App) {}
+pub(crate) fn sync_playback(_player: &Entity<Player>, _cx: &mut App) {}
 
 #[cfg(target_os = "macos")]
 pub(crate) fn rebuild(cx: &mut App) {
-    let playing = MENU_PLAYING.load(std::sync::atomic::Ordering::Relaxed);
+    let playback = SHOWN.lock().unwrap().unwrap_or_default();
+    let playback = &playback;
     let menus = MENUS
         .iter()
         .enumerate()
@@ -26,10 +82,10 @@ pub(crate) fn rebuild(cx: &mut App) {
             items: if menu_shows(i) {
                 menu.entries
                     .iter()
-                    .flat_map(|entry| entry_items(entry, playing))
+                    .flat_map(|entry| entry_items(entry, playback))
                     .collect()
             } else {
-                gated_items(menu, playing)
+                gated_items(menu, playback)
             },
         })
         .collect();
@@ -37,7 +93,7 @@ pub(crate) fn rebuild(cx: &mut App) {
 }
 
 #[cfg(target_os = "macos")]
-fn gated_items(menu: &'static Menu, playing: bool) -> Vec<gpui::MenuItem> {
+fn gated_items(menu: &'static Menu, playback: &Playback) -> Vec<gpui::MenuItem> {
     let switch = MenuItem {
         label: "menu-design-mode",
         icon: icons::LAYOUT_DASHBOARD,
@@ -48,13 +104,13 @@ fn gated_items(menu: &'static Menu, playing: bool) -> Vec<gpui::MenuItem> {
         .iter()
         .filter_map(|entry| match entry {
             MenuEntry::Item(item) if !matches!(item.action, MenuAction::PickColor) => {
-                Some(item_group(*item, playing))
+                Some(item_group(*item, playback))
             }
             _ => None,
         })
         .flatten()
         .chain([gpui::MenuItem::separator()])
-        .chain(action_item(switch, playing))
+        .chain(action_item(switch, playback))
         .collect()
 }
 
@@ -62,23 +118,23 @@ fn gated_items(menu: &'static Menu, playing: bool) -> Vec<gpui::MenuItem> {
 pub(crate) fn rebuild(_cx: &mut App) {}
 
 #[cfg(target_os = "macos")]
-fn entry_items(entry: &'static MenuEntry, playing: bool) -> Vec<gpui::MenuItem> {
+fn entry_items(entry: &'static MenuEntry, playback: &Playback) -> Vec<gpui::MenuItem> {
     match entry {
-        MenuEntry::Item(item) => item_group(*item, playing),
+        MenuEntry::Item(item) => item_group(*item, playback),
         MenuEntry::AddonSection(_) if !addons_show() => Vec::new(),
         MenuEntry::Section(_) | MenuEntry::AddonSection(_) => vec![gpui::MenuItem::separator()],
         MenuEntry::Panels(section) => match section.group {
             None => catalog::live(section)
                 .panels
                 .iter()
-                .filter_map(|def| action_item(panel_menu_item(def), playing))
+                .filter_map(|def| action_item(panel_menu_item(def), playback))
                 .collect(),
             Some((label, _)) => vec![gpui::MenuItem::submenu(gpui::Menu {
                 name: rox_i18n::t!(label),
                 items: catalog::live(section)
                     .panels
                     .iter()
-                    .filter_map(|def| action_item(panel_menu_item(def), playing))
+                    .filter_map(|def| action_item(panel_menu_item(def), playback))
                     .collect(),
             })],
         },
@@ -116,14 +172,14 @@ fn entry_items(entry: &'static MenuEntry, playing: bool) -> Vec<gpui::MenuItem> 
             name: rox_i18n::t!(*label),
             items: speed_items()
                 .into_iter()
-                .filter_map(|item| action_item(item, playing))
+                .filter_map(|item| action_item(item, playback))
                 .collect(),
         })],
         MenuEntry::PitchSubmenu { label, .. } => vec![gpui::MenuItem::submenu(gpui::Menu {
             name: rox_i18n::t!(*label),
             items: pitch_items()
                 .into_iter()
-                .filter_map(|item| action_item(item, playing))
+                .filter_map(|item| action_item(item, playback))
                 .collect(),
         })],
         MenuEntry::KeptLooksSubmenu { .. } if !kept_looks_show() => Vec::new(),
@@ -148,7 +204,7 @@ fn entry_items(entry: &'static MenuEntry, playing: bool) -> Vec<gpui::MenuItem> 
 
 /// Hide belongs above Quit in every Mac app's menu. No other system has it, so MENUS doesn't.
 #[cfg(target_os = "macos")]
-fn item_group(item: MenuItem, playing: bool) -> Vec<gpui::MenuItem> {
+fn item_group(item: MenuItem, playback: &Playback) -> Vec<gpui::MenuItem> {
     let mut items = Vec::new();
     if matches!(item.action, MenuAction::Quit) {
         let label = rox_i18n::t!("native-menu-hide", what = "rox");
@@ -156,13 +212,13 @@ fn item_group(item: MenuItem, playing: bool) -> Vec<gpui::MenuItem> {
         items.push(gpui::MenuItem::separator());
     }
 
-    items.extend(action_item(item, playing));
+    items.extend(action_item(item, playback));
     items
 }
 
 #[cfg(target_os = "macos")]
-fn action_item(item: MenuItem, playing: bool) -> Option<gpui::MenuItem> {
-    let label = native_label(item, playing);
+fn action_item(item: MenuItem, playback: &Playback) -> Option<gpui::MenuItem> {
+    let label = native_label(item, playback);
     let native = match item.action {
         MenuAction::TogglePlayback => gpui::MenuItem::action(label, TogglePlayback),
         MenuAction::OpenSettings => gpui::MenuItem::action(label, OpenSettings),
@@ -176,14 +232,14 @@ fn action_item(item: MenuItem, playing: bool) -> Option<gpui::MenuItem> {
             },
         ),
     };
-    Some(native)
+    Some(native.checked(playback.ticks(item.action)))
 }
 
 #[cfg(target_os = "macos")]
-fn native_label(item: MenuItem, playing: bool) -> String {
+fn native_label(item: MenuItem, playback: &Playback) -> String {
     match item.action {
         MenuAction::TogglePlayback => {
-            if playing {
+            if playback.playing {
                 rox_i18n::t!("menu-pause").to_string()
             } else {
                 rox_i18n::t!("playback-item-play").to_string()
@@ -211,9 +267,11 @@ fn native_label(item: MenuItem, playing: bool) -> String {
             settings::quit_to_tray(),
             rox_i18n::t!("menu-remain-in-tray"),
         ),
-        MenuAction::Speed(percent) => rox_panels::transport::speed_label(f32::from(percent) / 100.),
-        MenuAction::Pitch(semitones) => pitch_row_label(semitones),
-        _ => rox_i18n::t_static(item.label).into(),
+        _ => {
+            let sleep = playback.sleep_minutes.map(|minutes| minutes * 60);
+            let (label, _) = menu_item_display(item, playback.playing, playback.ab, sleep);
+            label.to_string()
+        }
     }
 }
 
@@ -470,6 +528,31 @@ fn placeholder(label: impl Into<SharedString>) -> gpui::MenuItem {
 mod tests {
     use gpui::{App, TestAppContext};
     use rox_core::settings::{self, MenuStates, declared};
+
+    use super::{Playback, pitch_items, speed_items};
+    use crate::workspace::MenuAction;
+
+    #[test]
+    fn a_tick_marks_the_speed_the_pitch_and_keep_pitch() {
+        let playback = Playback {
+            speed: Some(125),
+            pitch: Some("-3"),
+            keep_pitch: true,
+            ..Playback::default()
+        };
+        let ticked: Vec<String> = speed_items()
+            .into_iter()
+            .chain(pitch_items())
+            .filter(|item| playback.ticks(item.action))
+            .map(|item| match item.action {
+                MenuAction::Speed(percent) => format!("{percent}%"),
+                MenuAction::Pitch(semitones) => semitones.to_string(),
+                _ => "keep pitch".to_string(),
+            })
+            .collect();
+
+        assert_eq!(ticked, ["125%", "keep pitch", "-3"]);
+    }
 
     fn moves(cx: &mut App, set: impl FnOnce(&mut App)) -> bool {
         let before = cx.default_global::<MenuStates>().0;

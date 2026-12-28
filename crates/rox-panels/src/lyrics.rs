@@ -2279,7 +2279,7 @@ impl LyricsPanel {
             true => shown_language(&languages, self.config.translation.as_deref()),
             false => None,
         };
-        let voices = match rich && self.config.voice_colours {
+        let voices = match self.config.voice_colours {
             true => voice_order(&lyrics),
             false => Vec::new(),
         };

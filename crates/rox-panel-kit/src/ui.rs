@@ -4,7 +4,8 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, Context, Div, ElementId, FocusHandle, FontWeight, Global, Interactivity,
     KeyDownEvent, MouseButton, Pixels, Rgba, ScrollAnchor, ScrollHandle, SharedString, Stateful,
-    StyleRefinement, Window, div, prelude::*, px, relative, rems, svg,
+    StyleRefinement, Window, canvas, div, fill, linear_color_stop, linear_gradient, prelude::*, px,
+    relative, rems, svg,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -112,12 +113,47 @@ pub fn nav_scroll(
                 .overflow_y_scroll()
                 .track_scroll(scroll),
         ))
+        .child(more_below(scroll))
         .child(
             div()
                 .absolute()
                 .inset_0()
                 .child(Scrollbar::vertical(scroll)),
         )
+}
+
+const MORE_BELOW_H: Pixels = px(32.);
+
+/// Fades a sidebar list into its background while rows are hidden below, and thins out over the
+/// last stretch of the scroll.
+fn more_below(scroll: &ScrollHandle) -> impl IntoElement {
+    let scroll = scroll.clone();
+    let ground = palette::bg_panel();
+
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let hidden = scroll.max_offset().height + scroll.offset().y;
+            let strength = (hidden / MORE_BELOW_H).clamp(0., 1.);
+            if strength <= 0. {
+                return;
+            }
+
+            window.paint_quad(fill(
+                bounds,
+                linear_gradient(
+                    180.,
+                    linear_color_stop(palette::alpha(ground, 0), 0.),
+                    linear_color_stop(palette::alpha(ground, (255. * strength) as u8), 1.),
+                ),
+            ));
+        },
+    )
+    .absolute()
+    .left_0()
+    .right_0()
+    .bottom_0()
+    .h(MORE_BELOW_H)
 }
 
 pub fn nav_item<P: 'static>(

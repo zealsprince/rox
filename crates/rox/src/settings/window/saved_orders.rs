@@ -755,7 +755,6 @@ impl SettingsWindow {
             .flex()
             .flex_row()
             .flex_wrap()
-            .items_center()
             .gap(tokens::SPACE_SM)
             .child(div().flex_1().min_w(px(140.)).child(Input::new(&form.name)))
             .child(small_button(

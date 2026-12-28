@@ -1,5 +1,7 @@
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -347,6 +349,8 @@ struct SettingsWindow {
     page: Page,
     /// The section last picked in the nav. `None` lets the scroll position say which.
     section: Option<SharedString>,
+    /// Where the page came to rest after `section` was picked, None until it's painted.
+    section_rest: Rc<Cell<Option<Pixels>>>,
     /// Pages whose sections are unfolded in the nav.
     unfolded: Vec<Page>,
     search: Entity<SearchBox>,
@@ -1033,6 +1037,7 @@ impl SettingsWindow {
         SettingsWindow {
             page: Page::Appearance,
             section: None,
+            section_rest: Rc::default(),
             search,
             search_scoped: false,
             base,
@@ -1445,6 +1450,7 @@ impl SettingsWindow {
         self.landing.set(None);
         self.order_form.forget_reach();
         self.section = Some(title);
+        self.section_rest.set(None);
         cx.notify();
     }
 
@@ -1820,6 +1826,37 @@ fn human_size(bytes: u64) -> String {
     rox_core::fmt::fmt_bytes(bytes)
 }
 
+/// The section the sidebar marks for where the page is scrolled to.
+fn section_in_view(scroll: &ScrollHandle) -> usize {
+    let bottoms: Vec<f32> = std::iter::successors(Some(0), |at| Some(at + 1))
+        .map_while(|at| scroll.bounds_for_item(at))
+        .map(|section| f32::from(section.bottom() - scroll.bounds().top()))
+        .collect();
+
+    section_at(
+        &bottoms,
+        f32::from(scroll.bounds().size.height),
+        f32::from(-scroll.offset().y),
+        f32::from(scroll.max_offset().height),
+    )
+}
+
+/// The first of `bottoms` past a line that starts at the viewport's top. The last sections can't
+/// be scrolled up to it, so over the last stretch the line moves down to the viewport's bottom.
+fn section_at(bottoms: &[f32], viewport: f32, scrolled: f32, max: f32) -> usize {
+    let stretch = viewport.min(max);
+    let near_end = match stretch > 0. {
+        true => (1. - (max - scrolled) / stretch).clamp(0., 1.),
+        false => 0.,
+    };
+    let line = scrolled + viewport * near_end;
+
+    bottoms
+        .iter()
+        .position(|bottom| *bottom >= line)
+        .unwrap_or(bottoms.len().saturating_sub(1))
+}
+
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::integrations::frames::frame_begins(window, cx);
@@ -1900,12 +1937,23 @@ impl Render for SettingsWindow {
                                     self.scroll.scroll_to_top_of_item(at);
                                 }
                                 self.section = Some(title);
+                                self.section_rest.set(None);
                             }
+
+                            // A picked section is marked until the page moves.
+                            let moved = self
+                                .section_rest
+                                .get()
+                                .is_some_and(|rest| rest != self.scroll.offset().y);
+                            if moved {
+                                self.section = None;
+                            }
+
                             shown = self
                                 .section
                                 .clone()
                                 .filter(|picked| titles.contains(picked))
-                                .or_else(|| titles.get(self.scroll.top_item()).cloned());
+                                .or_else(|| titles.get(section_in_view(&self.scroll)).cloned());
                         }
                         body.into_sections(shown.as_ref())
                     }
@@ -2088,10 +2136,7 @@ impl Render for SettingsWindow {
                                         .gap(settings_ui::ISLAND_GAP)
                                         .overflow_y_scroll()
                                         .track_scroll(&self.scroll)
-                                        .on_scroll_wheel(cx.listener(|this, _, _, cx| {
-                                            this.section = None;
-                                            cx.notify();
-                                        }))
+                                        .on_scroll_wheel(cx.listener(|_, _, _, cx| cx.notify()))
                                         .px(tokens::SPACE_MD)
                                         .pb(tokens::SPACE_MD)
                                         .when(!titled, |d| d.pt(tokens::SPACE_MD))
@@ -2100,6 +2145,20 @@ impl Render for SettingsWindow {
                                             div().flex_none().child(section)
                                         })),
                                 )
+                                .child({
+                                    let rest = self.section_rest.clone();
+                                    let scroll = self.scroll.clone();
+                                    gpui::canvas(
+                                        |_, _, _| {},
+                                        move |_, _, _, _| {
+                                            if rest.get().is_none() {
+                                                rest.set(Some(scroll.offset().y));
+                                            }
+                                        },
+                                    )
+                                    .absolute()
+                                    .size_0()
+                                })
                                 .child(
                                     div()
                                         .absolute()
@@ -2141,6 +2200,26 @@ mod tests {
     use super::{NAME_FLOOR, PAGES, Page, RowFit};
     use gpui::px;
     use rox_design::assets::icons;
+
+    #[test]
+    fn every_section_is_marked_on_the_way_to_the_end() {
+        use super::section_at;
+
+        // Six sections of 200 in a viewport of 600, so the page stops with the fourth on top.
+        let bottoms = [200., 400., 600., 800., 1000., 1200.];
+        assert_eq!(section_at(&bottoms, 600., 0., 600.), 0);
+        assert_eq!(section_at(&bottoms, 600., 600., 600.), 5);
+
+        let mut marked: Vec<usize> = (0..=600)
+            .map(|scrolled| section_at(&bottoms, 600., scrolled as f32, 600.))
+            .collect();
+        assert!(marked.is_sorted());
+        marked.dedup();
+        assert_eq!(marked, [0, 1, 2, 3, 4, 5]);
+
+        assert_eq!(section_at(&bottoms, 1200., 0., 0.), 0, "nothing to scroll");
+        assert_eq!(section_at(&[], 600., 0., 0.), 0, "not laid out yet");
+    }
 
     #[test]
     fn a_row_name_keeps_its_own_width_up_to_a_cap() {

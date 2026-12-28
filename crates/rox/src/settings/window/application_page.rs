@@ -604,7 +604,6 @@ impl SettingsWindow {
                     div()
                         .flex()
                         .flex_row()
-                        .items_center()
                         .gap(tokens::SPACE_SM)
                         .child(Input::new(&self.ffmpeg_path).w(px(240.)))
                         .child(small_button(

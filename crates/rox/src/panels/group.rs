@@ -120,7 +120,97 @@ struct Cells<'a, T> {
     config: &'a mut GroupConfig,
 }
 
+/// How much of the split each cell takes. They add up to 1.
+fn shares(config: &GroupConfig, count: usize) -> Vec<f32> {
+    let seams = normalized_dividers(config, count);
+    let ends = seams.iter().copied().chain([1.0]);
+
+    ends.scan(0.0, |start, end| {
+        let share = end - *start;
+        *start = end;
+        Some(share)
+    })
+    .collect()
+}
+
 impl<T> Cells<'_, T> {
+    /// Cuts the cells to `shares`, whatever they add up to.
+    fn cut(&mut self, shares: &[f32]) {
+        let whole: f32 = shares.iter().sum();
+        if shares.len() != self.slots.len() || whole <= 0. {
+            return;
+        }
+
+        let mut end = 0.0;
+        self.config.dividers = shares[..shares.len() - 1]
+            .iter()
+            .map(|share| {
+                end += share / whole;
+                end
+            })
+            .collect();
+        self.sync_ratio();
+    }
+
+    /// The shares of the cells with a panel in them, by slot. One on its own has it all.
+    fn filled(&self) -> Vec<(usize, f32)> {
+        let shares = shares(self.config, self.slots.len());
+        let mut filled: Vec<(usize, f32)> = shares
+            .into_iter()
+            .enumerate()
+            .filter(|(ix, _)| self.slots[*ix].is_some())
+            .collect();
+        if let [(_, share)] = filled.as_mut_slice() {
+            *share = 1.0;
+        }
+        filled
+    }
+
+    /// Takes the panel at `ix` out and closes up, the others keeping their sizes against each
+    /// other. Returns the share it had, or None when it was the only one.
+    fn close_up(&mut self, ix: usize) -> Option<f32> {
+        let filled = self.filled();
+        let share = filled.iter().find(|(at, _)| *at == ix)?.1;
+        self.slots[ix] = None;
+        if filled.len() < 2 {
+            return None;
+        }
+
+        self.drop_empty(ix);
+        let left: Vec<f32> = filled
+            .iter()
+            .filter(|(at, _)| *at != ix)
+            .map(|(_, share)| *share)
+            .collect();
+        self.cut(&left);
+        Some(share)
+    }
+
+    /// Makes an empty cell at `ix` with `share` of the split, taken from the others evenly.
+    fn open_up(&mut self, ix: usize, share: f32) {
+        let mut shares: Vec<f32> = self
+            .filled()
+            .into_iter()
+            .map(|(_, held)| held * (1. - share))
+            .collect();
+        self.make_room(ix);
+
+        shares.insert(ix.min(shares.len()), share);
+        self.cut(&shares);
+    }
+
+    /// Two neighbours trade places and keep their sizes.
+    fn trade(&mut self, ix: usize, other: usize) {
+        if ix >= self.slots.len() || other >= self.slots.len() {
+            return;
+        }
+
+        let mut shares = shares(self.config, self.slots.len());
+        shares.swap(ix, other);
+        self.swap(ix, other);
+        self.cut(&shares);
+    }
+
     fn sync_ratio(&mut self) {
         if let Some(first) = self.config.dividers.first() {
             self.config.ratio = *first;
@@ -218,6 +308,12 @@ pub struct GroupPanel {
     unfolded: HashMap<EntityId, bool>,
     /// The popover whose card this fills, as the card last drew it.
     card: Option<Card>,
+    /// How much of its height the card has yet to give up or take back, for panels that left or
+    /// came back since it was last drawn.
+    rescale: f32,
+    /// The slot, the panel and the share of each one that left a stack, for Undo to give back. By
+    /// name, since a reopened panel is a new one.
+    left: Vec<(usize, &'static str, f32)>,
 }
 
 #[derive(Clone, Copy)]
@@ -261,19 +357,25 @@ impl GroupPanel {
             window: None,
             unfolded: HashMap::new(),
             card: None,
+            rescale: 1.,
+            left: Vec::new(),
         }
     }
 
-    /// Two panels, one under the other, in a split that closes up again.
+    /// Two panels, one under the other, in a split that closes up again. The first one gets `kept`
+    /// of it.
     pub fn stack(
         state: AppState,
         workspace: WeakEntity<Workspace>,
         panels: [Arc<dyn PanelView>; 2],
+        kept: f32,
         cx: &mut Context<Self>,
     ) -> Self {
         let config = GroupConfig {
             stacked: true,
             closes_up: true,
+            ratio: kept,
+            dividers: vec![kept],
             ..GroupConfig::default()
         };
         Self::restore(state, workspace, config, panels.map(Some).into(), cx)
@@ -288,10 +390,37 @@ impl GroupPanel {
         self.config.stacked || self.config.closes_up
     }
 
-    /// Puts `panel` after the others, in the last cell when that one is empty.
-    pub fn add_last(&mut self, panel: Arc<dyn PanelView>, cx: &mut Context<Self>) {
+    pub fn stacked(&self) -> bool {
+        self.config.stacked
+    }
+
+    /// What the card's height has to be multiplied by, since the last time this was asked.
+    pub fn take_rescale(&mut self) -> f32 {
+        std::mem::replace(&mut self.rescale, 1.)
+    }
+
+    /// Puts `panel` after the others, in the last cell when that one is empty. With `kept`, the
+    /// others share that much of the split and the new one gets the rest.
+    pub fn add_last(
+        &mut self,
+        panel: Arc<dyn PanelView>,
+        kept: Option<f32>,
+        cx: &mut Context<Self>,
+    ) {
         let mut last = 0;
-        self.recut(cx, |cells| last = cells.free_last());
+        self.recut(cx, |cells| {
+            let held: Vec<f32> = cells.filled().iter().map(|(_, share)| *share).collect();
+            last = cells.free_last();
+
+            if let Some(kept) = kept {
+                let shares: Vec<f32> = held
+                    .iter()
+                    .map(|share| share * kept)
+                    .chain([1. - kept])
+                    .collect();
+                cells.cut(&shares);
+            }
+        });
         self.set_slot(last, Some(panel), cx);
     }
 
@@ -423,7 +552,11 @@ impl GroupPanel {
 
     fn shift(&mut self, ix: usize, forward: bool, cx: &mut Context<Self>) {
         let other = if forward { ix + 1 } else { ix.wrapping_sub(1) };
-        self.recut(cx, |cells| cells.swap(ix, other));
+        let closes_up = self.config.closes_up;
+        self.recut(cx, |cells| match closes_up {
+            true => cells.trade(ix, other),
+            false => cells.swap(ix, other),
+        });
     }
 
     fn drag_seam(&mut self, ix: usize, fraction: f32, cx: &mut Context<Self>) {
@@ -1102,10 +1235,24 @@ impl composite::Slots for GroupPanel {
         old: EntityId,
         cx: &mut Context<Self>,
     ) -> Option<(usize, Arc<dyn PanelView>)> {
-        let taken = composite::take_slot(&mut self.slots, old)?;
-        if self.config.closes_up {
-            self.remove_slot(taken.0, cx);
+        if !self.config.closes_up {
+            let taken = composite::take_slot(&mut self.slots, old)?;
+            self.slots_changed(cx);
+            return Some(taken);
         }
+
+        let ix = self
+            .slots
+            .iter()
+            .position(|slot| slot.as_ref().is_some_and(|p| p.view().entity_id() == old))?;
+        let panel = self.slots[ix].clone()?;
+        let mut share = None;
+        self.recut(cx, |cells| share = cells.close_up(ix));
+        if let Some(share) = share.filter(|_| self.config.stacked) {
+            self.rescale *= 1. - share;
+            self.left.push((ix, panel.panel_name(cx), share));
+        }
+        let taken = (ix, panel);
         self.slots_changed(cx);
         Some(taken)
     }
@@ -1117,7 +1264,19 @@ impl composite::Slots for GroupPanel {
         cx: &mut Context<Self>,
     ) -> bool {
         if self.config.closes_up {
-            self.recut(cx, |cells| cells.make_room(ix));
+            let name = panel.panel_name(cx);
+            let share = self
+                .left
+                .iter()
+                .rposition(|(at, left, _)| *at == ix && *left == name)
+                .map(|at| self.left.remove(at).2);
+            self.recut(cx, |cells| match share {
+                Some(share) => cells.open_up(ix, share),
+                None => cells.make_room(ix),
+            });
+            if let Some(share) = share {
+                self.rescale /= 1. - share;
+            }
         }
 
         let refilled = composite::refill_slot(&mut self.slots, ix, panel);
@@ -1358,7 +1517,7 @@ impl Render for GroupPanel {
 
 #[cfg(test)]
 mod tests {
-    use super::{Cells, GroupConfig, HEADINGS, drawn, reshapes};
+    use super::{Cells, GroupConfig, HEADINGS, drawn, reshapes, shares};
 
     fn stack() -> GroupConfig {
         GroupConfig {
@@ -1412,6 +1571,49 @@ mod tests {
         cells.make_room(1);
         assert_eq!(*cells.slots, [Some("list"), None, Some("cover")]);
         assert_eq!(cells.config.dividers.len(), 2);
+    }
+
+    #[test]
+    fn panels_in_a_stack_keep_their_sizes() {
+        let near = |config: &GroupConfig, count: usize, wanted: &[f32]| {
+            let got = shares(config, count);
+            assert!(
+                got.len() == wanted.len()
+                    && got.iter().zip(wanted).all(|(a, b)| (a - b).abs() < 0.001),
+                "{got:?} {wanted:?}"
+            );
+        };
+
+        let mut config = stack();
+        let mut slots = vec![Some("strip"), Some("volume"), Some("cover")];
+        let mut cells = Cells {
+            slots: &mut slots,
+            config: &mut config,
+        };
+        cells.cut(&[1., 1., 6.]);
+        near(cells.config, 3, &[0.125, 0.125, 0.75]);
+
+        cells.trade(1, 2);
+        assert_eq!(*cells.slots, [Some("strip"), Some("cover"), Some("volume")]);
+        near(cells.config, 3, &[0.125, 0.75, 0.125]);
+
+        let share = cells.close_up(1).unwrap();
+        assert_eq!(*cells.slots, [Some("strip"), Some("volume")]);
+        near(cells.config, 2, &[0.5, 0.5]);
+
+        cells.open_up(1, share);
+        assert_eq!(*cells.slots, [Some("strip"), None, Some("volume")]);
+        near(cells.config, 3, &[0.125, 0.75, 0.125]);
+
+        // Down to one, and back to two.
+        cells.close_up(0);
+        cells.slots[0] = Some("cover");
+        let share = cells.close_up(1).unwrap();
+        assert!(cells.close_up(0).is_none(), "the last one leaves no gap");
+        cells.slots[0] = Some("cover");
+        cells.open_up(1, share);
+        assert_eq!(*cells.slots, [Some("cover"), None]);
+        near(cells.config, 2, &[1. - share, share]);
     }
 
     #[test]

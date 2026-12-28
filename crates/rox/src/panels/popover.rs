@@ -49,6 +49,9 @@ const LEAST_ROOM: Pixels = px(80.);
 const MIN_WIDTH: f32 = 80.;
 const MIN_HEIGHT: f32 = 40.;
 
+/// Room for one row of buttons.
+const STRIP_H: f32 = 56.;
+
 /// The strip of controls over the card's content in design mode.
 const BAR_H: Pixels = px(32.);
 
@@ -183,6 +186,15 @@ pub(crate) fn builtin_presets() -> Vec<PanelPreset> {
     );
     menu.panel["children"] = serde_json::json!([list.panel]);
     vec![menu]
+}
+
+/// The room a panel with no height of its own gets when it's added to a card `width` wide.
+fn newcomer_height(name: &str, width: f32) -> f32 {
+    match name {
+        "cover art" => width.max(MIN_WIDTH),
+        "custom controls" => STRIP_H,
+        _ => PopoverConfig::default().height,
+    }
 }
 
 fn card_rounding(theme: &PanelTheme, app: Frame) -> f32 {
@@ -508,16 +520,39 @@ impl PopoverPanel {
             return;
         };
 
-        if let Some(split) = self.split(cx) {
-            split.update(cx, |split, cx| split.add_last(panel, cx));
+        let split = self.split(cx);
+        let kept = split
+            .as_ref()
+            .is_none_or(|split| split.read(cx).stacked())
+            .then(|| self.grow_for(&panel, cx))
+            .flatten();
+
+        if let Some(split) = split {
+            split.update(cx, |split, cx| split.add_last(panel, kept, cx));
             self.wake_child = true;
             cx.notify();
             return;
         }
 
         let (state, workspace) = (self.state.clone(), self.workspace.clone());
-        let split = cx.new(|cx| GroupPanel::stack(state, workspace, [first, panel], cx));
+        let split = cx
+            .new(|cx| GroupPanel::stack(state, workspace, [first, panel], kept.unwrap_or(0.5), cx));
         self.set_child(Some(Arc::new(split)), cx);
+    }
+
+    /// Makes a card with a height of its own taller by what `panel` needs, so the ones in it stay
+    /// the size they are. Returns how much of the card they keep.
+    fn grow_for(&mut self, panel: &Arc<dyn PanelView>, cx: &App) -> Option<f32> {
+        if self.config.fit {
+            return None;
+        }
+
+        let kept = f32::from(self.config.size().height);
+        let room = composite::natural_height(panel, cx)
+            .map(f32::from)
+            .unwrap_or_else(|| newcomer_height(panel.panel_name(cx), self.config.width));
+        self.config.height = kept + room;
+        Some(kept / self.config.height)
     }
 
     fn set_child(&mut self, slot: Slot, cx: &mut Context<Self>) {
@@ -716,7 +751,16 @@ impl PopoverPanel {
     }
 
     /// The card's size, and with it whether a split inside shares out its panels' own heights.
-    fn card_size(&self, chrome: &PanelChrome, cx: &mut Context<Self>) -> Size<Pixels> {
+    fn card_size(&mut self, chrome: &PanelChrome, cx: &mut Context<Self>) -> Size<Pixels> {
+        let rescale = self.split(cx).map_or(1., |split| {
+            split.update(cx, |split, _| split.take_rescale())
+        });
+        if rescale != 1. && !self.config.fit {
+            self.edit(cx, |config| {
+                config.height = (config.height * rescale).round()
+            });
+        }
+
         let mut wanted = self.config.size();
 
         let other = wanted.height;

@@ -65,8 +65,8 @@ use self::mp4::{
 pub(crate) use self::mp4::{mp4_lists, restore_lists};
 
 mod pictures;
-pub use self::pictures::picture_kinds;
 use self::pictures::{apply_pictures, set_front_picture};
+pub use self::pictures::{front_misplaced, picture_kinds};
 
 mod text;
 

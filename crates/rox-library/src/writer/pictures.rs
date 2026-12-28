@@ -21,6 +21,21 @@ pub fn picture_kinds(path: &Path) -> &'static [PicKind] {
     file_type(path).map_or(&[], kinds_for)
 }
 
+/// Whether a player that ignores the picture types would show something other than the front cover.
+/// `kinds` are the file's pictures in their stored order.
+pub fn front_misplaced(path: &Path, kinds: &[PicKind]) -> bool {
+    if !kinds.contains(&PicKind::Front) {
+        return false;
+    }
+
+    let shown = match file_type(path) {
+        Ok(FileType::Mpeg | FileType::Opus) => kinds.first(),
+        Ok(FileType::Flac) => kinds.last(),
+        _ => return false,
+    };
+    shown != Some(&PicKind::Front)
+}
+
 pub(super) fn set_front_picture(generic: &mut Tag, data: Vec<u8>, mime: &str) {
     let ix = generic
         .pictures()

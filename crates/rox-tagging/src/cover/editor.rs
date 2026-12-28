@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::{
@@ -472,6 +472,21 @@ impl CoverEditor {
         edits
     }
 
+    /// The writes that only move a file's front cover to where other players look. They aren't
+    /// unsaved changes, so closing the window doesn't ask about them.
+    fn moves(&self, edits: &[Edit]) -> Vec<Edit> {
+        let Some(baselines) = &self.baselines else {
+            return Vec::new();
+        };
+
+        self.tracks
+            .iter()
+            .zip(baselines)
+            .filter(|(track, _)| edits.iter().all(|edit| edit.path != track.path))
+            .filter_map(|(track, baseline)| front_move(&track.path, baseline))
+            .collect()
+    }
+
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.leaving.stop(window);
 
@@ -480,6 +495,7 @@ impl CoverEditor {
         }
 
         let mut edits = self.edits();
+        let mut moves = self.moves(&edits);
         let picked: Vec<(PathBuf, u16)> = self
             .tracks
             .iter()
@@ -491,6 +507,10 @@ impl CoverEditor {
             cx.notify();
             return;
         }
+
+        // A move nobody asked for is left out where it can't be made.
+        album_cover::whole_images(&mut moves, &picked);
+        edits.extend(moves);
 
         if edits.is_empty() {
             window.remove_window();
@@ -883,6 +903,33 @@ impl CoverEditor {
     }
 }
 
+/// Writes the front cover again as it is, which puts it in its place. A file with two pictures of
+/// one kind is left alone, since the write would drop one of them.
+fn front_move(path: &Path, held: &FilePictures) -> Option<Edit> {
+    let kinds: Vec<PicKind> = held.iter().map(|(kind, ..)| *kind).collect();
+    let doubled = kinds
+        .iter()
+        .enumerate()
+        .any(|(ix, kind)| kinds[..ix].contains(kind));
+    if doubled || !writer::front_misplaced(path, &kinds) {
+        return None;
+    }
+
+    let (kind, data, mime) = held.iter().find(|(kind, ..)| *kind == PicKind::Front)?;
+    if mime.is_empty() {
+        return None;
+    }
+
+    Some(Edit {
+        path: path.to_path_buf(),
+        changes: Vec::new(),
+        pictures: vec![PicChange {
+            kind: *kind,
+            data: Some((data.clone(), mime.clone())),
+        }],
+    })
+}
+
 impl unsaved::Draft for CoverEditor {
     fn unsaved(&self, _cx: &App) -> bool {
         !self.saving && !self.edits().is_empty()
@@ -935,6 +982,44 @@ impl Render for CoverEditor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_save_moves_a_front_cover_other_players_would_miss() {
+        let tmp = tempfile::tempdir().unwrap();
+        let flac = tmp.path().join("track.flac");
+        std::fs::write(&flac, b"fLaC").unwrap();
+        let mp3 = tmp.path().join("track.mp3");
+        std::fs::write(&mp3, b"ID3").unwrap();
+
+        let held = |kinds: &[PicKind]| -> FilePictures {
+            kinds
+                .iter()
+                .zip(1u8..)
+                .map(|(kind, byte)| (*kind, vec![byte], "image/jpeg".to_string()))
+                .collect()
+        };
+        let front_first = held(&[PicKind::Front, PicKind::Artist]);
+        let front_last = held(&[PicKind::Artist, PicKind::Front]);
+
+        let edit = front_move(&flac, &front_first).expect("a FLAC shows its last picture");
+        assert_eq!(edit.pictures.len(), 1);
+        assert!(edit.pictures[0].kind == PicKind::Front);
+        assert_eq!(
+            edit.pictures[0].data,
+            Some((vec![1], "image/jpeg".to_string()))
+        );
+        assert!(front_move(&flac, &front_last).is_none());
+
+        assert!(front_move(&mp3, &front_last).is_some());
+        assert!(front_move(&mp3, &front_first).is_none());
+
+        let two_artists = held(&[PicKind::Front, PicKind::Artist, PicKind::Artist]);
+        assert!(
+            front_move(&flac, &two_artists).is_none(),
+            "nothing gets dropped"
+        );
+        assert!(front_move(&flac, &held(&[PicKind::Artist])).is_none());
+    }
 
     #[test]
     fn the_folder_image_shows_only_when_every_track_uses_it() {

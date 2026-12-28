@@ -4375,7 +4375,9 @@ duplicates-window-title = rox - Duplicates
 tag-genres-empty = Every track has a genre. Play something to retag it.
 tag-genres-heading = Tag Genres
 tag-genres-input-placeholder = Type a genre
-tag-genres-keys-hint = 1-8 pick a row, Shift+1-8 add it to the box, Ctrl+1-8 pick it for the whole album, Enter applies what you typed, L looks up on Last.fm, S skips, Ctrl+Z undoes
+tag-genres-key-pick = Pick
+tag-genres-key-add = Add to box
+tag-genres-key-album = Whole album
 tag-genres-library-loading = The library is still loading; try again shortly.
 tag-genres-no-file = The library has no file for this track.
 tag-genres-no-suggestions = Nothing to suggest; type a genre.
@@ -4409,7 +4411,6 @@ tag-genres-album-too = { $count ->
    *[other] Tag the track's whole album and its { $count } siblings
 }
 tag-genres-apply = Apply
-tag-genres-manual-hint = 1-8 pick a row, Shift+1-8 add it to the box, Ctrl+1-8 pick it for the whole album, Enter applies what you typed, L looks up on Last.fm, Ctrl+Z undoes
 tag-genres-queue-ask = Begin the queue?
 tag-genres-queue-ask-body = Pressing a number key or clicking a suggestion writes that genre to the file right away and moves on to the next track. So does applying one you typed. Undo takes back the last one.
 tag-genres-write-ask = Set the genre to { $genre }?

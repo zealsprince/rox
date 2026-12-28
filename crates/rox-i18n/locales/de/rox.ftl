@@ -4316,7 +4316,9 @@ duplicates-window-title = rox - Duplikate
 tag-genres-empty = Jeder Titel hat ein Genre. Spiel etwas ab, um es neu zu taggen.
 tag-genres-heading = Genres taggen
 tag-genres-input-placeholder = Genre eintippen
-tag-genres-keys-hint = 1-8 wählen eine Zeile, Umschalt+1-8 fügen sie dem Feld hinzu, Strg+1-8 für das ganze Album, Enter übernimmt das Getippte, L fragt Last.fm, S überspringt, Strg+Z macht rückgängig
+tag-genres-key-pick = Wählen
+tag-genres-key-add = Ins Feld
+tag-genres-key-album = Ganzes Album
 tag-genres-library-loading = Die Bibliothek lädt noch; versuch es gleich nochmal.
 tag-genres-no-file = Die Bibliothek hat keine Datei zu diesem Titel.
 tag-genres-no-suggestions = Kein Vorschlag; tipp ein Genre ein.
@@ -4350,7 +4352,6 @@ tag-genres-album-too = { $count ->
    *[other] Das ganze Album des Titels und seine { $count } Nachbarn taggen
 }
 tag-genres-apply = Übernehmen
-tag-genres-manual-hint = 1-8 wählen eine Zeile, Umschalt+1-8 fügen sie dem Feld hinzu, Strg+1-8 für das ganze Album, Enter übernimmt das Getippte, L fragt Last.fm, Strg+Z macht rückgängig
 tag-genres-queue-ask = Warteschlange starten?
 tag-genres-queue-ask-body = Eine Zifferntaste oder ein Klick auf einen Vorschlag schreibt das Genre sofort in die Datei und geht zum nächsten Titel. Das gilt auch für ein getipptes Genre. Rückgängig nimmt das letzte zurück.
 tag-genres-write-ask = Genre auf { $genre } setzen?

@@ -4380,7 +4380,9 @@ duplicates-window-title = rox - Дубликаты
 tag-genres-empty = У каждого трека есть жанр. Включите что-нибудь, чтобы пометить заново.
 tag-genres-heading = Проставить жанры
 tag-genres-input-placeholder = Введите жанр
-tag-genres-keys-hint = 1-8 выбирают строку, Shift+1-8 добавляют её в поле, Ctrl+1-8 применяют её ко всему альбому, Enter применяет набранное, L спрашивает Last.fm, S пропускает, Ctrl+Z отменяет
+tag-genres-key-pick = Выбрать
+tag-genres-key-add = В поле
+tag-genres-key-album = Весь альбом
 tag-genres-library-loading = Медиатека ещё загружается; попробуйте чуть позже.
 tag-genres-no-file = В медиатеке нет файла для этого трека.
 tag-genres-no-suggestions = Предложить нечего; введите жанр.
@@ -4422,7 +4424,6 @@ tag-genres-album-too = { $count ->
    *[other] Пометить весь альбом трека и { $count } соседних трека
 }
 tag-genres-apply = Применить
-tag-genres-manual-hint = 1-8 выбирают строку, Shift+1-8 добавляют её в поле, Ctrl+1-8 применяют её ко всему альбому, Enter применяет набранное, L спрашивает Last.fm, Ctrl+Z отменяет
 tag-genres-queue-ask = Запустить очередь?
 tag-genres-queue-ask-body = Нажатие цифры или щелчок по варианту сразу записывает жанр в файл и открывает следующий трек. То же происходит, если применить набранный жанр. «Отменить» возвращает последний.
 tag-genres-write-ask = Поменять жанр на { $genre }?

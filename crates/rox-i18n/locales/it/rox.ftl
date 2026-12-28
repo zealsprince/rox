@@ -4372,7 +4372,9 @@ duplicates-window-title = rox - Duplicati
 tag-genres-empty = Ogni traccia ha un genere. Riproduci qualcosa per rietichettarlo.
 tag-genres-heading = Assegna i generi
 tag-genres-input-placeholder = Scrivi un genere
-tag-genres-keys-hint = 1-8 scelgono una riga, Maiusc+1-8 la aggiungono al campo, Ctrl+1-8 per tutto l'album, Invio applica quello che hai scritto, L consulta Last.fm, S salta, Ctrl+Z annulla
+tag-genres-key-pick = Scegli
+tag-genres-key-add = Aggiungi al campo
+tag-genres-key-album = Tutto l'album
 tag-genres-library-loading = La libreria si sta ancora caricando; riprova tra poco.
 tag-genres-no-file = La libreria non ha nessun file per questa traccia.
 tag-genres-no-suggestions = Niente da suggerire; scrivi un genere.
@@ -4406,7 +4408,6 @@ tag-genres-album-too = { $count ->
    *[other] Etichetta l'intero album della traccia e le sue { $count } vicine
 }
 tag-genres-apply = Applica
-tag-genres-manual-hint = 1-8 scelgono una riga, Maiusc+1-8 la aggiungono al campo, Ctrl+1-8 per tutto l'album, Invio applica quello che hai scritto, L consulta Last.fm, Ctrl+Z annulla
 tag-genres-queue-ask = Avviare la coda?
 tag-genres-queue-ask-body = Premere un numero o fare clic su un suggerimento scrive subito quel genere nel file e passa alla traccia successiva. Lo stesso vale per un genere scritto da te. Annulla ripristina l'ultimo.
 tag-genres-write-ask = Impostare il genere su { $genre }?

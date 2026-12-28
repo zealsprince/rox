@@ -4187,7 +4187,9 @@ duplicates-window-title = rox - 重複
 tag-genres-empty = すべての曲にジャンルがあります。付け直すには何かを再生してください。
 tag-genres-heading = ジャンルを付ける
 tag-genres-input-placeholder = ジャンルを入力
-tag-genres-keys-hint = 1-8 で行を選択、Shift+1-8 で入力欄に追加、Ctrl+1-8 でアルバム全体に適用、Enter で入力を適用、L で Last.fm を検索、S でスキップ、Ctrl+Z で取り消し
+tag-genres-key-pick = 選択
+tag-genres-key-add = 入力欄に追加
+tag-genres-key-album = アルバム全体
 tag-genres-library-loading = ライブラリをまだ読み込み中です。少ししてからもう一度お試しください。
 tag-genres-no-file = このトラックのファイルがライブラリにありません。
 tag-genres-no-suggestions = 候補がありません。ジャンルを入力してください。
@@ -4217,7 +4219,6 @@ tag-genres-album-too = { $count ->
    *[other] この曲のアルバム全体と隣の { $count } 曲にも付ける
 }
 tag-genres-apply = 適用
-tag-genres-manual-hint = 1-8 で行を選択、Shift+1-8 で入力欄に追加、Ctrl+1-8 でアルバム全体に適用、Enter で入力を適用、L で Last.fm を検索、Ctrl+Z で取り消し
 tag-genres-queue-ask = キューを開始しますか？
 tag-genres-queue-ask-body = 数字キーを押すか候補をクリックすると、そのジャンルがすぐにファイルに書き込まれ、次の曲に進みます。入力したジャンルを適用した場合も同じです。「取り消し」で直前の書き込みを元に戻せます。
 tag-genres-write-ask = ジャンルを { $genre } にしますか？

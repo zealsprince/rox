@@ -4396,7 +4396,9 @@ duplicates-window-title = rox - Doublons
 tag-genres-empty = Toutes les pistes ont un genre. Lance quelque chose pour le réétiqueter.
 tag-genres-heading = Étiqueter les genres
 tag-genres-input-placeholder = Tape un genre
-tag-genres-keys-hint = 1-8 choisissent une ligne, Maj+1-8 l'ajoutent au champ, Ctrl+1-8 pour tout l'album, Entrée applique ce que tu as tapé, L interroge Last.fm, S passe, Ctrl+Z annule
+tag-genres-key-pick = Choisir
+tag-genres-key-add = Ajouter au champ
+tag-genres-key-album = Tout l'album
 tag-genres-library-loading = La bibliothèque charge encore ; réessaie dans un instant.
 tag-genres-no-file = La bibliothèque n'a aucun fichier pour cette piste.
 tag-genres-no-suggestions = Rien à suggérer ; tape un genre.
@@ -4430,7 +4432,6 @@ tag-genres-album-too = { $count ->
    *[other] Étiqueter tout l'album de la piste et ses { $count } voisines
 }
 tag-genres-apply = Appliquer
-tag-genres-manual-hint = 1-8 choisissent une ligne, Maj+1-8 l'ajoutent au champ, Ctrl+1-8 pour tout l'album, Entrée applique ce que tu as tapé, L interroge Last.fm, Ctrl+Z annule
 tag-genres-queue-ask = Lancer la file ?
 tag-genres-queue-ask-body = Appuyer sur un chiffre ou cliquer sur une suggestion écrit aussitôt ce genre dans le fichier et passe à la piste suivante. Appliquer un genre que tu as tapé fait de même. Annuler rétablit le dernier.
 tag-genres-write-ask = Changer le genre en { $genre } ?

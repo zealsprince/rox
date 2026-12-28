@@ -4400,7 +4400,9 @@ duplicates-window-title = rox - Duplicados
 tag-genres-empty = Todas las pistas tienen género. Reproduce algo para reetiquetarlo.
 tag-genres-heading = Etiquetar géneros
 tag-genres-input-placeholder = Escribe un género
-tag-genres-keys-hint = 1-8 eligen una fila, Mayús+1-8 la añaden al cuadro, Ctrl+1-8 la aplican a todo el álbum, Enter aplica lo escrito, L consulta Last.fm, S salta, Ctrl+Z deshace
+tag-genres-key-pick = Elegir
+tag-genres-key-add = Añadir al cuadro
+tag-genres-key-album = Todo el álbum
 tag-genres-library-loading = La biblioteca todavía está cargando; inténtalo dentro de un momento.
 tag-genres-no-file = La biblioteca no tiene ningún archivo para esta pista.
 tag-genres-no-suggestions = Nada que sugerir; escribe un género.
@@ -4434,7 +4436,6 @@ tag-genres-album-too = { $count ->
    *[other] Etiquetar todo el álbum de la pista y sus { $count } vecinas
 }
 tag-genres-apply = Aplicar
-tag-genres-manual-hint = 1-8 eligen una fila, Mayús+1-8 la añaden al cuadro, Ctrl+1-8 la aplican a todo el álbum, Enter aplica lo escrito, L consulta Last.fm, Ctrl+Z deshace
 tag-genres-queue-ask = ¿Iniciar la cola?
 tag-genres-queue-ask-body = Pulsar un número o hacer clic en una sugerencia escribe ese género en el archivo al momento y pasa a la siguiente pista. Aplicar uno escrito por ti hace lo mismo. Deshacer revierte el último.
 tag-genres-write-ask = ¿Cambiar el género a { $genre }?

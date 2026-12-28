@@ -4186,7 +4186,9 @@ duplicates-window-title = rox - 重复曲目
 tag-genres-empty = 每首曲目都有流派了。播放一首来重新设置。
 tag-genres-heading = 标记流派
 tag-genres-input-placeholder = 输入流派
-tag-genres-keys-hint = 1-8 选择一行，Shift+1-8 添加到输入框，Ctrl+1-8 应用到整张专辑，Enter 应用输入内容，L 查询 Last.fm，S 跳过，Ctrl+Z 撤销
+tag-genres-key-pick = 选择
+tag-genres-key-add = 添加到输入框
+tag-genres-key-album = 整张专辑
 tag-genres-library-loading = 媒体库还在加载；稍后再试。
 tag-genres-no-file = 媒体库中没有这首曲目的文件。
 tag-genres-no-suggestions = 没有可推荐的流派；请手动输入。
@@ -4216,7 +4218,6 @@ tag-genres-album-too = { $count ->
    *[other] 给这首曲目的整张专辑和另外 { $count } 首曲目打上标签
 }
 tag-genres-apply = 应用
-tag-genres-manual-hint = 1-8 选择一行，Shift+1-8 添加到输入框，Ctrl+1-8 应用到整张专辑，Enter 应用输入内容，L 查询 Last.fm，Ctrl+Z 撤销
 tag-genres-queue-ask = 开始队列？
 tag-genres-queue-ask-body = 按数字键或点击建议会立即把该流派写入文件，并转到下一首曲目。应用你输入的流派也一样。“撤销”会还原上一次写入。
 tag-genres-write-ask = 将流派设为 { $genre }？

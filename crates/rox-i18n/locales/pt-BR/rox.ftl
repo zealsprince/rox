@@ -4333,7 +4333,9 @@ duplicates-window-title = rox - Duplicatas
 tag-genres-empty = Toda faixa tem gênero. Toque algo para marcar de novo.
 tag-genres-heading = Marcar gêneros
 tag-genres-input-placeholder = Digite um gênero
-tag-genres-keys-hint = 1-8 escolhem uma linha, Shift+1-8 a adicionam à caixa, Ctrl+1-8 aplicam ao álbum inteiro, Enter aplica o que você digitou, L consulta o Last.fm, S pula, Ctrl+Z desfaz
+tag-genres-key-pick = Escolher
+tag-genres-key-add = Adicionar à caixa
+tag-genres-key-album = Álbum inteiro
 tag-genres-library-loading = A biblioteca ainda está carregando; tente de novo daqui a pouco.
 tag-genres-no-file = A biblioteca não tem nenhum arquivo para esta faixa.
 tag-genres-no-suggestions = Nada a sugerir; digite um gênero.
@@ -4367,7 +4369,6 @@ tag-genres-album-too = { $count ->
    *[other] Marcar o álbum inteiro da faixa e suas { $count } vizinhas
 }
 tag-genres-apply = Aplicar
-tag-genres-manual-hint = 1-8 escolhem uma linha, Shift+1-8 a adicionam à caixa, Ctrl+1-8 aplicam ao álbum inteiro, Enter aplica o que você digitou, L consulta o Last.fm, Ctrl+Z desfaz
 tag-genres-queue-ask = Iniciar a fila?
 tag-genres-queue-ask-body = Pressionar um número ou clicar em uma sugestão grava esse gênero no arquivo na hora e passa para a próxima faixa. Aplicar um gênero digitado faz o mesmo. Desfazer reverte o último.
 tag-genres-write-ask = Mudar o gênero para { $genre }?

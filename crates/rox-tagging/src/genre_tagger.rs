@@ -28,7 +28,8 @@ use rox_panel_api::source::{TrackSource, source_choices};
 use rox_panel_api::suggest;
 use rox_panel_kit::PlaceholderKey as _;
 use rox_panel_kit::ui::{
-    ConfirmText, MIN_SIZE, ask_confirm, checkbox, section, small_button, window_footer,
+    ConfirmText, MIN_SIZE, Seg, ask_confirm, checkbox, kbd_line, section, small_button,
+    window_footer,
 };
 use rox_services::backdrop::WindowBackdrop;
 use rox_services::catalog::LibraryEvent;
@@ -92,6 +93,34 @@ enum Mode {
 enum Ask {
     Queue,
     Write { genre: String, album: bool },
+}
+
+/// The keys no button on the window shows.
+fn pick_keys() -> Div {
+    let rows = format!("1-{ROW_CAP}");
+    // Ctrl on macOS as well.
+    let held = |modifier: SharedString| Seg::Key(format!("{modifier}+{rows}").into());
+
+    div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .gap_x(tokens::SPACE_MD)
+        .gap_y(tokens::SPACE_XS)
+        .children([
+            kbd_line([
+                Seg::Key(rows.clone().into()),
+                Seg::Text(rox_i18n::t!("tag-genres-key-pick")),
+            ]),
+            kbd_line([
+                held(rox_i18n::t!("keymap-mod-shift")),
+                Seg::Text(rox_i18n::t!("tag-genres-key-add")),
+            ]),
+            kbd_line([
+                held(rox_i18n::t!("keymap-mod-ctrl")),
+                Seg::Text(rox_i18n::t!("tag-genres-key-album")),
+            ]),
+        ])
 }
 
 fn write_failure(job: &Written, e: &writer::WriteError) -> SharedString {
@@ -1313,10 +1342,8 @@ impl GenreTagger {
                 }
                 match self.error.clone() {
                     Some(error) => d.text_color(palette::tone_warn()).child(error),
-                    None => d.text_color(palette::text_faint()).child(match self.mode {
-                        Mode::Queue => rox_i18n::t!("tag-genres-keys-hint"),
-                        Mode::Watching => rox_i18n::t!("tag-genres-manual-hint"),
-                    }),
+                    None if self.suggestions.is_empty() => d,
+                    None => d.child(pick_keys()),
                 }
             }))
             .child(

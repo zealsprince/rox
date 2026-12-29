@@ -49,6 +49,7 @@ const BIO_H_DEFAULT: f32 = 240.;
 const BIO_H_MIN: f32 = 60.;
 const BIO_H_MAX: f32 = 4000.;
 /// Where the height sliders end; a typed value can go past it, up to the setting's own most.
+const BIO_FADE_H: f32 = 40.;
 const BIO_H_SLIDER_MAX: f32 = 1000.;
 const HEADER_H_SLIDER_MAX: f32 = 1000.;
 
@@ -681,10 +682,31 @@ impl BiographyPanel {
         } else {
             div().relative()
         };
+        // The text fades out at the foot of the box while more of it is below.
+        let max = self.bio_scroll.max_offset().height;
+        let at_end = max > px(0.) && -self.bio_scroll.offset().y >= max - px(0.5);
+        let base = palette::bg_root();
         let holder = holder
             .mt(tokens::SPACE_XS)
             .text_color(palette::text())
             .child(text_box)
+            .when(overflows && !expanded && !at_end, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        // A pixel past the box: its height can be fractional, and the two
+                        // edges round apart, leaving a line of text uncovered.
+                        .bottom(px(-1.))
+                        .h(px(BIO_FADE_H + 1.))
+                        .bg(linear_gradient(
+                            0.0,
+                            linear_color_stop(base, 0.0),
+                            linear_color_stop(scrim(base, 0), 1.0),
+                        )),
+                )
+            })
             .when(overflows && !expanded, |d| {
                 d.child(
                     div()

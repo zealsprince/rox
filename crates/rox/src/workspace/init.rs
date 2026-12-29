@@ -20,6 +20,9 @@ actions!(
         ResetFontSize,
         TogglePostShader,
         HideApp,
+        HideOthers,
+        ShowAll,
+        CheckForUpdates,
         Quit,
         NewWindow,
         OpenConsole,
@@ -148,6 +151,8 @@ pub fn init(cx: &mut App) {
     crate::panels::navigation::steer::init(cx);
     crate::commands::init(cx);
     cx.on_action(|_: &HideApp, cx| cx.hide());
+    cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+    cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
     cx.on_action(|_: &Quit, cx| cx.quit());
 
     cx.on_app_quit(|cx| {
@@ -325,6 +330,11 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &OpenAbout, cx| {
         with_front_workspace(cx, |ws, _, cx| {
             crate::startup::about_window::open(ws.state.clone(), cx);
+        });
+    });
+    cx.on_action(|_: &CheckForUpdates, cx| {
+        with_front_workspace(cx, |ws, _, cx| {
+            crate::startup::about_window::open_and_check(ws.state.clone(), cx);
         });
     });
     cx.on_action(|_: &NextTrack, cx| {

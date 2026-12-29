@@ -2697,6 +2697,9 @@ native-menu-show = Afficher { $what }
 native-menu-hide = Masquer { $what }
 native-menu-turn-on = Activer { $what }
 native-menu-turn-off = Désactiver { $what }
+native-menu-about = À propos de { $what }
+native-menu-check-updates = Vérifier les mises à jour...
+native-menu-show-all = Tout afficher
 
 ## Workspaces
 workspace-apply-body = Ceci remplace tout l'habillage : dispositions, palette, apparence.
@@ -3664,6 +3667,8 @@ keymap-previous-track = Piste précédente
     .description = Revenir à la piste précédente
 keymap-hide-app = Masquer rox
     .description = Masquer toutes les fenêtres de rox, comme dans toute app Mac. Un clic sur l'icône du Dock les ramène
+keymap-hide-others = Masquer les autres
+    .description = Masquer toutes les autres apps, comme dans toute app Mac. Tout afficher, dans le menu rox, les ramène
 keymap-quit = Quitter
     .description = Quitter rox. Assigné partout, puisqu'il n'y a aucune fenêtre d'où ça ne devrait pas marcher
 keymap-reset-font-size = Réinitialiser la taille du texte

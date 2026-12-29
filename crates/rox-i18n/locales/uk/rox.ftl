@@ -2707,6 +2707,9 @@ native-menu-show = Показати: { $what }
 native-menu-hide = Сховати: { $what }
 native-menu-turn-on = Увімкнути: { $what }
 native-menu-turn-off = Вимкнути: { $what }
+native-menu-about = Про програму { $what }
+native-menu-check-updates = Перевірити оновлення...
+native-menu-show-all = Показати всі
 
 ## Workspaces
 workspace-apply-body = Це замінить увесь вигляд: розкладки, палітру, оформлення.
@@ -3698,6 +3701,8 @@ keymap-previous-track = Попередній трек
     .description = Повернутися до попереднього треку
 keymap-hide-app = Сховати rox
     .description = Сховати всі вікна rox, як у будь-якій програмі для Mac. Клацання на значку в Dock повертає їх
+keymap-hide-others = Сховати інші
+    .description = Сховати всі інші програми, як у будь-якій програмі для Mac. «Показати всі» в меню rox повертає їх
 keymap-quit = Вийти
     .description = Покинути rox. Прив'язано всюди, бо немає вікна, з якого це не мало б працювати
 keymap-reset-font-size = Скинути розмір тексту

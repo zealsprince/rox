@@ -2723,6 +2723,9 @@ native-menu-show = Show { $what }
 native-menu-hide = Hide { $what }
 native-menu-turn-on = Turn On { $what }
 native-menu-turn-off = Turn Off { $what }
+native-menu-about = About { $what }
+native-menu-check-updates = Check for Updates...
+native-menu-show-all = Show All
 
 ## Workspaces
 
@@ -3687,6 +3690,8 @@ keymap-previous-track = Previous Track
     .description = Go back to the previous track
 keymap-hide-app = Hide rox
     .description = Hide every rox window, as in any Mac app. A click on the Dock icon brings them back
+keymap-hide-others = Hide Others
+    .description = Hide every other app, as in any Mac app. Show All in the rox menu brings them back
 keymap-quit = Quit
     .description = Leave rox. Bound everywhere, since there's no window it shouldn't work from
 keymap-reset-font-size = Reset Text Size

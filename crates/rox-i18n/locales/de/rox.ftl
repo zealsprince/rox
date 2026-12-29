@@ -2653,6 +2653,9 @@ native-menu-show = { $what } einblenden
 native-menu-hide = { $what } ausblenden
 native-menu-turn-on = { $what } einschalten
 native-menu-turn-off = { $what } ausschalten
+native-menu-about = Über { $what }
+native-menu-check-updates = Nach Updates suchen...
+native-menu-show-all = Alle einblenden
 
 ## Workspaces
 workspace-apply-body = Das ersetzt das ganze Erscheinungsbild: Layouts, Palette, Aussehen.
@@ -3601,6 +3604,8 @@ keymap-previous-track = Vorheriger Titel
     .description = Zurück zum vorherigen Titel
 keymap-hide-app = rox ausblenden
     .description = Alle Fenster von rox ausblenden, wie in jeder Mac-App. Ein Klick auf das Dock-Symbol holt sie zurück
+keymap-hide-others = Andere ausblenden
+    .description = Alle anderen Apps ausblenden, wie in jeder Mac-App. „Alle einblenden“ im rox-Menü holt sie zurück
 keymap-quit = Beenden
     .description = rox verlassen. Überall belegt, denn es gibt kein Fenster, in dem es nicht gelten sollte
 keymap-reset-font-size = Textgröße zurücksetzen

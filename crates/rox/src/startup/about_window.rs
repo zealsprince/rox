@@ -1,6 +1,6 @@
 use gpui::{
     App, Bounds, Context, Div, Global, MouseButton, Pixels, ScrollHandle, SharedString, Size,
-    Subscription, Window, WindowHandle, div, prelude::*, px, rems, size, svg,
+    Subscription, WeakEntity, Window, WindowHandle, div, prelude::*, px, rems, size, svg,
 };
 use gpui_component::Root;
 use gpui_component::scroll::{Scrollbar, ScrollbarShow};
@@ -60,6 +60,10 @@ struct OpenAbout(WindowHandle<Root>);
 
 impl Global for OpenAbout {}
 
+struct AboutView(WeakEntity<AboutWindow>);
+
+impl Global for AboutView {}
+
 pub fn open(state: AppState, cx: &mut App) {
     if let Some(open) = cx.try_global::<OpenAbout>() {
         let handle = open.0;
@@ -76,9 +80,28 @@ pub fn open(state: AppState, cx: &mut App) {
         cx,
         || rox_i18n::t!("about-window-title"),
         bounds,
-        move |_window, cx| cx.new(|cx| AboutWindow::new(state, cx)),
+        move |_window, cx| {
+            let about = cx.new(|cx| AboutWindow::new(state, cx));
+            cx.set_global(AboutView(about.downgrade()));
+            about
+        },
     );
     cx.set_global(OpenAbout(handle));
+}
+
+/// Opens the window, or brings it up, and presses its Check for Updates.
+pub fn open_and_check(state: AppState, cx: &mut App) {
+    open(state, cx);
+
+    let handle = cx.global::<OpenAbout>().0;
+    let about = cx.global::<AboutView>().0.clone();
+    handle
+        .update(cx, |_, window, cx| {
+            about
+                .update(cx, |about, cx| about.check_for_updates(window, cx))
+                .ok();
+        })
+        .ok();
 }
 
 enum UpdateCheck {

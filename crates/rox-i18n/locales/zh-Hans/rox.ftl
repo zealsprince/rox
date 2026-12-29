@@ -2605,6 +2605,9 @@ native-menu-show = 显示{ $what }
 native-menu-hide = 隐藏{ $what }
 native-menu-turn-on = 打开{ $what }
 native-menu-turn-off = 关闭{ $what }
+native-menu-about = 关于 { $what }
+native-menu-check-updates = 检查更新...
+native-menu-show-all = 全部显示
 
 ## Workspaces
 workspace-apply-body = 这会替换整套外观：布局、调色板、外观设置。
@@ -3518,6 +3521,8 @@ keymap-previous-track = 上一首
     .description = 回到上一首曲目
 keymap-hide-app = 隐藏 rox
     .description = 隐藏 rox 的所有窗口，和其他 Mac 应用一样。点击程序坞图标即可恢复
+keymap-hide-others = 隐藏其他
+    .description = 隐藏所有其他应用，和其他 Mac 应用一样。rox 菜单中的“全部显示”可将其恢复
 keymap-quit = 退出
     .description = 离开 rox。到处都绑着，因为没有哪个窗口不该能用它
 keymap-reset-font-size = 重置文字大小

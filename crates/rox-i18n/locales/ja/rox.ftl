@@ -2605,6 +2605,9 @@ native-menu-show = { $what }を表示
 native-menu-hide = { $what }を隠す
 native-menu-turn-on = { $what }をオンにする
 native-menu-turn-off = { $what }をオフにする
+native-menu-about = { $what } について
+native-menu-check-updates = 更新を確認...
+native-menu-show-all = すべてを表示
 
 ## Workspaces
 workspace-apply-body = 見た目がまるごと置き換わります。レイアウト、パレット、外観。
@@ -3519,6 +3522,8 @@ keymap-previous-track = 前の曲
     .description = 前の曲に戻る
 keymap-hide-app = rox を隠す
     .description = ほかの Mac アプリと同じように、rox のウィンドウをすべて隠す。Dock のアイコンをクリックすると戻る
+keymap-hide-others = ほかを隠す
+    .description = ほかの Mac アプリと同じように、rox 以外のアプリをすべて隠す。rox メニューの「すべてを表示」で戻る
 keymap-quit = 終了
     .description = rox を終了する。どのウィンドウからでも効くべきなので、どこでも割り当てられている
 keymap-reset-font-size = 文字サイズをリセット

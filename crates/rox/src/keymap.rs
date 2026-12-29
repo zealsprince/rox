@@ -37,22 +37,22 @@ use crate::workspace::{
     BrowseWorkspaces, BuildAcoustic, ClearQueue, ClosePanelAction, ConvertLayoutToCanvas, Cue,
     CueClear, CueNext, CuePrev, CycleLoop, CycleReplayGainMode, CycleShuffleMode, DecreaseFontSize,
     DownloadLyrics, EditTags, ExportListens, FillSortNames, FindDuplicates, FlattenEq, HideApp,
-    ImportWorkspace, IncreaseFontSize, MeasureReplayGain, NewEmptyWindow, NewWindow, NextBookmark,
-    NextTrack, OpenAbout, OpenAddons, OpenChat, OpenCommandPalette, OpenComposition, OpenConsole,
-    OpenDiscord, OpenEqualizer, OpenGoTo, OpenHealth, OpenPowerSearch, OpenPresetPicker,
-    OpenQuickPlay, OpenRecap, OpenSettings, OpenSignals, OpenStats, OpenTasks, OpenWelcome,
-    PlayNext, PlayRandom, PlaySimilar, PrevBookmark, PreviousTrack, Quit, RandomMilkdropPreset,
-    RenameTrack, ReopenClosedPanel, ReportIssue, RescanLibrary, ResetFontSize, RomanizeLibrary,
-    RunPluginAction, SaveLayout, SaveWorkspace, SetSpeed, SleepOff, SpeedDown, SpeedUp,
-    StepBackward, StepForward, StopPlayback, SwitchLayout, TagGenres, ToggleArtTheming,
-    ToggleArtTint, ToggleBackdropAllWindows, ToggleBackdropShader, ToggleBroadcast, ToggleCapture,
-    ToggleContinuation, ToggleCrossfade, ToggleCrossfadeAlbums, ToggleDecorations,
-    ToggleDesignMode, ToggleDiscord, ToggleDoubleSize, ToggleEq, ToggleExclusiveOutput,
-    ToggleFavourite, ToggleKeepGroupings, ToggleKeepPitch, ToggleMenubar, ToggleMilkdropBackdrop,
-    ToggleMilkdropHardCuts, ToggleMilkdropLock, ToggleMini, ToggleMute, TogglePostShader,
-    ToggleQuitToTray, ToggleReadings, ToggleResizeLock, ToggleScrobbling, ToggleSeams,
-    ToggleShuffle, ToggleSpeed, ToggleStopAfter, ToggleTheme, ToggleWatchFolders, TrashSelection,
-    VolumeDown, VolumeUp,
+    HideOthers, ImportWorkspace, IncreaseFontSize, MeasureReplayGain, NewEmptyWindow, NewWindow,
+    NextBookmark, NextTrack, OpenAbout, OpenAddons, OpenChat, OpenCommandPalette, OpenComposition,
+    OpenConsole, OpenDiscord, OpenEqualizer, OpenGoTo, OpenHealth, OpenPowerSearch,
+    OpenPresetPicker, OpenQuickPlay, OpenRecap, OpenSettings, OpenSignals, OpenStats, OpenTasks,
+    OpenWelcome, PlayNext, PlayRandom, PlaySimilar, PrevBookmark, PreviousTrack, Quit,
+    RandomMilkdropPreset, RenameTrack, ReopenClosedPanel, ReportIssue, RescanLibrary,
+    ResetFontSize, RomanizeLibrary, RunPluginAction, SaveLayout, SaveWorkspace, SetSpeed, SleepOff,
+    SpeedDown, SpeedUp, StepBackward, StepForward, StopPlayback, SwitchLayout, TagGenres,
+    ToggleArtTheming, ToggleArtTint, ToggleBackdropAllWindows, ToggleBackdropShader,
+    ToggleBroadcast, ToggleCapture, ToggleContinuation, ToggleCrossfade, ToggleCrossfadeAlbums,
+    ToggleDecorations, ToggleDesignMode, ToggleDiscord, ToggleDoubleSize, ToggleEq,
+    ToggleExclusiveOutput, ToggleFavourite, ToggleKeepGroupings, ToggleKeepPitch, ToggleMenubar,
+    ToggleMilkdropBackdrop, ToggleMilkdropHardCuts, ToggleMilkdropLock, ToggleMini, ToggleMute,
+    TogglePostShader, ToggleQuitToTray, ToggleReadings, ToggleResizeLock, ToggleScrobbling,
+    ToggleSeams, ToggleShuffle, ToggleSpeed, ToggleStopAfter, ToggleTheme, ToggleWatchFolders,
+    TrashSelection, VolumeDown, VolumeUp,
 };
 
 const PLAYBACK: Option<&str> =
@@ -348,7 +348,7 @@ impl Command {
             "save_layout" | "save_workspace" => icons::SAVE,
             "close_window" => icons::CLOSE,
             "quit" => icons::POWER,
-            "hide_app" => icons::EYE_OFF,
+            "hide_app" | "hide_others" => icons::EYE_OFF,
 
             // ── View ──
             "toggle_zoom" => icons::MAXIMIZE,
@@ -2393,6 +2393,15 @@ pub static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
             &["cmd-h"],
             HideApp,
             "keymap-hide-app.description"
+        ));
+        commands.push(command!(
+            "hide_others",
+            "keymap-hide-others",
+            Group::Windows,
+            None,
+            &["cmd-alt-h"],
+            HideOthers,
+            "keymap-hide-others.description"
         ));
     }
 

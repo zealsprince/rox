@@ -79,17 +79,44 @@ pub(crate) fn rebuild(cx: &mut App) {
         .enumerate()
         .map(|(i, menu)| gpui::Menu {
             name: rox_i18n::t!(menu.label),
-            items: if menu_shows(i) {
-                menu.entries
-                    .iter()
-                    .flat_map(|entry| entry_items(entry, playback))
-                    .collect()
-            } else {
-                gated_items(menu, playback)
+            items: match i {
+                0 => app_items(menu, playback),
+                _ if !menu_shows(i) => gated_items(menu, playback),
+                _ => menu_items(menu, playback),
             },
         })
         .collect();
     cx.set_menus(menus);
+}
+
+#[cfg(target_os = "macos")]
+fn menu_items(menu: &'static Menu, playback: &Playback) -> Vec<gpui::MenuItem> {
+    menu.entries
+        .iter()
+        .filter(|entry| !in_app_menu(entry))
+        .flat_map(|entry| entry_items(entry, playback))
+        .collect()
+}
+
+/// Every Mac app has About at the top of the menu with its name, so [`app_items`] puts it there and
+/// Help leaves it out. The other systems keep it in Help.
+#[cfg(any(target_os = "macos", test))]
+fn in_app_menu(entry: &MenuEntry) -> bool {
+    matches!(entry, MenuEntry::Item(item) if matches!(item.action, MenuAction::OpenAbout))
+}
+
+/// The first menu, which macOS titles with the app's name.
+#[cfg(target_os = "macos")]
+fn app_items(menu: &'static Menu, playback: &Playback) -> Vec<gpui::MenuItem> {
+    let about = rox_i18n::t!("native-menu-about", what = "rox");
+    let mut items = vec![
+        gpui::MenuItem::action(about, OpenAbout),
+        gpui::MenuItem::action(rox_i18n::t!("native-menu-check-updates"), CheckForUpdates),
+        gpui::MenuItem::separator(),
+    ];
+
+    items.extend(menu_items(menu, playback));
+    items
 }
 
 #[cfg(target_os = "macos")]
@@ -202,13 +229,22 @@ fn entry_items(entry: &'static MenuEntry, playback: &Playback) -> Vec<gpui::Menu
     }
 }
 
-/// Hide belongs above Quit in every Mac app's menu. No other system has it, so MENUS doesn't.
+/// The Hide rows belong above Quit in every Mac app's menu. No other system has them, so MENUS
+/// doesn't.
 #[cfg(target_os = "macos")]
 fn item_group(item: MenuItem, playback: &Playback) -> Vec<gpui::MenuItem> {
     let mut items = Vec::new();
     if matches!(item.action, MenuAction::Quit) {
         let label = rox_i18n::t!("native-menu-hide", what = "rox");
         items.push(gpui::MenuItem::action(label, HideApp));
+        items.push(gpui::MenuItem::action(
+            rox_i18n::t!("keymap-hide-others"),
+            HideOthers,
+        ));
+        items.push(gpui::MenuItem::action(
+            rox_i18n::t!("native-menu-show-all"),
+            ShowAll,
+        ));
         items.push(gpui::MenuItem::separator());
     }
 
@@ -529,8 +565,21 @@ mod tests {
     use gpui::{App, TestAppContext};
     use rox_core::settings::{self, MenuStates, declared};
 
-    use super::{Playback, pitch_items, speed_items};
-    use crate::workspace::MenuAction;
+    use super::{Playback, in_app_menu, pitch_items, speed_items};
+    use crate::workspace::{MENUS, MenuAction};
+
+    #[test]
+    fn about_is_the_one_row_that_moves_to_the_app_menu() {
+        let moved: Vec<&str> = MENUS
+            .iter()
+            .flat_map(|menu| menu.entries.iter().map(move |entry| (menu.label, entry)))
+            .filter(|(_, entry)| in_app_menu(entry))
+            .map(|(menu, _)| menu)
+            .collect();
+
+        assert_eq!(moved, ["menu-help"]);
+        assert_eq!(MENUS[0].label, "menu-application");
+    }
 
     #[test]
     fn a_tick_marks_the_speed_the_pitch_and_keep_pitch() {

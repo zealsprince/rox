@@ -5793,6 +5793,8 @@ biography-background = Тло
     .description = Фанарт виконавця за текстом, притлумлений і згасає донизу
 biography-background-opacity = Непрозорість тла
     .description = Наскільки сильно фанарт проступає за текстом
+biography-bio-fill = Опис заповнює вільне місце
+    .description = Розтягувати текст біографії на доступне місце
 biography-cycle = Змінювати зображення шапки
     .description = Перебирати банер і фанарт виконавця в шапці з плавним переходом, а стрілками, що зʼявляються при наведенні, гортати вручну
 biography-cycle-interval = Інтервал зміни
@@ -5819,6 +5821,7 @@ biography-hide-empty = Згортати без біографії
     .description = Без треку, без тегу виконавця або якщо нічого не знайдено, панель не займає місця, і сусідні панелі змикаються
 biography-keep-aspect = Тримати співвідношення сторін
     .description = Показувати шапку в її власних пропорціях замість того, щоб обрізати її під смугу
+biography-limit-bio = Обмежити висоту опису
 biography-listeners-count = { $count ->
     [one] { $count } слухач
     [few] { $count } слухачі
@@ -5826,6 +5829,7 @@ biography-listeners-count = { $count ->
    *[other] { $count } слухача
 }
 biography-looking-up = Шукаємо { $name }
+biography-min-height = Мінімальна висота опису
 biography-name-source = Імʼя з
     .description = Який тег називає виконавця: виконавець треку або виконавець альбому для збірки чи запису з багатьма гостями
 biography-no-artist-tag = Немає тегу виконавця
@@ -5841,6 +5845,8 @@ biography-profile = Країна й роки
     .description = Код країни та роки активності, з TheAudioDB
 biography-refresh = Оновити
 biography-seconds = { $count } с
+biography-show-less = Згорнути
+biography-show-more = Показати більше
 biography-similar-artists = Схожі виконавці
     .description = Споріднені виконавці за даними прослуховувань, у вигляді чипів: клік відкриває їхню сторінку, а значок пошуку в тих, що є в бібліотеці, обирає їх у пошуку
 biography-similar-heading = Схожі виконавці

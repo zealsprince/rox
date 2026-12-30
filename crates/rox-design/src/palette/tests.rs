@@ -1158,6 +1158,30 @@ fn a_themes_letter_case_round_trips() {
 }
 
 #[test]
+fn a_themes_edge_fade_round_trips() {
+    let theme = PanelTheme {
+        edge_fade: Some(false),
+        edge_fade_size: Some(64.),
+        edge_fade_style: Some(EdgeFadeStyle::Items),
+        ..Default::default()
+    };
+    let json = serde_json::to_string(&theme).unwrap();
+    assert_eq!(
+        json,
+        r#"{"edge_fade":false,"edge_fade_size":64.0,"edge_fade_style":"items"}"#
+    );
+
+    let back: PanelTheme = serde_json::from_str(&json).unwrap();
+    assert!(back == theme);
+    assert!(!back.fades_edges());
+
+    // On is the default, so a saved `true` isn't kept.
+    let on: PanelTheme = serde_json::from_str(r#"{"edge_fade":true}"#).unwrap();
+    assert!(on.is_empty());
+    assert!(on.fades_edges());
+}
+
+#[test]
 fn a_theme_from_before_letter_case_saves_byte_for_byte() {
     let older = r##"{"colors":{"accent":"#336699"},"rounding":6.0,"font":"Noto Sans","font_scale":1.25,"text_shadow":true}"##;
     let theme: PanelTheme = serde_json::from_str(older).unwrap();

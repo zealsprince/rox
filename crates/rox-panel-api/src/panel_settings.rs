@@ -1930,6 +1930,14 @@ impl PanelSettingsWindow {
         );
     }
 
+    fn set_edge_fade_style(
+        &mut self,
+        style: Option<palette::EdgeFadeStyle>,
+        cx: &mut Context<Self>,
+    ) {
+        self.update_theme(|theme| theme.edge_fade_style = style, cx);
+    }
+
     fn set_text_shadow(&mut self, on: bool, cx: &mut Context<Self>) {
         self.update_theme(|theme| theme.text_shadow = on.then_some(true), cx);
     }
@@ -2945,6 +2953,26 @@ impl PanelSettingsWindow {
                                 " px",
                             ),
                             Self::set_edge_fade_size,
+                            cx,
+                        ),
+                    )
+                    .keyed(
+                        "panel-edge-fade-style",
+                        &["scroll", "gradient", "overlay", "items", "rows", "edge"],
+                        panel::choices_shared(
+                            &[
+                                (rox_i18n::t!("panel-edge-fade-style-auto"), None),
+                                (
+                                    rox_i18n::t!("panel-edge-fade-style-overlay"),
+                                    Some(palette::EdgeFadeStyle::Overlay),
+                                ),
+                                (
+                                    rox_i18n::t!("panel-edge-fade-style-items"),
+                                    Some(palette::EdgeFadeStyle::Items),
+                                ),
+                            ],
+                            theme.edge_fade_style,
+                            Self::set_edge_fade_style,
                             cx,
                         ),
                     )

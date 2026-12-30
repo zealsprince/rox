@@ -509,6 +509,21 @@ pub struct PanelTheme {
     /// How far the fade reaches into the box, in pixels. Unset is [`EDGE_FADE_SIZE`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edge_fade_size: Option<f32>,
+    /// Unset is [`EdgeFadeStyle::Overlay`] on a solid panel and [`EdgeFadeStyle::Items`] on a
+    /// see-through one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edge_fade_style: Option<EdgeFadeStyle>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EdgeFadeStyle {
+    /// The panel's color painted over the edge. On a see-through panel that covers the
+    /// backdrop there too.
+    Overlay,
+    /// Each row and tile dimmed itself, so whatever is behind the panel stays as it was. It
+    /// steps from one item to the next.
+    Items,
 }
 
 pub const EDGE_FADE_SIZE: f32 = 28.;
@@ -535,6 +550,7 @@ struct PanelThemeRepr {
     shadow_color: Option<String>,
     edge_fade: Option<bool>,
     edge_fade_size: Option<f32>,
+    edge_fade_style: Option<EdgeFadeStyle>,
 }
 
 impl<'de> Deserialize<'de> for PanelTheme {
@@ -566,6 +582,7 @@ impl<'de> Deserialize<'de> for PanelTheme {
             shadow_color: repr.shadow_color,
             edge_fade: repr.edge_fade.filter(|on| !on),
             edge_fade_size: repr.edge_fade_size,
+            edge_fade_style: repr.edge_fade_style,
         })
     }
 }
@@ -597,6 +614,7 @@ impl PanelTheme {
             && self.shadow_color.is_none()
             && self.edge_fade.is_none()
             && self.edge_fade_size.is_none()
+            && self.edge_fade_style.is_none()
     }
 
     pub fn fades_edges(&self) -> bool {

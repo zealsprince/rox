@@ -26,7 +26,7 @@ use crate::query::shared_query::SharedQuery;
 use crate::toast::{self, Toast};
 use rox_core::{QUEUE_CAP, settings};
 use rox_design::assets::icons;
-use rox_design::palette::PanelTheme;
+use rox_design::palette::{EdgeFadeStyle, PanelTheme};
 use rox_design::{palette, tokens};
 use rox_playback::engine::shuffle_slice;
 use rox_services::backdrop::{NowPlayingArt, WindowBackdrop};
@@ -2159,10 +2159,10 @@ pub fn chrome_bar(bar: Div) -> Div {
 }
 
 thread_local! {
-    /// How far the panel being built fades its scrolling edges, or None for a panel that
-    /// doesn't. Set around a panel's build.
-    static EDGE_FADE: std::cell::Cell<Option<f32>> =
-        const { std::cell::Cell::new(Some(palette::EDGE_FADE_SIZE)) };
+    /// How far the panel being built fades its scrolling edges and the style it picked, or
+    /// None for a panel that doesn't. Set around a panel's build.
+    static EDGE_FADE: std::cell::Cell<Option<(f32, Option<EdgeFadeStyle>)>> =
+        const { std::cell::Cell::new(Some((palette::EDGE_FADE_SIZE, None))) };
 }
 
 /// The most of a short scrolling box one edge's fade covers, whatever length is set.
@@ -2172,15 +2172,28 @@ const EDGE_FADE_SHARE: f32 = 0.35;
 /// stretch scrolled. Add it after the box, the way its scrollbar is added. It paints at the
 /// box's own bounds, wherever it sits itself.
 ///
-/// The fade is the panel's color over the content, which shows as a band on a see-through
-/// panel, so that one goes without.
+/// A solid panel paints its color over the edge. A see-through one would lose its backdrop
+/// there, so it has gpui dim the box's rows and tiles themselves. The panel's Fade Style picks
+/// either one outright.
 pub fn scroll_fades(handle: &ScrollHandle, axis: Axis) -> impl IntoElement + use<> {
     scroll_fades_on(handle, axis, palette::bg_root())
 }
 
 /// [`scroll_fades`] for a box on a background other than the root one.
 pub fn scroll_fades_on(handle: &ScrollHandle, axis: Axis, base: Rgba) -> impl IntoElement + use<> {
-    let size = EDGE_FADE.get().filter(|_| palette::surfaces_opaque());
+    let fade = EDGE_FADE.get();
+    let items = fade.is_some_and(|(_, style)| match style {
+        Some(style) => style == EdgeFadeStyle::Items,
+        None => !palette::surfaces_opaque(),
+    });
+
+    // Items is set on the handle and done by gpui as the box paints. Overlay is the canvas.
+    handle.set_edge_fade(fade.filter(|_| items).map(|(size, _)| gpui::EdgeFade {
+        axis,
+        size: px(size),
+        share: EDGE_FADE_SHARE,
+    }));
+    let size = fade.filter(|_| !items).map(|(size, _)| size);
     let handle = handle.clone();
 
     canvas(
@@ -2211,7 +2224,8 @@ pub fn scroll_fades_on(handle: &ScrollHandle, axis: Axis, base: Rgba) -> impl In
                     edge.origin = edge.origin.apply_along(axis, |at| at + length - reach);
                 }
 
-                let solid = palette::alpha(base, (strength * base.a * 255.).round() as u8);
+                // At full strength on a see-through panel too, or the rows would only dim.
+                let solid = palette::alpha(base, (strength * 255.).round() as u8);
                 let clear = palette::alpha(base, 0);
                 // gpui runs 0 degrees from the bottom up and 90 from the left across.
                 let angle = match (axis, leading) {
@@ -2291,7 +2305,9 @@ fn themed_root(
         let border = theme.border_sides(app.border).positive();
         let font = theme.font.clone();
         let case = theme.letter_case;
-        let fades = theme.fades_edges().then(|| theme.edge_fade_size());
+        let fades = theme
+            .fades_edges()
+            .then(|| (theme.edge_fade_size(), theme.edge_fade_style));
         let shadow = palette::PanelTheme {
             text_shadow: theme.text_shadow,
             shadow_strength: theme.shadow_strength,

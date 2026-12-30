@@ -1,0 +1,376 @@
+A scroll box can fade its content out toward an edge that has more past it.
+
+rox fades the edge of a list where it scrolls on. Painting the panel's color
+over the edge does that on a solid panel. On a see-through one it covers the
+backdrop as well. ScrollHandle::set_edge_fade has the box dim what it paints:
+each quad, glyph, sprite and path painted inside takes one opacity, read at the
+middle of the part of it in view. A deferred draw paints after the box and
+keeps its own.
+
+A cached view replays what it painted with the opacities it had, so it records
+the fades it painted under and renders again when they change, as it already
+does for an inherited opacity.
+
+Diffed against the tree with every earlier patch applied.
+
+--- a/src/elements/div.rs
++++ b/src/elements/div.rs
+@@ -16,14 +16,14 @@
+ //! constructed by combining these two systems into an all-in-one element.
+ 
+ use crate::{
+-    AbsoluteLength, Action, AnyDrag, AnyElement, AnyTooltip, AnyView, App, Bounds, ClickEvent,
+-    DispatchPhase, Display, Element, ElementId, Entity, FocusHandle, Global, GlobalElementId,
+-    Hitbox, HitboxBehavior, HitboxId, InspectorElementId, IntoElement, IsZero, KeyContext,
+-    KeyDownEvent, KeyUpEvent, KeyboardButton, KeyboardClickEvent, LayoutId, ModifiersChangedEvent,
+-    MouseButton, MouseClickEvent, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Overflow,
+-    ParentElement, Pixels, Point, Render, ScrollWheelEvent, SharedString, Size, Style,
+-    StyleRefinement, Styled, Task, TooltipId, Visibility, Window, WindowControlArea, point, px,
+-    size,
++    AbsoluteLength, Action, Along as _, AnyDrag, AnyElement, AnyTooltip, AnyView, App, Axis,
++    Bounds, ClickEvent, DispatchPhase, Display, Element, ElementId, Entity, FocusHandle, Global,
++    GlobalElementId, Hitbox, HitboxBehavior, HitboxId, InspectorElementId, IntoElement, IsZero,
++    KeyContext, KeyDownEvent, KeyUpEvent, KeyboardButton, KeyboardClickEvent, LayoutId,
++    ModifiersChangedEvent, MouseButton, MouseClickEvent, MouseDownEvent, MouseMoveEvent,
++    MouseUpEvent, Overflow, ParentElement, Pixels, Point, Render, ScrollWheelEvent, SharedString,
++    Size, Style, StyleRefinement, Styled, Task, TooltipId, Visibility, Window, WindowControlArea,
++    point, px, size,
+ };
+ use collections::HashMap;
+ use refineable::Refineable;
+@@ -1874,7 +1874,16 @@
+                                         }
+ 
+                                         self.paint_keyboard_listeners(window, cx);
+-                                        f(&style, window, cx);
++
++                                        // rox patch: a scroll box that asked for it fades
++                                        // its content out toward an edge with more past it.
++                                        let fade = self
++                                            .tracked_scroll_handle
++                                            .as_ref()
++                                            .and_then(ScrollHandle::edge_fade_mask);
++                                        window.with_edge_fade(fade, |window| {
++                                            f(&style, window, cx);
++                                        });
+ 
+                                         if let Some(_hitbox) = hitbox {
+                                             #[cfg(any(feature = "inspector", debug_assertions))]
+@@ -3058,6 +3067,51 @@
+     scroll_to_bottom: bool,
+     overflow: Point<Overflow>,
+     active_item: Option<ScrollActiveItem>,
++    /// rox patch: see [`EdgeFade`].
++    edge_fade: Option<EdgeFade>,
++}
++
++/// rox patch: fades a scroll box's content out toward an edge that has more past it, growing
++/// in over the first stretch scrolled. Each thing painted in the box takes one opacity, read
++/// at the middle of the part of it in view. That leaves whatever is behind the box untouched,
++/// which a gradient painted over the content can't.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub struct EdgeFade {
++    /// The axis the box scrolls along.
++    pub axis: Axis,
++    /// How far the fade reaches in from an edge.
++    pub size: Pixels,
++    /// The most of the box's length one edge's fade covers.
++    pub share: f32,
++}
++
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub(crate) struct EdgeFadeMask {
++    axis: Axis,
++    start: Pixels,
++    end: Pixels,
++    reach: Pixels,
++    leading: f32,
++    trailing: f32,
++}
++
++impl EdgeFadeMask {
++    pub(crate) fn opacity(&self, bounds: Bounds<Pixels>) -> f32 {
++        let origin = bounds.origin.along(self.axis);
++        let near = origin.max(self.start);
++        let far = (origin + bounds.size.along(self.axis)).min(self.end);
++
++        // Clipped away, or as good as.
++        if far <= near {
++            return 1.;
++        }
++
++        let middle = near + (far - near) / 2.;
++        let lead = ((middle - self.start) / self.reach).clamp(0., 1.);
++        let trail = ((self.end - middle) / self.reach).clamp(0., 1.);
++
++        (1. - self.leading * (1. - lead)) * (1. - self.trailing * (1. - trail))
++    }
+ }
+ 
+ #[derive(Default, Debug, Clone, Copy)]
+@@ -3101,6 +3155,34 @@
+         self.0.borrow().max_offset
+     }
+ 
++    /// rox patch: fade this box's content at its scrolling edges, or stop with `None`.
++    pub fn set_edge_fade(&self, fade: Option<EdgeFade>) {
++        self.0.borrow_mut().edge_fade = fade;
++    }
++
++    pub(crate) fn edge_fade_mask(&self) -> Option<EdgeFadeMask> {
++        let state = self.0.borrow();
++        let fade = state.edge_fade?;
++
++        let max = state.max_offset.along(fade.axis);
++        let start = state.bounds.origin.along(fade.axis);
++        let length = state.bounds.size.along(fade.axis);
++        let reach = (length * fade.share).min(fade.size);
++        if max <= px(0.5) || reach <= px(1.) {
++            return None;
++        }
++
++        let scrolled = (-state.offset.borrow().along(fade.axis)).clamp(px(0.), max);
++        Some(EdgeFadeMask {
++            axis: fade.axis,
++            start,
++            end: start + length,
++            reach,
++            leading: (scrolled / reach).clamp(0., 1.),
++            trailing: ((max - scrolled) / reach).clamp(0., 1.),
++        })
++    }
++
+     /// Get the top child that's scrolled into view.
+     pub fn top_item(&self) -> usize {
+         let state = self.0.borrow();
+--- a/src/view.rs
++++ b/src/view.rs
+@@ -20,6 +20,8 @@
+     /// Opacity is applied at paint, after prepaint chose to replay, so it
+     /// can't sit in the cache key.
+     paint_opacity: f32,
++    /// rox patch: the edge fades it was made under, for the same reason.
++    paint_fades: Vec<crate::EdgeFadeMask>,
+     /// rox patch: the draw the ranges above were recorded in. They index
+     /// that frame's arrays, so only the next draw may replay them.
+     drawn_at: u64,
+@@ -258,6 +260,7 @@
+                             prepaint_range: prepaint_start..prepaint_end,
+                             paint_range: PaintIndex::default()..PaintIndex::default(),
+                             paint_opacity: 1.0,
++                            paint_fades: Vec::new(),
+                             drawn_at: window.draw_index,
+                             cache_key: ViewCacheKey {
+                                 bounds,
+@@ -296,11 +299,14 @@
+                             element.paint(window, cx);
+                             window.refreshing = refreshing;
+                             element_state.paint_opacity = window.element_opacity;
++                            element_state.paint_fades.clone_from(&window.edge_fades);
+                         } else {
+                             // rox patch: a fading ancestor changes what this paint would
+                             // look like without notifying it. Replay the stale frame and
+                             // re-render on the next one.
+-                            if element_state.paint_opacity != window.element_opacity {
++                            if element_state.paint_opacity != window.element_opacity
++                                || element_state.paint_fades != window.edge_fades
++                            {
+                                 let view = self.entity_id();
+                                 window.on_next_frame(move |_, cx| cx.notify(view));
+                             }
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -874,6 +874,8 @@
+     pub(crate) rendered_entity_stack: Vec<EntityId>,
+     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
+     pub(crate) element_opacity: f32,
++    /// rox patch: the fading scroll boxes being painted in, outermost first.
++    pub(crate) edge_fades: Vec<crate::EdgeFadeMask>,
+     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
+     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
+     pub(crate) image_cache_stack: Vec<AnyImageCache>,
+@@ -1282,6 +1284,7 @@
+             element_offset_stack: Vec::new(),
+             content_mask_stack: Vec::new(),
+             element_opacity: 1.0,
++            edge_fades: Vec::new(),
+             requested_autoscroll: None,
+             rendered_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
+             next_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
+@@ -2693,6 +2696,61 @@
+         self.element_opacity
+     }
+ 
++    /// rox patch: paints `f` inside a fading scroll box.
++    pub(crate) fn with_edge_fade<R>(
++        &mut self,
++        mask: Option<crate::EdgeFadeMask>,
++        f: impl FnOnce(&mut Self) -> R,
++    ) -> R {
++        let Some(mask) = mask else {
++            return f(self);
++        };
++
++        self.edge_fades.push(mask);
++        let result = f(self);
++        self.edge_fades.pop();
++        result
++    }
++
++    /// rox patch: the element opacity for something painted at `bounds`, which a fading scroll
++    /// box around it lowers toward its edges.
++    #[inline]
++    pub(crate) fn element_opacity_at(&self, bounds: Bounds<Pixels>) -> f32 {
++        let opacity = self.element_opacity();
++        if self.edge_fades.is_empty() {
++            return opacity;
++        }
++
++        self.edge_fades
++            .iter()
++            .fold(opacity, |opacity, mask| opacity * mask.opacity(bounds))
++    }
++
++    /// rox patch: where a glyph is for [`Self::element_opacity_at`]. `origin` is on the
++    /// baseline, and a line's worth of height around it is near enough for a fade.
++    #[inline]
++    fn glyph_opacity(&self, origin: Point<Pixels>, font_size: Pixels) -> f32 {
++        self.element_opacity_at(Bounds {
++            origin: point(origin.x, origin.y - font_size),
++            size: size(font_size, font_size * 1.25),
++        })
++    }
++
++    /// rox patch: [`Self::element_opacity_at`] for a quad given by its corners.
++    #[inline]
++    fn corners_opacity(&self, corners: &[Point<Pixels>; 4]) -> f32 {
++        if self.edge_fades.is_empty() {
++            return self.element_opacity();
++        }
++
++        let (mut low, mut high) = (corners[0], corners[0]);
++        for corner in &corners[1..] {
++            low = point(low.x.min(corner.x), low.y.min(corner.y));
++            high = point(high.x.max(corner.x), high.y.max(corner.y));
++        }
++        self.element_opacity_at(Bounds::from_corners(low, high))
++    }
++
+     /// Obtain the current content mask. This method should only be called during element drawing.
+     pub fn content_mask(&self) -> ContentMask<Pixels> {
+         self.invalidator.debug_assert_paint_or_prepaint();
+@@ -2959,7 +3017,7 @@
+ 
+         let scale_factor = self.scale_factor();
+         let content_mask = self.content_mask();
+-        let opacity = self.element_opacity();
++        let opacity = self.element_opacity_at(bounds);
+         for shadow in shadows {
+             let shadow_bounds = (bounds + shadow.offset).dilate(shadow.spread_radius);
+             self.next_frame.scene.insert_primitive(Shadow {
+@@ -2987,7 +3045,7 @@
+ 
+         let scale_factor = self.scale_factor();
+         let content_mask = self.content_mask();
+-        let opacity = self.element_opacity();
++        let opacity = self.element_opacity_at(quad.bounds);
+         self.next_frame.scene.insert_primitive(Quad {
+             order: 0,
+             bounds: quad.bounds.scale(scale_factor),
+@@ -3008,7 +3066,7 @@
+ 
+         let scale_factor = self.scale_factor();
+         let content_mask = self.content_mask();
+-        let opacity = self.element_opacity();
++        let opacity = self.element_opacity_at(path.bounds);
+         path.content_mask = content_mask;
+         let color: Background = color.into();
+         path.color = color.opacity(opacity);
+@@ -3039,7 +3097,7 @@
+             size: size(width, height),
+         };
+         let content_mask = self.content_mask();
+-        let element_opacity = self.element_opacity();
++        let element_opacity = self.element_opacity_at(bounds);
+ 
+         self.next_frame.scene.insert_primitive(Underline {
+             order: 0,
+@@ -3070,7 +3128,7 @@
+             size: size(width, height),
+         };
+         let content_mask = self.content_mask();
+-        let opacity = self.element_opacity();
++        let opacity = self.element_opacity_at(bounds);
+ 
+         self.next_frame.scene.insert_primitive(Underline {
+             order: 0,
+@@ -3101,7 +3159,7 @@
+     ) -> Result<()> {
+         self.invalidator.debug_assert_paint();
+ 
+-        let element_opacity = self.element_opacity();
++        let element_opacity = self.glyph_opacity(origin, font_size);
+         let scale_factor = self.scale_factor();
+         let glyph_origin = origin.scale(scale_factor);
+ 
+@@ -3166,7 +3224,7 @@
+ 
+         self.invalidator.debug_assert_paint();
+ 
+-        let element_opacity = self.element_opacity();
++        let element_opacity = self.glyph_opacity(origin, font_size);
+         let glyph_origin = origin.scale(scale_factor);
+         let subpixel_variant = Point {
+             x: (glyph_origin.x.0.fract() * SUBPIXEL_VARIANTS_X as f32).floor() as u8,
+@@ -3262,7 +3320,7 @@
+                 size: tile.bounds.size.map(Into::into),
+             };
+             let content_mask = self.content_mask().scale(scale_factor);
+-            let opacity = self.element_opacity();
++            let opacity = self.glyph_opacity(origin, font_size);
+ 
+             self.next_frame.scene.insert_primitive(PolychromeSprite {
+                 order: 0,
+@@ -3297,7 +3355,7 @@
+     ) -> Result<()> {
+         self.invalidator.debug_assert_paint();
+ 
+-        let element_opacity = self.element_opacity();
++        let element_opacity = self.element_opacity_at(bounds);
+         let scale_factor = self.scale_factor();
+ 
+         let bounds = bounds.scale(scale_factor);
+@@ -3391,6 +3449,7 @@
+ 
+         let scale_factor = self.scale_factor();
+         let transformation = transformation.into_matrix(bounds.center(), scale_factor);
++        let opacity = self.element_opacity_at(bounds);
+         let bounds = bounds.scale(scale_factor);
+         let params = RenderImageParams {
+             image_id: data.id,
+@@ -3411,7 +3470,6 @@
+             .expect("Callback above only returns Some");
+         let content_mask = self.content_mask().scale(scale_factor);
+         let corner_radii = corner_radii.scale(scale_factor);
+-        let opacity = self.element_opacity();
+ 
+         self.next_frame.scene.insert_primitive(PolychromeSprite {
+             order: 0,
+@@ -3552,7 +3610,7 @@
+         tile.bounds.size.height =
+             DevicePixels((source.size.height * tile_size.height.0 as f32) as i32);
+         let content_mask = self.content_mask().scale(scale_factor);
+-        let opacity = self.element_opacity();
++        let opacity = self.corners_opacity(&corners);
+ 
+         self.next_frame.scene.insert_primitive(PolychromeSprite {
+             order: 0,
+@@ -3630,7 +3688,7 @@
+                 return Ok(());
+             };
+             let content_mask = self.content_mask().scale(scale_factor);
+-            let opacity = self.element_opacity();
++            let opacity = self.corners_opacity(&corners);
+ 
+             self.next_frame.scene.insert_primitive(TextureSprite {
+                 order: 0,

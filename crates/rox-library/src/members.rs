@@ -369,6 +369,27 @@ pub fn in_library(conn: &Connection, source: &str) -> rusqlite::Result<InLibrary
     )
 }
 
+/// CROSS JOIN keeps SQLite to the order written. Left to choose, it walks every track and scans
+/// all the playlist rows for each, which takes 95,000 tracks and 6,000 rows to a minute.
+fn stale_picks() -> String {
+    format!(
+        "SELECT t.id, t.source, t.path FROM source_members p
+      CROSS JOIN tracks t ON t.source = p.source AND t.path = p.path
+      WHERE {PICKED_ONLY}
+        AND t.mtime < ?1
+        AND NOT EXISTS (SELECT 1 FROM listens l
+                         WHERE l.track_id = t.id AND l.played_at >= ?1)
+        AND NOT EXISTS (SELECT 1 FROM bookmarks b WHERE b.track_id = t.id)
+        AND NOT EXISTS (SELECT 1 FROM playlist_tracks f
+                          JOIN playlists l ON l.id = f.playlist_id AND l.favourite = 1
+                         WHERE f.track_id = t.id)
+        AND NOT EXISTS (SELECT 1 FROM playlist_tracks f
+                          JOIN playlists l ON l.id = f.playlist_id
+                           AND l.source = t.source
+                         WHERE f.track_id = t.id)"
+    )
+}
+
 pub fn expire_picks(
     conn: &mut Connection,
     cutoff: i64,
@@ -376,23 +397,7 @@ pub fn expire_picks(
 ) -> rusqlite::Result<usize> {
     let tx = crate::store::write_transaction(conn)?;
     let stale: Vec<(i64, String, String)> = {
-        let sql = format!(
-            "SELECT t.id, t.source, t.path FROM source_members p
-               JOIN tracks t ON t.source = p.source AND t.path = p.path
-              WHERE {PICKED_ONLY}
-                AND t.mtime < ?1
-                AND NOT EXISTS (SELECT 1 FROM listens l
-                                 WHERE l.track_id = t.id AND l.played_at >= ?1)
-                AND NOT EXISTS (SELECT 1 FROM bookmarks b WHERE b.track_id = t.id)
-                AND NOT EXISTS (SELECT 1 FROM playlist_tracks f
-                                  JOIN playlists l ON l.id = f.playlist_id AND l.favourite = 1
-                                 WHERE f.track_id = t.id)
-                AND NOT EXISTS (SELECT 1 FROM playlist_tracks f
-                                  JOIN playlists l ON l.id = f.playlist_id
-                                   AND l.source = t.source
-                                 WHERE f.track_id = t.id)"
-        );
-        let mut stmt = tx.prepare(&sql)?;
+        let mut stmt = tx.prepare(&stale_picks())?;
         let rows = stmt.query_map([cutoff], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
         rows.collect::<rusqlite::Result<_>>()?
     };
@@ -1965,5 +1970,25 @@ mod tests {
         }
         assert!(holds(&conn, &locals).unwrap().is_empty());
         assert_eq!(holds(&conn, &mixed).unwrap().kept.len(), 2);
+    }
+
+    #[test]
+    fn the_stale_pick_check_starts_from_the_picks() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::store::init_schema(&conn).unwrap();
+
+        let plan: Vec<String> = conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {}", stale_picks()))
+            .unwrap()
+            .query_map([0], |row| row.get(3))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+
+        assert!(plan[0].starts_with("SCAN p"), "{plan:?}");
+        assert!(
+            plan.iter().any(|step| step.starts_with("SEARCH t USING")),
+            "{plan:?}"
+        );
     }
 }

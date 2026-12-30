@@ -4705,6 +4705,7 @@ lyrics-matcher-match-count = { $count ->
 }
 lyrics-matcher-no-query = Dieser Titel hat keinen Interpreten und Titel zum Abgleichen
 lyrics-matcher-pick-preview = Einen Treffer für die Vorschau wählen
+lyrics-matcher-raw = Rohtext
 lyrics-matcher-search-failed = Suche fehlgeschlagen: { $error }
 lyrics-matcher-searching = Suche
 lyrics-matcher-no-matches = Keine Treffer gefunden

@@ -4559,6 +4559,7 @@ lyrics-matcher-match-count = { $count ->
 }
 lyrics-matcher-no-query = この曲には照合できるアーティストとタイトルがありません
 lyrics-matcher-pick-preview = プレビューする候補を選んでください
+lyrics-matcher-raw = 元のテキスト
 lyrics-matcher-search-failed = 検索に失敗しました: { $error }
 lyrics-matcher-searching = 検索中
 lyrics-matcher-no-matches = 候補が見つかりません

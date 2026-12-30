@@ -4804,6 +4804,7 @@ lyrics-matcher-match-count = { $count ->
 }
 lyrics-matcher-no-query = У цього треку немає виконавця й назви, за якими шукати збіг
 lyrics-matcher-pick-preview = Виберіть збіг, щоб переглянути
+lyrics-matcher-raw = Початковий текст
 lyrics-matcher-search-failed = Пошук не вдався: { $error }
 lyrics-matcher-searching = Шукаємо
 lyrics-matcher-no-matches = Збігів не знайдено

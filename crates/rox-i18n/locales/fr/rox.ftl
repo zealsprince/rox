@@ -4785,6 +4785,7 @@ lyrics-matcher-match-count = { $count ->
 }
 lyrics-matcher-no-query = Cette piste n'a ni artiste ni titre sur quoi chercher
 lyrics-matcher-pick-preview = Choisis une correspondance pour l'aperçu
+lyrics-matcher-raw = Texte brut
 lyrics-matcher-search-failed = Recherche échouée : { $error }
 lyrics-matcher-searching = Recherche
 lyrics-matcher-no-matches = Aucune correspondance trouvée

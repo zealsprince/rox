@@ -4558,6 +4558,7 @@ lyrics-matcher-match-count = { $count ->
 }
 lyrics-matcher-no-query = 这首曲目没有艺术家和标题，没法拿去匹配
 lyrics-matcher-pick-preview = 选一个匹配来预览
+lyrics-matcher-raw = 原始文本
 lyrics-matcher-search-failed = 搜索失败：{ $error }
 lyrics-matcher-searching = 正在搜索
 lyrics-matcher-no-matches = 没找到匹配

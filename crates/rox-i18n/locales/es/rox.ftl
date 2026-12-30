@@ -4789,6 +4789,7 @@ lyrics-matcher-match-count = { $count ->
 }
 lyrics-matcher-no-query = Esta pista no tiene artista ni título con los que buscar
 lyrics-matcher-pick-preview = Elige una coincidencia para verla
+lyrics-matcher-raw = Texto sin procesar
 lyrics-matcher-search-failed = Falló la búsqueda: { $error }
 lyrics-matcher-searching = Buscando
 lyrics-matcher-no-matches = No se encontraron coincidencias

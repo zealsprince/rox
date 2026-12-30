@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, Entity, ScrollHandle, SharedString, Subscription, Task,
-    Window, div, prelude::*, px, size,
+    AnyElement, App, Bounds, Context, Div, Entity, MouseButton, MouseDownEvent, ScrollHandle,
+    SharedString, Subscription, Task, Window, div, prelude::*, px, size,
 };
 use gpui_component::Sizable as _;
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -16,6 +16,7 @@ use rox_net::providers::{LyricsCandidate, LyricsTiming, TrackQuery};
 use rox_panel_api::panel::AppState;
 use rox_panel_kit::PlaceholderKey as _;
 use rox_panel_kit::ui::{self as settings_ui, SECTION_GAP, footer_buttons, section, window_footer};
+use rox_panels::lyrics::{LyricsConfig, LyricsPanel};
 use rox_services::backdrop::{NowPlayingArt, WindowBackdrop};
 use rox_services::catalog::Library;
 use rox_services::lyrics::{
@@ -63,6 +64,13 @@ struct LyricsMatch {
     selected: Option<usize>,
     saving: bool,
     error: Option<SharedString>,
+    /// A Lyrics panel on the playing track, shown while that's the track being matched. It
+    /// draws the picked match in place of the saved sheet, so the match follows the song.
+    sheet: Entity<LyricsPanel>,
+    /// The picked match as words alone, for a track that isn't playing.
+    words: Vec<SharedString>,
+    /// Shows the match as the file would hold it, stamps and headers included.
+    raw: bool,
     preview_scroll: ScrollHandle,
     now_art: Entity<NowPlayingArt>,
     backdrop: WindowBackdrop,
@@ -121,6 +129,8 @@ impl LyricsMatch {
             }
         });
 
+        let sheet = cx.new(|cx| LyricsPanel::new(state.clone(), LyricsConfig::default(), cx));
+
         let mut this = LyricsMatch {
             library: state.library,
             player: state.player,
@@ -137,6 +147,9 @@ impl LyricsMatch {
             selected: None,
             saving: false,
             error: None,
+            sheet,
+            words: Vec::new(),
+            raw: false,
             preview_scroll: ScrollHandle::new(),
             now_art: state.now_art,
             backdrop: WindowBackdrop::default(),
@@ -176,8 +189,7 @@ impl LyricsMatch {
 
     fn search_soon(&mut self, debounce: bool, cx: &mut Context<Self>) {
         let query = self.query(cx);
-        self.selected = None;
-        self.preview_scroll.set_offset(Default::default());
+        self.pick(None, cx);
 
         if self.plugin.is_none() && (query.artist.is_empty() || query.title.is_empty()) {
             self.search_task = None;
@@ -212,24 +224,42 @@ impl LyricsMatch {
 
             this.update(cx, |this, cx| {
                 this.mine = Some(mine.clone());
-                this.fill(merge(mine, online));
+                this.fill(merge(mine, online), cx);
                 cx.notify();
             })
             .ok();
         }));
     }
 
-    fn fill(&mut self, result: Result<Vec<LyricsCandidate>, String>) {
+    fn fill(&mut self, result: Result<Vec<LyricsCandidate>, String>, cx: &mut Context<Self>) {
         match result {
             Ok(found) => {
-                self.selected = (!found.is_empty()).then_some(0);
+                let first = (!found.is_empty()).then_some(0);
                 self.phase = Phase::Ready(found);
+                self.pick(first, cx);
             }
             Err(e) => {
                 log::warn!("lyrics search: {e}");
                 self.phase = Phase::Failed(rox_i18n::t!("lyrics-matcher-search-failed", error = e));
             }
         }
+    }
+
+    /// Selects a match and hands its text to the preview.
+    fn pick(&mut self, ix: Option<usize>, cx: &mut Context<Self>) {
+        self.selected = ix;
+        self.preview_scroll.set_offset(Default::default());
+
+        let text = match (&self.phase, ix) {
+            (Phase::Ready(found), Some(ix)) => found.get(ix).map(|c| c.text.clone()),
+            _ => None,
+        };
+        self.words = text.as_ref().map_or_else(Vec::new, |text| words_of(text));
+
+        let subject = self.subject.clone();
+        self.sheet.update(cx, |sheet, cx| {
+            sheet.set_preview(&subject, text.as_deref(), cx)
+        });
     }
 
     fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -337,8 +367,7 @@ impl LyricsMatch {
                     .cursor_pointer()
                     .hover(|d| d.bg(palette::bg_menu_hover()))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.selected = Some(ix);
-                        this.preview_scroll.set_offset(Default::default());
+                        this.pick(Some(ix), cx);
                         cx.notify();
                     }))
                     .child(
@@ -393,7 +422,7 @@ impl LyricsMatch {
         body
     }
 
-    fn preview_rows(&self, text: &str, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn raw_rows(&self, text: &str, cx: &mut Context<Self>) -> Vec<AnyElement> {
         text.lines()
             .zip(row_times(text))
             .enumerate()
@@ -421,16 +450,34 @@ impl LyricsMatch {
             .selected
             .and_then(|ix| found.get(ix))
             .map(|c| c.text.clone());
-        let body = match text {
-            Some(text) => div()
+        let scrolling = || {
+            div()
                 .id("lyrics-preview")
                 .size_full()
                 .overflow_y_scroll()
                 .track_scroll(&self.preview_scroll)
                 .p(tokens::SPACE_MD)
                 .text_color(palette::text())
-                .children(self.preview_rows(&text, cx))
+        };
+        let body = match text {
+            Some(text) if self.raw => scrolling()
+                .children(self.raw_rows(&text, cx))
                 .into_any_element(),
+
+            // The panel is on the playing track, so it only stands in while that's this one.
+            Some(_) if self.playing => div()
+                .size_full()
+                .child(self.sheet.clone())
+                .into_any_element(),
+
+            Some(_) => scrolling()
+                .text_center()
+                .children(self.words.iter().map(|row| match row.is_empty() {
+                    true => div().h(px(10.)),
+                    false => div().child(row.clone()),
+                }))
+                .into_any_element(),
+
             None => div()
                 .size_full()
                 .flex()
@@ -449,6 +496,32 @@ impl LyricsMatch {
             .bg(palette::bg_root())
             .overflow_hidden()
             .child(body)
+    }
+
+    fn raw_switch(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        div()
+            .id("lyrics-preview-raw")
+            .flex()
+            .flex_row()
+            .flex_none()
+            .items_center()
+            .gap(tokens::SPACE_XS)
+            .text_xs()
+            .cursor_pointer()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                    this.raw = !this.raw;
+                    this.preview_scroll.set_offset(Default::default());
+                    cx.notify();
+                }),
+            )
+            .child(settings_ui::checkbox(self.raw))
+            .child(
+                div()
+                    .text_color(palette::text_muted())
+                    .child(rox_i18n::t!("lyrics-matcher-raw")),
+            )
     }
 
     fn blocker(&self) -> Option<SharedString> {
@@ -507,12 +580,20 @@ impl Render for LyricsMatch {
         let count = match &self.phase {
             Phase::Ready(found) if !found.is_empty() => Some(
                 div()
-                    .text_xs()
-                    .text_color(palette::text())
-                    .child(rox_i18n::t!(
-                        "lyrics-matcher-match-count",
-                        count = found.len() as u64
-                    ))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(tokens::SPACE_MD)
+                    .child(self.raw_switch(cx))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(palette::text())
+                            .child(rox_i18n::t!(
+                                "lyrics-matcher-match-count",
+                                count = found.len() as u64
+                            )),
+                    )
                     .into_any_element(),
             ),
             _ => None,
@@ -600,6 +681,15 @@ fn row_times(text: &str) -> Vec<Option<f64>> {
     times
 }
 
+/// A sheet's words, one row each, with an empty row between verses.
+fn words_of(text: &str) -> Vec<SharedString> {
+    lyrics::Lyrics::from_text(text.to_string(), lyrics::Source::Tag)
+        .plain()
+        .lines()
+        .map(|row| SharedString::from(row.trim().to_string()))
+        .collect()
+}
+
 fn search_online(query: &TrackQuery) -> Result<Vec<LyricsCandidate>, String> {
     match query.artist.is_empty() || query.title.is_empty() {
         true => Ok(Vec::new()),
@@ -643,6 +733,14 @@ mod tests {
         let text = "[01:00.00][00:20.00]Chorus\n[00:40.00]Verse";
 
         assert_eq!(row_times(text), [Some(20.0), Some(40.0)]);
+    }
+
+    #[test]
+    fn the_words_come_without_stamps_or_headers() {
+        let text = "[ar:Someone]\n[00:12.50]<00:12.50>First <00:13.00>line\n\n[00:15.00]Second";
+
+        assert_eq!(words_of(text), ["First line", "", "Second"]);
+        assert_eq!(words_of("Just\nwords"), ["Just", "words"]);
     }
 
     #[test]

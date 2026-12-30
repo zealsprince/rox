@@ -4765,6 +4765,7 @@ lyrics-matcher-match-count = { $count ->
 }
 lyrics-matcher-no-query = This track has no artist and title to match on
 lyrics-matcher-pick-preview = Pick a match to preview
+lyrics-matcher-raw = Raw Text
 lyrics-matcher-search-failed = Search failed: { $error }
 lyrics-matcher-searching = Searching
 lyrics-matcher-no-matches = No matches found

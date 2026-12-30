@@ -772,6 +772,8 @@
                                   "flag": false,
                                   "stats": false,
                                   "tags": false,
+                                  "limit_bio": true,
+                                  "bio_height": 180.0,
                                   "top_tracks": false,
                                   "similar": false,
                                   "hide_empty": true
@@ -1606,7 +1608,7 @@
     "author": "zealsprince",
     "description": "A rail of views on the left, the playing track along the bottom, and a column on the right for the cover, the lyrics or the queue. Deep green, with each cover tinting the surfaces and the accent toward its own colour.",
     "created": "2026-12-14",
-    "updated": "2026-12-27"
+    "updated": "2026-12-30"
   },
   "appearance": {
     "surface_opacity": 1.0,

@@ -1433,6 +1433,19 @@
           "af469c84d75db71a824804d3b7d4150b4676d3b02459f86e225351cd069b8c19"
         ]
       ]
+    },
+    {
+      "print": "e1afb0b65ad33d8427dcd013a1b33935b54751e57a8602d1614454abccf32755",
+      "layouts": [
+        [
+          "Evergreen",
+          "3bb3b7f0307b55f631ca00802c01def7021a2bc36f122b697663b6334b7796b3"
+        ],
+        [
+          "Evergreen Mini",
+          "af469c84d75db71a824804d3b7d4150b4676d3b02459f86e225351cd069b8c19"
+        ]
+      ]
     }
   ],
   "Foobar": [

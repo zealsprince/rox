@@ -252,7 +252,8 @@ pub struct BiographyPanel {
     picker: Picker,
     menu_row: Option<Result<i64, Unheld>>,
     scroll: ScrollHandle,
-    bio_scroll: ScrollHandle,
+    /// Reads the shortened box's height. The box itself never scrolls.
+    bio_box: ScrollHandle,
     /// The artist whose text is in the box. A new artist starts collapsed, at the top.
     bio_key: String,
     bio_expanded: bool,
@@ -352,7 +353,7 @@ impl BiographyPanel {
             picker: Picker::default(),
             menu_row: None,
             scroll: ScrollHandle::default(),
-            bio_scroll: ScrollHandle::default(),
+            bio_box: ScrollHandle::default(),
             bio_key: String::new(),
             bio_expanded: false,
             bio_overflows: false,
@@ -645,14 +646,12 @@ impl BiographyPanel {
             self.bio_expanded = false;
             self.bio_overflows = false;
             self.bio_text_h = None;
-            self.bio_scroll.set_offset(point(px(0.), px(0.)));
         }
         let height = px(self.config.bio_height.clamp(BIO_H_MIN, BIO_H_MAX));
         let expanded = self.bio_expanded;
         let fill = self.config.bio_fill && !expanded;
         let entity = cx.entity();
-        let scroll = self.bio_scroll.clone();
-        let measured = self.bio_scroll.clone();
+        let measured = self.bio_box.clone();
         // An expanded box grows with its text, so check whether the sheet still scrolls
         // instead.
         let sheet = (self.config.bio_fill && expanded).then(|| self.scroll.clone());
@@ -660,19 +659,12 @@ impl BiographyPanel {
             .id("biography-bio-box")
             .w_full()
             .when(fill, |d| d.absolute().inset_0())
+            // A shortened box clips its text and leaves the wheel to the sheet. Show More is
+            // the only way to the rest.
             .when(!expanded, |d| {
                 d.when(!fill, |d| d.max_h(height))
-                    .overflow_y_scroll()
-                    .track_scroll(&self.bio_scroll)
-                    // The sheet scrolls too, so keep the wheel here until the box reaches its
-                    // end.
-                    .on_scroll_wheel(move |event, window, cx| {
-                        let delta = event.delta.pixel_delta(window.line_height()).y;
-                        let max = scroll.max_offset().height;
-                        if keeps_wheel(scroll.offset().y, delta, max) {
-                            cx.stop_propagation();
-                        }
-                    })
+                    .overflow_hidden()
+                    .track_scroll(&self.bio_box)
             })
             .child(
                 div()
@@ -718,14 +710,12 @@ impl BiographyPanel {
         // the text, so skip it over an image or see-through surface, where it shows as a solid
         // band.
         let fades = !over_image && palette::surfaces_opaque();
-        let max = self.bio_scroll.max_offset().height;
-        let at_end = at_end(self.bio_scroll.offset().y, max);
         let base = palette::bg_root();
         let holder = holder
             .mt(tokens::SPACE_XS)
             .text_color(palette::text())
             .child(text_box)
-            .when(fades && overflows && !expanded && !at_end, |d| {
+            .when(fades && overflows && !expanded, |d| {
                 d.child(
                     div()
                         .absolute()
@@ -741,14 +731,6 @@ impl BiographyPanel {
                             linear_color_stop(scrim(base, 0), 1.0),
                         )),
                 )
-            })
-            .when(overflows && !expanded, |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .child(Scrollbar::vertical(&self.bio_scroll)),
-                )
             });
         // Add both directly to the sheet's column, so a filling box can take its spare height.
         content.child(holder).when(overflows, |d| {
@@ -757,26 +739,19 @@ impl BiographyPanel {
             } else {
                 (rox_i18n::t!("biography-show-more"), icons::CHEVRON_DOWN)
             };
-            // Hide the button once the box is scrolled to its end. It keeps its space, so
-            // nothing moves under the pointer.
             d.child(
-                div()
-                    .flex()
-                    .justify_center()
-                    .when(!expanded && at_end, |d| d.invisible())
-                    .child(
-                        settings_ui::small_button(
-                            label,
-                            icon,
-                            false,
-                            cx.listener(|this, _, _, cx| {
-                                this.bio_expanded = !this.bio_expanded;
-                                this.bio_scroll.set_offset(point(px(0.), px(0.)));
-                                cx.notify();
-                            }),
-                        )
-                        .keyed("biography-bio-more"),
-                    ),
+                div().flex().justify_center().child(
+                    settings_ui::small_button(
+                        label,
+                        icon,
+                        false,
+                        cx.listener(|this, _, _, cx| {
+                            this.bio_expanded = !this.bio_expanded;
+                            cx.notify();
+                        }),
+                    )
+                    .keyed("biography-bio-more"),
+                ),
             )
         })
     }
@@ -2320,18 +2295,6 @@ fn fill_box(floor: Pixels, text: Option<Pixels>) -> Div {
     holder
 }
 
-/// Whether the box should consume a wheel step. gpui has already added the step to `offset` and
-/// only clamps it at the next paint.
-fn keeps_wheel(offset: Pixels, delta: Pixels, max: Pixels) -> bool {
-    let before = (offset - delta).clamp(-max, px(0.));
-    max > px(0.) && ((delta > px(0.) && before < px(0.)) || (delta < px(0.) && before > -max))
-}
-
-/// Whether the box is scrolled to its end. Text that doesn't scroll has no end to reach.
-fn at_end(offset: Pixels, max: Pixels) -> bool {
-    max > px(0.) && -offset >= max - px(0.5)
-}
-
 /// Whether the sheet shows everything in it without scrolling.
 fn sheet_fits(sheet: &ScrollHandle) -> bool {
     sheet.max_offset().height <= px(0.5)
@@ -2795,32 +2758,6 @@ mod tests {
         assert!(years_active(&profile).is_some());
     }
 
-    #[test]
-    fn the_wheel_leaves_the_biography_box_at_its_ends() {
-        let max = px(100.);
-        // In the middle both directions scroll the box.
-        assert!(keeps_wheel(px(-30.), px(20.), max));
-        assert!(keeps_wheel(px(-70.), px(-20.), max));
-        // At the top or the bottom the step past it goes to the panel.
-        assert!(!keeps_wheel(px(20.), px(20.), max));
-        assert!(!keeps_wheel(px(-120.), px(-20.), max));
-        // Text that fits never holds the wheel.
-        assert!(!keeps_wheel(px(-20.), px(-20.), px(0.)));
-    }
-
-    #[test]
-    fn the_biography_box_knows_its_end() {
-        let max = px(100.);
-        assert!(!at_end(px(0.), max));
-        assert!(!at_end(px(-50.), max));
-        assert!(at_end(px(-100.), max));
-        // A fraction short, or a step gpui hasn't clamped yet, is still the end.
-        assert!(at_end(px(-99.6), max));
-        assert!(at_end(px(-120.), max));
-        // Text that doesn't scroll keeps its button.
-        assert!(!at_end(px(0.), px(0.)));
-    }
-
     /// Mimics the sheet's layout: a filling box, or an expanded one, followed by one row.
     struct Sheet {
         above: f32,
@@ -2863,7 +2800,7 @@ mod tests {
                                                     .id("box")
                                                     .absolute()
                                                     .inset_0()
-                                                    .overflow_y_scroll()
+                                                    .overflow_hidden()
                                                     .track_scroll(&self.holder)
                                                     .child(div().h(px(self.text))),
                                             ),

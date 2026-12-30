@@ -4,10 +4,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, MouseButton, MouseDownEvent,
-    ObjectFit, Rgba, ScrollHandle, SharedString, Stateful, Subscription, WeakEntity, Window, div,
-    img, linear_color_stop, linear_gradient, point, prelude::*, px, svg,
+    ObjectFit, Pixels, Rgba, ScrollHandle, SharedString, Stateful, Subscription, WeakEntity,
+    Window, div, img, linear_color_stop, linear_gradient, point, prelude::*, px, svg,
 };
-use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_component::scroll::Scrollbar;
 use gpui_component::text::{TextView, TextViewStyle};
@@ -46,6 +45,14 @@ const HEADER_ARROW: f32 = 28.;
 
 const OVERLAY_SCRIM_H: f32 = 56.;
 
+const BIO_H_DEFAULT: f32 = 240.;
+const BIO_H_MIN: f32 = 60.;
+const BIO_H_MAX: f32 = 4000.;
+const BIO_FADE_H: f32 = 40.;
+/// Where the height sliders end. A typed value can go higher, up to the setting's maximum.
+const BIO_H_SLIDER_MAX: f32 = 1000.;
+const HEADER_H_SLIDER_MAX: f32 = 1000.;
+
 const BACKGROUND_OPACITY_DEFAULT: f32 = 40.;
 
 const HEADER_FADE_SECS: f32 = 0.8;
@@ -82,6 +89,15 @@ pub struct BiographyConfig {
     pub flag: bool,
     pub stats: bool,
     pub tags: bool,
+    /// Caps a long biography at `bio_height`, with a button that shows the rest.
+    #[serde(skip_serializing_if = "is_false")]
+    pub limit_bio: bool,
+    #[serde(skip_serializing_if = "is_default_bio_height")]
+    pub bio_height: f32,
+    /// Sizes the biography box to the panel's spare height, at least `bio_height`. Overrides
+    /// `limit_bio`.
+    #[serde(skip_serializing_if = "is_false")]
+    pub bio_fill: bool,
     pub top_tracks: bool,
     pub top_tracks_count: usize,
     pub similar: bool,
@@ -93,6 +109,10 @@ pub struct BiographyConfig {
 
 fn is_false(flag: &bool) -> bool {
     !*flag
+}
+
+fn is_default_bio_height(height: &f32) -> bool {
+    *height == BIO_H_DEFAULT
 }
 
 impl Default for BiographyConfig {
@@ -117,6 +137,9 @@ impl Default for BiographyConfig {
             flag: true,
             stats: true,
             tags: true,
+            limit_bio: false,
+            bio_height: BIO_H_DEFAULT,
+            bio_fill: false,
             top_tracks: true,
             top_tracks_count: 5,
             similar: true,
@@ -229,10 +252,19 @@ pub struct BiographyPanel {
     picker: Picker,
     menu_row: Option<Result<i64, Unheld>>,
     scroll: ScrollHandle,
+    bio_scroll: ScrollHandle,
+    /// The artist whose text is in the box. A new artist starts collapsed, at the top.
+    bio_key: String,
+    bio_expanded: bool,
+    /// Whether the text was taller than the box at the last paint.
+    bio_overflows: bool,
+    /// The text's height at the last paint. A filling box never grows past it.
+    bio_text_h: Option<Pixels>,
     focus: FocusHandle,
     opacity_scrub: ScrubState,
     value_edit: panel::ValueEdit,
-    height_input: Option<(Entity<InputState>, Subscription)>,
+    header_height_scrub: ScrubState,
+    bio_height_scrub: ScrubState,
     tab_panel: Option<WeakEntity<TabPanel>>,
     _player_changed: Subscription,
     _selection_changed: Subscription,
@@ -320,10 +352,16 @@ impl BiographyPanel {
             picker: Picker::default(),
             menu_row: None,
             scroll: ScrollHandle::default(),
+            bio_scroll: ScrollHandle::default(),
+            bio_key: String::new(),
+            bio_expanded: false,
+            bio_overflows: false,
+            bio_text_h: None,
             focus: cx.focus_handle().tab_stop(true),
             opacity_scrub: ScrubState::default(),
             value_edit: panel::ValueEdit::default(),
-            height_input: None,
+            header_height_scrub: ScrubState::default(),
+            bio_height_scrub: ScrubState::default(),
             tab_panel: None,
             _player_changed,
             _selection_changed,
@@ -574,24 +612,173 @@ impl BiographyPanel {
         cx.notify();
     }
 
-    fn height_input(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
-        if let Some((input, _)) = &self.height_input {
-            return input.clone();
+    /// The `bio_height` slider, shared by the fill and limit rows.
+    fn bio_height_slider(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        settings_ui::scalar(
+            &self.bio_height_scrub,
+            &self.value_edit,
+            self.config.bio_height,
+            settings_ui::span(BIO_H_MIN, BIO_H_SLIDER_MAX, "px").typed_to(BIO_H_MAX),
+            |this: &mut Self, value, cx| {
+                this.config.bio_height = value.round().clamp(BIO_H_MIN, BIO_H_MAX);
+                cx.notify();
+            },
+            cx,
+        )
+    }
+
+    /// The biography text, in full or in a shortened box with a Show More button.
+    fn bio(
+        &mut self,
+        content: Div,
+        key: &str,
+        text: TextView,
+        over_image: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let block = div().mt(tokens::SPACE_XS).text_color(palette::text());
+        if !self.config.limit_bio && !self.config.bio_fill {
+            return content.child(block.child(text));
         }
-        let current = format!("{}", self.config.header_height.round() as i64);
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(current));
-        let events = cx.subscribe(&input, |this: &mut Self, input, event: &InputEvent, cx| {
-            if !matches!(event, InputEvent::Change) {
-                return;
-            }
-            let Ok(value) = input.read(cx).value().trim().parse::<f32>() else {
-                return;
+        if self.bio_key != key {
+            self.bio_key = key.to_string();
+            self.bio_expanded = false;
+            self.bio_overflows = false;
+            self.bio_text_h = None;
+            self.bio_scroll.set_offset(point(px(0.), px(0.)));
+        }
+        let height = px(self.config.bio_height.clamp(BIO_H_MIN, BIO_H_MAX));
+        let expanded = self.bio_expanded;
+        let fill = self.config.bio_fill && !expanded;
+        let entity = cx.entity();
+        let scroll = self.bio_scroll.clone();
+        let measured = self.bio_scroll.clone();
+        // An expanded box grows with its text, so check whether the sheet still scrolls
+        // instead.
+        let sheet = (self.config.bio_fill && expanded).then(|| self.scroll.clone());
+        let text_box = div()
+            .id("biography-bio-box")
+            .w_full()
+            .when(fill, |d| d.absolute().inset_0())
+            .when(!expanded, |d| {
+                d.when(!fill, |d| d.max_h(height))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.bio_scroll)
+                    // The sheet scrolls too, so keep the wheel here until the box reaches its
+                    // end.
+                    .on_scroll_wheel(move |event, window, cx| {
+                        let delta = event.delta.pixel_delta(window.line_height()).y;
+                        let max = scroll.max_offset().height;
+                        if keeps_wheel(scroll.offset().y, delta, max) {
+                            cx.stop_propagation();
+                        }
+                    })
+            })
+            .child(
+                div()
+                    .on_children_prepainted(move |bounds, _, cx| {
+                        let Some(text) = bounds.first() else { return };
+                        let text_h = text.size.height;
+                        // A filling box's height comes from layout, not the setting.
+                        let box_h = if fill {
+                            measured.bounds().size.height
+                        } else {
+                            height
+                        };
+                        let overflows = text_h > box_h + px(0.5);
+                        let entity = entity.clone();
+                        let sheet = sheet.clone();
+                        cx.defer(move |cx| {
+                            entity.update(cx, |this, cx| {
+                                // If the panel now fits all the text, there's nothing to
+                                // collapse, so reset to hide the button.
+                                if sheet.is_some_and(|sheet| sheet_fits(&sheet)) {
+                                    this.bio_expanded = false;
+                                    cx.notify();
+                                }
+                                if this.bio_overflows != overflows
+                                    || this.bio_text_h != Some(text_h)
+                                {
+                                    this.bio_overflows = overflows;
+                                    this.bio_text_h = Some(text_h);
+                                    cx.notify();
+                                }
+                            });
+                        });
+                    })
+                    .child(text),
+            );
+        let overflows = self.bio_overflows;
+        let holder = if fill {
+            fill_box(height, self.bio_text_h)
+        } else {
+            div().relative()
+        };
+        // Fade the last lines while there's more below. The fade is panel color painted over
+        // the text, so skip it over an image or see-through surface, where it shows as a solid
+        // band.
+        let fades = !over_image && palette::surfaces_opaque();
+        let max = self.bio_scroll.max_offset().height;
+        let at_end = at_end(self.bio_scroll.offset().y, max);
+        let base = palette::bg_root();
+        let holder = holder
+            .mt(tokens::SPACE_XS)
+            .text_color(palette::text())
+            .child(text_box)
+            .when(fades && overflows && !expanded && !at_end, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        // Overlap by a pixel: the box height can be fractional, and rounding
+                        // can leave a line of text uncovered.
+                        .bottom(px(-1.))
+                        .h(px(BIO_FADE_H + 1.))
+                        .bg(linear_gradient(
+                            0.0,
+                            linear_color_stop(base, 0.0),
+                            linear_color_stop(scrim(base, 0), 1.0),
+                        )),
+                )
+            })
+            .when(overflows && !expanded, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .child(Scrollbar::vertical(&self.bio_scroll)),
+                )
+            });
+        // Add both directly to the sheet's column, so a filling box can take its spare height.
+        content.child(holder).when(overflows, |d| {
+            let (label, icon) = if expanded {
+                (rox_i18n::t!("biography-show-less"), icons::CHEVRON_UP)
+            } else {
+                (rox_i18n::t!("biography-show-more"), icons::CHEVRON_DOWN)
             };
-            this.config.header_height = value.clamp(HEADER_H_MIN, HEADER_H_MAX);
-            cx.notify();
-        });
-        self.height_input = Some((input.clone(), events));
-        input
+            // Hide the button once the box is scrolled to its end. It keeps its space, so
+            // nothing moves under the pointer.
+            d.child(
+                div()
+                    .flex()
+                    .justify_center()
+                    .when(!expanded && at_end, |d| d.invisible())
+                    .child(
+                        settings_ui::small_button(
+                            label,
+                            icon,
+                            false,
+                            cx.listener(|this, _, _, cx| {
+                                this.bio_expanded = !this.bio_expanded;
+                                this.bio_scroll.set_offset(point(px(0.), px(0.)));
+                                cx.notify();
+                            }),
+                        )
+                        .keyed("biography-bio-more"),
+                    ),
+            )
+        })
     }
 
     fn matches_for(
@@ -875,10 +1062,11 @@ impl PanelSettings for BiographyPanel {
         &mut self,
         _page: &'static str,
         q: &Query,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PageBody {
-        let height_input = self.height_input(window, cx);
+        let limit_bio = self.config.limit_bio;
+        let bio_fill = self.config.bio_fill;
 
         fn flag<'a>(
             rows: Rows<'a>,
@@ -1012,18 +1200,19 @@ impl PanelSettings for BiographyPanel {
                 rows.keyed(
                     "biography-header-height",
                     &["size", "px"],
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(tokens::SPACE_XS)
-                        .child(div().w(px(72.)).child(Input::new(&height_input).small()))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(palette::text_muted())
-                                .child("px"),
-                        ),
+                    settings_ui::scalar(
+                        &self.header_height_scrub,
+                        &self.value_edit,
+                        self.config.header_height,
+                        settings_ui::span(HEADER_H_MIN, HEADER_H_SLIDER_MAX, "px")
+                            .typed_to(HEADER_H_MAX),
+                        |this: &mut Self, value, cx| {
+                            this.config.header_height =
+                                value.round().clamp(HEADER_H_MIN, HEADER_H_MAX);
+                            cx.notify();
+                        },
+                        cx,
+                    ),
                 )
             });
 
@@ -1130,6 +1319,45 @@ impl PanelSettings for BiographyPanel {
                 |c, on| c.tags = on,
                 cx,
             );
+
+            let rows = flag(
+                rows,
+                "biography-bio-fill",
+                bio_fill,
+                |c, on| c.bio_fill = on,
+                cx,
+            );
+
+            let rows = rows.when(bio_fill, |rows| {
+                rows.keyed(
+                    "biography-min-height",
+                    &["size", "px"],
+                    self.bio_height_slider(cx),
+                )
+            });
+
+            let rows = rows.when(!bio_fill, |rows| {
+                let slider = limit_bio.then(|| self.bio_height_slider(cx));
+                rows.keyed(
+                    "biography-limit-bio",
+                    &["size", "px"],
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(tokens::SPACE_SM)
+                        .children(slider)
+                        .child(panel::toggle(
+                            limit_bio,
+                            |this: &mut Self, on, cx| {
+                                this.config.limit_bio = on;
+                                cx.notify();
+                            },
+                            cx,
+                        )),
+                )
+            });
+
             let rows = flag(
                 rows,
                 "biography-top-tracks",
@@ -1647,7 +1875,13 @@ impl BiographyPanel {
         cx: &mut Context<Self>,
     ) -> Div {
         let info = &artist.info;
-        let mut column = div().flex().flex_col().w_full();
+        let fill = self.config.bio_fill;
+        // While filling, stretch to the panel's height so the box has spare room to take.
+        let mut column = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .when(fill, |d| d.flex_grow().flex_shrink_0());
         let header = self.header(artist, window, cx);
         let overlaid = header.is_some() && self.config.header_overlay;
         if let Some(header) = header {
@@ -1657,6 +1891,7 @@ impl BiographyPanel {
             .flex()
             .flex_col()
             .w_full()
+            .when(fill, |d| d.flex_grow())
             .p(tokens::SPACE_MD)
             .gap(tokens::SPACE_SM);
         if !overlaid {
@@ -1708,21 +1943,16 @@ impl BiographyPanel {
                 info.links.as_deref().unwrap_or(&[]),
                 bio_link_opens,
             );
-            content = content.child(
-                div()
-                    .mt(tokens::SPACE_XS)
-                    .text_color(palette::text())
-                    .child(
-                        TextView::markdown(
-                            SharedString::from(format!("biography-bio-{key}")),
-                            markdown,
-                            window,
-                            cx,
-                        )
-                        .selectable(true)
-                        .style(TextViewStyle::default().paragraph_gap(gpui::rems(0.5))),
-                    ),
-            );
+            let text = TextView::markdown(
+                SharedString::from(format!("biography-bio-{key}")),
+                markdown,
+                window,
+                cx,
+            )
+            .selectable(true)
+            .style(TextViewStyle::default().paragraph_gap(gpui::rems(0.5)));
+            let over_image = self.config.background && artist.background.is_some();
+            content = self.bio(content, key, text, over_image, cx);
         }
         if let Some(list) = self.top_tracks(artist, key, cx) {
             content = content.child(list);
@@ -1790,6 +2020,7 @@ impl BiographyPanel {
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
+            .when(fill, |d| d.flex().flex_col())
             .child(column.child(content));
 
         let mut root = div().flex_1().min_h_0().w_full().relative();
@@ -2076,6 +2307,34 @@ impl BiographyPanel {
         }
         chip
     }
+}
+
+/// A box that takes the column's spare height, from `floor` up to the text's height. Position
+/// its content absolutely so it doesn't set the size.
+fn fill_box(floor: Pixels, text: Option<Pixels>) -> Div {
+    let floor = text.map_or(floor, |text| floor.min(text));
+    let mut holder = div().relative().flex_grow().flex_basis(px(0.)).min_h(floor);
+    if let Some(text) = text {
+        holder = holder.max_h(text);
+    }
+    holder
+}
+
+/// Whether the box should consume a wheel step. gpui has already added the step to `offset` and
+/// only clamps it at the next paint.
+fn keeps_wheel(offset: Pixels, delta: Pixels, max: Pixels) -> bool {
+    let before = (offset - delta).clamp(-max, px(0.));
+    max > px(0.) && ((delta > px(0.) && before < px(0.)) || (delta < px(0.) && before > -max))
+}
+
+/// Whether the box is scrolled to its end. Text that doesn't scroll has no end to reach.
+fn at_end(offset: Pixels, max: Pixels) -> bool {
+    max > px(0.) && -offset >= max - px(0.5)
+}
+
+/// Whether the sheet shows everything in it without scrolling.
+fn sheet_fits(sheet: &ScrollHandle) -> bool {
+    sheet.max_offset().height <= px(0.5)
 }
 
 /// The text view opens links straight through the platform, past `rox_core::desktop`,
@@ -2534,6 +2793,155 @@ mod tests {
         assert!(years_active(&profile).is_none());
         profile.ended = Some(2020);
         assert!(years_active(&profile).is_some());
+    }
+
+    #[test]
+    fn the_wheel_leaves_the_biography_box_at_its_ends() {
+        let max = px(100.);
+        // In the middle both directions scroll the box.
+        assert!(keeps_wheel(px(-30.), px(20.), max));
+        assert!(keeps_wheel(px(-70.), px(-20.), max));
+        // At the top or the bottom the step past it goes to the panel.
+        assert!(!keeps_wheel(px(20.), px(20.), max));
+        assert!(!keeps_wheel(px(-120.), px(-20.), max));
+        // Text that fits never holds the wheel.
+        assert!(!keeps_wheel(px(-20.), px(-20.), px(0.)));
+    }
+
+    #[test]
+    fn the_biography_box_knows_its_end() {
+        let max = px(100.);
+        assert!(!at_end(px(0.), max));
+        assert!(!at_end(px(-50.), max));
+        assert!(at_end(px(-100.), max));
+        // A fraction short, or a step gpui hasn't clamped yet, is still the end.
+        assert!(at_end(px(-99.6), max));
+        assert!(at_end(px(-120.), max));
+        // Text that doesn't scroll keeps its button.
+        assert!(!at_end(px(0.), px(0.)));
+    }
+
+    /// Mimics the sheet's layout: a filling box, or an expanded one, followed by one row.
+    struct Sheet {
+        above: f32,
+        text: f32,
+        expanded: bool,
+        sheet: ScrollHandle,
+        holder: ScrollHandle,
+        below: ScrollHandle,
+    }
+
+    impl Render for Sheet {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().w(px(400.)).h(px(600.)).child(
+                div()
+                    .id("sheet")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.sheet)
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .w_full()
+                            .flex_grow()
+                            .flex_shrink_0()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .w_full()
+                                    .flex_grow()
+                                    .child(div().h(px(self.above)))
+                                    .when(self.expanded, |d| d.child(div().h(px(self.text))))
+                                    .when(!self.expanded, |d| {
+                                        d.child(
+                                            fill_box(px(100.), Some(px(self.text))).child(
+                                                div()
+                                                    .id("box")
+                                                    .absolute()
+                                                    .inset_0()
+                                                    .overflow_y_scroll()
+                                                    .track_scroll(&self.holder)
+                                                    .child(div().h(px(self.text))),
+                                            ),
+                                        )
+                                    })
+                                    .child(
+                                        div()
+                                            .id("below")
+                                            .h(px(50.))
+                                            .overflow_y_scroll()
+                                            .track_scroll(&self.below),
+                                    ),
+                            ),
+                    ),
+            )
+        }
+    }
+
+    /// Returns the box height and the next row's top, in a 600px panel.
+    fn filled(cx: &mut gpui::TestAppContext, above: f32, text: f32) -> (Pixels, Pixels) {
+        let holder = ScrollHandle::default();
+        let below = ScrollHandle::default();
+        let (_, cx) = cx.add_window_view(|_, _| Sheet {
+            above,
+            text,
+            expanded: false,
+            sheet: ScrollHandle::default(),
+            holder: holder.clone(),
+            below: below.clone(),
+        });
+        cx.run_until_parked();
+        (holder.bounds().size.height, below.bounds().top())
+    }
+
+    #[gpui::test]
+    fn a_filling_box_takes_the_leftover_room(cx: &mut gpui::TestAppContext) {
+        // Long text fills the spare height, and the next row ends at the panel's bottom.
+        assert_eq!(filled(cx, 200., 2000.), (px(350.), px(550.)));
+        // With no spare room, the box stays at its minimum and the sheet scrolls.
+        assert_eq!(filled(cx, 580., 2000.), (px(100.), px(680.)));
+        // Short text leaves no gap, even when shorter than the minimum height.
+        assert_eq!(filled(cx, 200., 120.), (px(120.), px(320.)));
+        assert_eq!(filled(cx, 200., 40.), (px(40.), px(240.)));
+    }
+
+    /// Whether a 600px panel shows an expanded sheet whole.
+    fn expanded_fits(cx: &mut gpui::TestAppContext, above: f32, text: f32) -> bool {
+        let sheet = ScrollHandle::default();
+        let (_, cx) = cx.add_window_view(|_, _| Sheet {
+            above,
+            text,
+            expanded: true,
+            sheet: sheet.clone(),
+            holder: ScrollHandle::default(),
+            below: ScrollHandle::default(),
+        });
+        cx.run_until_parked();
+        sheet_fits(&sheet)
+    }
+
+    #[gpui::test]
+    fn an_expanded_box_is_only_collapsible_while_the_sheet_scrolls(cx: &mut gpui::TestAppContext) {
+        // The rows come to 200 + 300 + 50, inside the panel.
+        assert!(expanded_fits(cx, 200., 300.));
+        assert!(expanded_fits(cx, 200., 350.));
+        assert!(!expanded_fits(cx, 200., 351.));
+        assert!(!expanded_fits(cx, 200., 2000.));
+    }
+
+    #[test]
+    fn the_biography_limit_is_written_only_once_changed() {
+        let written = serde_json::to_value(BiographyConfig::default()).unwrap();
+        assert!(written.get("limit_bio").is_none());
+        assert!(written.get("bio_height").is_none());
+        assert!(written.get("bio_fill").is_none());
+        let loaded: BiographyConfig = serde_json::from_str("{}").unwrap();
+        assert!(!loaded.limit_bio);
+        assert_eq!(loaded.bio_height, BIO_H_DEFAULT);
     }
 
     #[test]

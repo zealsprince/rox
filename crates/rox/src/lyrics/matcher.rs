@@ -1,6 +1,6 @@
 use gpui::{
-    App, Bounds, Context, Div, Entity, ScrollHandle, SharedString, Subscription, Task, Window, div,
-    prelude::*, px, size,
+    AnyElement, App, Bounds, Context, Div, Entity, ScrollHandle, SharedString, Subscription, Task,
+    Window, div, prelude::*, px, size,
 };
 use gpui_component::Sizable as _;
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -18,8 +18,10 @@ use rox_panel_kit::PlaceholderKey as _;
 use rox_panel_kit::ui::{self as settings_ui, SECTION_GAP, footer_buttons, section, window_footer};
 use rox_services::backdrop::{NowPlayingArt, WindowBackdrop};
 use rox_services::catalog::Library;
-use rox_services::lyrics::{LyricsTarget, PluginLyrics, ask_own, save_target};
-use rox_services::player::fmt_time;
+use rox_services::lyrics::{
+    LyricsTarget, PluginLyrics, ask_own, playing_shared_subject, save_target,
+};
+use rox_services::player::{Player, fmt_time};
 
 const DEFAULT_SIZE: (f32, f32) = (720., 560.);
 
@@ -46,7 +48,10 @@ pub fn open(state: AppState, target: LyricsTarget, cx: &mut App) {
 
 struct LyricsMatch {
     library: Entity<Library>,
+    player: Entity<Player>,
     subject: Subject,
+    /// The track being matched is the one playing, so a timed line in the preview can seek it.
+    playing: bool,
     duration_ms: u32,
     base: TrackQuery,
     artist_input: Entity<InputState>,
@@ -63,6 +68,7 @@ struct LyricsMatch {
     backdrop: WindowBackdrop,
     _input_events: Vec<Subscription>,
     _backdrop_changed: Subscription,
+    _player_changed: Subscription,
 }
 
 impl LyricsMatch {
@@ -107,10 +113,19 @@ impl LyricsMatch {
             .into_iter()
             .collect::<Vec<_>>();
         let _backdrop_changed = cx.observe(&state.now_art, |_, _, cx| cx.notify());
+        let _player_changed = cx.observe(&state.player, |this: &mut Self, _, cx| {
+            let playing = this.is_playing(cx);
+            if playing != this.playing {
+                this.playing = playing;
+                cx.notify();
+            }
+        });
 
         let mut this = LyricsMatch {
             library: state.library,
+            player: state.player,
             subject,
+            playing: false,
             duration_ms,
             base: query,
             artist_input,
@@ -127,9 +142,28 @@ impl LyricsMatch {
             backdrop: WindowBackdrop::default(),
             _input_events,
             _backdrop_changed,
+            _player_changed,
         };
+        this.playing = this.is_playing(cx);
         this.search_soon(false, cx);
         this
+    }
+
+    /// Never for a station, whose stream can't seek to a time in the song.
+    fn is_playing(&self, cx: &App) -> bool {
+        let player = self.player.read(cx);
+        if player.now_playing().is_none_or(|now| now.live) {
+            return false;
+        }
+
+        playing_shared_subject(&self.library, player, cx).as_ref() == Some(&self.subject)
+    }
+
+    fn seek(&self, at: f64, cx: &App) {
+        // Asked again, since the next track may have started since the last paint.
+        if self.is_playing(cx) {
+            self.player.read(cx).seek_to(at);
+        }
     }
 
     fn query(&self, cx: &App) -> TrackQuery {
@@ -359,7 +393,30 @@ impl LyricsMatch {
         body
     }
 
-    fn preview(&self, found: &[LyricsCandidate]) -> Div {
+    fn preview_rows(&self, text: &str, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        text.lines()
+            .zip(row_times(text))
+            .enumerate()
+            .map(|(ix, (line, at))| {
+                if line.trim().is_empty() {
+                    return div().h(px(10.)).into_any_element();
+                }
+
+                let row = div()
+                    .id(("preview-row", ix))
+                    .child(SharedString::from(line.to_string()));
+
+                row.when_some(at.filter(|_| self.playing), |d, at| {
+                    d.cursor_pointer()
+                        .hover(|d| d.text_color(palette::text_bright()))
+                        .on_click(cx.listener(move |this, _, _, cx| this.seek(at, cx)))
+                })
+                .into_any_element()
+            })
+            .collect()
+    }
+
+    fn preview(&self, found: &[LyricsCandidate], cx: &mut Context<Self>) -> Div {
         let text = self
             .selected
             .and_then(|ix| found.get(ix))
@@ -372,13 +429,7 @@ impl LyricsMatch {
                 .track_scroll(&self.preview_scroll)
                 .p(tokens::SPACE_MD)
                 .text_color(palette::text())
-                .children(text.lines().map(|line| {
-                    if line.trim().is_empty() {
-                        div().h(px(10.))
-                    } else {
-                        div().child(SharedString::from(line.to_string()))
-                    }
-                }))
+                .children(self.preview_rows(&text, cx))
                 .into_any_element(),
             None => div()
                 .size_full()
@@ -497,7 +548,7 @@ impl Render for LyricsMatch {
                         .overflow_y_scroll()
                         .child(self.candidate_list(found, cx)),
                 )
-                .child(self.preview(found)),
+                .child(self.preview(found, cx)),
         };
 
         div()
@@ -539,6 +590,16 @@ impl Render for LyricsMatch {
     }
 }
 
+/// When each row of a sheet is sung. A row sung more than once gets its first time.
+fn row_times(text: &str) -> Vec<Option<f64>> {
+    let mut times = vec![None; text.lines().count()];
+    for (row, at) in lyrics::stamp_rows(text) {
+        times[row].get_or_insert(at);
+    }
+
+    times
+}
+
 fn search_online(query: &TrackQuery) -> Result<Vec<LyricsCandidate>, String> {
     match query.artist.is_empty() || query.title.is_empty() {
         true => Ok(Vec::new()),
@@ -562,5 +623,32 @@ fn merge(
         }
 
         (None, online) => online,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_timed_rows_have_a_time() {
+        let text = "[ar:Someone]\n[00:12.50]First\n\n[00:15.00]Second\nNo time";
+
+        assert_eq!(row_times(text), [None, Some(12.5), None, Some(15.0), None]);
+        assert_eq!(row_times("Just\nwords"), [None, None]);
+    }
+
+    #[test]
+    fn a_repeated_row_goes_to_its_first_time() {
+        let text = "[01:00.00][00:20.00]Chorus\n[00:40.00]Verse";
+
+        assert_eq!(row_times(text), [Some(20.0), Some(40.0)]);
+    }
+
+    #[test]
+    fn row_times_follow_the_sheets_offset() {
+        let text = "[offset:500]\n[00:10.00]First";
+
+        assert_eq!(row_times(text), [None, Some(9.5)]);
     }
 }

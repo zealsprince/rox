@@ -39,6 +39,11 @@ const BROWSE_HOLD: Duration = Duration::from_secs(4);
 rox_panel_kit::window_registry!(OpenMatchers, Subject);
 
 pub fn open(state: AppState, target: LyricsTarget, from: AnyWeakEntity, cx: &mut App) {
+    // The Lyrics panel asks from inside its own update, and reading it there panics.
+    cx.defer(move |cx| open_now(state, target, from, cx));
+}
+
+fn open_now(state: AppState, target: LyricsTarget, from: AnyWeakEntity, cx: &mut App) {
     // The preview takes the look of the panel that asked. It stays on the playing track and
     // never folds away, whatever that panel does.
     let mut look = from

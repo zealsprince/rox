@@ -1770,6 +1770,7 @@ impl GenreGridPanel {
             .track_scroll(&self.core.scroll)
             .gap(px(self.config.gap))
             .size_full();
+            let fades = crate::panel::scroll_fades(self.core.scroll.base_handle(), axis);
             let scrollbar = match axis {
                 Axis::Vertical => Scrollbar::vertical(&self.core.scroll),
                 Axis::Horizontal => Scrollbar::horizontal(&self.core.scroll),
@@ -1832,6 +1833,7 @@ impl GenreGridPanel {
                     .absolute()
                     .size_full(),
                 )
+                .child(fades)
                 .child(div().absolute().inset_0().child(scrollbar))
                 .children(panel::type_ahead_overlay(
                     &self.core.type_ahead,

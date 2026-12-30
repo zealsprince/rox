@@ -1545,6 +1545,7 @@ impl FilterPanel {
                                 .track_scroll(self.scrolls[col].clone())
                                 .size_full(),
                             )
+                            .child(crate::panel::list_fades(&self.scrolls[col]))
                             .child(
                                 div().absolute().inset_0().child(
                                     // Scrollbar ids default to the call site, so every column would share one.

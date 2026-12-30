@@ -2604,6 +2604,7 @@ impl LyricsPanel {
                             .child(body),
                     ),
             )
+            .child(panel::scroll_fades(&self.text_scroll, Axis::Vertical))
     }
 }
 

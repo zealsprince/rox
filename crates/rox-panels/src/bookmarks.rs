@@ -618,6 +618,7 @@ impl BookmarksPanel {
                 .flex()
                 .flex_col()
                 .child(list)
+                .child(crate::panel::list_fades(&self.scroll))
                 .context_menu(move |menu, window, cx| {
                     let Some(this) = weak.upgrade() else {
                         return menu;

@@ -496,16 +496,26 @@ impl StationsPanel {
                 .map(|(ix, (station, heard))| self.row(ix, station, heard, cx))
                 .collect();
 
-            div().flex_1().min_h_0().w_full().flex().flex_col().child(
-                div()
-                    .id("stations-list")
-                    .size_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .flex()
-                    .flex_col()
-                    .children(rows),
-            )
+            div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .id("stations-list")
+                        .size_full()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.scroll)
+                        .flex()
+                        .flex_col()
+                        .children(rows),
+                )
+                .child(crate::panel::scroll_fades(
+                    &self.scroll,
+                    gpui::Axis::Vertical,
+                ))
         };
 
         list.capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, _| {

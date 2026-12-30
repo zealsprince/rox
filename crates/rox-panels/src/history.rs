@@ -1848,6 +1848,7 @@ impl HistoryPanel {
                     .track_scroll(self.scroll.clone())
                     .size_full(),
                 )
+                .child(crate::panel::list_fades(&self.scroll))
                 .child(
                     div()
                         .absolute()

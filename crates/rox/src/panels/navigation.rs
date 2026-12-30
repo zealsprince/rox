@@ -1081,6 +1081,7 @@ pub struct NavigationPanel {
     end_scrub: ScrubState,
     value_edit: panel::ValueEdit,
     focus: FocusHandle,
+    rail_scroll: gpui::ScrollHandle,
     tab_panel: Option<WeakEntity<TabPanel>>,
     introduced: bool,
     /// The end slot's panel floats beside a rail folded by width, since a click can't unfold it.
@@ -1159,6 +1160,7 @@ impl NavigationPanel {
             end_scrub: ScrubState::default(),
             value_edit: panel::ValueEdit::default(),
             focus: cx.focus_handle().tab_stop(true),
+            rail_scroll: gpui::ScrollHandle::default(),
             tab_panel: None,
             introduced: false,
             end_flyout: false,
@@ -1887,6 +1889,7 @@ impl NavigationPanel {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .track_scroll(&self.rail_scroll)
             .flex()
             .flex_col()
             .gap(px(2.))
@@ -1911,6 +1914,10 @@ impl NavigationPanel {
             })
             .children(header)
             .child(list)
+            .child(rox_panel_api::panel::scroll_fades(
+                &self.rail_scroll,
+                gpui::Axis::Vertical,
+            ))
             .children(end)
     }
 

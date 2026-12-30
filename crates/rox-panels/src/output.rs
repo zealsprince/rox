@@ -423,15 +423,17 @@ impl OutputPanel {
                     .text_color(tone_color(tone))
                     .child(headline),
             ),
-            OutputDetail::Expanded => root.child(
-                div()
-                    .id("output-callout")
-                    .w_full()
-                    .max_h_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .child(panel::banner_flow(tone, headline, lines)),
-            ),
+            OutputDetail::Expanded => root
+                .child(
+                    div()
+                        .id("output-callout")
+                        .w_full()
+                        .max_h_full()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.scroll)
+                        .child(panel::banner_flow(tone, headline, lines)),
+                )
+                .child(panel::scroll_fades(&self.scroll, gpui::Axis::Vertical)),
         }
     }
 }

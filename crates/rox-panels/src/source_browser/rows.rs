@@ -121,6 +121,10 @@ impl SourceBrowserPanel {
                     .flex_1()
                     .w_full(),
                 )
+                .child(crate::panel::scroll_fades(
+                    self.scroll.base_handle(),
+                    gpui::Axis::Vertical,
+                ))
                 .child(
                     canvas(|_, _, _| (), {
                         let flick = self.flick.clone();

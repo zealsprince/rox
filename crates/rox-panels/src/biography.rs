@@ -2020,12 +2020,17 @@ impl BiographyPanel {
                 )));
         }
         // gpui's overflow scroll draws no bar of its own.
-        root.child(scroll).child(
-            div()
-                .absolute()
-                .inset_0()
-                .child(Scrollbar::vertical(&self.scroll)),
-        )
+        root.child(scroll)
+            .child(crate::panel::scroll_fades(
+                &self.scroll,
+                gpui::Axis::Vertical,
+            ))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .child(Scrollbar::vertical(&self.scroll)),
+            )
     }
 
     fn top_tracks(&mut self, artist: &Artist, key: &str, cx: &mut Context<Self>) -> Option<Div> {

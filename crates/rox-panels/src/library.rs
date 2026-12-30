@@ -4869,6 +4869,11 @@ impl LibraryPanel {
                     .min_h_0()
                     .relative()
                     .child(body)
+                    .child(panel::scroll_fades_on(
+                        self.table.read(cx).vertical_scroll_handle.base_handle(),
+                        gpui::Axis::Vertical,
+                        palette::bg_panel(),
+                    ))
                     .children(panel::type_ahead_overlay(
                         &self.type_ahead_display(),
                         self.type_ahead_at,

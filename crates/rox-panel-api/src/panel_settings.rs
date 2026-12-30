@@ -1916,6 +1916,10 @@ impl PanelSettingsWindow {
         self.update_theme(|theme| theme.surface_opacity = Some(value), cx);
     }
 
+    fn set_edge_fade(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.update_theme(|theme| theme.edge_fade = (!on).then_some(false), cx);
+    }
+
     fn set_text_shadow(&mut self, on: bool, cx: &mut Context<Self>) {
         self.update_theme(|theme| theme.text_shadow = on.then_some(true), cx);
     }
@@ -2912,6 +2916,11 @@ impl PanelSettingsWindow {
                         ),
                     )
                 })
+                .keyed(
+                    "panel-edge-fade",
+                    &["scroll", "gradient", "more", "overflow", "edge"],
+                    panel::toggle(theme.fades_edges(), Self::set_edge_fade, cx),
+                )
                 .keyed(
                     "panel-text-shadow",
                     &["outline", "contrast", "readable", "drop shadow"],

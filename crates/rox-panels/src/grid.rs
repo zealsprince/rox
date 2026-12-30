@@ -2185,6 +2185,7 @@ impl GridPanel {
                 .child(
                     AnyView::from(self.wall.clone()).cached(StyleRefinement::default().size_full()),
                 )
+                .child(panel::scroll_fades(self.core.scroll.base_handle(), axis))
                 .when(self.aimed.is_some(), |d| {
                     d.child(
                         div()

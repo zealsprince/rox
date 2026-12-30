@@ -2201,6 +2201,7 @@ impl PlaylistsPanel {
                         }
                     }),
                 )
+                .child(crate::panel::list_fades(&self.scroll))
                 .child(
                     div()
                         .absolute()

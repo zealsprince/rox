@@ -2036,6 +2036,7 @@ impl QueuePanel {
                     .size_full()
                     .when_some(rows_h, |list, h| list.h(h)),
                 )
+                .child(panel::list_fades(&self.scroll))
                 .child(
                     div()
                         .absolute()

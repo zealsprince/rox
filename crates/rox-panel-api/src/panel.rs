@@ -4,11 +4,12 @@ use std::rc::Rc;
 use std::sync::{Arc, RwLock};
 
 use gpui::{
-    AbsoluteLength, AnyElement, AnyWindowHandle, App, Bounds, ClipboardItem, Context, DismissEvent,
-    Div, Element, Entity, EntityId, EventEmitter, FocusHandle, Focusable as _, GlobalElementId,
-    HighlightStyle, InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
-    Pixels, Point, Rgba, SharedString, Size, Stateful, StyledText, Subscription, TitlebarOptions,
-    WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, anchored, div, fill,
+    AbsoluteLength, Along as _, AnyElement, AnyWindowHandle, App, Axis, Bounds, ClipboardItem,
+    Context, DismissEvent, Div, Element, Entity, EntityId, EventEmitter, FocusHandle,
+    Focusable as _, GlobalElementId, HighlightStyle, InspectorElementId, LayoutId, MouseButton,
+    MouseDownEvent, MouseMoveEvent, Pixels, Point, Rgba, ScrollHandle, SharedString, Size,
+    Stateful, StyledText, Subscription, TitlebarOptions, UniformListScrollHandle, WeakEntity,
+    Window, WindowBounds, WindowHandle, WindowOptions, anchored, canvas, div, fill,
     linear_color_stop, linear_gradient, point, prelude::*, px, relative, size,
 };
 use gpui_component::button::Button;
@@ -2157,6 +2158,87 @@ pub fn chrome_bar(bar: Div) -> Div {
         .child(bar.w_full().h_full().max_h(CHROME_BAR_MAX))
 }
 
+thread_local! {
+    /// Whether the panel being built fades its scrolling edges. Set around a panel's build.
+    static EDGE_FADE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// The most of a scrolling box an edge fade covers, and its share of a short one.
+const EDGE_FADE_REACH: f32 = 28.;
+const EDGE_FADE_SHARE: f32 = 0.2;
+
+/// Fades the ends of a scrolling box where it has more past them, growing in over the first
+/// stretch scrolled. Add it after the box, the way its scrollbar is added. It paints at the
+/// box's own bounds, wherever it sits itself.
+///
+/// The fade is the panel's color over the content, which shows as a band on a see-through
+/// panel, so that one goes without.
+pub fn scroll_fades(handle: &ScrollHandle, axis: Axis) -> impl IntoElement + use<> {
+    scroll_fades_on(handle, axis, palette::bg_root())
+}
+
+/// [`scroll_fades`] for a box on a background other than the root one.
+pub fn scroll_fades_on(handle: &ScrollHandle, axis: Axis, base: Rgba) -> impl IntoElement + use<> {
+    let on = EDGE_FADE.get() && palette::surfaces_opaque();
+    let handle = handle.clone();
+
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            let max = handle.max_offset().along(axis);
+            if !on || max <= px(0.5) {
+                return;
+            }
+
+            let bounds = handle.bounds();
+            let length = bounds.size.along(axis);
+            let reach = (length * EDGE_FADE_SHARE).min(px(EDGE_FADE_REACH));
+            if reach <= px(1.) {
+                return;
+            }
+
+            let scrolled = (-handle.offset().along(axis)).clamp(px(0.), max);
+            for (past, leading) in [(scrolled, true), (max - scrolled, false)] {
+                let strength = (past / reach).clamp(0., 1.);
+                if strength < 0.02 {
+                    continue;
+                }
+
+                let mut edge = bounds;
+                edge.size = edge.size.apply_along(axis, |_| reach);
+                if !leading {
+                    edge.origin = edge.origin.apply_along(axis, |at| at + length - reach);
+                }
+
+                let solid = palette::alpha(base, (strength * base.a * 255.).round() as u8);
+                let clear = palette::alpha(base, 0);
+                // gpui runs 0 degrees from the bottom up and 90 from the left across.
+                let angle = match (axis, leading) {
+                    (Axis::Vertical, true) => 180.,
+                    (Axis::Vertical, false) => 0.,
+                    (Axis::Horizontal, true) => 90.,
+                    (Axis::Horizontal, false) => 270.,
+                };
+                window.paint_quad(gpui::fill(
+                    edge,
+                    linear_gradient(
+                        angle,
+                        linear_color_stop(solid, 0.0),
+                        linear_color_stop(clear, 1.0),
+                    ),
+                ));
+            }
+        },
+    )
+    .absolute()
+    .size_full()
+}
+
+/// [`scroll_fades`] for a list of rows.
+pub fn list_fades(handle: &UniformListScrollHandle) -> impl IntoElement + use<> {
+    scroll_fades(&handle.0.borrow().base_handle, Axis::Vertical)
+}
+
 /// Building under the scope covers eager style reads; the wrapper re-enters it for layout, prepaint
 /// and paint. The radius sits on the body's quad: gpui content masks are rectangular.
 pub fn themed(chrome: &PanelChrome, build: impl FnOnce() -> Div) -> AnyElement {
@@ -2208,6 +2290,7 @@ fn themed_root(
         let border = theme.border_sides(app.border).positive();
         let font = theme.font.clone();
         let case = theme.letter_case;
+        let fades = theme.fades_edges();
         let shadow = palette::PanelTheme {
             text_shadow: theme.text_shadow,
             shadow_strength: theme.shadow_strength,
@@ -2217,7 +2300,11 @@ fn themed_root(
         move || {
             // Always set, even off: the shadow cascades, and a panel nested in a shadowed one
             // keeps its own setting.
-            let mut body = build().text_shadow(shadow.text_shadow());
+            let outer = EDGE_FADE.replace(fades);
+            let built = build();
+            EDGE_FADE.set(outer);
+
+            let mut body = built.text_shadow(shadow.text_shadow());
             // The window root's text color is set outside the scope, so text that inherits it
             // would miss the panel's own.
             if scoped {

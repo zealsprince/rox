@@ -503,6 +503,9 @@ pub struct PanelTheme {
     /// `black`, a hex, or unset for the panel's background.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shadow_color: Option<String>,
+    /// Unset fades a scrolling edge that has more past it. Only `false` is ever saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edge_fade: Option<bool>,
 }
 
 #[derive(Default, Deserialize)]
@@ -523,6 +526,7 @@ struct PanelThemeRepr {
     text_shadow: Option<bool>,
     shadow_strength: Option<f32>,
     shadow_color: Option<String>,
+    edge_fade: Option<bool>,
 }
 
 impl<'de> Deserialize<'de> for PanelTheme {
@@ -552,6 +556,7 @@ impl<'de> Deserialize<'de> for PanelTheme {
             text_shadow: repr.text_shadow,
             shadow_strength: repr.shadow_strength,
             shadow_color: repr.shadow_color,
+            edge_fade: repr.edge_fade.filter(|on| !on),
         })
     }
 }
@@ -581,6 +586,11 @@ impl PanelTheme {
             && self.text_shadow.is_none()
             && self.shadow_strength.is_none()
             && self.shadow_color.is_none()
+            && self.edge_fade.is_none()
+    }
+
+    pub fn fades_edges(&self) -> bool {
+        self.edge_fade != Some(false)
     }
 
     pub fn shadow_strength(&self) -> f32 {

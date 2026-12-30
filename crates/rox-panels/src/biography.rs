@@ -60,6 +60,7 @@ const HEADER_FADE_SECS: f32 = 0.8;
 const CYCLE_TICK: Duration = Duration::from_secs(1);
 
 const TRACK_ACTIONS_W: f32 = 36.;
+const TRACK_SLIDE_SECS: f32 = 0.15;
 
 const TOP_TRACK_COUNTS: [usize; 3] = [3, 5, 10];
 
@@ -226,6 +227,29 @@ pub enum NameSource {
     AlbumArtist,
 }
 
+/// A top track row's buttons on their way in or out.
+#[derive(Clone, Copy)]
+struct Slide {
+    from: f32,
+    open: bool,
+    at: Instant,
+}
+
+impl Slide {
+    /// How far the buttons are out, from 0 to 1.
+    fn shown(&self) -> f32 {
+        let u = rox_core::settings::motion_progress(self.at, TRACK_SLIDE_SECS);
+        let eased = u * u * (3.0 - 2.0 * u);
+        let to = if self.open { 1. } else { 0. };
+
+        self.from + (to - self.from) * eased
+    }
+
+    fn moving(&self) -> bool {
+        rox_core::settings::motion_progress(self.at, TRACK_SLIDE_SECS) < 1.0
+    }
+}
+
 pub struct BiographyPanel {
     state: AppState,
     config: BiographyConfig,
@@ -251,6 +275,8 @@ pub struct BiographyPanel {
     finding_gen: u64,
     picker: Picker,
     menu_row: Option<Result<i64, Unheld>>,
+    /// Top track rows the pointer has been over, by position.
+    slides: HashMap<usize, Slide>,
     scroll: ScrollHandle,
     /// Reads the shortened box's height. The box itself never scrolls.
     bio_box: ScrollHandle,
@@ -352,6 +378,7 @@ impl BiographyPanel {
             finding_gen: 0,
             picker: Picker::default(),
             menu_row: None,
+            slides: HashMap::new(),
             scroll: ScrollHandle::default(),
             bio_box: ScrollHandle::default(),
             bio_key: String::new(),
@@ -530,6 +557,7 @@ impl BiographyPanel {
                         this.fade = None;
                         this.advanced_at = Instant::now();
                         this.matches = None;
+                        this.slides.clear();
                         let old = this.loaded.take().and_then(|(_, a)| a);
                         this.loaded = Some((key, artist));
                         this.retire(old, cx);
@@ -1929,7 +1957,7 @@ impl BiographyPanel {
             let over_image = self.config.background && artist.background.is_some();
             content = self.bio(content, key, text, over_image, cx);
         }
-        if let Some(list) = self.top_tracks(artist, key, cx) {
+        if let Some(list) = self.top_tracks(artist, key, window, cx) {
             content = content.child(list);
         }
         if self.config.similar && !info.similar.is_empty() {
@@ -2033,13 +2061,29 @@ impl BiographyPanel {
             )
     }
 
-    fn top_tracks(&mut self, artist: &Artist, key: &str, cx: &mut Context<Self>) -> Option<Div> {
+    fn slide(&mut self, i: usize, open: bool, cx: &mut Context<Self>) {
+        let from = self.slides.get(&i).map_or(0., Slide::shown);
+        let at = Instant::now();
+        self.slides.insert(i, Slide { from, open, at });
+        cx.notify();
+    }
+
+    fn top_tracks(
+        &mut self,
+        artist: &Artist,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
         if !self.config.top_tracks {
             return None;
         }
         let tracks = artist.info.top_tracks.as_deref().unwrap_or(&[]);
         if tracks.is_empty() {
             return None;
+        }
+        if self.slides.values().any(Slide::moving) {
+            window.request_animation_frame();
         }
         let matches = self.matches_for(key, &artist.info.name, tracks, cx);
         let shown = tracks.len().min(self.config.top_tracks_count.max(1));
@@ -2070,7 +2114,6 @@ impl BiographyPanel {
         held: Result<i64, Unheld>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let group: SharedString = format!("biography-top-track-{i}").into();
         let glyph = |path: &'static str| {
             svg()
                 .path(path)
@@ -2085,9 +2128,13 @@ impl BiographyPanel {
             .flex_row()
             .items_center()
             .gap(px(6.));
+        // A lookup's spinner or warning stays out without the pointer.
+        let mut held_open = false;
         let mut row = div()
             .id(("biography-top-track", i))
-            .group(group.clone())
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                this.slide(i, *hovered, cx);
+            }))
             .w_full()
             .flex()
             .flex_row()
@@ -2106,8 +2153,6 @@ impl BiographyPanel {
 
         if let Ok(id) = held {
             actions = actions
-                .opacity(0.)
-                .group_hover(group, |s| s.opacity(1.))
                 .child(glyph(icons::PLAY).on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _: &MouseDownEvent, _, cx| {
@@ -2157,10 +2202,9 @@ impl BiographyPanel {
                 this.play_unheld(play.clone(), None, false, Some(window), cx);
             });
 
+            held_open = finding.is_some();
             let slot = match finding {
                 None => glyph(icons::PLAY)
-                    .opacity(0.)
-                    .group_hover(group.clone(), |s| s.opacity(1.))
                     .on_mouse_down(MouseButton::Left, retry)
                     .into_any_element(),
 
@@ -2184,18 +2228,13 @@ impl BiographyPanel {
                     .into_any_element(),
             };
 
-            actions = actions.child(slot).child(
-                glyph(icons::PLUS)
-                    .opacity(0.)
-                    .group_hover(group, |s| s.opacity(1.))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                            cx.stop_propagation();
-                            this.play_unheld(queue.clone(), None, true, Some(window), cx);
-                        }),
-                    ),
-            );
+            actions = actions.child(slot).child(glyph(icons::PLUS).on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.play_unheld(queue.clone(), None, true, Some(window), cx);
+                }),
+            ));
             row = row
                 .cursor_pointer()
                 .hover(|d| d.bg(palette::bg_control_hover()))
@@ -2218,32 +2257,53 @@ impl BiographyPanel {
                 );
         }
 
-        row.child(actions)
-            .child(
+        let shown = if held_open {
+            1.
+        } else {
+            self.slides.get(&i).map_or(0., Slide::shown)
+        };
+        // The buttons' room opens between the number and the title, pushing the title along.
+        let slot = div()
+            .flex_none()
+            .w((px(TRACK_ACTIONS_W) + tokens::SPACE_SM) * shown)
+            .overflow_hidden()
+            .opacity(shown)
+            .child(actions);
+
+        row.child(
+            div()
+                .flex_none()
+                .w(px(18.))
+                .text_xs()
+                .text_color(palette::text_muted())
+                .child(SharedString::from(format!("{}.", i + 1))),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_row()
+                .items_center()
+                .child(slot)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(title_color)
+                        .child(SharedString::from(track.name.clone())),
+                ),
+        )
+        .when(track.listeners > 0, |d| {
+            d.child(
                 div()
                     .flex_none()
-                    .w(px(18.))
                     .text_xs()
-                    .text_color(palette::text_muted())
-                    .child(SharedString::from(format!("{}.", i + 1))),
+                    .text_color(palette::text_faint())
+                    .child(SharedString::from(fmt_count(track.listeners))),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(title_color)
-                    .child(SharedString::from(track.name.clone())),
-            )
-            .when(track.listeners > 0, |d| {
-                d.child(
-                    div()
-                        .flex_none()
-                        .text_xs()
-                        .text_color(palette::text_faint())
-                        .child(SharedString::from(fmt_count(track.listeners))),
-                )
-            })
+        })
     }
 
     fn similar_chip(

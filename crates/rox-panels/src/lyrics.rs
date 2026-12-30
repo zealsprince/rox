@@ -64,6 +64,10 @@ const BROWSE_HOLD: Duration = Duration::from_secs(5);
 /// back to the line the song is leaving.
 const SEEK_SETTLE: Duration = Duration::from_millis(500);
 
+/// How much faster One Line at a Time's old line fades out than the new one fades in. The two
+/// cross in the same place, and at an even pace both are half there at once.
+const LEAVING_RUSH: f32 = 2.5;
+
 const GAP_MIN: f32 = 1.0;
 const GAP_MAX: f32 = 20.0;
 
@@ -1988,7 +1992,7 @@ impl LyricsPanel {
                     d.child(
                         justify_v(div().absolute().size_full().flex().flex_col(), valign)
                             .top(-travel * p)
-                            .opacity(1.0 - p)
+                            .opacity((1.0 - p * LEAVING_RUSH).max(0.0))
                             .children(rows),
                     )
                 })

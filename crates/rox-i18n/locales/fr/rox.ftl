@@ -5741,6 +5741,8 @@ biography-background = Fond
     .description = Le fanart de l'artiste derrière le texte, assombri et disparaissant vers le bas
 biography-background-opacity = Opacité de l'arrière-plan
     .description = À quel point le fanart transparaît derrière le texte
+biography-bio-fill = La description remplit l'espace disponible
+    .description = Étirer le texte de la biographie pour occuper l'espace disponible
 biography-cycle = Faire défiler les images d'en-tête
     .description = Faire tourner la bannière et le fanart de l'artiste dans l'en-tête en fondu enchaîné, et passer de l'une à l'autre à la main avec les flèches qui apparaissent au survol
 biography-cycle-interval = Intervalle de défilement
@@ -5767,11 +5769,13 @@ biography-hide-empty = Replier sans biographie
     .description = Sans morceau, sans tag d'artiste ou si rien n'est trouvé, le panneau ne prend aucune place et les panneaux autour se resserrent
 biography-keep-aspect = Garder les proportions
     .description = Afficher l'en-tête à ses propres proportions au lieu de le rogner pour remplir une bande
+biography-limit-bio = Limiter la hauteur de la description
 biography-listeners-count = { $count ->
     [one] { $count } auditeur
    *[other] { $count } auditeurs
 }
 biography-looking-up = Recherche de { $name }
+biography-min-height = Hauteur minimale de la description
 biography-name-source = Nom depuis
     .description = Quel tag nomme l'artiste : celui du morceau, ou l'artiste de l'album pour une compilation ou un disque plein d'invités
 biography-no-artist-tag = Aucun tag d'artiste
@@ -5785,6 +5789,8 @@ biography-profile = Origine et années
     .description = Le code pays et les années d'activité, depuis TheAudioDB
 biography-refresh = Actualiser
 biography-seconds = { $count } s
+biography-show-less = Afficher moins
+biography-show-more = Afficher plus
 biography-similar-artists = Artistes proches
     .description = Les artistes proches d'après les données d'écoute, en puces : un clic ouvre leur fiche, et une loupe sur ceux que la bibliothèque possède les sélectionne dans la recherche
 biography-similar-heading = Artistes proches

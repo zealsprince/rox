@@ -5748,6 +5748,8 @@ biography-background = Fondo
     .description = El fanart del artista detrás del texto, atenuado y desvaneciéndose hacia abajo
 biography-background-opacity = Opacidad del fondo
     .description = Cuánto se ve el fanart detrás del texto
+biography-bio-fill = La descripción llena el espacio disponible
+    .description = Estirar el texto de la biografía para ocupar el espacio disponible
 biography-cycle = Rotar imágenes de cabecera
     .description = Recorre el banner y el fanart del artista en la cabecera con un fundido, y pasa de una a otra a mano con las flechas que aparecen al pasar el ratón
 biography-cycle-interval = Intervalo de rotación
@@ -5774,11 +5776,13 @@ biography-hide-empty = Plegar sin biografía
     .description = Sin pista, sin etiqueta de artista o si no se encuentra nada, el panel no ocupa sitio, y los paneles de alrededor se juntan
 biography-keep-aspect = Mantener la proporción
     .description = Muestra la cabecera con sus proporciones en vez de recortarla para llenar una franja
+biography-limit-bio = Limitar la altura de la descripción
 biography-listeners-count = { $count ->
     [one] { $count } oyente
    *[other] { $count } oyentes
 }
 biography-looking-up = Buscando { $name }
+biography-min-height = Altura mínima de la descripción
 biography-name-source = Nombre desde
     .description = Qué etiqueta nombra al artista: el artista de la pista, o el artista del álbum en un recopilatorio o un disco lleno de invitados
 biography-no-artist-tag = Sin etiqueta de artista
@@ -5792,6 +5796,8 @@ biography-profile = Origen y años
     .description = El código de país y los años en activo, de TheAudioDB
 biography-refresh = Actualizar
 biography-seconds = { $count } s
+biography-show-less = Mostrar menos
+biography-show-more = Mostrar más
 biography-similar-artists = Artistas parecidos
     .description = Artistas relacionados según los datos de escucha, como fichas: un clic abre su ficha, y una lupa en los que la biblioteca tiene los selecciona en la búsqueda
 biography-similar-heading = Artistas parecidos

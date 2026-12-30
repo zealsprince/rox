@@ -4344,7 +4344,9 @@ impl LibraryPanel {
                         ))
                 });
 
-                rows.keyed(
+                // A block, as Header Lines is. Beside its label the lines sit against the row's
+                // far edge, and the group names hang loose in the middle.
+                rows.block(
                     "library-group-by",
                     &keywords,
                     div()

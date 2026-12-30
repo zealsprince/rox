@@ -1,6 +1,9 @@
+use std::time::{Duration, Instant};
+
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, Entity, MouseButton, MouseDownEvent, ScrollHandle,
-    SharedString, Subscription, Task, Window, div, prelude::*, px, size,
+    AnyElement, AnyWeakEntity, App, Axis, Bounds, Context, Div, Entity, FocusHandle, MouseButton,
+    MouseDownEvent, ScrollHandle, SharedString, Subscription, Task, Window, div, prelude::*, px,
+    size,
 };
 use gpui_component::Sizable as _;
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -13,7 +16,9 @@ use rox_core::settings::lyrics_dir;
 use rox_design::assets::icons;
 use rox_design::{palette, tokens};
 use rox_net::providers::{LyricsCandidate, LyricsTiming, TrackQuery};
+use rox_panel_api::actions::{FocusSearch, SeekBackward, SeekForward, TogglePlayback};
 use rox_panel_api::panel::AppState;
+use rox_panel_api::source::TrackSource;
 use rox_panel_kit::PlaceholderKey as _;
 use rox_panel_kit::ui::{self as settings_ui, SECTION_GAP, footer_buttons, section, window_footer};
 use rox_panels::lyrics::{LyricsConfig, LyricsPanel};
@@ -22,15 +27,28 @@ use rox_services::catalog::Library;
 use rox_services::lyrics::{
     LyricsTarget, PluginLyrics, ask_own, playing_shared_subject, save_target,
 };
-use rox_services::player::{Player, fmt_time};
+use rox_services::player::{Player, fmt_time, observe_clock, song_clock};
 
 const DEFAULT_SIZE: (f32, f32) = (720., 560.);
 
-const SEARCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(350);
+const SEARCH_DEBOUNCE: Duration = Duration::from_millis(350);
+
+/// How long Raw Text stays where the wheel left it before it follows the song again.
+const BROWSE_HOLD: Duration = Duration::from_secs(4);
 
 rox_panel_kit::window_registry!(OpenMatchers, Subject);
 
-pub fn open(state: AppState, target: LyricsTarget, cx: &mut App) {
+pub fn open(state: AppState, target: LyricsTarget, from: AnyWeakEntity, cx: &mut App) {
+    // The preview takes the look of the panel that asked. It stays on the playing track and
+    // never folds away, whatever that panel does.
+    let mut look = from
+        .upgrade()
+        .and_then(|panel| panel.downcast::<LyricsPanel>().ok())
+        .map(|panel| panel.read(cx).config().clone())
+        .unwrap_or_default();
+    look.source = TrackSource::Playing;
+    look.hide_empty = false;
+
     open_or_focus::<OpenMatchers>(
         target.subject.clone(),
         move |cx| {
@@ -40,7 +58,7 @@ pub fn open(state: AppState, target: LyricsTarget, cx: &mut App) {
                 || rox_i18n::t!("lyrics-matcher-window-title"),
                 bounds,
                 Some(settings_ui::MIN_SIZE),
-                move |window, cx| cx.new(|cx| LyricsMatch::new(state, target, window, cx)),
+                move |window, cx| cx.new(|cx| LyricsMatch::new(state, target, look, window, cx)),
             )
         },
         cx,
@@ -71,6 +89,13 @@ struct LyricsMatch {
     words: Vec<SharedString>,
     /// Shows the match as the file would hold it, stamps and headers included.
     raw: bool,
+    /// When each row of the picked match is sung, in time order.
+    stamps: Vec<(usize, f64)>,
+    /// The row of Raw Text being sung.
+    sung: Option<usize>,
+    /// Set while Raw Text is where the wheel left it.
+    browsing_until: Option<Instant>,
+    focus: FocusHandle,
     preview_scroll: ScrollHandle,
     now_art: Entity<NowPlayingArt>,
     backdrop: WindowBackdrop,
@@ -83,6 +108,7 @@ impl LyricsMatch {
     fn new(
         state: AppState,
         target: LyricsTarget,
+        look: LyricsConfig,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -121,15 +147,15 @@ impl LyricsMatch {
             .into_iter()
             .collect::<Vec<_>>();
         let _backdrop_changed = cx.observe(&state.now_art, |_, _, cx| cx.notify());
-        let _player_changed = cx.observe(&state.player, |this: &mut Self, _, cx| {
-            let playing = this.is_playing(cx);
-            if playing != this.playing {
-                this.playing = playing;
-                cx.notify();
-            }
+        let _player_changed = observe_clock(&state.player, cx, |this: &mut Self, _, cx| {
+            this.tick(cx);
         });
 
-        let sheet = cx.new(|cx| LyricsPanel::new(state.clone(), LyricsConfig::default(), cx));
+        let sheet = cx.new(|cx| LyricsPanel::new(state.clone(), look, cx));
+
+        // Focus starts on the window, so the playback keys work before a field is clicked.
+        let focus = cx.focus_handle();
+        focus.focus(window);
 
         let mut this = LyricsMatch {
             library: state.library,
@@ -150,6 +176,10 @@ impl LyricsMatch {
             sheet,
             words: Vec::new(),
             raw: false,
+            stamps: Vec::new(),
+            sung: None,
+            browsing_until: None,
+            focus,
             preview_scroll: ScrollHandle::new(),
             now_art: state.now_art,
             backdrop: WindowBackdrop::default(),
@@ -170,6 +200,60 @@ impl LyricsMatch {
         }
 
         playing_shared_subject(&self.library, player, cx).as_ref() == Some(&self.subject)
+    }
+
+    fn tick(&mut self, cx: &mut Context<Self>) {
+        let playing = self.is_playing(cx);
+        let sung = self.sung_row(playing, cx);
+        if playing == self.playing && sung == self.sung {
+            return;
+        }
+
+        self.playing = playing;
+        if sung != self.sung {
+            self.sung = sung;
+            self.follow();
+        }
+        cx.notify();
+    }
+
+    fn sung_row(&self, playing: bool, cx: &App) -> Option<usize> {
+        if !playing || !self.raw {
+            return None;
+        }
+        let now = self.player.read(cx).now_playing()?;
+
+        lyrics::row_at(
+            &self.stamps,
+            song_clock(now.position_secs, now.song_start_secs),
+        )
+    }
+
+    /// Centers Raw Text on the row being sung, unless the wheel moved it a moment ago.
+    fn follow(&mut self) {
+        if self
+            .browsing_until
+            .is_some_and(|until| Instant::now() < until)
+        {
+            return;
+        }
+        self.browsing_until = None;
+
+        let Some(row) = self
+            .sung
+            .and_then(|ix| self.preview_scroll.bounds_for_item(ix))
+        else {
+            return;
+        };
+        let top = row.top() - self.preview_scroll.bounds().top();
+        if let Some(target) = rox_panel_kit::glide_target_at(
+            &self.preview_scroll,
+            Axis::Vertical,
+            top,
+            row.size.height,
+        ) {
+            rox_panel_kit::glide_snap_axis(&self.preview_scroll, Axis::Vertical, target);
+        }
     }
 
     fn seek(&self, at: f64, cx: &App) {
@@ -255,6 +339,9 @@ impl LyricsMatch {
             _ => None,
         };
         self.words = text.as_ref().map_or_else(Vec::new, |text| words_of(text));
+        self.stamps = text.as_deref().map_or_else(Vec::new, lyrics::stamp_rows);
+        self.sung = self.sung_row(self.playing, cx);
+        self.browsing_until = None;
 
         let subject = self.subject.clone();
         self.sheet.update(cx, |sheet, cx| {
@@ -330,6 +417,7 @@ impl LyricsMatch {
             .flex()
             .flex_row()
             .gap(tokens::SPACE_SM)
+            .key_context("SearchInput")
             .child(field(rox_i18n::t!("head-piece-artist"), &self.artist_input))
             .child(field(rox_i18n::t!("info-item-title"), &self.title_input))
     }
@@ -433,6 +521,12 @@ impl LyricsMatch {
 
                 let row = div()
                     .id(("preview-row", ix))
+                    .when(self.sung.is_some(), |d| {
+                        d.text_color(match self.sung == Some(ix) {
+                            true => palette::text_bright(),
+                            false => palette::text_muted(),
+                        })
+                    })
                     .child(SharedString::from(line.to_string()));
 
                 row.when_some(at.filter(|_| self.playing), |d, at| {
@@ -461,6 +555,9 @@ impl LyricsMatch {
         };
         let body = match text {
             Some(text) if self.raw => scrolling()
+                .on_scroll_wheel(cx.listener(|this, _, _, _| {
+                    this.browsing_until = Some(Instant::now() + BROWSE_HOLD);
+                }))
                 .children(self.raw_rows(&text, cx))
                 .into_any_element(),
 
@@ -513,6 +610,13 @@ impl LyricsMatch {
                 cx.listener(|this, _: &MouseDownEvent, _, cx| {
                     this.raw = !this.raw;
                     this.preview_scroll.set_offset(Default::default());
+                    this.browsing_until = None;
+                    this.sung = this.sung_row(this.playing, cx);
+                    // The rows have no place until they're drawn, so gpui brings this one
+                    // into view at the next paint. The song's next row centers it.
+                    if let Some(row) = this.sung {
+                        this.preview_scroll.scroll_to_item(row);
+                    }
                     cx.notify();
                 }),
             )
@@ -636,6 +740,20 @@ impl Render for LyricsMatch {
             .size_full()
             .flex()
             .flex_col()
+            .track_focus(&self.focus)
+            // The playback keys are bound in a workspace, and a field keeps its own typing.
+            .key_context("Workspace")
+            .on_action(cx.listener(|this, _: &TogglePlayback, _, cx| {
+                this.player.read(cx).toggle_pause();
+            }))
+            .on_action(cx.listener(|this, _: &SeekBackward, _, cx| {
+                this.player.read(cx).seek_by(-5.0);
+            }))
+            .on_action(cx.listener(|this, _: &SeekForward, _, cx| {
+                this.player.read(cx).seek_by(5.0);
+            }))
+            // The app-wide handler would raise the main window's search, away from this one.
+            .on_action(|_: &FocusSearch, _, _| {})
             .bg(palette::bg_elevated())
             .text_color(palette::text_bright())
             .text_sm()

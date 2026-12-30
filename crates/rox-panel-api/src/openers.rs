@@ -85,7 +85,8 @@ pub struct Openers {
     pub console_notice: fn(SharedString) -> Div,
     pub lyrics_watch: fn(AnyWeakEntity, &mut App),
     pub lyrics_edit: fn(AppState, LyricsTarget, &mut App),
-    pub lyrics_matcher: fn(AppState, LyricsTarget, &mut App),
+    /// The entity is the Lyrics panel asking, whose look the window's preview takes.
+    pub lyrics_matcher: fn(AppState, LyricsTarget, AnyWeakEntity, &mut App),
     pub lyrics_saved: fn(&Subject, &Entity<Library>, &mut App),
     pub lyrics_preview: fn(&Subject, Option<&str>, &mut App),
     pub add_panel_submenu:
@@ -386,9 +387,9 @@ pub fn lyrics_edit(state: AppState, target: LyricsTarget, cx: &mut App) {
     }
 }
 
-pub fn lyrics_matcher(state: AppState, target: LyricsTarget, cx: &mut App) {
+pub fn lyrics_matcher(state: AppState, target: LyricsTarget, from: AnyWeakEntity, cx: &mut App) {
     if let Some(openers) = openers("the lyrics search") {
-        (openers.lyrics_matcher)(state, target, cx);
+        (openers.lyrics_matcher)(state, target, from, cx);
     }
 }
 

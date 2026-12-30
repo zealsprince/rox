@@ -857,7 +857,8 @@ impl LyricsPanel {
         let Some(target) = self.target(&key, cx).cloned() else {
             return;
         };
-        rox_panel_api::openers::lyrics_matcher(self.state.clone(), target, cx);
+        let from = cx.weak_entity().into();
+        rox_panel_api::openers::lyrics_matcher(self.state.clone(), target, from, cx);
     }
 
     fn wipe(&mut self, cx: &mut Context<Self>) {
@@ -912,6 +913,10 @@ impl LyricsPanel {
             .ok();
         })
         .detach();
+    }
+
+    pub fn config(&self) -> &LyricsConfig {
+        &self.config
     }
 
     pub fn reload(&mut self, subject: &Subject, cx: &mut Context<Self>) {

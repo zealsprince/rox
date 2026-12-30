@@ -458,6 +458,11 @@ impl SymTable {
         Some(at as u32)
     }
 
+    /// Empty for a symbol the table doesn't have, as [`Self::sort_name`] is.
+    pub fn name(&self, sym: usize) -> &str {
+        self.strings.get(sym).map(String::as_str).unwrap_or("")
+    }
+
     pub fn sort_name(&self, sym: usize) -> &str {
         self.sort.get(sym).map(String::as_str).unwrap_or("")
     }

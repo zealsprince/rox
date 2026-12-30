@@ -230,6 +230,16 @@ fn key_at(view: &[Row], groups: &[Group], ix: usize) -> Option<u64> {
 }
 
 /// The row showing track `id` inside the group keyed `key`.
+/// The album artist a group stands for. Its key names one only in groups built by artist. For a
+/// moment after Group By changes the groups are still the old kind's, and an album's key is a
+/// hash that indexes nothing.
+fn group_artist(projection: &Projection, group: &Group, own: &str) -> String {
+    match projection.album_artists.name(group.key as usize) {
+        "" => own.to_string(),
+        name => name.to_string(),
+    }
+}
+
 fn placed_index(view: &[Row], groups: &[Group], db_id: &[i64], id: i64, key: u64) -> Option<usize> {
     let g = groups.iter().position(|group| group.key == key)?;
     let group = &groups[g];
@@ -1213,7 +1223,7 @@ impl TrackTable {
             if v.album_artist.is_empty() {
                 v.artist.to_string()
             } else {
-                projection.album_artists.strings[group.key as usize].clone()
+                group_artist(projection, group, v.album_artist)
             }
         };
         self.state
@@ -1312,7 +1322,7 @@ impl TrackTable {
                 let name = match self.group_by {
                     // A track by several is under each, so its own tag can't name the group.
                     Kind::Artist if !v.album_artist.is_empty() => {
-                        projection.album_artists.strings[group.key as usize].clone()
+                        group_artist(projection, group, v.album_artist)
                     }
                     Kind::Album | Kind::Artist => {
                         if v.album_artist.is_empty() {

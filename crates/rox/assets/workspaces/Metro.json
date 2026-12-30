@@ -144,6 +144,9 @@
                                   "children": [],
                                   "info": {
                                     "panel": {
+                                      "theme": {
+                                        "edge_fade": false
+                                      },
                                       "query": "",
                                       "search": false,
                                       "query_source": "global",
@@ -167,6 +170,9 @@
                                   "children": [],
                                   "info": {
                                     "panel": {
+                                      "theme": {
+                                        "edge_fade": false
+                                      },
                                       "query": "",
                                       "search": false,
                                       "query_source": "selection",
@@ -215,6 +221,9 @@
                               "children": [],
                               "info": {
                                 "panel": {
+                                  "theme": {
+                                    "edge_fade": false
+                                  },
                                   "headers": "off",
                                   "columns": [
                                     "number",
@@ -250,6 +259,9 @@
                                   "children": [],
                                   "info": {
                                     "panel": {
+                                      "theme": {
+                                        "edge_fade": false
+                                      },
                                       "query": "",
                                       "search": false,
                                       "query_source": "global",
@@ -276,6 +288,9 @@
                                   "children": [],
                                   "info": {
                                     "panel": {
+                                      "theme": {
+                                        "edge_fade": false
+                                      },
                                       "query": "",
                                       "search": false,
                                       "query_source": "selection",
@@ -324,6 +339,9 @@
                               "children": [],
                               "info": {
                                 "panel": {
+                                  "theme": {
+                                    "edge_fade": false
+                                  },
                                   "headers": "off",
                                   "columns": [
                                     "number",
@@ -359,6 +377,9 @@
                                   "children": [],
                                   "info": {
                                     "panel": {
+                                      "theme": {
+                                        "edge_fade": false
+                                      },
                                       "query": "",
                                       "search": false,
                                       "query_source": "global",
@@ -385,6 +406,9 @@
                                   "children": [],
                                   "info": {
                                     "panel": {
+                                      "theme": {
+                                        "edge_fade": false
+                                      },
                                       "query": "",
                                       "search": false,
                                       "query_source": "selection",
@@ -433,6 +457,9 @@
                               "children": [],
                               "info": {
                                 "panel": {
+                                  "theme": {
+                                    "edge_fade": false
+                                  },
                                   "headers": "off",
                                   "columns": [
                                     "number",
@@ -551,6 +578,9 @@
                           "children": [],
                           "info": {
                             "panel": {
+                              "theme": {
+                                "edge_fade": false
+                              },
                               "source": "playing",
                               "portrait": false,
                               "header_aspect": true,
@@ -916,7 +946,7 @@
     "author": "zealsprince",
     "description": "Flat panels and comfortable rows in Segoe UI, with art theming on so the whole palette follows whatever cover is playing.",
     "created": "2026-07-23",
-    "updated": "2026-08-09"
+    "updated": "2026-12-30"
   },
   "appearance": {
     "surface_opacity": 1.0,

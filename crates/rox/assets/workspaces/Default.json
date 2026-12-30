@@ -397,6 +397,9 @@
                               "children": [],
                               "info": {
                                 "panel": {
+                                  "theme": {
+                                    "edge_fade": false
+                                  },
                                   "query": "",
                                   "search": false,
                                   "query_source": "global",
@@ -429,6 +432,9 @@
                           "children": [],
                           "info": {
                             "panel": {
+                              "theme": {
+                                "edge_fade": false
+                              },
                               "source": "playing",
                               "portrait": true,
                               "header_aspect": true,
@@ -445,6 +451,9 @@
                           "children": [],
                           "info": {
                             "panel": {
+                              "theme": {
+                                "edge_fade": false
+                              },
                               "columns": [
                                 "artist",
                                 "album"
@@ -457,6 +466,9 @@
                           "children": [],
                           "info": {
                             "panel": {
+                              "theme": {
+                                "edge_fade": false
+                              },
                               "source": "playing",
                               "align": "center",
                               "bold": false,
@@ -504,6 +516,9 @@
                               "children": [],
                               "info": {
                                 "panel": {
+                                  "theme": {
+                                    "edge_fade": false
+                                  },
                                   "max_height": 96.0,
                                   "min_height": 96.0,
                                   "detail": "expanded",
@@ -548,7 +563,8 @@
                       "info": {
                         "panel": {
                           "theme": {
-                            "font_scale": 1.0
+                            "font_scale": 1.0,
+                            "edge_fade": false
                           },
                           "query": "",
                           "search": false,
@@ -609,7 +625,8 @@
                       "info": {
                         "panel": {
                           "theme": {
-                            "font_scale": 1.0
+                            "font_scale": 1.0,
+                            "edge_fade": false
                           },
                           "expanded": [
                             2
@@ -636,7 +653,8 @@
                       "info": {
                         "panel": {
                           "theme": {
-                            "font_scale": 0.895
+                            "font_scale": 0.895,
+                            "edge_fade": false
                           },
                           "headers": "off",
                           "columns": [
@@ -657,7 +675,8 @@
                       "info": {
                         "panel": {
                           "theme": {
-                            "font_scale": 0.8975
+                            "font_scale": 0.8975,
+                            "edge_fade": false
                           },
                           "view": "recent",
                           "headers": "off",
@@ -684,7 +703,8 @@
                       "info": {
                         "panel": {
                           "theme": {
-                            "font_scale": 0.9
+                            "font_scale": 0.9,
+                            "edge_fade": false
                           },
                           "cover": "folders",
                           "stripes": false,
@@ -701,7 +721,11 @@
                       "panel_name": "stations",
                       "children": [],
                       "info": {
-                        "panel": {}
+                        "panel": {
+                          "theme": {
+                            "edge_fade": false
+                          }
+                        }
                       }
                     }
                   ],
@@ -940,6 +964,9 @@
                   "children": [],
                   "info": {
                     "panel": {
+                      "theme": {
+                        "edge_fade": false
+                      },
                       "max_height": 24.0,
                       "source": "playing",
                       "align": "center",
@@ -1744,7 +1771,8 @@
                                                                 "theme": {
                                                                   "surface_opacity": 0.0,
                                                                   "text_shadow": true,
-                                                                  "shadow_strength": 1.5
+                                                                  "shadow_strength": 1.5,
+                                                                  "edge_fade": false
                                                                 },
                                                                 "source": "playing",
                                                                 "align": "center",
@@ -1886,6 +1914,9 @@
                                           "children": [],
                                           "info": {
                                             "panel": {
+                                              "theme": {
+                                                "edge_fade": false
+                                              },
                                               "columns": [
                                                 "artist",
                                                 "album"
@@ -1898,6 +1929,9 @@
                                           "children": [],
                                           "info": {
                                             "panel": {
+                                              "theme": {
+                                                "edge_fade": false
+                                              },
                                               "query": "",
                                               "search": false,
                                               "query_source": "global",
@@ -2221,7 +2255,7 @@
     "author": "zealsprince",
     "description": "What rox looks like out of the box: translucent surfaces over the desktop, no window chrome, art tinting off. The starting point every other look here is a departure from.",
     "created": "2026-07-24",
-    "updated": "2026-08-09"
+    "updated": "2026-12-30"
   },
   "appearance": {
     "surface_opacity": 0.6036,

@@ -132,6 +132,9 @@
                           "children": [],
                           "info": {
                             "panel": {
+                              "theme": {
+                                "edge_fade": false
+                              },
                               "columns": [
                                 "artist",
                                 "album"
@@ -187,6 +190,9 @@
                       "children": [],
                       "info": {
                         "panel": {
+                          "theme": {
+                            "edge_fade": false
+                          },
                           "query": "",
                           "search": false,
                           "query_source": "global",
@@ -361,7 +367,7 @@
     "author": "zealsprince",
     "description": "The layout this whole project is an argument with. Opaque panels, artist and album filter columns, a dense track table, and the menubar right where it always was.",
     "created": "2026-07-23",
-    "updated": "2026-08-09"
+    "updated": "2026-12-30"
   },
   "appearance": {
     "surface_opacity": 1.0,

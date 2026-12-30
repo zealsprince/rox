@@ -4341,7 +4341,8 @@
                                                         "surface_opacity": 1.0,
                                                         "font": "Llama Text",
                                                         "font_scale": 1.0,
-                                                        "rounding": 0.0
+                                                        "rounding": 0.0,
+                                                        "edge_fade": false
                                                       },
                                                       "headers": "off",
                                                       "columns": [
@@ -4409,7 +4410,8 @@
                                                         "surface_opacity": 1.0,
                                                         "font": "Llama Text",
                                                         "font_scale": 1.1666666666666667,
-                                                        "rounding": 0.0
+                                                        "rounding": 0.0,
+                                                        "edge_fade": false
                                                       },
                                                       "sort_button": false,
                                                       "stripes": false,
@@ -4483,7 +4485,8 @@
                                                         "surface_opacity": 1.0,
                                                         "font": "Llama Text",
                                                         "font_scale": 1.1666666666666667,
-                                                        "rounding": 0.0
+                                                        "rounding": 0.0,
+                                                        "edge_fade": false
                                                       },
                                                       "source": "playing",
                                                       "align": "center",
@@ -4497,7 +4500,8 @@
                                               "info": {
                                                 "panel": {
                                                   "theme": {
-                                                    "surface_opacity": 0.0
+                                                    "surface_opacity": 0.0,
+                                                    "edge_fade": false
                                                   },
                                                   "locked": true,
                                                   "hide_controls": true,
@@ -9307,7 +9311,7 @@
     "author": "zealsprince",
     "description": "Winamp the way it was: a beveled player deck with an equalizer strip and a playlist docked under it, in a hand-drawn pixel skin. It opens at half scale, as small as it used to be, and D doubles it. PL puts the playlist away, a wide window docks it alongside, and the mini layout is a one-row shade.",
     "created": "2026-07-23",
-    "updated": "2026-12-27"
+    "updated": "2026-12-30"
   },
   "appearance": {
     "surface_opacity": 1.0,

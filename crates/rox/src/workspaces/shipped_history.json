@@ -637,6 +637,23 @@
           "22097e544ab3b6a4eb749b819e1bbb92d537ad3ed7ab593bc8f0c84f61ab9374"
         ]
       ]
+    },
+    {
+      "print": "05b156f34199530907067758c9e2e12e27fb42288ecefec2cd2b93c7626be9e8",
+      "layouts": [
+        [
+          "Default",
+          "24c185a5de5f81fe1b657a2e5408934bcee0ad0006745d858a81428396448095"
+        ],
+        [
+          "Default Mini",
+          "1edc09cd79a64c2a61f9414af8ee8734b9d1b6b89919b8f364cdc09e4f24ba83"
+        ],
+        [
+          "Cinema",
+          "458e54b2d070cd74be35d1c7879418de9356c9c7e31a266f128f0b37dd354295"
+        ]
+      ]
     }
   ],
   "CaTRoX": [
@@ -1617,6 +1634,15 @@
           "4252b66316f836813376312b9e02accddfb2d0bbb75cf26b34d92579649f9459"
         ]
       ]
+    },
+    {
+      "print": "eaadf139ceb966986e3dd5521a46382806b2413f8b42cf84b5145c90af3b4fbe",
+      "layouts": [
+        [
+          "Foobar",
+          "2ba9b9382411e4c58bda777746376cfb531236badba49a1208d04f3b657aa9d1"
+        ]
+      ]
     }
   ],
   "Llama (WinAmp)": [
@@ -2151,6 +2177,23 @@
           "fe1e47ee21e1d7b2870ca82dc2e073c5a4b1cdaa2448b82f87d32225058020e1"
         ]
       ]
+    },
+    {
+      "print": "e423547ff0ec0345b8c86364ce765787adf5359f6d4f77085b4c6a785e3b179d",
+      "layouts": [
+        [
+          "Llama",
+          "13e3d1d3b8b8495d5b6dddffaea3bbb6800170ddbea1c87829411481c95a1705"
+        ],
+        [
+          "Llama Shade",
+          "2cd74fd55f415d51e81b32f2f41a15c584ccd9b4bb4c984a9e1863f0ec34418d"
+        ],
+        [
+          "Llama Player",
+          "fe1e47ee21e1d7b2870ca82dc2e073c5a4b1cdaa2448b82f87d32225058020e1"
+        ]
+      ]
     }
   ],
   "Metro": [
@@ -2396,6 +2439,19 @@
         [
           "Metro",
           "2d01ba9b966a6796323ae0f525e1bd66cd8a8a08477a020e94027e733e23204b"
+        ],
+        [
+          "Metro Mini",
+          "4bf87683eedbb1dfd9b16aebbc072b7d5c774fcf4b94b069322dc360c1559077"
+        ]
+      ]
+    },
+    {
+      "print": "2a7fd32e7284eaf94e3ddf6034d32a80bafe182b73c3684443e1dcfc297c5f9d",
+      "layouts": [
+        [
+          "Metro",
+          "a45fe0a59ebd30ff8a9807e4cf1ae84b075db3ef8363bb9cabdc34ee28c51f5a"
         ],
         [
           "Metro Mini",

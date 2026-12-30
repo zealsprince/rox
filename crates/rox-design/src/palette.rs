@@ -506,7 +506,14 @@ pub struct PanelTheme {
     /// Unset fades a scrolling edge that has more past it. Only `false` is ever saved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edge_fade: Option<bool>,
+    /// How far the fade reaches into the box, in pixels. Unset is [`EDGE_FADE_SIZE`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edge_fade_size: Option<f32>,
 }
+
+pub const EDGE_FADE_SIZE: f32 = 28.;
+pub const EDGE_FADE_SIZE_MIN: f32 = 8.;
+pub const EDGE_FADE_SIZE_MAX: f32 = 160.;
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -527,6 +534,7 @@ struct PanelThemeRepr {
     shadow_strength: Option<f32>,
     shadow_color: Option<String>,
     edge_fade: Option<bool>,
+    edge_fade_size: Option<f32>,
 }
 
 impl<'de> Deserialize<'de> for PanelTheme {
@@ -557,6 +565,7 @@ impl<'de> Deserialize<'de> for PanelTheme {
             shadow_strength: repr.shadow_strength,
             shadow_color: repr.shadow_color,
             edge_fade: repr.edge_fade.filter(|on| !on),
+            edge_fade_size: repr.edge_fade_size,
         })
     }
 }
@@ -587,10 +596,19 @@ impl PanelTheme {
             && self.shadow_strength.is_none()
             && self.shadow_color.is_none()
             && self.edge_fade.is_none()
+            && self.edge_fade_size.is_none()
     }
 
     pub fn fades_edges(&self) -> bool {
         self.edge_fade != Some(false)
+    }
+
+    pub fn edge_fade_size(&self) -> f32 {
+        self.edge_fade_size
+            .filter(|size| size.is_finite())
+            .map_or(EDGE_FADE_SIZE, |size| {
+                size.clamp(EDGE_FADE_SIZE_MIN, EDGE_FADE_SIZE_MAX)
+            })
     }
 
     pub fn shadow_strength(&self) -> f32 {

@@ -2159,13 +2159,14 @@ pub fn chrome_bar(bar: Div) -> Div {
 }
 
 thread_local! {
-    /// Whether the panel being built fades its scrolling edges. Set around a panel's build.
-    static EDGE_FADE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// How far the panel being built fades its scrolling edges, or None for a panel that
+    /// doesn't. Set around a panel's build.
+    static EDGE_FADE: std::cell::Cell<Option<f32>> =
+        const { std::cell::Cell::new(Some(palette::EDGE_FADE_SIZE)) };
 }
 
-/// The most of a scrolling box an edge fade covers, and its share of a short one.
-const EDGE_FADE_REACH: f32 = 28.;
-const EDGE_FADE_SHARE: f32 = 0.2;
+/// The most of a short scrolling box one edge's fade covers, whatever length is set.
+const EDGE_FADE_SHARE: f32 = 0.35;
 
 /// Fades the ends of a scrolling box where it has more past them, growing in over the first
 /// stretch scrolled. Add it after the box, the way its scrollbar is added. It paints at the
@@ -2179,20 +2180,20 @@ pub fn scroll_fades(handle: &ScrollHandle, axis: Axis) -> impl IntoElement + use
 
 /// [`scroll_fades`] for a box on a background other than the root one.
 pub fn scroll_fades_on(handle: &ScrollHandle, axis: Axis, base: Rgba) -> impl IntoElement + use<> {
-    let on = EDGE_FADE.get() && palette::surfaces_opaque();
+    let size = EDGE_FADE.get().filter(|_| palette::surfaces_opaque());
     let handle = handle.clone();
 
     canvas(
         |_, _, _| {},
         move |_, _, window, _| {
             let max = handle.max_offset().along(axis);
-            if !on || max <= px(0.5) {
+            let Some(size) = size.filter(|_| max > px(0.5)) else {
                 return;
-            }
+            };
 
             let bounds = handle.bounds();
             let length = bounds.size.along(axis);
-            let reach = (length * EDGE_FADE_SHARE).min(px(EDGE_FADE_REACH));
+            let reach = (length * EDGE_FADE_SHARE).min(px(size));
             if reach <= px(1.) {
                 return;
             }
@@ -2290,7 +2291,7 @@ fn themed_root(
         let border = theme.border_sides(app.border).positive();
         let font = theme.font.clone();
         let case = theme.letter_case;
-        let fades = theme.fades_edges();
+        let fades = theme.fades_edges().then(|| theme.edge_fade_size());
         let shadow = palette::PanelTheme {
             text_shadow: theme.text_shadow,
             shadow_strength: theme.shadow_strength,

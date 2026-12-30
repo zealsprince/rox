@@ -1492,6 +1492,7 @@ struct PanelSettingsWindow {
     margin_scrub: SidesScrub,
     padding_scrub: SidesScrub,
     rounding_scrub: ScrubState,
+    edge_fade_scrub: ScrubState,
     border_scrub: SidesScrub,
     margin_split: bool,
     padding_split: bool,
@@ -1734,6 +1735,7 @@ impl PanelSettingsWindow {
             margin_scrub: SidesScrub::default(),
             padding_scrub: SidesScrub::default(),
             rounding_scrub: ScrubState::default(),
+            edge_fade_scrub: ScrubState::default(),
             border_scrub: SidesScrub::default(),
             margin_split: split_knob(chrome.theme.margin.unwrap_or(app_frame.margin)),
             padding_split: split_knob(chrome.theme.padding.unwrap_or(app_frame.padding)),
@@ -1918,6 +1920,14 @@ impl PanelSettingsWindow {
 
     fn set_edge_fade(&mut self, on: bool, cx: &mut Context<Self>) {
         self.update_theme(|theme| theme.edge_fade = (!on).then_some(false), cx);
+    }
+
+    fn set_edge_fade_size(&mut self, value: f32, cx: &mut Context<Self>) {
+        let size = value.round();
+        self.update_theme(
+            |theme| theme.edge_fade_size = (size != palette::EDGE_FADE_SIZE).then_some(size),
+            cx,
+        );
     }
 
     fn set_text_shadow(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -2921,6 +2931,24 @@ impl PanelSettingsWindow {
                     &["scroll", "gradient", "more", "overflow", "edge"],
                     panel::toggle(theme.fades_edges(), Self::set_edge_fade, cx),
                 )
+                .when(theme.fades_edges(), |rows| {
+                    rows.keyed(
+                        "panel-edge-fade-size",
+                        &["scroll", "gradient", "length", "size", "edge"],
+                        settings_ui::scalar(
+                            &self.edge_fade_scrub,
+                            &self.value_edit,
+                            theme.edge_fade_size(),
+                            settings_ui::span(
+                                palette::EDGE_FADE_SIZE_MIN,
+                                palette::EDGE_FADE_SIZE_MAX,
+                                " px",
+                            ),
+                            Self::set_edge_fade_size,
+                            cx,
+                        ),
+                    )
+                })
                 .keyed(
                     "panel-text-shadow",
                     &["outline", "contrast", "readable", "drop shadow"],

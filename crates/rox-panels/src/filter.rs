@@ -10,7 +10,7 @@ use gpui::{
     WeakEntity, Window, canvas, div, prelude::*, px, svg, uniform_list,
 };
 use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
+use gpui_component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_component::scroll::Scrollbar;
 use gpui_component::{Icon, Sizable};
 use rox_dock::{Panel, PanelEvent, TabPanel};
@@ -255,37 +255,6 @@ impl ColumnKind {
     }
 }
 
-/// What the number beside a value counts.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum CountOf {
-    #[default]
-    Tracks,
-    Albums,
-}
-
-impl CountOf {
-    fn options() -> [(SharedString, CountOf); 2] {
-        [
-            (rox_i18n::t!("order-key-tracks"), CountOf::Tracks),
-            (rox_i18n::t!("order-key-albums"), CountOf::Albums),
-        ]
-    }
-
-    fn is_tracks(&self) -> bool {
-        *self == CountOf::Tracks
-    }
-
-    /// What a column of `kind` counts. An album's own number stays its tracks, since its
-    /// albums would nearly always be one.
-    fn in_column(self, kind: ColumnKind) -> Self {
-        match kind {
-            ColumnKind::Album => CountOf::Tracks,
-            _ => self,
-        }
-    }
-}
-
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(from = "SavedFilter", into = "SavedFilter")]
 pub struct FilterConfig {
@@ -295,7 +264,6 @@ pub struct FilterConfig {
     pub orders: BTreeMap<ColumnKind, Order>,
     /// Whether the add button shows beside the columns. A panel with no column always has one.
     pub add_button: bool,
-    pub count: CountOf,
 }
 
 /// A `FilterConfig` as it's saved, with the columns of extra tags in fields of their own. A
@@ -315,8 +283,6 @@ struct SavedFilter {
     extra_orders: BTreeMap<String, Order>,
     #[serde(skip_serializing_if = "is_true")]
     add_button: bool,
-    #[serde(skip_serializing_if = "CountOf::is_tracks")]
-    count: CountOf,
 }
 
 /// A column of an extra tag, and its place among all the columns.
@@ -341,7 +307,6 @@ impl From<SavedFilter> for FilterConfig {
             mut extra_columns,
             extra_orders,
             add_button,
-            count,
         } = saved;
 
         // From the left, so each goes in with every column before it in place.
@@ -363,7 +328,6 @@ impl From<SavedFilter> for FilterConfig {
             columns,
             orders,
             add_button,
-            count,
         }
     }
 }
@@ -377,7 +341,6 @@ impl From<FilterConfig> for SavedFilter {
             extra_columns: Vec::new(),
             extra_orders: BTreeMap::new(),
             add_button: config.add_button,
-            count: config.count,
         };
 
         for (at, kind) in config.columns.into_iter().enumerate() {
@@ -414,7 +377,6 @@ impl Default for FilterConfig {
             columns: vec![ColumnKind::Artist, ColumnKind::Album],
             orders: BTreeMap::new(),
             add_button: true,
-            count: CountOf::Tracks,
         }
     }
 }
@@ -457,19 +419,10 @@ impl FilterConfig {
 struct Value {
     label: SharedString,
     value: String,
-    /// Its tracks. The cap and a sort by tracks go by them, whatever the number shows.
     count: u32,
-    /// Its albums, where the column counts those.
-    albums: Option<u32>,
     selected: bool,
     /// What the value shows in place of its count while its column is sorted by a figure.
     figure: Option<Figure>,
-}
-
-impl Value {
-    fn shown_count(&self) -> u32 {
-        self.albums.unwrap_or(self.count)
-    }
 }
 
 /// A value's figure under the key its column is sorted by. One with nothing there shows
@@ -746,7 +699,6 @@ impl FilterPanel {
         let generation = self.rebuild_gen;
         self.applied_text = text.clone();
         let kinds = self.config.columns.clone();
-        let count = self.config.count;
         let orders: Vec<Order> = kinds.iter().map(|&kind| self.config.order(kind)).collect();
         self.make_controls(cx);
 
@@ -777,7 +729,7 @@ impl FilterPanel {
             let built = cx
                 .background_executor()
                 .spawn(async move {
-                    let mut built = build_columns(&projection, &kinds, &text, &filter, count);
+                    let mut built = build_columns(&projection, &kinds, &text, &filter);
                     if let Some(index) = &index {
                         order_columns(&projection, index, &kinds, &orders, &mut built);
                     }
@@ -972,16 +924,6 @@ impl FilterPanel {
             filter.clear(kind.field());
             query.set_filter(filter, cx);
         });
-    }
-
-    fn set_count(&mut self, count: CountOf, cx: &mut Context<Self>) {
-        if self.config.count == count {
-            return;
-        }
-
-        self.config.count = count;
-        panel::refresh_tab_panel(&self.tab_panel, cx);
-        self.refresh(cx);
     }
 
     fn set_column_order(&mut self, kind: ColumnKind, order: Order, cx: &mut Context<Self>) {
@@ -1218,69 +1160,6 @@ impl FilterPanel {
         )
     }
 
-    /// The number at the end of a value's row, with what it counts on a right click.
-    fn number(
-        &self,
-        col: usize,
-        ix: usize,
-        value: &Value,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
-        let number = div()
-            .id(("filter-number", col << 32 | ix))
-            .flex_none()
-            .max_w_1_2()
-            .h_full()
-            .flex()
-            .items_center()
-            .justify_end()
-            // The scrollbar takes the clicks at the row's end, so a single digit gets room
-            // before it to be hit.
-            .min_w(px(40.))
-            .mr(-tokens::SPACE_SM)
-            .pr(tokens::SPACE_SM)
-            .pl(tokens::SPACE_SM)
-            .text_xs()
-            .text_color(palette::text_muted())
-            .child(
-                div().truncate().child(match &value.figure {
-                    Some(figure) => figure.draw(),
-
-                    None => {
-                        SharedString::from(rox_i18n::format::format_int(value.shown_count() as i64))
-                            .into_any_element()
-                    }
-                }),
-            );
-
-        let Some(&kind) = self.config.columns.get(col) else {
-            return number.into_any_element();
-        };
-        if kind == ColumnKind::Album {
-            return number.into_any_element();
-        }
-
-        // A sort by a figure or a count shows what the list goes by, whatever is picked here.
-        let by_sort = value.figure.is_some()
-            || self
-                .config
-                .order(kind)
-                .sorts()
-                .first()
-                .is_some_and(|sort| matches!(sort.key, SortKey::Tracks | SortKey::Albums));
-        let panel = cx.entity();
-
-        number
-            .context_menu(move |mut menu, _, _| {
-                if by_sort {
-                    menu = menu.label(rox_i18n::t!("filter-count-by-sort"));
-                }
-
-                count_rows(menu, &panel, by_sort)
-            })
-            .into_any_element()
-    }
-
     fn list_rows(
         &mut self,
         col: usize,
@@ -1329,7 +1208,22 @@ impl FilterPanel {
                                 .truncate()
                                 .child(value.label.clone()),
                         )
-                        .child(self.number(col, ix, value, cx)),
+                        .child(
+                            div()
+                                .flex_none()
+                                .max_w_1_2()
+                                .truncate()
+                                .text_xs()
+                                .text_color(palette::text_muted())
+                                .child(match &value.figure {
+                                    Some(figure) => figure.draw(),
+
+                                    None => SharedString::from(rox_i18n::format::format_int(
+                                        value.count as i64,
+                                    ))
+                                    .into_any_element(),
+                                }),
+                        ),
                 )
             })
             .collect()
@@ -1364,23 +1258,6 @@ impl FilterPanel {
         ))
     }
 
-    fn count_menu(
-        &self,
-        menu: PopupMenu,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> PopupMenu {
-        let panel = cx.entity();
-        let submenu = PopupMenu::build(window, cx, move |submenu, _, _| {
-            count_rows(submenu, &panel, false)
-        });
-
-        menu.item(PopupMenuItem::submenu(
-            rox_i18n::t!("filter-count"),
-            submenu,
-        ))
-    }
-
     fn set_add_button(&mut self, on: bool, cx: &mut Context<Self>) {
         self.config.add_button = on;
         panel::refresh_tab_panel(&self.tab_panel, cx);
@@ -1398,22 +1275,6 @@ impl FilterPanel {
             (kind.group(), (line, on))
         }))
     }
-}
-
-/// What the numbers can count, as menu checks.
-fn count_rows(mut menu: PopupMenu, panel: &Entity<FilterPanel>, locked: bool) -> PopupMenu {
-    for (label, count) in CountOf::options() {
-        let row = panel::check_row(
-            label,
-            None,
-            move |this: &FilterPanel| this.config.count == count,
-            move |this, cx| this.set_count(count, cx),
-            panel,
-        );
-        menu = menu.item(row.disabled(locked));
-    }
-
-    menu
 }
 
 /// `kinds` as grouped menu checks, with what's on and what a click does.
@@ -1473,16 +1334,9 @@ impl PanelSettings for FilterPanel {
             |this: &mut Self, on, cx| this.set_add_button(on, cx),
             cx,
         );
-        let count = panel::choices_shared(
-            &CountOf::options(),
-            self.config.count,
-            |this: &mut Self, count, cx| this.set_count(count, cx),
-            cx,
-        );
 
         vec![Section::bare(q, |rows| {
-            rows.keyed("filter-count", &["number", "albums", "tracks"], count)
-                .keyed("filter-add-button", &["add", "column", "plus"], add_button)
+            rows.keyed("filter-add-button", &["add", "column", "plus"], add_button)
                 .labelled(&label.clone(), &["fields"], || {
                     panel::setting_block(label, None, None, self.column_checklist(cx))
                         .into_any_element()
@@ -1564,7 +1418,6 @@ impl Panel for FilterPanel {
         cx: &mut Context<Self>,
     ) -> PopupMenu {
         let menu = self.columns_menu(menu, window, cx);
-        let menu = self.count_menu(menu, window, cx);
         let menu = menu.item(panel::check_row(
             rox_i18n::t!("filter-add-button"),
             Some(icons::PLUS),
@@ -1790,73 +1643,6 @@ impl RowSet<'_> {
         }
     }
 
-    /// Which albums each symbol's rows are on.
-    fn albums_with(
-        &self,
-        projection: &Projection,
-        symbols: usize,
-        sym: impl Fn(usize) -> usize + Sync,
-    ) -> SymAlbums {
-        // An album's rows mostly sit together, so skipping a repeat of the last pair keeps
-        // the list near the number of albums.
-        let push = |mut pairs: Vec<(u32, u64)>, row: u32| {
-            let row = row as usize;
-            let album = (projection.album_artist[row] as u64) << 32 | projection.album[row] as u64;
-            let pair = (sym(row) as u32, album);
-            if pairs.last() != Some(&pair) {
-                pairs.push(pair);
-            }
-            pairs
-        };
-        let merge = |mut a: Vec<(u32, u64)>, mut b: Vec<(u32, u64)>| {
-            a.append(&mut b);
-            a
-        };
-
-        let mut pairs = match self {
-            RowSet::All(all) => (0..all.len() as u32)
-                .into_par_iter()
-                .with_min_len(COUNT_CHUNK)
-                .filter(|&row| all.is_browsable(row))
-                .fold(Vec::new, push)
-                .reduce(Vec::new, merge),
-            RowSet::Only(rows) => rows
-                .par_iter()
-                .copied()
-                .with_min_len(COUNT_CHUNK)
-                .fold(Vec::new, push)
-                .reduce(Vec::new, merge),
-        };
-        pairs.par_sort_unstable();
-        pairs.dedup();
-
-        let mut start = vec![0u32; symbols + 1];
-        for &(sym, _) in &pairs {
-            start[sym as usize + 1] += 1;
-        }
-        for sym in 0..symbols {
-            start[sym + 1] += start[sym];
-        }
-
-        SymAlbums {
-            start,
-            albums: pairs.into_iter().map(|(_, album)| album).collect(),
-        }
-    }
-
-    fn tally(
-        &self,
-        projection: &Projection,
-        count: CountOf,
-        symbols: usize,
-        sym: impl Fn(usize) -> usize + Sync,
-    ) -> Tally {
-        Tally {
-            tracks: self.count_with(symbols, &sym),
-            albums: (count == CountOf::Albums).then(|| self.albums_with(projection, symbols, &sym)),
-        }
-    }
-
     fn narrow(self, mask: &[bool]) -> Self {
         match self {
             RowSet::All(projection) => RowSet::Only(
@@ -1874,52 +1660,11 @@ impl RowSet<'_> {
     }
 }
 
-/// The albums of each symbol, one run after the other.
-struct SymAlbums {
-    start: Vec<u32>,
-    albums: Vec<u64>,
-}
-
-impl SymAlbums {
-    fn of(&self, sym: u32) -> &[u64] {
-        let sym = sym as usize;
-
-        &self.albums[self.start[sym] as usize..self.start[sym + 1] as usize]
-    }
-}
-
-/// How many tracks each symbol of a column has, and its albums where those are counted.
-struct Tally {
-    tracks: Vec<u32>,
-    albums: Option<SymAlbums>,
-}
-
-impl Tally {
-    /// The albums of a value that `syms` make up together. One that two of them share
-    /// counts once.
-    fn albums_of(&self, syms: &[u32]) -> Option<u32> {
-        let albums = self.albums.as_ref()?;
-        if let [sym] = syms {
-            return Some(albums.of(*sym).len() as u32);
-        }
-
-        let mut all: Vec<u64> = syms
-            .iter()
-            .flat_map(|&sym| albums.of(sym).iter().copied())
-            .collect();
-        all.sort_unstable();
-        all.dedup();
-
-        Some(all.len() as u32)
-    }
-}
-
 fn build_columns(
     projection: &Projection,
     kinds: &[ColumnKind],
     text: &str,
     filter: &FilterSet,
-    count: CountOf,
 ) -> Vec<(Vec<Value>, usize)> {
     let mut rows = if text.is_empty() {
         RowSet::All(projection)
@@ -1929,7 +1674,7 @@ fn build_columns(
     let mut out = Vec::with_capacity(kinds.len());
     for (ix, &kind) in kinds.iter().enumerate() {
         let picks = filter.values(kind.field());
-        out.push(column_values(projection, kind, &rows, picks, count));
+        out.push(column_values(projection, kind, &rows, picks));
         if picks.is_empty() || ix + 1 == kinds.len() {
             continue;
         }
@@ -1974,8 +1719,7 @@ fn order_columns(
 ///
 /// The column counts only the tracks the search and the columns before it leave, where a
 /// unit's own count is the whole library's. A leading sort by tracks goes by the column's
-/// count and shows it, so the numbers run the way the list does. One by albums does the
-/// same in a column that counts them.
+/// count, so the numbers run the way the list does.
 fn order_values(
     projection: &Projection,
     units: &Units,
@@ -1995,33 +1739,25 @@ fn order_values(
         place.entry(name(unit)).or_insert((at as u32, unit));
     }
 
-    let lead = order.sorts().first();
-    let by = |key| {
-        lead.filter(|sort| sort.key == key)
-            .map(|sort| sort.descending)
-    };
-    let (by_tracks, by_albums) = (by(SortKey::Tracks), by(SortKey::Albums));
+    let by_count = order
+        .sorts()
+        .first()
+        .filter(|sort| sort.key == SortKey::Tracks)
+        .map(|sort| sort.descending);
 
     let mut keyed: Vec<((u32, u32), Value)> = values
         .drain(..)
         .map(|mut value| {
-            if by_tracks.is_some() {
-                value.albums = None;
-            }
+            let count = match by_count {
+                Some(true) => u32::MAX - value.count,
 
-            let counted = by_tracks
-                .map(|descending| (descending, value.count))
-                .or_else(|| by_albums.zip(value.albums));
-            let count = match counted {
-                Some((true, count)) => u32::MAX - count,
-
-                Some((false, count)) => count,
+                Some(false) => value.count,
 
                 None => 0,
             };
             let first = place.get(&value.value.to_lowercase()).copied();
 
-            if let Some(figures) = figures.as_ref().filter(|_| counted.is_none()) {
+            if let Some(figures) = &figures {
                 let figure = first.and_then(|(_, unit)| units.figure(projection, figures, unit));
 
                 value.figure = Some(match figure {
@@ -2047,30 +1783,26 @@ fn column_values(
     kind: ColumnKind,
     rows: &RowSet<'_>,
     picks: &[String],
-    count: CountOf,
 ) -> (Vec<Value>, usize) {
-    let count = count.in_column(kind);
     let out = match kind {
         ColumnKind::Year | ColumnKind::OriginalYear => {
             let year = |i: usize| match kind {
                 ColumnKind::Year => projection.year[i] as usize,
                 _ => projection.original_or_own(i).year as usize,
             };
-            let counts = rows.tally(projection, count, u16::MAX as usize + 1, year);
+            let counts = rows.count_with(u16::MAX as usize + 1, year);
             counts
-                .tracks
-                .iter()
+                .into_iter()
                 .enumerate()
-                .filter(|&(_, &count)| count > 0)
-                .map(|(sym, &count)| {
-                    let year = sym as u16;
+                .filter(|&(_, count)| count > 0)
+                .map(|(year, count)| {
+                    let year = year as u16;
                     let value = year.to_string();
                     Value {
                         label: year_label(year),
                         selected: picks.iter().any(|p| p == &value),
                         value,
                         count,
-                        albums: counts.albums_of(&[sym as u32]),
                         figure: None,
                     }
                 })
@@ -2079,9 +1811,7 @@ fn column_values(
 
         ColumnKind::Genre => {
             let (column, table) = sym_source(projection, kind);
-            let sym_counts = rows.tally(projection, count, table.strings.len(), |i| {
-                column[i] as usize
-            });
+            let sym_counts = rows.count_with(table.strings.len(), |i| column[i] as usize);
             list_values(&table.strings, &sym_counts, picks, |s| {
                 rox_library::genre::split(s)
                     .map(rox_library::genre::resolve)
@@ -2091,9 +1821,8 @@ fn column_values(
 
         ColumnKind::Comment => {
             let table = &projection.comments;
-            let sym_counts = rows.tally(projection, count, table.strings.len(), |i| {
-                projection.comment_sym(i) as usize
-            });
+            let sym_counts =
+                rows.count_with(table.strings.len(), |i| projection.comment_sym(i) as usize);
             list_values(&table.strings, &sym_counts, picks, |s| {
                 rox_library::projection::comment_items(s)
                     .map(str::to_string)
@@ -2103,9 +1832,8 @@ fn column_values(
 
         ColumnKind::Composer => {
             let table = &projection.composers;
-            let sym_counts = rows.tally(projection, count, table.strings.len(), |i| {
-                projection.composer_sym(i) as usize
-            });
+            let sym_counts =
+                rows.count_with(table.strings.len(), |i| projection.composer_sym(i) as usize);
             list_values(&table.strings, &sym_counts, picks, |s| {
                 rox_library::projection::composer_items(s)
                     .map(str::to_string)
@@ -2118,7 +1846,7 @@ fn column_values(
                 return (Vec::new(), 0);
             };
             let table = projection.text_table(tag);
-            let sym_counts = rows.tally(projection, count, table.strings.len(), |i| {
+            let sym_counts = rows.count_with(table.strings.len(), |i| {
                 projection.text_sym(tag, i) as usize
             });
             list_values(&table.strings, &sym_counts, picks, |s| {
@@ -2138,7 +1866,7 @@ fn column_values(
             let none = strings.len();
             strings.push("");
 
-            let counts = rows.tally(projection, count, strings.len(), |i| {
+            let counts = rows.count_with(strings.len(), |i| {
                 column
                     .and_then(|column| column.place(i as u32))
                     .unwrap_or(none)
@@ -2152,66 +1880,50 @@ fn column_values(
 
         ColumnKind::Source => {
             let (column, table) = sym_source(projection, kind);
-            let counts = rows.tally(projection, count, table.strings.len(), |i| {
-                column[i] as usize
-            });
-            let mut values: Vec<(String, String, usize)> = (0..counts.tracks.len())
-                .filter(|&sym| counts.tracks[sym] > 0)
+            let counts = rows.count_with(table.strings.len(), |i| column[i] as usize);
+            let mut values: Vec<(String, String, u32)> = (0..counts.len())
+                .filter(|&sym| counts[sym] > 0)
                 .map(|sym| {
                     let value = table.strings[sym].clone();
                     let label = rox_library::cue::source_label(&value);
-                    (value, label, sym)
+                    (value, label, counts[sym])
                 })
                 .collect();
             values.sort_unstable_by_key(|(_, label, _)| label.to_lowercase());
             values
                 .into_iter()
-                .map(|(value, label, sym)| Value {
+                .map(|(value, label, count)| Value {
                     label: SharedString::from(label),
                     selected: picks.iter().any(|p| p == &value),
                     value,
-                    count: counts.tracks[sym],
-                    albums: counts.albums_of(&[sym as u32]),
+                    count,
                     figure: None,
                 })
                 .collect()
         }
         _ => {
             let (column, table) = sym_source(projection, kind);
-            let mut counts = rows.tally(projection, count, table.strings.len(), |i| {
-                column[i] as usize
-            });
+            let mut counts = rows.count_with(table.strings.len(), |i| column[i] as usize);
             // A track by several artists counts for each of them.
-            let mut joined: HashMap<u32, Vec<u32>> = HashMap::new();
             if table.any_joined() {
-                for sym in (0..counts.tracks.len() as u32).filter(|&sym| table.is_joined(sym)) {
-                    let shared = std::mem::take(&mut counts.tracks[sym as usize]);
-                    if shared == 0 {
-                        continue;
-                    }
-
+                for sym in (0..counts.len() as u32).filter(|&sym| table.is_joined(sym)) {
+                    let shared = std::mem::take(&mut counts[sym as usize]);
                     for &name in table.held(&sym) {
-                        counts.tracks[name as usize] += shared;
-                        if counts.albums.is_some() {
-                            joined.entry(name).or_default().push(sym);
-                        }
+                        counts[name as usize] += shared;
                     }
                 }
             }
-            let mut syms: Vec<u32> = (0..counts.tracks.len() as u32)
-                .filter(|&sym| counts.tracks[sym as usize] > 0)
+            let mut syms: Vec<u32> = (0..counts.len() as u32)
+                .filter(|&sym| counts[sym as usize] > 0)
                 .collect();
             syms.sort_unstable_by(|&a, &b| table.lower[a as usize].cmp(&table.lower[b as usize]));
             syms.into_iter()
                 .map(|sym| {
                     let value = table.strings[sym as usize].clone();
-                    let mut parts = joined.remove(&sym).unwrap_or_default();
-                    parts.push(sym);
                     Value {
                         label: sym_label(&value),
                         selected: picks.iter().any(|p| p == &value),
-                        count: counts.tracks[sym as usize],
-                        albums: counts.albums_of(&parts),
+                        count: counts[sym as usize],
                         figure: None,
                         value,
                     }
@@ -2234,7 +1946,6 @@ fn column_values(
                 label,
                 value: pick.clone(),
                 count: 0,
-                albums: (count == CountOf::Albums).then_some(0),
                 figure: None,
                 selected: true,
             });
@@ -2245,13 +1956,13 @@ fn column_values(
 
 fn list_values(
     strings: &[impl AsRef<str>],
-    tally: &Tally,
+    sym_counts: &[u32],
     picks: &[String],
     split: impl Fn(&str) -> Vec<String>,
 ) -> Vec<Value> {
     let fold = crate::settings::fold_case();
-    let mut counts: HashMap<String, (HashMap<String, u32>, Vec<u32>)> = HashMap::new();
-    for (sym, &count) in tally.tracks.iter().enumerate() {
+    let mut counts: HashMap<String, HashMap<String, u32>> = HashMap::new();
+    for (sym, &count) in sym_counts.iter().enumerate() {
         if count == 0 {
             continue;
         }
@@ -2273,32 +1984,29 @@ fn list_values(
             } else {
                 part.clone()
             };
-            let (casings, syms) = counts.entry(key).or_default();
-            *casings.entry(part).or_default() += count;
-            syms.push(sym as u32);
+            *counts.entry(key).or_default().entry(part).or_default() += count;
         }
     }
-    let mut values: Vec<(String, u32, Option<u32>)> = counts
+    let mut values: Vec<(String, u32)> = counts
         .into_values()
-        .map(|(casings, syms)| {
+        .map(|casings| {
             let total = casings.values().sum();
             let display = casings
                 .into_iter()
                 .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)))
                 .map(|(s, _)| s.to_string())
                 .unwrap_or_default();
-            (display, total, tally.albums_of(&syms))
+            (display, total)
         })
         .collect();
-    values.sort_unstable_by_key(|(value, ..)| value.to_lowercase());
+    values.sort_unstable_by_key(|(value, _)| value.to_lowercase());
     values
         .into_iter()
-        .map(|(value, count, albums)| Value {
+        .map(|(value, count)| Value {
             label: sym_label(&value),
             selected: picks.iter().any(|p| rox_library::value_eq(p, &value, fold)),
             value,
             count,
-            albums,
             figure: None,
         })
         .collect()
@@ -2460,8 +2168,8 @@ mod tests {
         let listed = RowSet::Only((0..p.len() as u32).collect());
         let all = RowSet::All(&p);
         for kind in [ColumnKind::Artist, ColumnKind::Album, ColumnKind::Year] {
-            let (from_all, over) = column_values(&p, kind, &all, &[], CountOf::Tracks);
-            let (from_listed, _) = column_values(&p, kind, &listed, &[], CountOf::Tracks);
+            let (from_all, over) = column_values(&p, kind, &all, &[]);
+            let (from_listed, _) = column_values(&p, kind, &listed, &[]);
             assert_eq!(read(&from_all), read(&from_listed), "{:?}", kind.label());
             assert_eq!(over, 0);
         }
@@ -2483,9 +2191,9 @@ mod tests {
         let gone = p.db_id[2];
         p.remove_ids(&[gone], &index);
         let all = RowSet::All(&p);
-        let (artists, _) = column_values(&p, ColumnKind::Artist, &all, &[], CountOf::Tracks);
+        let (artists, _) = column_values(&p, ColumnKind::Artist, &all, &[]);
         assert_eq!(read(&artists), vec![("A".into(), 1), ("B".into(), 1)]);
-        let (years, _) = column_values(&p, ColumnKind::Year, &all, &[], CountOf::Tracks);
+        let (years, _) = column_values(&p, ColumnKind::Year, &all, &[]);
         assert_eq!(read(&years), vec![("1999".into(), 1), ("2001".into(), 1)]);
     }
 
@@ -2496,18 +2204,12 @@ mod tests {
             track("/m/2.flac", "Bo", 2001),
         ]);
         let all = RowSet::All(&p);
-        let (artists, _) = column_values(&p, ColumnKind::Artist, &all, &[], CountOf::Tracks);
+        let (artists, _) = column_values(&p, ColumnKind::Artist, &all, &[]);
         assert_eq!(read(&artists), vec![("Ann".into(), 1), ("Bo".into(), 2)]);
 
         let mut filter = FilterSet::default();
         filter.toggle(FilterField::Artist, "Ann");
-        let columns = build_columns(
-            &p,
-            &[ColumnKind::Artist, ColumnKind::Year],
-            "",
-            &filter,
-            CountOf::Tracks,
-        );
+        let columns = build_columns(&p, &[ColumnKind::Artist, ColumnKind::Year], "", &filter);
         assert_eq!(read(&columns[1].0), vec![("1999".into(), 1)]);
     }
 
@@ -2524,7 +2226,7 @@ mod tests {
             commented("/m/3.flac", "C", ""),
         ]);
         let all = RowSet::All(&p);
-        let (comments, _) = column_values(&p, ColumnKind::Comment, &all, &[], CountOf::Tracks);
+        let (comments, _) = column_values(&p, ColumnKind::Comment, &all, &[]);
         assert_eq!(
             read(&comments),
             vec![("".into(), 1), ("P_chill".into(), 1), ("P_dnb".into(), 2)]
@@ -2532,13 +2234,7 @@ mod tests {
 
         let mut filter = FilterSet::default();
         filter.toggle(FilterField::Comment, "P_dnb");
-        let columns = build_columns(
-            &p,
-            &[ColumnKind::Comment, ColumnKind::Artist],
-            "",
-            &filter,
-            CountOf::Tracks,
-        );
+        let columns = build_columns(&p, &[ColumnKind::Comment, ColumnKind::Artist], "", &filter);
         assert!(
             columns[0]
                 .0
@@ -2561,7 +2257,7 @@ mod tests {
             composed("/m/3.flac", "C", ""),
         ]);
         let all = RowSet::All(&p);
-        let (composers, _) = column_values(&p, ColumnKind::Composer, &all, &[], CountOf::Tracks);
+        let (composers, _) = column_values(&p, ColumnKind::Composer, &all, &[]);
         assert_eq!(
             read(&composers),
             vec![
@@ -2573,13 +2269,7 @@ mod tests {
 
         let mut filter = FilterSet::default();
         filter.toggle(FilterField::Composer, "Telemann");
-        let columns = build_columns(
-            &p,
-            &[ColumnKind::Composer, ColumnKind::Artist],
-            "",
-            &filter,
-            CountOf::Tracks,
-        );
+        let columns = build_columns(&p, &[ColumnKind::Composer, ColumnKind::Artist], "", &filter);
         assert_eq!(read(&columns[1].0), vec![("A".into(), 1), ("B".into(), 1)]);
 
         let mut unknown = FilterSet::default();
@@ -2589,123 +2279,8 @@ mod tests {
             &[ColumnKind::Composer, ColumnKind::Artist],
             "",
             &unknown,
-            CountOf::Tracks,
         );
         assert_eq!(read(&columns[1].0), vec![("C".into(), 1)]);
-    }
-
-    fn shown(values: &[Value]) -> Vec<(String, u32)> {
-        values
-            .iter()
-            .map(|v| (v.value.clone(), v.shown_count()))
-            .collect()
-    }
-
-    fn on_album(path: &str, artist: &str, album: &str, genre: &str) -> TrackRow {
-        TrackRow {
-            album: album.into(),
-            genre: genre.into(),
-            ..track(path, artist, 2000)
-        }
-    }
-
-    #[test]
-    fn a_column_counts_albums_once_each_and_the_album_column_keeps_tracks() {
-        let p = projection(&[
-            on_album("/1", "Aster", "One", "Rock; Pop"),
-            on_album("/2", "Birch", "One", "Pop"),
-            on_album("/3", "Aster", "One", "rock"),
-            on_album("/4", "Aster", "Two", "Rock"),
-        ]);
-        let all = RowSet::All(&p);
-        let listed = RowSet::Only((0..p.len() as u32).collect());
-        let albums =
-            |rows: &RowSet<'_>, kind| shown(&column_values(&p, kind, rows, &[], CountOf::Albums).0);
-
-        for rows in [&all, &listed] {
-            assert_eq!(
-                albums(rows, ColumnKind::Artist),
-                vec![("Aster".into(), 2), ("Birch".into(), 1)]
-            );
-            assert_eq!(albums(rows, ColumnKind::Year), vec![("2000".into(), 3)]);
-            assert_eq!(
-                albums(rows, ColumnKind::Album),
-                vec![("One".into(), 3), ("Two".into(), 1)]
-            );
-            assert_eq!(
-                albums(rows, ColumnKind::Genre)[0],
-                ("Pop".into(), 2),
-                "two artists' One are two albums"
-            );
-        }
-    }
-
-    #[test]
-    fn an_album_shared_by_a_joined_artist_counts_once_for_each() {
-        let by = |path: &str, artist: &str| TrackRow {
-            album_artist: "Ann".into(),
-            ..track(path, artist, 2000)
-        };
-        let p = projection(&[by("/1", "Ann; Bo"), by("/2", "Ann"), by("/3", "Bo")]);
-        let (artists, _) = column_values(
-            &p,
-            ColumnKind::Artist,
-            &RowSet::All(&p),
-            &[],
-            CountOf::Albums,
-        );
-
-        assert_eq!(shown(&artists), vec![("Ann".into(), 1), ("Bo".into(), 1)]);
-        assert_eq!(read(&artists), vec![("Ann".into(), 2), ("Bo".into(), 2)]);
-    }
-
-    #[test]
-    fn album_counts_follow_the_columns_before_and_the_sort() {
-        let p = projection(&[
-            on_album("/1", "Aster", "One", "Rock"),
-            on_album("/2", "Aster", "Two", "Rock"),
-            on_album("/3", "Aster", "Three", "Pop"),
-            on_album("/4", "Birch", "Solo", "Rock"),
-            on_album("/5", "Birch", "Solo", "Rock"),
-            on_album("/6", "Birch", "Solo", "Rock"),
-        ]);
-        let index = Index::new(std::sync::Arc::new(p.sort_canonical()));
-        let kinds = [ColumnKind::Genre, ColumnKind::Artist];
-        let mut filter = FilterSet::default();
-        filter.toggle(FilterField::Genre, "Rock");
-        let sorted = |key| {
-            let orders = [Order::default(), Order::by(key, true)];
-            let mut built = build_columns(&p, &kinds, "", &filter, CountOf::Albums);
-            order_columns(&p, &index, &kinds, &orders, &mut built);
-            assert!(built[1].0.iter().all(|value| value.figure.is_none()));
-            shown(&built[1].0)
-        };
-
-        assert_eq!(
-            sorted(SortKey::Albums),
-            vec![("Aster".into(), 2), ("Birch".into(), 1)],
-            "the albums left by the genre, not the artist's three"
-        );
-        assert_eq!(
-            sorted(SortKey::Tracks),
-            vec![("Birch".into(), 3), ("Aster".into(), 2)],
-            "a sort by tracks shows tracks"
-        );
-    }
-
-    #[test]
-    fn the_count_is_saved_only_when_its_albums() {
-        let saved = serde_json::to_value(FilterConfig::default()).unwrap();
-        assert!(saved.get("count").is_none());
-
-        let albums = FilterConfig {
-            count: CountOf::Albums,
-            ..FilterConfig::default()
-        };
-        let saved = serde_json::to_value(&albums).unwrap();
-        assert_eq!(saved["count"], "albums");
-        let read: FilterConfig = serde_json::from_value(saved).unwrap();
-        assert_eq!(read.count, CountOf::Albums);
     }
 
     fn mood() -> ExtraTag {
@@ -2740,13 +2315,7 @@ mod tests {
             for pick in picks {
                 filter.toggle(kind.field(), pick);
             }
-            let columns = build_columns(
-                &p,
-                &[kind, ColumnKind::Artist],
-                "",
-                &filter,
-                CountOf::Tracks,
-            );
+            let columns = build_columns(&p, &[kind, ColumnKind::Artist], "", &filter);
             assert_eq!(read(&columns[0].0), everything, "a column counts all rows");
 
             let picked = columns[0].0.iter().filter(|value| value.selected).count();
@@ -2767,13 +2336,7 @@ mod tests {
         // The tag's own column lists what a column before it leaves.
         let mut filter = FilterSet::default();
         filter.toggle(FilterField::Artist, "B");
-        let columns = build_columns(
-            &p,
-            &[ColumnKind::Artist, kind],
-            "",
-            &filter,
-            CountOf::Tracks,
-        );
+        let columns = build_columns(&p, &[ColumnKind::Artist, kind], "", &filter);
         assert_eq!(
             read(&columns[1].0),
             vec![("Calm".into(), 1), ("Warm".into(), 1)]
@@ -2786,7 +2349,7 @@ mod tests {
         let index = Index::new(std::sync::Arc::new(p.sort_canonical()));
         let kinds = [ColumnKind::Extra(mood())];
         let listed = |order: Order| -> Vec<String> {
-            let mut built = build_columns(&p, &kinds, "", &FilterSet::default(), CountOf::Tracks);
+            let mut built = build_columns(&p, &kinds, "", &FilterSet::default());
             order_columns(&p, &index, &kinds, &[order], &mut built);
             built[0].0.iter().map(|value| value.value.clone()).collect()
         };
@@ -2817,7 +2380,7 @@ mod tests {
             assert!(offered.contains(&stored), "{tag:?}");
         }
 
-        let (values, _) = column_values(&p, gone, &RowSet::All(&p), &[], CountOf::Tracks);
+        let (values, _) = column_values(&p, gone, &RowSet::All(&p), &[]);
         assert_eq!(read(&values), vec![("".into(), 4)]);
     }
 
@@ -2909,7 +2472,6 @@ mod tests {
             label: name.to_string().into(),
             value: name.to_string(),
             count,
-            albums: None,
             figure: None,
             selected,
         };
@@ -2974,7 +2536,6 @@ mod tests {
             label: name.to_string().into(),
             value: name.to_string(),
             count,
-            albums: None,
             figure: None,
             selected,
         };
@@ -3021,7 +2582,7 @@ mod tests {
             built[0].0.iter().map(|value| value.value.clone()).collect()
         };
 
-        let mut built = build_columns(&p, &kinds, "", &FilterSet::default(), CountOf::Tracks);
+        let mut built = build_columns(&p, &kinds, "", &FilterSet::default());
         order_columns(
             &p,
             &index,
@@ -3031,7 +2592,7 @@ mod tests {
         );
         assert_eq!(names(&built), ["Birch", "Aster", "Cedar"], "oldest first");
 
-        let mut built = build_columns(&p, &kinds, "", &FilterSet::default(), CountOf::Tracks);
+        let mut built = build_columns(&p, &kinds, "", &FilterSet::default());
         order_columns(&p, &index, &kinds, &[Order::default()], &mut built);
         assert_eq!(names(&built), ["Aster", "Birch", "Cedar"], "by name");
     }
@@ -3059,7 +2620,7 @@ mod tests {
                 .collect()
         };
 
-        let mut built = build_columns(&p, &kinds, "", &FilterSet::default(), CountOf::Tracks);
+        let mut built = build_columns(&p, &kinds, "", &FilterSet::default());
         order_columns(
             &p,
             &index,
@@ -3077,7 +2638,7 @@ mod tests {
             ]
         );
 
-        let mut built = build_columns(&p, &kinds, "", &FilterSet::default(), CountOf::Tracks);
+        let mut built = build_columns(&p, &kinds, "", &FilterSet::default());
         order_columns(
             &p,
             &index,
@@ -3111,7 +2672,7 @@ mod tests {
 
         let mut filter = FilterSet::default();
         filter.toggle(FilterField::Year, "1990");
-        let mut built = build_columns(&p, &kinds, "", &filter, CountOf::Tracks);
+        let mut built = build_columns(&p, &kinds, "", &filter);
         order_columns(&p, &index, &kinds, &orders, &mut built);
 
         assert_eq!(

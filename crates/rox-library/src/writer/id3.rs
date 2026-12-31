@@ -233,6 +233,14 @@ fn id3_text(encoding: u8, bytes: &[u8]) -> String {
     }
 }
 
+/// Adds `frame` unless `frames` has an exact copy. Taggers leave such copies behind, and lofty
+/// can't hold two equal frames: its insert drops the first and moves the frame to the end.
+fn push_once(frames: &mut Vec<PlainFrame>, frame: PlainFrame) {
+    if !frames.contains(&frame) {
+        frames.push(frame);
+    }
+}
+
 /// `merged` is the tag the edit produced through lofty's generic tag. Every frame the edit
 /// doesn't own goes back as the file stored it instead.
 pub(super) fn keep_unowned_frames(
@@ -242,8 +250,7 @@ pub(super) fn keep_unowned_frames(
     pictures: bool,
 ) -> Result<Id3v2Tag, WriteError> {
     let (version, frames) = before;
-    let mut out = Id3v2Tag::default();
-    out.set_flags(*merged.flags());
+    let mut kept = Vec::new();
 
     for frame in frames {
         let id = String::from_utf8_lossy(&frame.id).into_owned();
@@ -262,7 +269,13 @@ pub(super) fn keep_unowned_frames(
             );
             return Err(WriteError::refused(Refusal::Mp3Frame(id), detail));
         };
-        let _ = out.insert(plain.carried());
+        push_once(&mut kept, plain);
+    }
+
+    let mut out = Id3v2Tag::default();
+    out.set_flags(*merged.flags());
+    for frame in &kept {
+        let _ = out.insert(frame.carried());
     }
 
     for frame in merged {
@@ -294,7 +307,11 @@ pub(super) fn verify_id3(
             .collect()
     };
 
-    let old = kept(before.0, &before.1, &ID3V23_UPGRADED);
+    let mut old = Vec::new();
+    for frame in kept(before.0, &before.1, &ID3V23_UPGRADED) {
+        push_once(&mut old, frame);
+    }
+
     let new = kept(version, &after, &ID3V24_UPGRADES);
     if old != new {
         let at = old.iter().zip(&new).take_while(|(a, b)| a == b).count();

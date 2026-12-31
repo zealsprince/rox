@@ -2879,6 +2879,43 @@ fn mp3_keeps_what_the_commit_didnt_touch() {
 }
 
 #[test]
+fn mp3_with_a_repeated_frame_takes_an_edit() {
+    for version in [3u8, 4] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = scratch(&tmp, &format!("mp3-repeats-{version}"));
+        let date = id3_frame(version, b"TXXX", b"\0DATE\x002013");
+        let comment = id3_frame(version, b"COMM", b"\0eng\0hi");
+        let other = id3_frame(version, b"COMM", b"\0eng\0another");
+        let frames = [
+            id3_frame(version, b"TIT2", &latin1("Old")),
+            date.clone(),
+            comment.clone(),
+            date,
+            other,
+            comment,
+            id3_frame(version, b"TKEY", &latin1("Am")),
+        ];
+        let path = mp3_with(&dir, "track.mp3", version, &frames, false);
+        let (_, before) = plain_frames(&path);
+
+        commit(&path, &[set(Field::Title, "New")]).unwrap();
+
+        let (_, after) = plain_frames(&path);
+        let after: Vec<&PlainFrame> = after.iter().filter(|f| f.id() != "TIT2").collect();
+        assert_eq!(
+            after,
+            [&before[1], &before[2], &before[4], &before[6]],
+            "v2.{version}: one of each copy stays, in order, and a different comment is no copy"
+        );
+
+        commit(&path, &[set(Field::Comment, "Newer")]).unwrap();
+        let fields = read(&path).unwrap();
+        assert_eq!(value_of(&fields, &Field::Title).as_deref(), Some("New"));
+        assert_eq!(value_of(&fields, &Field::Comment).as_deref(), Some("Newer"));
+    }
+}
+
+#[test]
 fn mp3_named_edits_change_only_their_own_frames() {
     let cases: [(Field, &str, &[&str]); 17] = [
         (Field::Title, "New", &["TIT2"]),

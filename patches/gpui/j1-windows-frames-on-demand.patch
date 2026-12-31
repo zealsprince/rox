@@ -1,0 +1,449 @@
+The vsync thread on Windows sleeps while no window wants a frame.
+
+It invalidated every window at the display's rate for as long as the app
+ran, hidden and minimized ones included, and each visible one answered with
+a WM_PAINT that had nothing to draw.
+
+`FrameClock` holds the windows that want frames. A frame that draws or
+presents keeps its window there, the first with nothing to do takes it out,
+and the window's waker puts it back. The thread passes over a window that is
+hidden or minimized, since that gets no WM_PAINT, and sleeps on an event once
+none is left. The event keeps a signal that comes ahead of the wait, so a
+window that wants a frame while the thread is on its way to sleep isn't
+missed. A woken thread waits for the next vsync before it asks, so changes
+that come together still share one draw.
+
+The thread also looked for a lost device on every pass. Direct3D signals the
+same event when the device goes. Where it can't, the thread looks once a
+second.
+
+Needs the Wayland frames-on-demand patch, which adds `frame_waker` and
+`begin_frame`.
+
+Not a backport. Diffed against the tree with every earlier patch applied.
+
+--- a/src/platform/windows/events.rs
++++ b/src/platform/windows/events.rs
+@@ -47,6 +47,12 @@
+         wparam: WPARAM,
+         lparam: LPARAM,
+     ) -> LRESULT {
++        // rox patch: the vsync thread passes over a hidden or minimized window, so it has to look
++        // again once one shows.
++        if matches!(msg, WM_WINDOWPOSCHANGED | WM_ACTIVATE) {
++            self.frames.recheck();
++        }
++
+         let handled = match msg {
+             WM_ACTIVATE => self.handle_activate_msg(wparam),
+             WM_CREATE => self.handle_create_msg(handle),
+@@ -293,7 +299,10 @@
+     }
+ 
+     fn handle_paint_msg(&self, handle: HWND) -> Option<isize> {
+-        self.draw_window(handle, false)
++        let handled = self.draw_window(handle, false);
++        // rox patch: a window being painted can be painted again, whatever the thread last saw.
++        self.frames.recheck();
++        handled
+     }
+ 
+     fn handle_close_msg(&self) -> Option<isize> {
+--- a/src/platform/windows/platform.rs
++++ b/src/platform/windows/platform.rs
+@@ -31,6 +31,7 @@
+ pub(crate) struct WindowsPlatform {
+     inner: Rc<WindowsPlatformInner>,
+     raw_window_handles: Arc<RwLock<SmallVec<[SafeHwnd; 4]>>>,
++    frame_clock: Arc<FrameClock>,
+     // The below members will never change throughout the entire lifecycle of the app.
+     icon: HICON,
+     background_executor: BackgroundExecutor,
+@@ -100,6 +101,7 @@
+             rand::random::<u32>() as usize
+         };
+         let raw_window_handles = Arc::new(RwLock::new(SmallVec::new()));
++        let frame_clock = Arc::new(FrameClock::new()?);
+         let text_system = Arc::new(
+             DirectWriteTextSystem::new(&directx_devices)
+                 .context("Error creating DirectWriteTextSystem")?,
+@@ -151,6 +153,7 @@
+             inner,
+             handle,
+             raw_window_handles,
++            frame_clock,
+             icon,
+             background_executor,
+             foreground_executor,
+@@ -191,6 +194,7 @@
+             platform_window_handle: self.handle,
+             disable_direct_composition: self.disable_direct_composition,
+             directx_devices: (*self.inner.state.borrow().directx_devices).clone(),
++            frame_clock: self.frame_clock.clone(),
+         }
+     }
+ 
+@@ -243,12 +247,15 @@
+         let validation_number = self.inner.validation_number;
+         let all_windows = Arc::downgrade(&self.raw_window_handles);
+         let text_system = Arc::downgrade(&self.text_system);
++        let frame_clock = self.frame_clock.clone();
+         std::thread::Builder::new()
+             .name("VSyncProvider".to_owned())
+             .spawn(move || {
+                 let vsync_provider = VSyncProvider::new();
+-                loop {
+-                    vsync_provider.wait_for_vsync();
++                let mut device_watched = frame_clock.watch_device(&directx_device.device);
++                // rox patch: the thread sleeps while no window wants a frame. The device is
++                // checked ahead of every sleep, so one lost before it was watched is still found.
++                while !frame_clock.closing() {
+                     if check_device_lost(&directx_device.device) {
+                         handle_gpu_device_lost(
+                             &mut directx_device,
+@@ -257,11 +264,18 @@
+                             &all_windows,
+                             &text_system,
+                         );
++                        device_watched = frame_clock.watch_device(&directx_device.device);
++                        continue;
++                    }
++
++                    let due = frame_clock.due();
++                    if due.is_empty() {
++                        frame_clock.wait(device_watched);
++                        continue;
+                     }
+-                    let Some(all_windows) = all_windows.upgrade() else {
+-                        break;
+-                    };
+-                    for hwnd in all_windows.read().iter() {
++
++                    vsync_provider.wait_for_vsync();
++                    for hwnd in due {
+                         unsafe {
+                             let _ = RedrawWindow(Some(hwnd.as_raw()), None, None, RDW_INVALIDATE);
+                         }
+@@ -798,6 +812,7 @@
+ 
+ impl Drop for WindowsPlatform {
+     fn drop(&mut self) {
++        self.frame_clock.close();
+         unsafe {
+             DestroyWindow(self.handle)
+                 .context("Destroying platform window")
+@@ -826,6 +841,7 @@
+     pub(crate) platform_window_handle: HWND,
+     pub(crate) disable_direct_composition: bool,
+     pub(crate) directx_devices: DirectXDevices,
++    pub(crate) frame_clock: Arc<FrameClock>,
+ }
+ 
+ struct PlatformWindowCreateContext {
+--- a/src/platform/windows/vsync.rs
++++ b/src/platform/windows/vsync.rs
+@@ -1,16 +1,33 @@
+ use std::{
+-    sync::LazyLock,
++    sync::{
++        LazyLock,
++        atomic::{AtomicBool, Ordering},
++    },
+     time::{Duration, Instant},
+ };
+ 
+ use anyhow::{Context, Result};
++use parking_lot::Mutex;
++use smallvec::SmallVec;
+ use util::ResultExt;
+-use windows::Win32::{
+-    Foundation::HWND,
+-    Graphics::Dwm::{DWM_TIMING_INFO, DwmFlush, DwmGetCompositionTimingInfo},
+-    System::Performance::QueryPerformanceFrequency,
++use windows::{
++    Win32::{
++        Foundation::{HANDLE, HWND, WAIT_FAILED},
++        Graphics::{
++            Direct3D11::{ID3D11Device, ID3D11Device4},
++            Dwm::{DWM_TIMING_INFO, DwmFlush, DwmGetCompositionTimingInfo},
++        },
++        System::{
++            Performance::QueryPerformanceFrequency,
++            Threading::{CreateEventW, INFINITE, SetEvent, WaitForSingleObject},
++        },
++        UI::WindowsAndMessaging::{IsIconic, IsWindowVisible},
++    },
++    core::Interface,
+ };
+ 
++use crate::SafeHwnd;
++
+ static QPC_TICKS_PER_SECOND: LazyLock<u64> = LazyLock::new(|| {
+     let mut frequency = 0;
+     // On systems that run Windows XP or later, the function will always succeed and
+@@ -22,6 +39,105 @@
+ const VSYNC_INTERVAL_THRESHOLD: Duration = Duration::from_millis(1);
+ const DEFAULT_VSYNC_INTERVAL: Duration = Duration::from_micros(16_666); // ~60Hz
+ 
++/// rox patch: how often a sleeping vsync thread looks for a lost device where Direct3D can't
++/// signal one.
++const DEVICE_POLL_MS: u32 = 1000;
++
++/// rox patch: the windows that want frames, shared by the main thread, which adds and removes them,
++/// and the vsync thread, which sleeps while none of them can be painted.
++pub(crate) struct FrameClock {
++    wanted: Mutex<SmallVec<[SafeHwnd; 4]>>,
++    // Auto-reset, so a signal ahead of the wait is kept and the thread never sleeps through a
++    // change. Never closed: a device can hold it longer than we do.
++    changed: HANDLE,
++    closing: AtomicBool,
++}
++
++// SAFETY: an event handle can be used from any thread, and the rest is Send and Sync.
++unsafe impl Send for FrameClock {}
++unsafe impl Sync for FrameClock {}
++
++impl FrameClock {
++    pub(crate) fn new() -> Result<Self> {
++        let changed = unsafe { CreateEventW(None, false, false, None) }
++            .context("Creating the vsync thread's event")?;
++
++        Ok(Self {
++            wanted: Mutex::new(SmallVec::new()),
++            changed,
++            closing: AtomicBool::new(false),
++        })
++    }
++
++    pub(crate) fn start(&self, hwnd: SafeHwnd) {
++        {
++            let mut wanted = self.wanted.lock();
++            if !wanted.iter().any(|entry| entry.as_raw() == hwnd.as_raw()) {
++                wanted.push(hwnd);
++            }
++        }
++
++        self.signal();
++    }
++
++    pub(crate) fn stop(&self, hwnd: SafeHwnd) {
++        self.wanted
++            .lock()
++            .retain(|entry| entry.as_raw() != hwnd.as_raw());
++    }
++
++    /// Has the thread look again, after a change to what can be painted.
++    pub(crate) fn signal(&self) {
++        unsafe { SetEvent(self.changed) }.log_err();
++    }
++
++    pub(crate) fn close(&self) {
++        self.closing.store(true, Ordering::Release);
++        self.signal();
++    }
++
++    pub(crate) fn closing(&self) -> bool {
++        self.closing.load(Ordering::Acquire)
++    }
++
++    /// The windows to ask for a frame. A hidden or minimized one gets no WM_PAINT, so asking it
++    /// would keep the thread up for as long as it stays that way.
++    pub(crate) fn due(&self) -> SmallVec<[SafeHwnd; 4]> {
++        self.wanted
++            .lock()
++            .iter()
++            .copied()
++            .filter(|hwnd| unsafe {
++                IsWindowVisible(hwnd.as_raw()).as_bool() && !IsIconic(hwnd.as_raw()).as_bool()
++            })
++            .collect()
++    }
++
++    /// Has Direct3D signal the clock when `device` is lost. False where it can't.
++    pub(crate) fn watch_device(&self, device: &ID3D11Device) -> bool {
++        device
++            .cast::<ID3D11Device4>()
++            .and_then(|device| unsafe { device.RegisterDeviceRemovedEvent(self.changed) })
++            .context("Watching for a lost device")
++            .log_err()
++            .is_some()
++    }
++
++    /// Sleeps until something changes. Without a watched device it also returns once a second.
++    pub(crate) fn wait(&self, device_watched: bool) {
++        let timeout = if device_watched {
++            INFINITE
++        } else {
++            DEVICE_POLL_MS
++        };
++
++        // A wait that can't work must not spin the thread.
++        if unsafe { WaitForSingleObject(self.changed, timeout) } == WAIT_FAILED {
++            std::thread::sleep(DEFAULT_VSYNC_INTERVAL);
++        }
++    }
++}
++
+ pub(crate) struct VSyncProvider {
+     interval: Duration,
+     f: Box<dyn Fn() -> bool>,
+@@ -79,3 +195,38 @@
+     let ticks_per_microsecond = ticks_per_second / 1_000_000;
+     Duration::from_micros(counts / ticks_per_microsecond)
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::FrameClock;
++    use crate::{HWND, SafeHwnd};
++    use std::time::{Duration, Instant};
++
++    fn window(at: usize) -> SafeHwnd {
++        HWND(at as *mut _).into()
++    }
++
++    #[test]
++    fn a_window_is_wanted_once_and_until_it_stops() {
++        let clock = FrameClock::new().unwrap();
++
++        clock.start(window(1));
++        clock.start(window(1));
++        clock.start(window(2));
++        assert_eq!(clock.wanted.lock().len(), 2);
++
++        clock.stop(window(1));
++        assert_eq!(clock.wanted.lock().len(), 1);
++    }
++
++    #[test]
++    fn a_start_ahead_of_the_wait_ends_it() {
++        let clock = FrameClock::new().unwrap();
++        clock.start(window(1));
++
++        // Unwatched, so a lost signal shows as the one second timeout and not as a hang.
++        let began = Instant::now();
++        clock.wait(false);
++        assert!(began.elapsed() < Duration::from_millis(500));
++    }
++}
+--- a/src/platform/windows/window.rs
++++ b/src/platform/windows/window.rs
+@@ -62,8 +62,60 @@
+     hwnd: HWND,
+ }
+ 
++/// rox patch: whether the vsync thread asks a window for frames. A frame that draws or presents
++/// keeps it asking, and the first with nothing to do ends it, so a still window costs no wakeups.
++pub(crate) struct FramePacing {
++    clock: Arc<FrameClock>,
++    hwnd: SafeHwnd,
++    running: Cell<bool>,
++    asked: Cell<bool>,
++}
++
++impl FramePacing {
++    /// Running from the start, for the window's first frame.
++    fn new(clock: Arc<FrameClock>, hwnd: HWND) -> Self {
++        let hwnd = hwnd.into();
++        clock.start(hwnd);
++
++        FramePacing {
++            clock,
++            hwnd,
++            running: Cell::new(true),
++            asked: Cell::new(false),
++        }
++    }
++
++    fn wake(&self) {
++        if !self.running.replace(true) {
++            self.clock.start(self.hwnd);
++        }
++    }
++
++    fn finish(&self) {
++        if self.asked.replace(false) {
++            self.wake();
++        } else if self.running.replace(false) {
++            self.clock.stop(self.hwnd);
++        }
++    }
++
++    /// Has the thread look at whether the window can be painted again.
++    pub(crate) fn recheck(&self) {
++        if self.running.get() {
++            self.clock.signal();
++        }
++    }
++}
++
++impl Drop for FramePacing {
++    fn drop(&mut self) {
++        self.clock.stop(self.hwnd);
++    }
++}
++
+ pub(crate) struct WindowsWindowInner {
+     hwnd: HWND,
++    pub(crate) frames: FramePacing,
+     pub(super) this: Weak<Self>,
+     drop_target_helper: IDropTargetHelper,
+     pub(crate) state: RefCell<WindowsWindowState>,
+@@ -236,6 +288,7 @@
+ 
+         Ok(Rc::new_cyclic(|this| Self {
+             hwnd,
++            frames: FramePacing::new(context.frame_clock.clone(), hwnd),
+             this: this.clone(),
+             drop_target_helper: context.drop_target_helper.clone(),
+             state,
+@@ -398,6 +451,7 @@
+     appearance: WindowAppearance,
+     disable_direct_composition: bool,
+     directx_devices: DirectXDevices,
++    frame_clock: Arc<FrameClock>,
+ }
+ 
+ impl WindowsWindow {
+@@ -417,6 +471,7 @@
+             platform_window_handle,
+             disable_direct_composition,
+             directx_devices,
++            frame_clock,
+         } = creation_info;
+         register_window_class(icon);
+         let hide_title_bar = params
+@@ -486,6 +541,7 @@
+             appearance,
+             disable_direct_composition,
+             directx_devices,
++            frame_clock,
+         };
+         let creation_result = unsafe {
+             CreateWindowExW(
+@@ -1072,6 +1128,25 @@
+             .log_err();
+     }
+ 
++    fn begin_frame(&self) {
++        self.0.frames.asked.set(true);
++    }
++
++    fn completed_frame(&self) {
++        self.0.frames.finish();
++    }
++
++    // rox patch: weak, because the window's own callbacks hold the waker.
++    fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
++        let this = Rc::downgrade(&self.0);
++
++        Some(Rc::new(move || {
++            if let Some(this) = this.upgrade() {
++                this.frames.wake();
++            }
++        }))
++    }
++
+     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
+         self.0.state.borrow().renderer.sprite_atlas()
+     }

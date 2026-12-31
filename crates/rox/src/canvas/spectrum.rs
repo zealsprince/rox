@@ -38,7 +38,8 @@ static SHARED: OnceLock<Result<Shared, String>> = OnceLock::new();
 const STEP: Duration = Duration::from_millis(16);
 
 static PLAYING: AtomicBool = AtomicBool::new(false);
-static WRITER: OnceLock<Thread> = OnceLock::new();
+/// One for every player followed.
+static WRITERS: Mutex<Vec<Thread>> = Mutex::new(Vec::new());
 
 pub(crate) struct Lease {
     shared: &'static Shared,
@@ -50,11 +51,13 @@ pub(crate) fn lease() -> Option<Lease> {
     });
 
     let lease = shared.as_ref().ok().map(Shared::lease);
-    if let Some(writer) = WRITER.get() {
-        writer.unpark();
-    }
+    writers().iter().for_each(Thread::unpark);
 
     lease
+}
+
+fn writers() -> std::sync::MutexGuard<'static, Vec<Thread>> {
+    WRITERS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 impl Lease {
@@ -94,15 +97,16 @@ pub(crate) fn follow(player: &Entity<Player>, cx: &mut App) {
     let spawned = thread::Builder::new()
         .name("spectrum".into())
         .spawn(move || write(&feed));
-    match spawned {
-        Ok(writer) => {
-            WRITER.set(writer.thread().clone()).ok();
-        }
-        Err(e) => log::warn!("renderers: no spectrum thread, so the mapping stays silent: {e}"),
+    if let Err(e) = spawned {
+        log::warn!("renderers: no spectrum thread, so the mapping stays silent: {e}");
     }
 }
 
 fn write(feed: &Arc<AudioFeed>) {
+    // Ahead of the first look: a lease taken from here on unparks this thread, and one taken
+    // earlier is there to be seen.
+    writers().push(thread::current());
+
     loop {
         let leased = match SHARED.get() {
             Some(Ok(shared)) if shared.leases.load(Ordering::Acquire) > 0 => Some(shared),
@@ -114,8 +118,8 @@ fn write(feed: &Arc<AudioFeed>) {
                 shared.step(feed, PLAYING.load(Ordering::Relaxed), Instant::now());
                 thread::sleep(STEP);
             }
-            // `lease` unparks this. The timeout covers a lease taken before the thread was up.
-            None => thread::park_timeout(Duration::from_secs(1)),
+            // `lease` unparks this.
+            None => thread::park(),
         }
     }
 }

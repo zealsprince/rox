@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
+use futures::future::{Either, select};
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, Global, SharedString, Subscription, Task,
 };
@@ -65,9 +66,21 @@ pub use rox_playback::engine::LoopMode;
 
 const PUMP_INTERVAL: Duration = Duration::from_millis(16);
 
+/// How often the pump looks once it rests. Commands and the scratch bring it back at once, so
+/// this is only for what comes from outside: a lost device, a sleep timer running out.
+const PUMP_REST: Duration = Duration::from_millis(500);
+
+/// Looks in a row that find nothing before the pump or the tap rests, each about a second. A
+/// command's answer from the engine lands well inside it.
+const PUMP_SETTLE: u32 = 60;
+const TAP_SETTLE: u32 = 200;
+
 /// The tap ring holds 16,384 samples (about 170 ms at 48 kHz stereo), so this has headroom
 /// before the callback drops pushes.
 const TAP_INTERVAL: Duration = Duration::from_millis(5);
+
+/// Still inside the ring's headroom, for sound that starts without a command.
+const TAP_REST: Duration = Duration::from_millis(100);
 
 /// How long a play waits on the UI thread for its output before going on without it. Opens took
 /// 20 to 38 ms on a healthy desktop, so a healthy play lands inside this and nothing changes.
@@ -361,56 +374,115 @@ struct OutputOpen {
     woke: Task<()>,
 }
 
+/// Slows a polling loop down once it keeps finding nothing.
+#[derive(Default)]
+struct Pace {
+    still: u32,
+}
+
+impl Pace {
+    /// True once `settle` looks in a row found nothing.
+    fn rests(&mut self, busy: bool, settle: u32) -> bool {
+        self.still = if busy {
+            0
+        } else {
+            self.still.saturating_add(1)
+        };
+
+        self.still >= settle
+    }
+}
+
 /// Moves what the output taps into the feed on a thread of its own. On the UI thread a
 /// window busy drawing holds back every visual that follows the music, and a stall past the
 /// ring's length drops samples.
 struct Tap {
     stop: Arc<AtomicBool>,
+    stirred: Arc<AtomicBool>,
+    thread: Option<std::thread::Thread>,
 }
 
 impl Tap {
     fn start(mut tap: Consumer<f32>, feed: Arc<AudioFeed>) -> Tap {
         let stop = Arc::new(AtomicBool::new(false));
-        let stopped = stop.clone();
+        let stirred = Arc::new(AtomicBool::new(false));
+        let (stopped, woken) = (stop.clone(), stirred.clone());
 
         let spawned = std::thread::Builder::new()
             .name("audio-tap".into())
             .spawn(move || {
+                let mut pace = Pace::default();
+
                 while !stopped.load(Ordering::Relaxed) {
-                    Self::drain(&mut tap, &feed);
-                    std::thread::sleep(TAP_INTERVAL);
+                    let heard = Self::drain(&mut tap, &feed);
+                    let busy = woken.swap(false, Ordering::Relaxed) || heard;
+
+                    if pace.rests(busy, TAP_SETTLE) {
+                        std::thread::park_timeout(TAP_REST);
+                    } else {
+                        std::thread::sleep(TAP_INTERVAL);
+                    }
                 }
             });
-        if let Err(e) = spawned {
-            log::warn!("audio tap: no thread, so visuals hear nothing: {e}");
-        }
 
-        Tap { stop }
+        let thread = match spawned {
+            Ok(handle) => Some(handle.thread().clone()),
+            Err(e) => {
+                log::warn!("audio tap: no thread, so visuals hear nothing: {e}");
+                None
+            }
+        };
+
+        Tap {
+            stop,
+            stirred,
+            thread,
+        }
     }
 
-    fn drain(tap: &mut Consumer<f32>, feed: &AudioFeed) {
+    fn stir(&self) {
+        self.stirred.store(true, Ordering::Relaxed);
+        self.unpark();
+    }
+
+    fn unpark(&self) {
+        if let Some(thread) = &self.thread {
+            thread.unpark();
+        }
+    }
+
+    /// Whether there was anything to move.
+    fn drain(tap: &mut Consumer<f32>, feed: &AudioFeed) -> bool {
         let n = tap.slots();
+        if n == 0 {
+            return false;
+        }
         let Ok(chunk) = tap.read_chunk(n) else {
-            return;
+            return false;
         };
 
         let (a, b) = chunk.as_slices();
         feed.push(a);
         feed.push(b);
         chunk.commit_all();
+
+        true
     }
 }
 
 impl Drop for Tap {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        self.unpark();
     }
 }
 
 struct Session {
     shared: Arc<Shared>,
     tx: mpsc::Sender<Cmd>,
-    _tap: Tap,
+    tap: Tap,
+    /// Tells a resting pump to look again.
+    stirs: (async_channel::Sender<()>, async_channel::Receiver<()>),
     /// A faulted device is released before its replacement opens: a backend asked
     /// for the same card while the dead handle holds it answers busy.
     hold: Option<output::Hold>,
@@ -432,6 +504,15 @@ impl Session {
         }
 
         engine::deliver(&self.shared, &self.tx, cmd);
+        self.stir();
+    }
+
+    /// Whatever sets the session going without [`Self::post`] calls this, or the screen follows
+    /// up to [`PUMP_REST`] late.
+    fn stir(&self) {
+        // A full channel already holds a stir the pump hasn't read.
+        let _ = self.stirs.0.try_send(());
+        self.tap.stir();
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -501,7 +582,8 @@ impl Session {
         Ok(Session {
             shared,
             tx,
-            _tap: Tap::start(out.tap, feed),
+            tap: Tap::start(out.tap, feed),
+            stirs: async_channel::bounded(1),
             hold: Some(out.hold),
             device_rate,
             negotiated: out.negotiated,
@@ -2836,24 +2918,37 @@ impl Player {
     fn start_pump(&mut self, cx: &mut Context<Self>) {
         let mut seen = self.pump_key(self.playing_entry());
         let mut seen_pos = self.paused_key();
+        let Some(stirs) = self.session.as_ref().map(|session| session.stirs.1.clone()) else {
+            return;
+        };
+
         self.pump = Some(cx.spawn(async move |this, cx| {
+            let mut pace = Pace::default();
+            let mut rests = false;
+
             loop {
-                cx.background_executor().timer(PUMP_INTERVAL).await;
-                let alive = this.update(cx, |this, cx| {
-                    if this.session.is_none() {
-                        return false;
-                    }
+                let stirred = if rests {
+                    let look = cx.background_executor().timer(PUMP_REST);
+                    let mut stir = std::pin::pin!(stirs.recv());
+                    matches!(select(look, stir.as_mut()).await, Either::Right(_))
+                } else {
+                    cx.background_executor().timer(PUMP_INTERVAL).await;
+                    stirs.try_recv().is_ok()
+                };
+
+                let busy = this.update(cx, |this, cx| {
+                    this.session.as_ref()?;
 
                     if this
                         .session
                         .as_ref()
                         .is_some_and(|s| s.shared.device_lost())
                     {
-                        return this.reopen_device(cx);
+                        return this.reopen_device(cx).then_some(true);
                     }
 
                     if this.follow_source_rate(cx) {
-                        return false;
+                        return None;
                     }
                     let entry = this.playing_entry();
                     let heard = entry.map(|id| this.entry_ref(id));
@@ -2874,18 +2969,29 @@ impl Player {
                     let playing = key.view.playing;
 
                     let pos = if playing { None } else { this.paused_key() };
-                    match pump_wake(key != seen, playing, pos != seen_pos) {
+                    let wake = pump_wake(key != seen, playing, pos != seen_pos);
+                    match wake {
                         Wake::Player => cx.notify(),
                         Wake::Clock => this.clock.update(cx, |_, cx| cx.notify()),
                         Wake::Nobody => {}
                     }
+
+                    // An open can outlast the settling, on a server or a disk that spins up.
+                    let busy = wake != Wake::Nobody
+                        || key.opening.is_some()
+                        || this
+                            .session
+                            .as_ref()
+                            .is_some_and(|s| s.shared.wants_output());
                     seen = key;
                     seen_pos = pos;
-                    true
+                    Some(busy)
                 });
-                if !matches!(alive, Ok(true)) {
+
+                let Ok(Some(busy)) = busy else {
                     break;
-                }
+                };
+                rests = pace.rests(busy || stirred, PUMP_SETTLE);
             }
         }));
     }
@@ -3581,7 +3687,7 @@ impl Player {
             out.negotiated.device
         );
         session.negotiated = out.negotiated;
-        session._tap = Tap::start(out.tap, self.feed.clone());
+        session.tap = Tap::start(out.tap, self.feed.clone());
         session.hold = Some(out.hold);
 
         session.post(Cmd::SwapOutput(out.producer));
@@ -3788,12 +3894,14 @@ impl Player {
             return;
         };
         scratch.turn(secs * f64::from(session.device_rate), speed);
+        session.stir();
     }
 
     /// Lets the record go. It finds the player's speed and carries on from where it was left.
     pub fn scratch_let_go(&self) {
-        if let Some(scratch) = self.scratch() {
+        if let Some((session, scratch)) = self.session.as_ref().zip(self.scratch()) {
             scratch.let_go();
+            session.stir();
         }
     }
 
@@ -6400,6 +6508,48 @@ mod tests {
         }
         assert!(producer.is_abandoned());
     }
+
+    #[test]
+    fn a_loop_rests_after_a_still_stretch_and_starts_over_on_anything() {
+        let mut pace = Pace::default();
+
+        assert!(!pace.rests(false, 3));
+        assert!(!pace.rests(false, 3));
+        assert!(pace.rests(false, 3));
+        assert!(pace.rests(false, 3), "and keeps resting");
+
+        assert!(!pace.rests(true, 3));
+        assert!(!pace.rests(false, 3));
+        assert!(!pace.rests(false, 3));
+        assert!(pace.rests(false, 3));
+    }
+
+    #[test]
+    fn a_resting_tap_hears_what_starts_with_and_without_a_stir() {
+        let (mut producer, consumer) = rox_playback::rtrb::RingBuffer::<f32>::new(1024);
+        let feed = Arc::new(AudioFeed::new());
+        let tap = Tap::start(consumer, feed.clone());
+
+        let mut sent = 0;
+        for stirs in [true, false] {
+            std::thread::sleep(TAP_INTERVAL * (TAP_SETTLE + 40));
+
+            if stirs {
+                tap.stir();
+            }
+            for _ in 0..512 {
+                producer.push(0.25).unwrap();
+            }
+            sent += 512;
+
+            let until = Instant::now() + Duration::from_secs(5);
+            while feed.written() < sent && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            assert_eq!(feed.written(), sent);
+        }
+    }
+
     #[test]
     fn the_ab_cycle_marks_then_loops_then_clears() {
         assert_eq!(ab_step(AbState::Off, 12.0), AbStep::Pending(12.0));

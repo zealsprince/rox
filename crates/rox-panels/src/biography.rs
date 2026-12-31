@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, MouseButton, MouseDownEvent,
-    ObjectFit, Pixels, Rgba, ScrollHandle, SharedString, Stateful, Subscription, WeakEntity,
+    ObjectFit, Pixels, Rgba, ScrollHandle, SharedString, Stateful, Subscription, Task, WeakEntity,
     Window, div, img, linear_color_stop, linear_gradient, point, prelude::*, px, svg,
 };
 use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
@@ -56,8 +56,6 @@ const HEADER_H_SLIDER_MAX: f32 = 1000.;
 const BACKGROUND_OPACITY_DEFAULT: f32 = 40.;
 
 const HEADER_FADE_SECS: f32 = 0.8;
-
-const CYCLE_TICK: Duration = Duration::from_secs(1);
 
 const TRACK_ACTIONS_W: f32 = 36.;
 const TRACK_SLIDE_SECS: f32 = 0.15;
@@ -270,6 +268,8 @@ pub struct BiographyPanel {
     header_ix: usize,
     fade: Option<(SizedImage, Instant)>,
     advanced_at: Instant,
+    /// The wait for the next header, and when it's due.
+    cycling: Option<(Instant, Task<()>)>,
     matches: Option<(String, Vec<Option<i64>>)>,
     finding: Option<(String, String, Finding)>,
     finding_gen: u64,
@@ -345,15 +345,6 @@ impl BiographyPanel {
             let old = this.loaded.take().and_then(|(_, a)| a);
             this.retire(old, cx);
         });
-        cx.spawn(async move |view, cx| {
-            loop {
-                cx.background_executor().timer(CYCLE_TICK).await;
-                if view.update(cx, |this, cx| this.tick(cx)).is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
         BiographyPanel {
             state,
             config,
@@ -373,6 +364,7 @@ impl BiographyPanel {
             header_ix: 0,
             fade: None,
             advanced_at: Instant::now(),
+            cycling: None,
             matches: None,
             finding: None,
             finding_gen: 0,
@@ -616,11 +608,32 @@ impl BiographyPanel {
         list
     }
 
-    fn tick(&mut self, cx: &mut Context<Self>) {
-        if !self.config.cycle || self.advanced_at.elapsed().as_secs() < self.config.cycle_secs {
+    /// Waits for the next header. Every render calls this, since a render follows whatever moves
+    /// the due time, and a panel nobody sees stops cycling.
+    fn arm_cycle(&mut self, cx: &mut Context<Self>) {
+        let headers = match &self.loaded {
+            Some((_, Some(artist))) if self.config.cycle => self.headers(artist).len(),
+            _ => 0,
+        };
+        let due = cycle_due(headers, self.advanced_at, self.config.cycle_secs);
+        if due == self.cycling.as_ref().map(|(at, _)| *at) {
             return;
         }
-        self.step(1, cx);
+
+        self.cycling = due.map(|at| {
+            let wait = cx.spawn(async move |this, cx| {
+                let left = at.saturating_duration_since(Instant::now());
+                cx.background_executor().timer(left).await;
+
+                this.update(cx, |this, cx| {
+                    this.cycling = None;
+                    this.step(1, cx);
+                })
+                .ok();
+            });
+
+            (at, wait)
+        });
     }
 
     fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
@@ -1519,8 +1532,20 @@ impl Render for BiographyPanel {
         let chrome = self.config.chrome.clone();
 
         let focus = self.focus.clone();
-        panel::themed(&chrome, || self.body(window, cx).track_focus(&focus))
+        let body = panel::themed(&chrome, || self.body(window, cx).track_focus(&focus));
+        self.arm_cycle(cx);
+
+        body
     }
+}
+
+/// When the next of `headers` pictures is due, None with nothing to change to.
+fn cycle_due(headers: usize, advanced_at: Instant, secs: u64) -> Option<Instant> {
+    if headers < 2 {
+        return None;
+    }
+
+    advanced_at.checked_add(Duration::from_secs(secs))
 }
 
 impl BiographyPanel {
@@ -2638,6 +2663,16 @@ fn chip(tag: String) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_header_is_due_only_with_another_to_change_to() {
+        let at = Instant::now();
+
+        assert_eq!(cycle_due(0, at, 10), None);
+        assert_eq!(cycle_due(1, at, 10), None);
+        assert_eq!(cycle_due(2, at, 10), Some(at + Duration::from_secs(10)));
+        assert_eq!(cycle_due(2, at, u64::MAX), None);
+    }
 
     #[test]
     fn credits_split_lists_and_features() {

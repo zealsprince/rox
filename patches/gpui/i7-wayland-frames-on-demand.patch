@@ -1,0 +1,315 @@
+A Wayland window stops its frames while nothing in it changes.
+
+Every frame callback asked for the next one, drawn or not, so a visible
+window woke the main thread at the display's rate for as long as it was
+up: 60 empty commits a second in a window with nothing moving.
+
+`WindowInvalidator` carries a waker the platform hands out through
+`PlatformWindow::frame_waker`, and calls it for everything a frame acts
+on: a view or the window going dirty, a callback for the next frame, a
+drawing waiting to be shown, and input, which keeps the window presenting
+for a second. `begin_frame` runs ahead of a frame that draws or presents,
+and Wayland asks for the next callback there. A frame with nothing to do
+asks for none and the frames stop.
+
+A woken frame runs from the event loop and draws at once, up to a refresh
+earlier than waiting for a callback would. It doesn't commit from the
+waker itself: a resize declares its geometry ahead of the buffer that
+fits it, and a commit in between undoes the resize.
+
+The frames also carried state that only counts once the surface commits.
+A configure's ack and geometry, the opaque region, the blur and the
+decorations wake a frame of their own, since a frame commits whether it
+drew or not.
+
+A platform that hands out no waker draws as before.
+
+Not a backport. Diffed against the tree with every earlier patch applied.
+
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -791,6 +791,14 @@
+     fn on_appearance_changed(&self, callback: Box<dyn FnMut()>);
+     fn draw(&self, scene: &Scene);
+     fn completed_frame(&self) {}
++    // rox patch: called ahead of a frame that draws or presents. A platform that only asks for
++    // the next frame after one of those does it here.
++    fn begin_frame(&self) {}
++    // rox patch: starts the frames again on a platform that stops them while nothing changes.
++    // None where they never stop.
++    fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
++        None
++    }
+     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas>;
+ 
+     // rox patch: read the next drawn frame back. A backend that can't
+--- a/src/platform/linux/wayland/window.rs
++++ b/src/platform/linux/wayland/window.rs
+@@ -1,5 +1,5 @@
+ use std::{
+-    cell::{Ref, RefCell, RefMut},
++    cell::{Cell, Ref, RefCell, RefMut},
+     ffi::c_void,
+     ptr::NonNull,
+     rc::Rc,
+@@ -127,6 +127,38 @@
+ pub struct WaylandWindowStatePtr {
+     state: Rc<RefCell<WaylandWindowState>>,
+     callbacks: Rc<RefCell<Callbacks>>,
++    pacing: Rc<FramePacing>,
++}
++
++/// rox patch: whether a window's frames run. Each frame that draws asks the compositor for the
++/// next one, and the first with nothing to draw stops them, so a still window costs no wakeups.
++struct FramePacing {
++    running: Cell<bool>,
++    asked: Cell<bool>,
++}
++
++impl FramePacing {
++    /// Running from the start: the first configure brings the first frame.
++    fn new() -> Self {
++        FramePacing {
++            running: Cell::new(true),
++            asked: Cell::new(false),
++        }
++    }
++
++    /// True when the frames had stopped and the caller has to run one.
++    fn wake(&self) -> bool {
++        !self.running.replace(true)
++    }
++
++    /// True when this frame hasn't asked for the next one yet.
++    fn ask(&self) -> bool {
++        !self.asked.replace(true)
++    }
++
++    fn finish(&self) {
++        self.running.set(self.asked.replace(false));
++    }
+ }
+ 
+ impl WaylandWindowState {
+@@ -338,6 +370,7 @@
+                 params,
+             )?)),
+             callbacks: Rc::new(RefCell::new(Callbacks::default())),
++            pacing: Rc::new(FramePacing::new()),
+         });
+ 
+         // Kick things off
+@@ -373,7 +406,6 @@
+             return;
+         }
+ 
+-        state.surface.frame(&state.globals.qh, state.surface.id());
+         state.resize_throttle = false;
+         drop(state);
+ 
+@@ -383,6 +415,18 @@
+         }
+     }
+ 
++    /// rox patch: runs a frame if they've stopped. It runs from the event loop, so the caller can
++    /// be in the middle of a window update, and state sent after this call is in its commit.
++    fn wake_frames(&self) {
++        if !self.pacing.wake() {
++            return;
++        }
++
++        let executor = self.state.borrow().globals.executor.clone();
++        let this = self.clone();
++        executor.spawn(async move { this.frame() }).detach();
++    }
++
+     pub fn handle_xdg_surface_event(&self, event: xdg_surface::Event) {
+         if let xdg_surface::Event::Configure { serial } = event {
+             {
+@@ -453,6 +497,10 @@
+                 state.acknowledged_first_configure = true;
+                 drop(state);
+                 self.frame();
++            } else {
++                // rox patch: the ack and the geometry only count once the surface commits.
++                drop(state);
++                self.wake_frames();
+             }
+         }
+     }
+@@ -1026,6 +1074,7 @@
+         let mut state = self.borrow_mut();
+         state.background_appearance = background_appearance;
+         update_window(state);
++        self.0.wake_frames();
+     }
+ 
+     fn minimize(&self) {
+@@ -1105,9 +1154,38 @@
+         state.renderer.draw(scene);
+     }
+ 
++    // rox patch: ahead of the draw, so the callback goes out with the commit that shows it.
++    fn begin_frame(&self) {
++        let state = self.borrow();
++        if self.0.pacing.ask() {
++            state.surface.frame(&state.globals.qh, state.surface.id());
++        }
++    }
++
++    // rox patch: weak, because the window's own callbacks hold the waker.
++    fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
++        let state = Rc::downgrade(&self.0.state);
++        let callbacks = Rc::downgrade(&self.0.callbacks);
++        let pacing = Rc::downgrade(&self.0.pacing);
++
++        Some(Rc::new(move || {
++            if let (Some(state), Some(callbacks), Some(pacing)) =
++                (state.upgrade(), callbacks.upgrade(), pacing.upgrade())
++            {
++                WaylandWindowStatePtr {
++                    state,
++                    callbacks,
++                    pacing,
++                }
++                .wake_frames();
++            }
++        }))
++    }
++
+     fn completed_frame(&self) {
+         let state = self.borrow();
+         state.surface.commit();
++        self.0.pacing.finish();
+     }
+ 
+     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
+@@ -1181,6 +1259,7 @@
+         if let Some(decoration) = state.decoration.as_ref() {
+             decoration.set_mode(decorations.to_xdg());
+             update_window(state);
++            self.0.wake_frames();
+         }
+     }
+ 
+@@ -1193,6 +1272,7 @@
+         if Some(inset) != state.client_inset {
+             state.client_inset = Some(inset);
+             update_window(state);
++            self.0.wake_frames();
+         }
+     }
+ 
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -100,11 +100,14 @@
+ #[derive(Clone)]
+ pub(crate) struct WindowInvalidator {
+     inner: Rc<RefCell<WindowInvalidatorInner>>,
++    // rox patch: see `PlatformWindow::frame_waker`.
++    waker: Option<Rc<dyn Fn()>>,
+ }
+ 
+ impl WindowInvalidator {
+-    pub fn new() -> Self {
++    pub fn new(waker: Option<Rc<dyn Fn()>>) -> Self {
+         WindowInvalidator {
++            waker,
+             inner: Rc::new(RefCell::new(WindowInvalidatorInner {
+                 dirty: true,
+                 draw_phase: DrawPhase::None,
+@@ -118,6 +121,8 @@
+         inner.dirty_views.insert(entity);
+         if inner.draw_phase == DrawPhase::None {
+             inner.dirty = true;
++            drop(inner);
++            self.wake();
+             cx.push_effect(Effect::Notify { emitter: entity });
+             true
+         } else {
+@@ -130,7 +135,18 @@
+     }
+ 
+     pub fn set_dirty(&self, dirty: bool) {
+-        self.inner.borrow_mut().dirty = dirty
++        self.inner.borrow_mut().dirty = dirty;
++        if dirty {
++            self.wake();
++        }
++    }
++
++    /// rox patch: makes sure a frame is on its way. Everything a frame acts on has to come
++    /// through here, or a window that stopped its frames never shows it.
++    pub fn wake(&self) {
++        if let Some(waker) = &self.waker {
++            waker();
++        }
+     }
+ 
+     pub fn set_phase(&self, phase: DrawPhase) {
+@@ -1044,7 +1060,7 @@
+         let scale_factor = platform_window.scale_factor();
+         let appearance = platform_window.appearance();
+         let text_system = Arc::new(WindowTextSystem::new(cx.text_system().clone()));
+-        let invalidator = WindowInvalidator::new();
++        let invalidator = WindowInvalidator::new(platform_window.frame_waker());
+         let active = Rc::new(Cell::new(platform_window.is_active()));
+         let hovered = Rc::new(Cell::new(platform_window.is_hovered()));
+         let needs_present = Rc::new(Cell::new(false));
+@@ -1103,6 +1119,7 @@
+                     measure("frame duration", || {
+                         handle
+                             .update(&mut cx, |_, window, cx| {
++                                window.platform_window.begin_frame();
+                                 let arena_clear_needed = window.draw(cx);
+                                 window.present();
+                                 // drop the arena elements after present to reduce latency
+@@ -1112,7 +1129,10 @@
+                     })
+                 } else if needs_present {
+                     handle
+-                        .update(&mut cx, |_, window, _| window.present())
++                        .update(&mut cx, |_, window, _| {
++                            window.platform_window.begin_frame();
++                            window.present();
++                        })
+                         .log_err();
+                 }
+ 
+@@ -1716,6 +1736,7 @@
+     /// Schedule the given closure to be run directly after the current frame is rendered.
+     pub fn on_next_frame(&self, callback: impl FnOnce(&mut Window, &mut App) + 'static) {
+         RefCell::borrow_mut(&self.next_frame_callbacks).push(Box::new(callback));
++        self.invalidator.wake();
+     }
+ 
+     /// Schedule a frame to be drawn on the next animation frame.
+@@ -2021,6 +2042,11 @@
+ 
+     fn complete_frame(&self) {
+         self.platform_window.completed_frame();
++
++        // rox patch: whatever came up while this frame ran found the frames still going.
++        if self.invalidator.is_dirty() || !RefCell::borrow(&self.next_frame_callbacks).is_empty() {
++            self.invalidator.wake();
++        }
+     }
+ 
+     /// Produces a new frame and assigns it to `rendered_frame`. To actually show
+@@ -2092,6 +2118,7 @@
+         self.refreshing = false;
+         self.invalidator.set_phase(DrawPhase::None);
+         self.needs_present.set(true);
++        self.invalidator.wake();
+ 
+         ArenaClearNeeded
+     }
+@@ -4941,6 +4968,8 @@
+     #[profiling::function]
+     pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
+         self.last_input_timestamp.set(Instant::now());
++        // rox patch: the second of presenting after an input starts with it.
++        self.invalidator.wake();
+         // Handlers may set this to false by calling `stop_propagation`.
+         cx.propagate_event = true;
+         // Handlers may set this to true by calling `prevent_default`.

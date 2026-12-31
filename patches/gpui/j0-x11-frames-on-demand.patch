@@ -1,0 +1,262 @@
+An X11 window stops its refresh timer while nothing in it changes.
+
+Every mapped window ran a timer at the display's rate for as long as it was
+visible, drawn or not: 60 wakeups a second in a window with nothing moving.
+
+The timer goes on while frames draw or present and stops once none has for
+100 ms. The window's waker starts it again, and so does an Expose, since the
+tick does the presenting. A hidden window keeps its state: its timer starts
+when it shows, as before.
+
+The timer also drained the events a driver's present thread had read off the
+shared connection. That thread only reads while a frame is on its way to
+the screen, which is what the 100 ms are for. The drain ahead of every
+sleep covers the rest.
+
+Needs the Wayland frames-on-demand patch, which adds `frame_waker` and
+`begin_frame`.
+
+Not a backport. Diffed against the tree with every earlier patch applied.
+
+--- a/src/platform/linux/x11/client.rs
++++ b/src/platform/linux/x11/client.rs
+@@ -100,6 +100,7 @@
+ }
+ 
+ enum RefreshState {
++    // rox patch: also a visible window whose frames have stopped, see `FramePacing`.
+     Hidden {
+         refresh_rate: Duration,
+     },
+@@ -225,6 +226,14 @@
+         self.0.upgrade().map(X11Client)
+     }
+ 
++    /// rox patch: starts a window's refresh timer again if it's visible. A hidden window's starts
++    /// when it shows.
++    pub(crate) fn resume_refresh_loop(&self, x_window: xproto::Window) {
++        if let Some(client) = self.get_client() {
++            client.0.borrow_mut().update_refresh_loop(x_window);
++        }
++    }
++
+     pub fn drop_window(&self, x_window: u32) {
+         let Some(client) = self.get_client() else {
+             return;
+@@ -610,11 +619,13 @@
+                 break;
+             }
+ 
+-            for window in windows_to_refresh.into_iter() {
++            for x_window in windows_to_refresh.into_iter() {
+                 let mut state = self.0.borrow_mut();
+-                if let Some(window) = state.windows.get_mut(&window) {
++                if let Some(window) = state.windows.get_mut(&x_window) {
+                     window.expose_event_received = true;
+                 }
++                // rox patch: the refresh timer does the presenting, and it may have stopped.
++                state.update_refresh_loop(x_window);
+             }
+ 
+             for event in events.into_iter() {
+@@ -1810,6 +1821,7 @@
+         self.loop_handle
+             .insert_source(calloop::timer::Timer::immediate(), {
+                 move |mut instant, (), client| {
++                    let mut stopped = false;
+                     let xcb_connection = {
+                         let mut state = client.0.borrow_mut();
+                         let xcb_connection = state.xcb_connection.clone();
+@@ -1818,16 +1830,32 @@
+                             window.expose_event_received = false;
+                             let window = window.window.clone();
+                             drop(state);
++                            // rox patch: only a frame that completes can stop the timer.
++                            window.frames.wake();
+                             window.refresh(RequestFrameOptions {
+                                 require_presentation: expose_event_received,
+                                 force_render: false,
+                             });
++
++                            // rox patch: settled ahead of the events below, which can start a
++                            // new timer for this window.
++                            stopped = !window.frames.running();
++                            if stopped
++                                && let Some(window) =
++                                    client.0.borrow_mut().windows.get_mut(&x_window)
++                            {
++                                window.refresh_state = Some(RefreshState::Hidden { refresh_rate });
++                            }
+                         }
+                         xcb_connection
+                     };
+                     // rox patch: the drain in `run` meets a lost connection again and ends the loop.
+                     client.process_x11_events(&xcb_connection).ok();
+ 
++                    if stopped {
++                        return calloop::timer::TimeoutAction::Drop;
++                    }
++
+                     // Take into account that some frames have been skipped
+                     let now = Instant::now();
+                     while instant < now {
+--- a/src/platform/linux/x11/window.rs
++++ b/src/platform/linux/x11/window.rs
+@@ -30,8 +30,15 @@
+ };
+ 
+ use std::{
+-    cell::RefCell, ffi::c_void, fmt::Display, num::NonZeroU32, ops::Div, ptr::NonNull, rc::Rc,
++    cell::{Cell, RefCell},
++    ffi::c_void,
++    fmt::Display,
++    num::NonZeroU32,
++    ops::Div,
++    ptr::NonNull,
++    rc::Rc,
+     sync::Arc,
++    time::{Duration, Instant},
+ };
+ 
+ use super::{X11Display, XINPUT_ALL_DEVICE_GROUPS, XINPUT_ALL_DEVICES};
+@@ -314,10 +321,57 @@
+     }
+ }
+ 
++/// rox patch: how long the refresh timer outlives the last frame shown. The driver's present thread
++/// shares this connection and can read our events off the socket while it waits for that frame to
++/// land. Only the timer's drain finds those, since the socket reads empty by then.
++const FRAME_LINGER: Duration = Duration::from_millis(100);
++
++/// rox patch: whether a window's refresh timer runs. It stops once no frame has drawn or presented
++/// for `FRAME_LINGER`, so a still window costs no wakeups.
++pub(crate) struct FramePacing {
++    running: Cell<bool>,
++    asked: Cell<bool>,
++    last_shown: Cell<Instant>,
++}
++
++impl FramePacing {
++    /// Running from the start: mapping the window starts the timer.
++    fn new() -> Self {
++        FramePacing {
++            running: Cell::new(true),
++            asked: Cell::new(false),
++            last_shown: Cell::new(Instant::now()),
++        }
++    }
++
++    pub(crate) fn running(&self) -> bool {
++        self.running.get()
++    }
++
++    /// True when the timer had stopped and the caller has to start it.
++    pub(crate) fn wake(&self) -> bool {
++        !self.running.replace(true)
++    }
++
++    fn ask(&self) {
++        self.asked.set(true);
++    }
++
++    fn finish(&self) {
++        if self.asked.replace(false) {
++            self.last_shown.set(Instant::now());
++        }
++
++        self.running
++            .set(self.last_shown.get().elapsed() < FRAME_LINGER);
++    }
++}
++
+ #[derive(Clone)]
+ pub(crate) struct X11WindowStatePtr {
+     pub state: Rc<RefCell<X11WindowState>>,
+     pub(crate) callbacks: Rc<RefCell<Callbacks>>,
++    pub(crate) frames: Rc<FramePacing>,
+     xcb: Rc<XCBConnection>,
+     pub(crate) x_window: xproto::Window,
+ }
+@@ -829,6 +883,7 @@
+                 parent_window,
+             )?)),
+             callbacks: Rc::new(RefCell::new(Callbacks::default())),
++            frames: Rc::new(FramePacing::new()),
+             xcb: xcb.clone(),
+             x_window,
+         };
+@@ -1584,6 +1639,36 @@
+         inner.renderer.draw(scene);
+     }
+ 
++    fn begin_frame(&self) {
++        self.0.frames.ask();
++    }
++
++    fn completed_frame(&self) {
++        self.0.frames.finish();
++    }
++
++    // rox patch: the timer starts from the event loop, because the caller can be inside a borrow
++    // of the client.
++    fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
++        let frames = self.0.frames.clone();
++        let x_window = self.0.x_window;
++        let (client, executor) = {
++            let state = self.0.state.borrow();
++            (state.client.clone(), state.executor.clone())
++        };
++
++        Some(Rc::new(move || {
++            if !frames.wake() {
++                return;
++            }
++
++            let client = client.clone();
++            executor
++                .spawn(async move { client.resume_refresh_loop(x_window) })
++                .detach();
++        }))
++    }
++
+     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
+         let inner = self.0.state.borrow();
+         inner.renderer.sprite_atlas().clone()
+@@ -1882,3 +1967,37 @@
+         self.0.state.borrow_mut().renderer.set_post_mouse(mouse);
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::{FRAME_LINGER, FramePacing};
++    use std::time::Instant;
++
++    #[test]
++    fn frames_stop_once_nothing_has_been_shown_for_the_linger() {
++        let frames = FramePacing::new();
++
++        frames.ask();
++        frames.finish();
++        assert!(frames.running());
++
++        // Nothing drawn, but the last frame may not have landed yet.
++        frames.finish();
++        assert!(frames.running());
++
++        frames.last_shown.set(Instant::now() - FRAME_LINGER);
++        frames.finish();
++        assert!(!frames.running());
++    }
++
++    #[test]
++    fn only_the_first_wake_starts_the_timer() {
++        let frames = FramePacing::new();
++        assert!(!frames.wake());
++
++        frames.last_shown.set(Instant::now() - FRAME_LINGER);
++        frames.finish();
++        assert!(frames.wake());
++        assert!(!frames.wake());
++    }
++}

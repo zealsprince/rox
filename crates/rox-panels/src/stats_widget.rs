@@ -256,7 +256,7 @@ impl StatsWidgetPanel {
         cx.spawn(async move |view, cx| {
             loop {
                 cx.background_executor().timer(TICK).await;
-                if view.update(cx, |this, cx| this.refresh(cx)).is_err() {
+                if view.update(cx, |this, cx| this.tick(cx)).is_err() {
                     break;
                 }
             }
@@ -278,8 +278,24 @@ impl StatsWidgetPanel {
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
+        // The counts first: a listen that ages out in between then shows up as a change in the
+        // next tick.
+        self.recount(cx);
         self.refresh_tops(cx);
+    }
 
+    /// Time only takes listens out of the range, and everything else refreshes by itself. The
+    /// tops read every listen in it, so they wait for one to go.
+    fn tick(&mut self, cx: &mut Context<Self>) {
+        let held = self.counts.get(self.config.range);
+        self.recount(cx);
+
+        if self.counts.get(self.config.range) != held {
+            self.refresh_tops(cx);
+        }
+    }
+
+    fn recount(&mut self, cx: &mut Context<Self>) {
         let now = now_secs();
         let library = self.state.library.read(cx);
 

@@ -163,23 +163,25 @@ pub fn distinct(
     out
 }
 
+/// Spreads the takes of one song `gap` apart, counting on from `held`, the songs already behind
+/// the items, oldest first.
 pub fn space<'a, T>(
     items: &mut Vec<T>,
     gap: usize,
-    playing: Option<&str>,
+    held: &[String],
     key: impl Fn(&T) -> Option<&'a str>,
 ) {
     if gap == 0 || items.len() < 2 {
         return;
     }
-    let mut window: VecDeque<String> = playing.map(|k| k.to_string()).into_iter().collect();
+    let mut window: VecDeque<String> = held.iter().cloned().collect();
     let mut src: Vec<T> = std::mem::take(items);
     let mut out = Vec::with_capacity(src.len());
     while !src.is_empty() {
         let at = src
             .iter()
             .position(|item| match key(item) {
-                Some(k) => !window.iter().any(|held| held == k),
+                Some(k) => !window.iter().any(|near| near == k),
                 None => true,
             })
             .unwrap_or(0);
@@ -297,7 +299,7 @@ mod tests {
             (5, "Magic Man"),
         ]);
         let mut ids = vec![1, 2, 3, 4, 5];
-        space(&mut ids, 2, None, |id| keys.get(id).map(String::as_str));
+        space(&mut ids, 2, &[], |id| keys.get(id).map(String::as_str));
         assert_eq!(ids, vec![1, 4, 5, 2, 3], "the queue kept every entry");
     }
 
@@ -306,7 +308,7 @@ mod tests {
         let keys = keymap(&[(1, "Barracuda (Live)"), (2, "Crazy On You")]);
         let playing = k("Heart", "Barracuda");
         let mut ids = vec![1, 2];
-        space(&mut ids, 4, Some(&playing), |id| {
+        space(&mut ids, 4, &[playing], |id| {
             keys.get(id).map(String::as_str)
         });
         assert_eq!(ids, vec![2, 1]);
@@ -320,7 +322,7 @@ mod tests {
             (3, "Barracuda - Live"),
         ]);
         let mut ids = vec![1, 2, 3];
-        space(&mut ids, 8, None, |id| keys.get(id).map(String::as_str));
+        space(&mut ids, 8, &[], |id| keys.get(id).map(String::as_str));
         assert_eq!(ids, vec![1, 2, 3]);
     }
 }

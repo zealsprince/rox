@@ -410,11 +410,13 @@ fn radio_ids(conn: &Connection, seed: &Seed, seen: &HashSet<i64>) -> Vec<i64> {
 
 fn one_per_song(conn: &Connection, seed: &Seed, candidates: &[i64], want: usize) -> Vec<i64> {
     let mut lookup: Vec<i64> = candidates.to_vec();
-    lookup.extend(seed.recent.iter().copied());
+    // The seed can be a track the session never played, picked for its neighbours.
+    let held = || seed.recent.iter().copied().chain(seed.track);
+    lookup.extend(held());
     let Ok(keys) = song::keys_for(conn, &lookup) else {
         return candidates.to_vec();
     };
-    let blocked = song::keys_of(&keys, seed.recent.iter().copied());
+    let blocked = song::keys_of(&keys, held());
     song::distinct(candidates, &keys, &blocked, want)
 }
 
@@ -687,6 +689,63 @@ mod tests {
         assert_eq!(batch.len(), count);
         let copies = batch.iter().filter(|id| all[..COPIES].contains(id)).count();
         assert_eq!(copies, 0, "the draw came back with the seed's own song");
+    }
+
+    #[test]
+    fn radio_seeded_on_one_track_stays_near_it_batch_after_batch() {
+        const N: usize = 120;
+        const COUNT: usize = 5;
+        let conn = library(N);
+        let all = ids(&conn);
+        for (step, id) in all.iter().enumerate() {
+            let angle = step as f32 / N as f32 * std::f32::consts::TAU;
+            embeddings::upsert(&conn, *id, MODEL, &[angle.cos(), angle.sin()]).unwrap();
+        }
+
+        let mut played = vec![all[0]];
+        for _ in 0..4 {
+            let mut asked = seed(Scope::Library, played.clone(), COUNT);
+            asked.track = Some(all[0]);
+
+            let batch = picked(Radio.next(&conn, &asked));
+            assert_eq!(batch.len(), COUNT);
+            for id in batch {
+                assert!(!played.contains(&id), "the station repeated a track");
+                played.push(id);
+            }
+        }
+
+        // Every draw is from the nearest COUNT * BAND left over, on both sides of the seed.
+        let reach = (COUNT * BAND + 3 * COUNT).div_ceil(2) + 1;
+        for id in &played {
+            let step = all.iter().position(|a| a == id).unwrap();
+            assert!(step.min(N - step) <= reach, "drew {step} steps out");
+        }
+    }
+
+    #[test]
+    fn radio_passes_over_other_takes_of_a_seed_it_never_played() {
+        const N: usize = 40;
+        let conn = library(N);
+        let all = ids(&conn);
+        for (step, id) in all.iter().enumerate() {
+            let angle = step as f32 / N as f32 * std::f32::consts::TAU;
+            embeddings::upsert(&conn, *id, MODEL, &[angle.cos(), angle.sin()]).unwrap();
+        }
+        for (id, title) in [(all[0], "Barracuda"), (all[1], "Barracuda (Live)")] {
+            conn.execute(
+                "UPDATE tracks SET artist = 'Heart', title = ?2 WHERE id = ?1",
+                rox_library::rusqlite::params![id, title],
+            )
+            .unwrap();
+        }
+
+        let mut asked = seed(Scope::Library, vec![all[5]], 6);
+        asked.track = Some(all[0]);
+        for _ in 0..16 {
+            let batch = picked(Radio.next(&conn, &asked));
+            assert!(!batch.contains(&all[0]) && !batch.contains(&all[1]));
+        }
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -196,21 +196,70 @@ fn one_per_song(
         .collect()
 }
 
+/// The songs of `held` that have one, in its order, and the song of each ranked entry.
 fn entry_songs(
     conn: &rox_library::rusqlite::Connection,
-    seed: i64,
+    held: &[i64],
     ranked: &[(u64, i64, f32)],
-) -> (Option<String>, HashMap<u64, String>) {
+) -> (Vec<String>, HashMap<u64, String>) {
     let mut lookup: Vec<i64> = ranked.iter().map(|&(_, id, _)| id).collect();
-    lookup.push(seed);
+    lookup.extend(held);
     let Ok(keys) = song::keys_for(conn, &lookup) else {
-        return (None, HashMap::new());
+        return (Vec::new(), HashMap::new());
     };
     let songs = ranked
         .iter()
         .filter_map(|&(entry, id, _)| Some((entry, keys.get(&id)?.clone())))
         .collect();
-    (keys.get(&seed).cloned(), songs)
+    let held = held.iter().filter_map(|id| keys.get(id).cloned()).collect();
+    (held, songs)
+}
+
+/// The track the similar order measures from: the anchor, or the playing one while the anchor
+/// has no vector to measure by.
+fn similar_seed(
+    conn: &rox_library::rusqlite::Connection,
+    anchor: Option<i64>,
+    playing: Option<i64>,
+    model: &str,
+) -> Option<i64> {
+    [anchor, playing]
+        .into_iter()
+        .flatten()
+        .find(|&id| embeddings::has(conn, id, model).unwrap_or(false))
+}
+
+/// The entries of `tail` with a vector, nearest to `seed` first. Other takes of the seed's song
+/// and of the playing one wait their turn.
+fn rank_tail(
+    conn: &rox_library::rusqlite::Connection,
+    seed: i64,
+    playing: Option<i64>,
+    model: &str,
+    tail: Vec<(u64, i64)>,
+) -> Option<Vec<u64>> {
+    let scores: HashMap<i64, f32> = embeddings::ranked(conn, seed, model)
+        .ok()?
+        .into_iter()
+        .collect();
+
+    let mut ranked: Vec<(u64, i64, f32)> = tail
+        .into_iter()
+        .filter_map(|(entry, id)| Some((entry, id, *scores.get(&id)?)))
+        .collect();
+    ranked.sort_by(|a, b| b.2.total_cmp(&a.2));
+
+    let held: Vec<i64> = [seed]
+        .into_iter()
+        .chain(playing.filter(|&id| id != seed))
+        .collect();
+    let (held, songs) = entry_songs(conn, &held, &ranked);
+    let mut ids: Vec<u64> = ranked.into_iter().map(|(entry, _, _)| entry).collect();
+    song::space(&mut ids, SONG_SPACING, &held, |entry| {
+        songs.get(entry).map(String::as_str)
+    });
+
+    Some(ids)
 }
 
 fn run_window(at: usize, len: usize) -> (usize, usize) {
@@ -249,8 +298,23 @@ fn similar_draw_now(
     similar && mode != continuation::Mode::Off && continuation_wanted(playing, stop_after)
 }
 
-fn reseed_at_boundary(similar: bool, skipped: bool, audible: usize, last: Option<usize>) -> bool {
-    similar && !skipped && last.is_some_and(|at| at != audible)
+/// An anchored queue keeps its order from track to track. Ranking it again from whatever plays
+/// walks away from the pick one neighbour at a time.
+fn reseed_at_boundary(
+    similar: bool,
+    anchored: bool,
+    skipped: bool,
+    audible: usize,
+    last: Option<usize>,
+) -> bool {
+    similar && !anchored && !skipped && last.is_some_and(|at| at != audible)
+}
+
+/// What a similar ranking reads off the queue.
+struct SimilarInputs {
+    anchor: Option<i64>,
+    playing: Option<i64>,
+    tail: Vec<(u64, i64)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1003,6 +1067,9 @@ pub struct Player {
     in_order: bool,
     reseeded_at: Option<usize>,
     skip_reseed: SkipReseed,
+    /// The track the listener picked, which the similar order and its refills measure from.
+    /// Empty after a pick inside the queue, until that track is audible.
+    anchor: Cell<Option<i64>>,
     follow_rate: Option<u32>,
     refused_rates: Vec<u32>,
     scope: continuation::Scope,
@@ -1084,6 +1151,7 @@ impl Player {
             in_order: false,
             reseeded_at: None,
             skip_reseed: SkipReseed::Idle,
+            anchor: Cell::new(None),
             follow_rate: None,
             refused_rates: Vec::new(),
             scope: continuation::Scope::default(),
@@ -1944,6 +2012,9 @@ impl Player {
             restore,
         };
         session.post(cmd);
+        if and_play {
+            self.anchor.set(None);
+        }
         cx.notify();
         ids
     }
@@ -2122,7 +2193,14 @@ impl Player {
         self.record_queue(undo, Some(&key));
     }
 
+    /// A jump is a pick, so the similar order measures from where it lands.
     pub fn jump_to(&self, id: u64) {
+        // Starting the playing track over crosses no boundary that would settle it.
+        let landed = match self.playing_entry() == Some(id) {
+            true => self.audible_track(),
+            false => None,
+        };
+        self.anchor.set(landed);
         self.send(Cmd::Jump { id });
     }
 
@@ -2340,6 +2418,7 @@ impl Player {
         self.in_order = false;
         self.reseeded_at = None;
         self.skip_reseed = SkipReseed::Idle;
+        self.anchor.set(None);
         self.song_start = None;
         self.end_session();
         self.queue_session += 1;
@@ -2627,6 +2706,9 @@ impl Player {
             (locators[start].clone(), offset + secs.max(0.0))
         });
         self.pool_ids = meta.ids;
+        if self.anchor.get().is_none() {
+            self.anchor.set(self.pool_ids.get(start).copied().flatten());
+        }
         self.pool_context.open(queue.len(), contexts);
 
         let shuffle = match (preserve_order, self.settings.session.shuffle) {
@@ -2909,12 +2991,12 @@ impl Player {
             return;
         }
 
-        let audible = session.shared.position(session.device_rate).map(|(t, _)| t);
         if !force && !self.running_dry() {
             return;
         }
-        let seed = continuation::Seed {
-            track: audible.and_then(|idx| self.pool_ids.get(idx).copied().flatten()),
+        let anchor = self.anchor.get();
+        let mut seed = continuation::Seed {
+            track: self.audible_track(),
             scope: self.scope.clone(),
             recent: self.pool_ids.iter().flatten().copied().collect(),
             count: continuation::BATCH,
@@ -2939,6 +3021,10 @@ impl Player {
                 .background_executor()
                 .spawn(async move {
                     let conn = store::open(&db_path).ok()?;
+                    if order == continuation::Order::Similar {
+                        seed.track = similar_seed(&conn, anchor, seed.track, &seed.model);
+                    }
+
                     let mut picks = continuation::draw(mode, order, &conn, &seed);
                     if order == continuation::Order::Random {
                         shuffle_slice(&mut picks);
@@ -3038,9 +3124,21 @@ impl Player {
 
         let (claim, skipped) = self.skip_reseed.spend();
         self.skip_reseed = claim;
-        if reseed_at_boundary(self.similar_order(), skipped, audible, last) {
+
+        let anchored = self.anchor.get().is_some();
+        if !anchored {
+            self.anchor.set(self.audible_track());
+        }
+
+        if reseed_at_boundary(self.similar_order(), anchored, skipped, audible, last) {
             self.order_tail_by_similarity(1, None, false, cx);
         }
+    }
+
+    fn audible_track(&self) -> Option<i64> {
+        let session = self.session.as_ref()?;
+        let (audible, _) = session.shared.position(session.device_rate)?;
+        self.pool_ids.get(audible).copied().flatten()
     }
 
     fn running_dry(&self) -> bool {
@@ -3286,6 +3384,8 @@ impl Player {
                 this.play(keys, cx);
 
                 this.shuffle_in_mode(ShuffleMode::Similar, cx);
+                // What plays is one of its neighbours. The pick is what was asked about.
+                this.anchor.set(Some(seed));
             })
             .ok();
         })
@@ -3330,10 +3430,14 @@ impl Player {
             .collect();
 
         let scope = self.scope.clone();
+        let anchor = self.anchor.get();
         let unknown_source = self.unknown_source.take();
         let adopting = std::mem::take(&mut self.placeholders.adopting);
         self.start_session(keys, cursor, Some(position_secs), explicit, true, cx);
         self.scope = scope;
+        if anchor.is_some() {
+            self.anchor.set(anchor);
+        }
         self.unknown_source = unknown_source;
         self.placeholders.adopting = adopting;
         self.tag_head(contexts);
@@ -4852,6 +4956,10 @@ impl Player {
             ShuffleMode::Random => self.send(Cmd::SetShuffle(true)),
             ShuffleMode::Albums => self.send(Cmd::ShuffleGroups),
             ShuffleMode::Similar => {
+                // Turned on mid-queue, it's about what's playing.
+                if let Some(track) = self.audible_track() {
+                    self.anchor.set(Some(track));
+                }
                 self.order_tail_by_similarity(1, None, false, cx);
 
                 if similar_draw_now(
@@ -4888,7 +4996,7 @@ impl Player {
                     break;
                 }
             }
-            let Some((seed, tail)) = inputs else {
+            let Some(inputs) = inputs else {
                 if from_skip {
                     this.update(cx, |this, cx| this.release_skip_reseed(cx))
                         .ok();
@@ -4896,32 +5004,38 @@ impl Player {
                 return;
             };
             let model = crate::acoustic::acoustic_source().id().to_string();
-            let ranked = cx
+            let SimilarInputs {
+                anchor,
+                playing,
+                tail,
+            } = inputs;
+            let (seed, ranked) = cx
                 .background_executor()
                 .spawn(async move {
-                    let conn = store::open(&db_path).ok()?;
-                    let seed = seed?;
-                    let scores: HashMap<i64, f32> = embeddings::ranked(&conn, seed, &model)
-                        .ok()?
-                        .into_iter()
-                        .collect();
+                    let Ok(conn) = store::open(&db_path) else {
+                        return (anchor, None);
+                    };
+                    let Some(seed) = similar_seed(&conn, anchor, playing, &model) else {
+                        return (None, None);
+                    };
 
-                    let mut ranked: Vec<(u64, i64, f32)> = tail
-                        .into_iter()
-                        .filter_map(|(entry, id)| Some((entry, id, *scores.get(&id)?)))
-                        .collect();
-                    ranked.sort_by(|a, b| b.2.total_cmp(&a.2));
-
-                    let (playing, songs) = entry_songs(&conn, seed, &ranked);
-                    let mut ids: Vec<u64> = ranked.into_iter().map(|(entry, _, _)| entry).collect();
-                    song::space(&mut ids, SONG_SPACING, playing.as_deref(), |entry| {
-                        songs.get(entry).map(String::as_str)
+                    let ranked = rank_tail(&conn, seed, playing, &model, tail).map(|mut ids| {
+                        shuffle_head(&mut ids, band);
+                        ids
                     });
-
-                    shuffle_head(&mut ids, band);
-                    Some(ids)
+                    (Some(seed), ranked)
                 })
                 .await;
+
+            // An anchor with no vector gives way to the track that stood in for it. With none
+            // either, the next boundary settles one.
+            this.update(cx, |this, _| {
+                if anchor.is_some() && this.anchor.get() == anchor {
+                    this.anchor.set(seed);
+                }
+            })
+            .ok();
+
             let Some(ids) = ranked.filter(|ids: &Vec<u64>| !ids.is_empty()) else {
                 log::info!("shuffle: nothing analyzed to order the queue by");
                 if from_skip {
@@ -4954,8 +5068,7 @@ impl Player {
         }
     }
 
-    #[allow(clippy::type_complexity)]
-    fn similarity_inputs(&self, leaving: Option<u64>) -> Option<(Option<i64>, Vec<(u64, i64)>)> {
+    fn similarity_inputs(&self, leaving: Option<u64>) -> Option<SimilarInputs> {
         let session = self.session.as_ref()?;
         let snap = session.shared.queue_snapshot();
 
@@ -4968,14 +5081,18 @@ impl Player {
         if leaving == Some(entry.id) {
             return None;
         }
-        let seed = self.pool_ids.get(entry.idx).copied().flatten();
+        let playing = self.pool_ids.get(entry.idx).copied().flatten();
         let tail: Vec<(u64, i64)> = snap
             .entries
             .get(at + 1..)?
             .iter()
             .filter_map(|e| Some((e.id, self.pool_ids.get(e.idx).copied().flatten()?)))
             .collect();
-        (!tail.is_empty()).then_some((seed, tail))
+        (!tail.is_empty()).then(|| SimilarInputs {
+            anchor: self.anchor.get(),
+            playing,
+            tail,
+        })
     }
 
     pub fn stop_after(&self) -> bool {
@@ -6428,9 +6545,9 @@ mod tests {
             ("", ""),
         ]);
         let ranked = vec![(10u64, ids[1], 0.9), (11u64, ids[2], 0.8)];
-        let (playing, songs) = entry_songs(&conn, ids[0], &ranked);
-        let seed_key = playing.expect("a tagged seed has an identity");
-        assert_eq!(songs.get(&10), Some(&seed_key), "the live take is the song");
+        let (held, songs) = entry_songs(&conn, &[ids[0], ids[2]], &ranked);
+        assert_eq!(held.len(), 1, "a tagged seed has an identity");
+        assert_eq!(songs.get(&10), Some(&held[0]), "the live take is the song");
         assert!(!songs.contains_key(&11), "an untagged row has no identity");
     }
 
@@ -6673,20 +6790,128 @@ mod tests {
     }
 
     #[test]
-    fn a_natural_boundary_reseeds_the_ordering() {
-        assert!(reseed_at_boundary(true, false, 7, Some(6)));
+    fn a_natural_boundary_leaves_an_anchored_order_alone() {
+        assert!(!reseed_at_boundary(true, true, false, 7, Some(6)));
+    }
 
-        assert!(!reseed_at_boundary(true, false, 7, Some(7)));
-        assert!(!reseed_at_boundary(false, false, 7, Some(6)));
+    #[test]
+    fn a_boundary_with_no_anchor_reseeds_the_ordering() {
+        assert!(reseed_at_boundary(true, false, false, 7, Some(6)));
 
-        assert!(!reseed_at_boundary(true, false, 0, None));
+        assert!(!reseed_at_boundary(true, false, false, 7, Some(7)));
+        assert!(!reseed_at_boundary(false, false, false, 7, Some(6)));
+
+        assert!(!reseed_at_boundary(true, false, false, 0, None));
+    }
+
+    const MODEL: &str = "test-vectors-1";
+
+    /// Tracks with vectors a twelfth of a turn apart, so the nearest to one are beside it.
+    fn dial() -> (Connection, Vec<i64>) {
+        let titles: Vec<String> = (0..12)
+            .map(|at| format!("Song {}", (b'a' + at) as char))
+            .collect();
+        let rows: Vec<(&str, &str)> = titles
+            .iter()
+            .map(|title| ("Heart", title.as_str()))
+            .collect();
+        let (conn, ids) = tagged(&rows);
+        embeddings::init_schema(&conn).unwrap();
+
+        for (step, &id) in ids.iter().enumerate() {
+            let angle = step as f32 / ids.len() as f32 * std::f32::consts::TAU;
+            embeddings::upsert(&conn, id, MODEL, &[angle.cos(), angle.sin()]).unwrap();
+        }
+        (conn, ids)
+    }
+
+    #[test]
+    fn the_tail_ranks_from_the_anchor_whatever_is_playing() {
+        let (conn, ids) = dial();
+        let tail = vec![(10, ids[6]), (11, ids[4]), (12, ids[1]), (13, ids[2])];
+
+        for playing in [ids[0], ids[5]] {
+            let ranked = rank_tail(&conn, ids[0], Some(playing), MODEL, tail.clone());
+            assert_eq!(ranked, Some(vec![12, 13, 11, 10]));
+        }
+    }
+
+    #[test]
+    fn other_takes_of_the_pick_and_the_playing_song_wait() {
+        let (conn, ids) = dial();
+        for (id, title) in [(ids[1], "Song a (Live)"), (ids[2], "Song f (Live)")] {
+            conn.execute(
+                "UPDATE tracks SET title = ?2 WHERE id = ?1",
+                params![id, title],
+            )
+            .unwrap();
+        }
+
+        let tail = vec![(10, ids[1]), (11, ids[2]), (12, ids[3])];
+        let ranked = rank_tail(&conn, ids[0], Some(ids[5]), MODEL, tail);
+        assert_eq!(ranked.unwrap()[0], 12);
+    }
+
+    #[test]
+    fn the_playing_track_stands_in_for_an_anchor_with_no_vector() {
+        let (conn, ids) = dial();
+        let (bare, other) = (Some(ids[0]), Some(ids[1]));
+        assert_eq!(similar_seed(&conn, bare, other, MODEL), bare);
+        assert_eq!(similar_seed(&conn, None, other, MODEL), other);
+
+        conn.execute(
+            "DELETE FROM embeddings WHERE track_id = ?1",
+            params![ids[0]],
+        )
+        .unwrap();
+        assert_eq!(similar_seed(&conn, bare, other, MODEL), other);
+        assert_eq!(similar_seed(&conn, bare, bare, MODEL), None);
+    }
+
+    #[gpui::test]
+    fn the_anchor_moves_with_a_pick_and_stays_through_a_track_change(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let mut deck = Deck::new(cx);
+        let names = ["a", "b", "c", "d"];
+        with_medley(&mut deck, &names, &[]);
+        deck.update(|player, _| player.settings.session.shuffle = false);
+
+        deck.single(&names, 1);
+        deck.settles_on("a >b c d");
+        let ids = deck.update(|player, _| player.pool_ids.clone());
+        assert!(ids[1].is_some());
+
+        let anchor = |deck: &mut Deck| {
+            deck.update(|player, cx| {
+                player.reseed_on_boundary(cx);
+                player.anchor.get()
+            })
+        };
+        assert_eq!(anchor(&mut deck), ids[1], "where the play began");
+
+        deck.update(|player, cx| player.next(cx));
+        deck.settles_on("a b >c d");
+        assert_eq!(anchor(&mut deck), ids[1], "a skip isn't a pick");
+
+        deck.update(|player, _| {
+            let next = player.upcoming()[0].id;
+            player.jump_to(next);
+        });
+        deck.settles_on("a b c >d");
+        assert_eq!(anchor(&mut deck), ids[3], "a jump is");
+
+        let keys = deck.keys(&["a"]);
+        deck.update(|player, cx| player.play_now(keys, cx));
+        deck.settles_on("a b c d >a*");
+        assert_eq!(anchor(&mut deck), ids[0], "and so is a play into the queue");
     }
 
     #[test]
     fn a_skip_pays_for_the_boundary_it_causes() {
-        assert!(!reseed_at_boundary(true, true, 7, Some(6)));
+        assert!(!reseed_at_boundary(true, false, true, 7, Some(6)));
 
-        assert!(reseed_at_boundary(true, false, 8, Some(7)));
+        assert!(reseed_at_boundary(true, false, false, 8, Some(7)));
     }
 
     #[test]

@@ -1127,6 +1127,7 @@ impl Workspace {
                 let library = self.state.library.clone();
                 let mark = rox_panel_api::spin::Spinner::new()
                     .xsmall()
+                    .slow(scanning)
                     .color(palette::text_on_accent().into());
                 d.child(badge.child(mark).child(label).when(scanning, |badge| {
                     badge.child(chip_close(

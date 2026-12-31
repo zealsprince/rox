@@ -70,8 +70,15 @@ const QUIET_INFO: &[&str] = &[
     "symphonia_format_isomp4",
 ];
 
+/// lofty warns about most odd frames it meets, about a line for every three files scanned.
+const QUIET_WARN: &[&str] = &["lofty"];
+
 fn passes(level: Level, target: &str) -> bool {
     match level {
+        Level::Warn | Level::Info if QUIET_WARN.iter().any(|quiet| target.starts_with(quiet)) => {
+            false
+        }
+
         Level::Info => !QUIET_INFO.iter().any(|quiet| target.starts_with(quiet)),
         level => level < Level::Info,
     }
@@ -227,5 +234,13 @@ mod tests {
         );
         assert!(passes(Level::Info, "rox::canvas::target"));
         assert!(!passes(Level::Debug, "rox::canvas::target"));
+    }
+
+    #[test]
+    fn a_scan_logs_no_odd_frames_and_an_error_still_shows() {
+        assert!(!passes(Level::Warn, "lofty::id3::v2::tag"));
+        assert!(!passes(Level::Info, "lofty::mp4::ilst::read"));
+        assert!(passes(Level::Error, "lofty::probe"));
+        assert!(passes(Level::Warn, "rox_library::scanner"));
     }
 }

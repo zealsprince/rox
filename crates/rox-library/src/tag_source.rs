@@ -25,6 +25,8 @@ const ADTS_FRAME_MAX: u64 = 1 << 13;
 
 pub(crate) const GAP_SCAN_CAP: u64 = 1 << 24;
 
+const SCAN_BLOCK: usize = 8 * 1024;
+
 pub(crate) enum TagSource {
     File(File),
     Patched(Cursor<Vec<u8>>),
@@ -68,21 +70,174 @@ pub(crate) fn open(path: &Path) -> io::Result<TagSource> {
         return Ok(TagSource::File(file));
     }
 
-    let unsync =
-        header[3] == 4 && header[5] & HEADER_UNSYNC != 0 && frames_flagged(header[5], &tag);
-    let trimmed = trim_odd_utf16(header[3], header[5], &mut tag);
-    if !unsync && !trimmed {
+    if !patch(&mut header, &mut tag) {
         file.rewind()?;
         return Ok(TagSource::File(file));
     }
     let mut buf = Vec::with_capacity(10 + tag.len());
     buf.extend_from_slice(&header);
-    if unsync {
-        buf[5] &= !HEADER_UNSYNC;
-    }
     buf.extend_from_slice(&tag);
     file.read_to_end(&mut buf)?;
     Ok(TagSource::Patched(Cursor::new(buf)))
+}
+
+/// Puts the shapes lofty misreads right in place, and says whether there were any.
+fn patch(header: &mut [u8; 10], tag: &mut [u8]) -> bool {
+    let unsync = header[3] == 4 && header[5] & HEADER_UNSYNC != 0 && frames_flagged(header[5], tag);
+    let trimmed = trim_odd_utf16(header[3], header[5], tag);
+    if unsync {
+        header[5] &= !HEADER_UNSYNC;
+    }
+
+    unsync || trimmed
+}
+
+/// A file for the scan, which wants no pictures. A big one in an ID3v2 tag reads as zeros and never
+/// leaves the disk, so this can't back anything that shows or writes a cover.
+pub(crate) fn open_for_scan(path: &Path) -> io::Result<ScanSource<File>> {
+    let file = File::open(path)?;
+    let len = file.metadata()?.len();
+    ScanSource::new(file, len)
+}
+
+/// Holds the ID3v2 tag and the last block read. lofty seeks back and forth over both, and a
+/// `BufReader` reads its buffer again after every seek.
+pub(crate) struct ScanSource<F> {
+    file: F,
+    len: u64,
+    at: u64,
+    head: Vec<u8>,
+    block: Vec<u8>,
+    block_at: u64,
+}
+
+impl<F: Read + Seek> ScanSource<F> {
+    fn new(file: F, len: u64) -> io::Result<Self> {
+        let mut source = ScanSource {
+            file,
+            len,
+            at: 0,
+            head: Vec::new(),
+            block: Vec::with_capacity(SCAN_BLOCK),
+            block_at: 0,
+        };
+        source.load(0)?;
+        source.head = source.read_head().unwrap_or_default();
+        Ok(source)
+    }
+
+    /// Reads the block that holds `at`.
+    fn load(&mut self, at: u64) -> io::Result<()> {
+        self.block.clear();
+        self.block_at = at - at % SCAN_BLOCK as u64;
+
+        self.file.seek(SeekFrom::Start(self.block_at))?;
+        (&mut self.file)
+            .take(SCAN_BLOCK as u64)
+            .read_to_end(&mut self.block)?;
+        Ok(())
+    }
+
+    /// The ID3v2 tag with its header, patched like `open` does it. Expects the first block loaded
+    /// and the file right behind it. None leaves every read to the file.
+    fn read_head(&mut self) -> Option<Vec<u8>> {
+        let mut header: [u8; 10] = self.block.get(..10)?.try_into().ok()?;
+        if &header[..3] != b"ID3" || !matches!(header[3], 3 | 4) {
+            return None;
+        }
+
+        // A seek past the end is no error, so a cut tag has to show here.
+        let size = synchsafe(&header[6..10])?;
+        if self.len < 10 + u64::from(size) {
+            return None;
+        }
+
+        let mut tag = vec![0u8; size as usize];
+        let mut filled = tag.len().min(self.block.len() - 10);
+        tag[..filled].copy_from_slice(&self.block[10..10 + filled]);
+
+        // An unsynced tag has to be decoded to tell where its frames are.
+        let plain = header[5] & (HEADER_UNSYNC | HEADER_EXTENDED) == 0;
+        let mut frame = 0;
+        while plain && frame + 10 <= tag.len() {
+            self.fill(&mut tag, &mut filled, frame + 10).ok()?;
+
+            let id = &tag[frame..frame + 4];
+            if !id
+                .iter()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+            {
+                break;
+            }
+            let picture = id == b"APIC";
+            let Some(size) = frame_size(header[3], &tag[frame + 4..frame + 8]) else {
+                break;
+            };
+            let end = frame + 10 + size as usize;
+            if size == 0 || end > tag.len() {
+                break;
+            }
+
+            if picture && end > filled + SCAN_BLOCK {
+                self.file
+                    .seek(SeekFrom::Current((end - filled) as i64))
+                    .ok()?;
+                filled = end;
+            }
+            frame = end;
+        }
+        let whole = tag.len();
+        self.fill(&mut tag, &mut filled, whole).ok()?;
+
+        patch(&mut header, &mut tag);
+        let mut head = header.to_vec();
+        head.append(&mut tag);
+        Some(head)
+    }
+
+    /// Reads on until the tag is there up to `to`, a block at a time at least.
+    fn fill(&mut self, tag: &mut [u8], filled: &mut usize, to: usize) -> io::Result<()> {
+        if to <= *filled {
+            return Ok(());
+        }
+
+        let to = to.max(*filled + SCAN_BLOCK).min(tag.len());
+        self.file.read_exact(&mut tag[*filled..to])?;
+        *filled = to;
+        Ok(())
+    }
+}
+
+impl<F: Read + Seek> Read for ScanSource<F> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        let mut held = match self.at < self.head.len() as u64 {
+            true => &self.head[self.at as usize..],
+            false => {
+                let block = self.block_at..self.block_at + self.block.len() as u64;
+                if !block.contains(&self.at) {
+                    self.load(self.at)?;
+                }
+                let from = (self.at - self.block_at) as usize;
+                self.block.get(from..).unwrap_or_default()
+            }
+        };
+
+        let read = held.read(out)?;
+        self.at += read as u64;
+        Ok(read)
+    }
+}
+
+impl<F> Seek for ScanSource<F> {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        let at = match to {
+            SeekFrom::Start(at) => Some(at),
+            SeekFrom::End(by) => self.len.checked_add_signed(by),
+            SeekFrom::Current(by) => self.at.checked_add_signed(by),
+        };
+        self.at = at.ok_or(io::ErrorKind::InvalidInput)?;
+        Ok(self.at)
+    }
 }
 
 /// Where the MP3 starts in a WAV file that holds one: an MP3 behind a short envelope. The player
@@ -571,6 +726,120 @@ mod tests {
             "a healthy tag reads straight off the file"
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Counts what is really read.
+    struct Counted {
+        file: Cursor<Vec<u8>>,
+        read: usize,
+    }
+
+    impl Read for Counted {
+        fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+            let read = self.file.read(out)?;
+            self.read += read;
+            Ok(read)
+        }
+    }
+
+    impl Seek for Counted {
+        fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+            self.file.seek(to)
+        }
+    }
+
+    fn scan_source(file: &[u8]) -> ScanSource<Counted> {
+        let len = file.len() as u64;
+        let file = Counted {
+            file: Cursor::new(file.to_vec()),
+            read: 0,
+        };
+        ScanSource::new(file, len).unwrap()
+    }
+
+    fn pictured_file(version: u8, picture: usize, padding: usize) -> Vec<u8> {
+        let mut frames = v23_text_frame(b"TIT2", "Closed Caption", false);
+        frames.extend(b"APIC");
+        frames.extend(encode_frame_size(version, picture as u32));
+        frames.extend([0x00, 0x00]);
+        frames.extend(std::iter::repeat_n(0xAB, picture));
+        frames.extend(v23_text_frame(b"TPE1", "Paris Texas", false));
+        frames.extend(std::iter::repeat_n(0u8, padding));
+
+        let mut file = vec![b'I', b'D', b'3', version, 0x00, 0x00];
+        file.extend(synch(frames.len() as u32));
+        file.extend(&frames);
+        file.extend(mpeg_audio());
+        file
+    }
+
+    #[test]
+    fn a_scan_reads_the_tags_and_length_around_a_picture_it_skips() {
+        let opts = crate::parse_opts().read_cover_art(false);
+
+        for version in [3, 4] {
+            let file = pictured_file(version, 400_000, 2_000);
+            let plain = MpegFile::read_from(&mut Cursor::new(file.clone()), opts).unwrap();
+            let mut source = scan_source(&file);
+            let scanned = MpegFile::read_from(&mut source, opts).unwrap();
+
+            let tag = scanned.id3v2().expect("the tag reads");
+            assert_eq!(tag.title().as_deref(), Some("Closed Caption"));
+            assert_eq!(tag.artist().as_deref(), Some("Paris Texas"));
+            assert_eq!(
+                scanned.properties().duration(),
+                plain.properties().duration()
+            );
+
+            let read = source.file.read;
+            assert!(read < 10 * SCAN_BLOCK, "v2.{version} read {read} bytes");
+        }
+    }
+
+    #[test]
+    fn a_scan_source_reads_like_the_file_wherever_it_is_sought() {
+        let noise = |len: usize| (0..len).map(|n| (n * 31 % 251) as u8).collect::<Vec<u8>>();
+        let mut tagged = v23_file("Closed Caption", false, 0);
+        tagged.extend(noise(60_000));
+        let mut cut = b"ID3\x03\x00\x00".to_vec();
+        cut.extend(synch(500_000));
+        cut.extend(noise(30_000));
+
+        for file in [tagged, cut, noise(50_000), noise(5), Vec::new()] {
+            let mut plain = Cursor::new(file.clone());
+            let mut source = scan_source(&file);
+
+            for step in 0..400u64 {
+                let at = step * 7_919 % (file.len() as u64 + 100);
+                let to = match step % 3 {
+                    0 => SeekFrom::Start(at),
+                    1 => SeekFrom::End(-(at as i64)),
+                    _ => SeekFrom::Current(at as i64 / 50 - 200),
+                };
+                assert_eq!(source.seek(to).ok(), plain.seek(to).ok(), "{to:?}");
+
+                let want = step * 131 % 20_000;
+                let (mut left, mut right) = (Vec::new(), Vec::new());
+                (&mut source).take(want).read_to_end(&mut left).unwrap();
+                (&mut plain).take(want).read_to_end(&mut right).unwrap();
+                assert!(left == right, "{want} bytes after {to:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_scan_trims_the_stray_null_without_the_audio_behind_it() {
+        let mut file = v23_file("Closed Caption", true, 0);
+        file.extend(std::iter::repeat_n(0u8, 1_000_000));
+
+        let mut source = scan_source(&file);
+        let opts = crate::parse_opts().read_properties(false);
+        let parsed = MpegFile::read_from(&mut source, opts).expect("the patched tag parses");
+
+        let tag = parsed.id3v2().expect("the tag survives");
+        assert_eq!(tag.title().as_deref(), Some("Closed Caption"));
+        let read = source.file.read;
+        assert!(read < 10 * SCAN_BLOCK, "read {read} bytes");
     }
 
     #[test]

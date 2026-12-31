@@ -1,13 +1,52 @@
+#[cfg(any(windows, test))]
+use std::path::Path;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use notify_debouncer_full::notify::event::{ModifyKind, RenameMode};
 use notify_debouncer_full::notify::{EventKind, RecommendedWatcher, RecursiveMode};
-use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer};
+use notify_debouncer_full::{Config, DebounceEventResult, Debouncer, new_debouncer_opt};
+#[cfg(any(windows, test))]
+use notify_debouncer_full::{FileIdCache, WatchRoot, file_id::FileId};
 
 use crate::writer;
 
 const DEBOUNCE: Duration = Duration::from_millis(1000);
+
+#[cfg(windows)]
+type Cache = NextToLast;
+#[cfg(not(windows))]
+type Cache = notify_debouncer_full::RecommendedCache;
+
+/// Pairs the two halves of a rename on Windows, which come one right after the other without a
+/// mark that ties them. The debouncer's own cache pairs them by file ID, and for that it opens
+/// every file below the watched folders, one at a time, before the watch stands. Here every path
+/// has the same ID: the debouncer keeps only the last old name, so the next new name is its other
+/// half.
+#[cfg(any(windows, test))]
+struct NextToLast(FileId);
+
+#[cfg(any(windows, test))]
+impl NextToLast {
+    fn new() -> Self {
+        NextToLast(FileId::new_inode(0, 0))
+    }
+}
+
+#[cfg(any(windows, test))]
+impl FileIdCache for NextToLast {
+    fn cached_file_id(&self, _path: &Path) -> Option<impl AsRef<FileId>> {
+        Some(&self.0)
+    }
+
+    fn add_path(&mut self, _path: &Path, _recursive_mode: RecursiveMode) {}
+
+    fn add_single_path(&mut self, _path: &Path) {}
+
+    fn remove_path(&mut self, _path: &Path) {}
+
+    fn rescan(&mut self, _roots: &[WatchRoot]) {}
+}
 
 pub struct WatchBatch {
     pub paths: Vec<PathBuf>,
@@ -15,7 +54,7 @@ pub struct WatchBatch {
 }
 
 pub struct LibraryWatcher {
-    _debouncer: Debouncer<RecommendedWatcher, RecommendedCache>,
+    _debouncer: Debouncer<RecommendedWatcher, Cache>,
     events: async_channel::Receiver<WatchBatch>,
     watched: usize,
     total: usize,
@@ -24,7 +63,8 @@ pub struct LibraryWatcher {
 impl LibraryWatcher {
     pub fn new(roots: &[PathBuf]) -> Option<LibraryWatcher> {
         let (tx, events) = async_channel::unbounded();
-        let mut debouncer = new_debouncer(DEBOUNCE, None, move |result: DebounceEventResult| {
+        let config = Config::default().with_timeout(DEBOUNCE);
+        let handler = move |result: DebounceEventResult| {
             let Ok(batch) = result else {
                 return;
             };
@@ -61,8 +101,10 @@ impl LibraryWatcher {
             if !paths.is_empty() || !renames.is_empty() {
                 let _ = tx.try_send(WatchBatch { paths, renames });
             }
-        })
-        .ok()?;
+        };
+        let mut debouncer: Debouncer<RecommendedWatcher, Cache> =
+            new_debouncer_opt(config, handler, Cache::new()).ok()?;
+
         let mut watched = 0;
         for root in roots {
             if debouncer.watch(root, RecursiveMode::Recursive).is_ok() {
@@ -88,9 +130,73 @@ impl LibraryWatcher {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
     use std::time::Instant;
 
+    use notify_debouncer_full::notify::{self, Event, EventHandler, Watcher, WatcherKind};
+
     use super::*;
+
+    static SENDER: Mutex<Option<Box<dyn EventHandler>>> = Mutex::new(None);
+
+    /// Hands the debouncer's end to the test, which plays the system.
+    struct Played;
+
+    impl Watcher for Played {
+        fn new<F: EventHandler>(handler: F, _config: notify::Config) -> notify::Result<Self> {
+            *SENDER.lock().unwrap() = Some(Box::new(handler));
+            Ok(Played)
+        }
+
+        fn watch(&mut self, _path: &Path, _mode: RecursiveMode) -> notify::Result<()> {
+            Ok(())
+        }
+
+        fn unwatch(&mut self, _path: &Path) -> notify::Result<()> {
+            Ok(())
+        }
+
+        fn kind() -> WatcherKind {
+            WatcherKind::NullWatcher
+        }
+    }
+
+    #[test]
+    fn renames_pair_up_from_their_order_alone() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let config = Config::default().with_timeout(Duration::from_millis(50));
+        let handler = move |result: DebounceEventResult| {
+            for event in result.unwrap_or_default() {
+                let _ = tx.send((event.kind, event.paths.clone()));
+            }
+        };
+        let mut debouncer: Debouncer<Played, NextToLast> =
+            new_debouncer_opt(config, handler, NextToLast::new()).unwrap();
+        let root = PathBuf::from("music");
+        debouncer.watch(&root, RecursiveMode::Recursive).unwrap();
+
+        let pairs =
+            [("a.mp3", "b.mp3"), ("Old", "New")].map(|(from, to)| (root.join(from), root.join(to)));
+        let mut system = SENDER.lock().unwrap().take().unwrap();
+        for (from, to) in &pairs {
+            for (mode, path) in [(RenameMode::From, from), (RenameMode::To, to)] {
+                let kind = EventKind::Modify(ModifyKind::Name(mode));
+                system.handle_event(Ok(Event::new(kind).add_path(path.clone())));
+            }
+        }
+
+        for _ in &pairs {
+            let (kind, paths) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            let both = EventKind::Modify(ModifyKind::Name(RenameMode::Both));
+            assert_eq!(kind, both);
+            assert!(
+                pairs
+                    .iter()
+                    .any(|(from, to)| paths == [from.clone(), to.clone()]),
+                "{paths:?}"
+            );
+        }
+    }
 
     /// Every path named until `done`, or until the wait runs out.
     fn named(watcher: &LibraryWatcher, wait: Duration, done: &[&PathBuf]) -> Vec<PathBuf> {

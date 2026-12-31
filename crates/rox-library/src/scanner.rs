@@ -873,11 +873,11 @@ fn read_tags_by(path: &Path, content: bool) -> Option<TrackRow> {
     use crate::text_tags::{raw_ape, raw_id3v2, raw_ilst, raw_vorbis};
     use crate::writer::{custom_ape, custom_id3v2, custom_ilst, custom_vorbis};
 
-    let source = crate::tag_source::open(path).ok()?;
+    let source = crate::tag_source::open_for_scan(path).ok()?;
     let (file, reads) = catch_unwind(AssertUnwindSafe(move || {
-        // Buffered and with a type from the extension, as `Probe::open` does. The guess gives up
-        // 1024 bytes behind an ID3 tag, and an MP3 may start later than that.
-        let mut probe = lofty::probe::Probe::new(std::io::BufReader::new(source));
+        // With a type from the extension, as `Probe::open` does. The guess gives up 1024 bytes
+        // behind an ID3 tag, and an MP3 may start later than that.
+        let mut probe = lofty::probe::Probe::new(source);
         if let Some(kind) = lofty::file::FileType::from_path(path) {
             probe = probe.set_file_type(kind);
         }

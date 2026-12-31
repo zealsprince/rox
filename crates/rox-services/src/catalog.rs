@@ -161,7 +161,8 @@ fn resolve_m3u_entry(conn: &Connection, base_dir: &Path, entry: &str) -> Option<
         .id
 }
 
-const SCAN_POLL: Duration = Duration::from_millis(100);
+/// Each change of the count redraws the whole window, for as long as the scan runs.
+const SCAN_POLL: Duration = Duration::from_millis(250);
 
 /// How long a failed write leads the status before the scan line comes back.
 pub const FAILURE_HOLD: Duration = Duration::from_secs(15);
@@ -3932,13 +3933,16 @@ impl Library {
 
                     if total > 0 && !progress.cancel.load(Ordering::Relaxed) {
                         let scanned = progress.scanned.load(Ordering::Relaxed);
-                        this.busy = Some(rox_i18n::t!(
+                        let busy = Some(rox_i18n::t!(
                             "library-busy-scanning-progress",
                             done = scanned as u64,
                             total = total as u64
                         ));
-                        this.status = progress.current.lock().unwrap().clone().into();
-                        cx.notify();
+                        if this.busy != busy {
+                            this.busy = busy;
+                            this.status = progress.current.lock().unwrap().clone().into();
+                            cx.notify();
+                        }
                     }
                     true
                 });

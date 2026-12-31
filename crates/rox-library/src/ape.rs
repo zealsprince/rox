@@ -240,8 +240,12 @@ pub(crate) fn kind_of(path: &Path) -> Option<FileType> {
 /// Whether it's a Musepack file from before version 7. Those have no magic, only their version in
 /// the first bits, and lofty can take one for an MP3.
 pub(crate) fn is_old_musepack(path: &Path) -> bool {
-    let named = FileType::from_path(path) == Some(FileType::Mpc);
-    let head = File::open(path).ok().filter(|_| named);
+    // Asked of every MP3 in a scan, and an open is a round trip on a share.
+    if FileType::from_path(path) != Some(FileType::Mpc) {
+        return false;
+    }
+
+    let head = File::open(path).ok();
     let head = head.and_then(|mut file| front(&mut file).ok());
     head.is_some_and(|(.., head)| {
         let head = head.try_into().map(u32::from_le_bytes);

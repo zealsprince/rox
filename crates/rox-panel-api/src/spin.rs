@@ -14,6 +14,11 @@ const STEPS: u128 = 16;
 
 const TICK: Duration = Duration::from_millis(60);
 
+/// For a mark that turns for minutes: each step redraws the window it's in.
+const SLOW_TICK: Duration = Duration::from_millis(250);
+
+const SLOW_STEPS: u128 = 8;
+
 const STILL_TICK: Duration = Duration::from_millis(500);
 
 /// A wait shorter than this never shows its spinner. A warm launch loads in about three frames,
@@ -30,6 +35,7 @@ pub fn wait_shows(waited: Option<Duration>, pending: bool) -> bool {
 pub struct Spinner {
     size: Size,
     color: Option<Hsla>,
+    slow: bool,
 }
 
 impl Spinner {
@@ -37,11 +43,18 @@ impl Spinner {
         Self {
             size: Size::Medium,
             color: None,
+            slow: false,
         }
     }
 
     pub fn color(mut self, color: Hsla) -> Self {
         self.color = Some(color);
+        self
+    }
+
+    /// Four steps a second, for work that can run for minutes.
+    pub fn slow(mut self, slow: bool) -> Self {
+        self.slow = slow;
         self
     }
 }
@@ -64,8 +77,12 @@ pub fn turn(still: bool, since: Duration) -> f32 {
         return 0.;
     }
 
-    let step = since.as_millis() / TICK.as_millis() % STEPS;
-    step as f32 / STEPS as f32
+    stepped(since, TICK, STEPS)
+}
+
+fn stepped(since: Duration, tick: Duration, steps: u128) -> f32 {
+    let step = since.as_millis() / tick.as_millis() % steps;
+    step as f32 / steps as f32
 }
 
 fn epoch() -> Instant {
@@ -79,12 +96,11 @@ struct Booked(HashSet<EntityId>);
 impl Global for Booked {}
 
 // One wake-up per view, booked only while a mark is drawn, so a hidden one costs no frames.
-fn book(view: EntityId, still: bool, cx: &mut App) {
+fn book(view: EntityId, every: Duration, cx: &mut App) {
     if !cx.default_global::<Booked>().0.insert(view) {
         return;
     }
 
-    let every = if still { STILL_TICK } else { TICK };
     cx.spawn(async move |cx| {
         cx.background_executor().timer(every).await;
         cx.update(|cx| {
@@ -99,14 +115,23 @@ fn book(view: EntityId, still: bool, cx: &mut App) {
 impl RenderOnce for Spinner {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let still = rox_core::settings::reduce_motion();
-        book(window.current_view(), still, cx);
+        let every = match (still, self.slow) {
+            (true, _) => STILL_TICK,
+            (false, true) => SLOW_TICK,
+            (false, false) => TICK,
+        };
+        book(window.current_view(), every, cx);
+
+        let since = epoch().elapsed();
+        let turned = match self.slow && !still {
+            true => stepped(since, SLOW_TICK, SLOW_STEPS),
+            false => turn(still, since),
+        };
 
         Icon::new(IconName::LoaderCircle)
             .with_size(self.size)
             .when_some(self.color, |icon, color| icon.text_color(color))
-            .transform(Transformation::rotate(radians(
-                turn(still, epoch().elapsed()) * TAU,
-            )))
+            .transform(Transformation::rotate(radians(turned * TAU)))
     }
 }
 
@@ -166,5 +191,15 @@ mod tests {
         assert_eq!(turn(false, Duration::from_millis(59)), 0.);
         assert_eq!(turn(false, Duration::from_millis(240)), 0.25);
         assert_eq!(turn(false, Duration::from_millis(960)), 0.);
+    }
+
+    #[test]
+    fn a_slow_mark_steps_an_eighth_four_times_a_second() {
+        let slow = |millis| stepped(Duration::from_millis(millis), SLOW_TICK, SLOW_STEPS);
+
+        assert_eq!(slow(249), 0.);
+        assert_eq!(slow(250), 0.125);
+        assert_eq!(slow(1_000), 0.5);
+        assert_eq!(slow(2_000), 0.);
     }
 }

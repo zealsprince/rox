@@ -572,10 +572,16 @@ pub struct Library {
     watch_task: Option<Task<()>>,
     pending: HashSet<PathBuf>,
     pending_renames: Vec<(PathBuf, PathBuf)>,
+    // Batches of writes still running, each a live `WatchHold`.
+    holds: usize,
     self_writes: HashMap<PathBuf, std::time::Instant>,
     self_renames: HashMap<(PathBuf, PathBuf), std::time::Instant>,
     playlist_undo: History<PlaylistStep>,
 }
+
+/// Keeps the watcher from reloading the library while it's alive. See `Library::hold_watch`.
+#[must_use]
+pub struct WatchHold(#[allow(dead_code)] async_channel::Sender<()>);
 
 struct Held {
     key: &'static str,
@@ -731,6 +737,7 @@ impl Library {
             watch_task: None,
             pending: HashSet::new(),
             pending_renames: Vec::new(),
+            holds: 0,
             self_writes: HashMap::new(),
             self_renames: HashMap::new(),
             playlist_undo: History::default(),
@@ -1491,7 +1498,7 @@ impl Library {
             self.note_gain_written(cx);
             return;
         }
-        self.note_self_write(paths.iter().cloned());
+        self.settle_self_writes(&paths);
         self.reload(Refresh::Reindex(paths), cx);
     }
 
@@ -1572,6 +1579,37 @@ impl Library {
 
     pub fn watch_coverage(&self) -> Option<(usize, usize)> {
         self.watcher.as_ref().map(|w| w.coverage())
+    }
+
+    /// Leaves what the watcher sees pending until the hold is dropped, for a batch of writes
+    /// that hands its files to `apply_edits` at the end. A note from `note_self_write` runs out
+    /// after seconds, and each batch of events past that would reload the library mid-save.
+    pub fn hold_watch(&mut self, cx: &mut Context<Self>) -> WatchHold {
+        let (held, released) = async_channel::bounded::<()>(1);
+        self.holds += 1;
+
+        cx.spawn(async move |this, cx| {
+            // Nothing is ever sent, so this ends when the hold is dropped.
+            released.recv().await.ok();
+
+            this.update(cx, |this, cx| {
+                this.holds -= 1;
+                this.pump_watch(cx);
+            })
+            .ok();
+        })
+        .detach();
+
+        WatchHold(held)
+    }
+
+    /// Marks `paths` as written by the app and about to be read again, so the watcher's word of
+    /// them is dropped, a held one included.
+    fn settle_self_writes(&mut self, paths: &[PathBuf]) {
+        for path in paths {
+            self.pending.remove(path);
+        }
+        self.note_self_write(paths.iter().cloned());
     }
 
     pub fn note_self_write<I>(&mut self, paths: I)
@@ -1976,9 +2014,13 @@ impl Library {
     }
 
     fn pump_watch(&mut self, cx: &mut Context<Self>) {
-        if self.busy.is_some() || (self.pending.is_empty() && self.pending_renames.is_empty()) {
+        if self.holds > 0
+            || self.busy.is_some()
+            || (self.pending.is_empty() && self.pending_renames.is_empty())
+        {
             return;
         }
+
         let paths: Vec<PathBuf> = self.pending.drain().collect();
         let renames = std::mem::take(&mut self.pending_renames);
         let roots = self.scan_roots.clone();
@@ -3419,7 +3461,7 @@ impl Library {
             }
         }
         let paths: Vec<PathBuf> = edits.iter().map(|edit| edit.path.clone()).collect();
-        self.note_self_write(paths.iter().cloned());
+        self.settle_self_writes(&paths);
         self.reload(Refresh::Reindex(paths), cx);
     }
 
@@ -5867,6 +5909,7 @@ mod tests {
         use rox_library::projection::Projection;
         use rox_library::rusqlite::Connection;
         use rox_library::store;
+        use rox_library::watch::WatchBatch;
 
         use crate::catalog::{
             LOCK_RETRY, Library, LibraryEvent, Prestarted, UNCLAIMED, prestart_at,
@@ -5901,6 +5944,41 @@ mod tests {
                 .collect();
             names.sort();
             names
+        }
+
+        #[gpui::test]
+        fn a_batch_of_writes_holds_the_watchers_news_until_its_done(cx: &mut TestAppContext) {
+            let tmp = tempfile::tempdir().unwrap();
+            let (library, seen) = library(&tmp.path().join("library.db"), cx);
+            cx.run_until_parked();
+            seen.borrow_mut().clear();
+
+            let changed = |name: &str| WatchBatch {
+                paths: vec![tmp.path().join(name)],
+                renames: Vec::new(),
+            };
+            let hold = library.update(cx, |library, cx| {
+                let hold = library.hold_watch(cx);
+                library.note_changes(changed("ours.flac"), cx);
+                library.note_changes(changed("theirs.flac"), cx);
+                hold
+            });
+            cx.run_until_parked();
+            assert!(seen.borrow().is_empty(), "nothing reloads during the batch");
+
+            library.update(cx, |library, _| {
+                library.settle_self_writes(&[tmp.path().join("ours.flac")]);
+                assert_eq!(
+                    library.pending.len(),
+                    1,
+                    "the other file is still to be read"
+                );
+            });
+
+            drop(hold);
+            cx.run_until_parked();
+            library.update(cx, |library, _| assert!(library.pending.is_empty()));
+            assert!(seen.borrow().contains(&"updated"));
         }
 
         #[gpui::test]

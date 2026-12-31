@@ -730,6 +730,10 @@ impl GenreTagger {
 
         let library = self.state.library.clone();
         cx.spawn_in(window, async move |this, cx| {
+            let Ok(_hold) = library.update(cx, |library, cx| library.hold_watch(cx)) else {
+                return;
+            };
+
             let mut written: Vec<(Written, Change)> = Vec::new();
             let mut failure: Option<SharedString> = None;
             let change_for = |job: &Written| Change {

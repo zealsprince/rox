@@ -11,7 +11,7 @@ use lofty::file::FileType;
 
 use super::ape::{stored, verify_ape};
 use super::id3::{id3_frames, mpeg_tail, verify_id3};
-use super::layout::{audio_span, hash_span};
+use super::layout::{audio_span, same_audio};
 use super::mp4::verify_mp4;
 use super::numbers::{numbers, verify_numbers};
 use super::opus::{opus_stream, verify_opus};
@@ -531,9 +531,9 @@ fn commit_inner(
             "writing ReplayGain tags into Opus is not supported: Opus takes R128 gains".into(),
         ));
     }
-    let audio_hash = match &stream {
-        Some(_) => 0,
-        None => hash_span(path, audio_span(path, kind)?)?,
+    let audio_before = match &stream {
+        Some(_) => Vec::new(),
+        None => audio_span(path, kind)?,
     };
     let rescue = if kind == FileType::Mpeg {
         art::unsync_apic(path, art::ArtKind::Front)
@@ -572,7 +572,7 @@ fn commit_inner(
     }
     if let Some(before) = &stream {
         verify_opus(before, tmp, changes)?;
-    } else if hash_span(tmp, audio_span(tmp, kind)?)? != audio_hash {
+    } else if !same_audio((path, audio_before), (tmp, audio_span(tmp, kind)?))? {
         return Err("audio stream changed across the write".into());
     }
     if let Some(before) = &flac_before {

@@ -1,0 +1,141 @@
+Dropped focus handles are released by name.
+
+After every effect the app read through all of its focus handles to find
+the ones nobody holds. An input has a handle of its own, so a window with
+a table of them makes each notify cost thousands of reads: with 300 rows
+of cells that scan was two thirds of the time spent.
+
+A handle whose last reference goes now adds its id to a list, and the
+release step takes that list. Entities are released the same way.
+
+Diffed against the tree with every earlier patch applied.
+
+--- a/src/app.rs
++++ b/src/app.rs
+@@ -6,7 +6,7 @@
+     ops::{Deref, DerefMut},
+     path::{Path, PathBuf},
+     rc::{Rc, Weak},
+-    sync::{Arc, atomic::Ordering::SeqCst},
++    sync::Arc,
+     time::{Duration, Instant},
+ };
+ 
+@@ -18,7 +18,6 @@
+     future::{LocalBoxFuture, Shared},
+ };
+ use itertools::Itertools;
+-use parking_lot::RwLock;
+ use slotmap::SlotMap;
+ 
+ pub use async_context::*;
+@@ -631,7 +630,7 @@
+                 windows: SlotMap::with_key(),
+                 window_update_stack: Vec::new(),
+                 window_handles: FxHashMap::default(),
+-                focus_handles: Arc::new(RwLock::new(SlotMap::with_key())),
++                focus_handles: Arc::new(FocusMap::default()),
+                 keymap: Rc::new(RefCell::new(Keymap::default())),
+                 keyboard_layout,
+                 keyboard_mapper,
+@@ -1333,25 +1332,20 @@
+ 
+     /// Repeatedly called during `flush_effects` to handle a focused handle being dropped.
+     fn release_dropped_focus_handles(&mut self) {
+-        self.focus_handles
+-            .clone()
+-            .write()
+-            .retain(|handle_id, focus| {
+-                if focus.ref_count.load(SeqCst) == 0 {
+-                    for window_handle in self.windows() {
+-                        window_handle
+-                            .update(self, |_, window, _| {
+-                                if window.focus == Some(handle_id) {
+-                                    window.blur();
+-                                }
+-                            })
+-                            .unwrap();
+-                    }
+-                    false
+-                } else {
+-                    true
+-                }
+-            });
++        // A count that reached zero never goes up again, so each of these is gone for good.
++        for handle_id in self.focus_handles.take_dropped() {
++            self.focus_handles.write().remove(handle_id);
++
++            for window_handle in self.windows() {
++                window_handle
++                    .update(self, |_, window, _| {
++                        if window.focus == Some(handle_id) {
++                            window.blur();
++                        }
++                    })
++                    .unwrap();
++            }
++        }
+     }
+ 
+     fn apply_notify_effect(&mut self, emitter: EntityId) {
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -27,7 +27,7 @@
+ use futures::channel::oneshot;
+ use itertools::FoldWhile::{Continue, Done};
+ use itertools::Itertools;
+-use parking_lot::RwLock;
++use parking_lot::{Mutex, RwLock};
+ use raw_window_handle::{HandleError, HasDisplayHandle, HasWindowHandle};
+ use refineable::Refineable;
+ use slotmap::SlotMap;
+@@ -241,7 +241,29 @@
+     }
+ }
+ 
+-pub(crate) type FocusMap = RwLock<SlotMap<FocusId, FocusRef>>;
++/// The app's focus handles, and the ones whose last reference has gone.
++#[derive(Default)]
++pub(crate) struct FocusMap {
++    handles: RwLock<SlotMap<FocusId, FocusRef>>,
++    // rox patch: named here as they drop, so releasing them doesn't read through every
++    // handle in the app after each effect.
++    dropped: Mutex<Vec<FocusId>>,
++}
++
++impl FocusMap {
++    pub(crate) fn take_dropped(&self) -> Vec<FocusId> {
++        mem::take(&mut *self.dropped.lock())
++    }
++}
++
++impl std::ops::Deref for FocusMap {
++    type Target = RwLock<SlotMap<FocusId, FocusRef>>;
++
++    fn deref(&self) -> &Self::Target {
++        &self.handles
++    }
++}
++
+ pub(crate) struct FocusRef {
+     pub(crate) ref_count: AtomicUsize,
+     pub(crate) tab_index: isize,
+@@ -407,12 +429,17 @@
+ 
+ impl Drop for FocusHandle {
+     fn drop(&mut self) {
+-        self.handles
++        let before = self
++            .handles
+             .read()
+             .get(self.id)
+             .unwrap()
+             .ref_count
+             .fetch_sub(1, SeqCst);
++
++        if before == 1 {
++            self.handles.dropped.lock().push(self.id);
++        }
+     }
+ }
+ 

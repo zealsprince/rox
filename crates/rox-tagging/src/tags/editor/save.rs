@@ -103,14 +103,9 @@ impl TagEditor {
         cx.notify();
         let library = self.library.clone();
         cx.spawn_in(window, async move |this, cx| {
-            if library
-                .update(cx, |library, _| {
-                    library.note_self_write(edits.iter().map(|(edit, _)| edit.path.clone()))
-                })
-                .is_err()
-            {
+            let Ok(_hold) = library.update(cx, |library, cx| library.hold_watch(cx)) else {
                 return;
-            }
+            };
 
             let total = edits.len();
             let (files, sheets): (VecDeque<_>, VecDeque<_>) = edits

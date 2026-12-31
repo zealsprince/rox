@@ -314,16 +314,14 @@ impl TagRepair {
         cx.notify();
         let library = self.library.clone();
         cx.spawn_in(window, async move |this, cx| {
+            let Ok(_hold) = library.update(cx, |library, cx| library.hold_watch(cx)) else {
+                return;
+            };
+
             let mut repaired: Vec<PathBuf> = Vec::new();
             let mut failures = 0usize;
             let mut first_error: Option<String> = None;
             for path in targets {
-                if library
-                    .update(cx, |library, _| library.note_self_write([path.clone()]))
-                    .is_err()
-                {
-                    return;
-                }
                 let (path, result) = cx
                     .background_executor()
                     .spawn(async move {

@@ -113,27 +113,107 @@ pub(super) fn leading_id3_len(file: &mut fs::File) -> Result<u64, String> {
     Ok(10 + size + footer)
 }
 
-pub(super) fn hash_span(path: &Path, spans: Vec<(u64, u64)>) -> Result<u64, String> {
-    let mut file = fs::File::open(path).map_err(|e| format!("open: {e}"))?;
-    let mut hash = 0xcbf2_9ce4_8422_2325u64;
-    let mut buf = [0u8; 64 * 1024];
-    for (start, end) in spans {
-        file.seek(SeekFrom::Start(start))
-            .map_err(|e| format!("seek: {e}"))?;
-        let mut remaining = end.saturating_sub(start);
-        while remaining > 0 {
-            let want = remaining.min(buf.len() as u64) as usize;
-            let got = file
-                .read(&mut buf[..want])
-                .map_err(|e| format!("read: {e}"))?;
+/// Reads `spans` of a file as one run of bytes.
+struct Spans {
+    file: fs::File,
+    spans: std::vec::IntoIter<(u64, u64)>,
+    left: u64,
+}
+
+impl Spans {
+    fn open(path: &Path, spans: Vec<(u64, u64)>) -> Result<Self, String> {
+        Ok(Spans {
+            file: fs::File::open(path).map_err(|e| format!("open: {e}"))?,
+            spans: spans.into_iter(),
+            left: 0,
+        })
+    }
+
+    /// Fills `buf`, short only at the end of the last span or of the file.
+    fn fill(&mut self, buf: &mut [u8]) -> Result<usize, String> {
+        let mut filled = 0;
+        while filled < buf.len() {
+            if self.left == 0 {
+                let Some((start, end)) = self.spans.next() else {
+                    break;
+                };
+                self.file
+                    .seek(SeekFrom::Start(start))
+                    .map_err(|e| format!("seek: {e}"))?;
+                self.left = end.saturating_sub(start);
+                continue;
+            }
+
+            let want = self.left.min((buf.len() - filled) as u64) as usize;
+            let got = match self.file.read(&mut buf[filled..filled + want]) {
+                Ok(got) => got,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(format!("read: {e}")),
+            };
             if got == 0 {
-                break;
+                self.left = 0;
+                continue;
             }
-            for &b in &buf[..got] {
-                hash = (hash ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
-            }
-            remaining -= got as u64;
+
+            filled += got;
+            self.left -= got as u64;
+        }
+
+        Ok(filled)
+    }
+}
+
+/// Whether two files have the same bytes in their spans, however those are split up.
+pub(super) fn same_audio(
+    (a, a_spans): (&Path, Vec<(u64, u64)>),
+    (b, b_spans): (&Path, Vec<(u64, u64)>),
+) -> Result<bool, String> {
+    const CHUNK: usize = 256 * 1024;
+
+    let (mut a, mut b) = (Spans::open(a, a_spans)?, Spans::open(b, b_spans)?);
+    let (mut a_buf, mut b_buf) = (vec![0u8; CHUNK], vec![0u8; CHUNK]);
+    loop {
+        let (a_len, b_len) = (a.fill(&mut a_buf)?, b.fill(&mut b_buf)?);
+        if a_buf[..a_len] != b_buf[..b_len] {
+            return Ok(false);
+        }
+        if a_len == 0 {
+            return Ok(true);
         }
     }
-    Ok(hash)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn audio_is_the_same_whatever_its_place_and_not_with_a_byte_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str, bytes: &[u8]| {
+            let path = dir.path().join(name);
+            fs::write(&path, bytes).unwrap();
+            path
+        };
+        let audio: Vec<u8> = (0..600_000u32).map(|i| (i * 7 % 251) as u8).collect();
+        let len = audio.len() as u64;
+
+        let whole = file("whole", &audio);
+        let moved = file("moved", &[b"header".as_slice(), &audio].concat());
+        let split = file(
+            "split",
+            &[&audio[..1000], b"gap".as_slice(), &audio[1000..]].concat(),
+        );
+        let same = |path: &Path, spans| same_audio((&whole, vec![(0, len)]), (path, spans));
+
+        assert!(same(&moved, vec![(6, len + 6)]).unwrap());
+        assert!(same(&split, vec![(0, 1000), (1003, len + 3)]).unwrap());
+        assert!(!same(&moved, vec![(6, len + 5)]).unwrap(), "a byte short");
+        assert!(!same(&whole, vec![]).unwrap());
+
+        let mut changed = audio.clone();
+        changed[599_999] ^= 0x80;
+        let changed = file("changed", &changed);
+        assert!(!same(&changed, vec![(0, len)]).unwrap());
+    }
 }

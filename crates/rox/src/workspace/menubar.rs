@@ -6,9 +6,9 @@ use gpui_component::menu::SubmenuAim;
 use crate::menu_hover::{HoverRow as _, MenuHover};
 use gpui_component::Sizable as _;
 use gpui_component::scroll::Scrollbar;
-use rox_core::settings::MenubarButtons;
 use rox_core::settings::declared;
 use rox_core::settings::panel_presets::PresetEntry;
+use rox_core::settings::{LibraryCount, MenubarButtons};
 use rox_panel_kit::bar_control;
 
 pub(crate) type NavSlot = (usize, Option<usize>);
@@ -1020,11 +1020,11 @@ impl Workspace {
     }
 
     fn library_status(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let (busy, status, failure, can_rescan, scanning) = {
+        let (busy, counts, failure, can_rescan, scanning) = {
             let library = self.state.library.read(cx);
             (
                 library.busy(),
-                library.status(),
+                library.status_counts(),
                 library.failure_held(),
                 library.can_rescan(),
                 library.scanning(),
@@ -1037,6 +1037,10 @@ impl Workspace {
         let selection = (idle && !failure)
             .then_some(self.selection_status)
             .flatten();
+
+        let in_albums = counts && declared::LIBRARY_COUNT.now() == LibraryCount::Albums;
+        let albums = in_albums.then(|| self.album_total(cx));
+        let status = self.state.library.read(cx).status_in(albums);
         let status = match selection {
             Some((picked, None)) => SharedString::from(format!(
                 "{status} ({})",
@@ -1089,7 +1093,17 @@ impl Workspace {
                         .truncate()
                         .text_color(palette::text_muted())
                         .when(scanning, |d| d.text_xs())
-                        .when(idle, |d| {
+                        .when(counts, |d| {
+                            d.on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                                    cx.stop_propagation();
+                                    this.open_count_menu(event.position, window, cx);
+                                }),
+                            )
+                        })
+                        // The tooltip would open over the menu.
+                        .when(idle && self.status_menu.is_none(), |d| {
                             d.tooltip(move |_window, cx| {
                                 if selection.is_some() {
                                     rox_panels::status::selection_tooltip(&library, &picked, cx)
@@ -1261,30 +1275,34 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let current = settings::menubar_buttons();
-        let rows: [(&str, ButtonField); 3] = [
-            ("menubar-button-tasks", |b| &mut b.tasks),
-            ("menubar-button-sleep", |b| &mut b.sleep),
-            ("menubar-button-rescan", |b| &mut b.rescan),
-        ];
+        let menu = PopupMenu::build(window, cx, |menu, _, _| button_rows(menu));
+        self.show_status_menu(at, menu, window, cx);
+    }
+
+    fn album_total(&self, cx: &App) -> usize {
+        if let Some(total) = self.album_total.get() {
+            return total;
+        }
+
+        let total = rox_panels::status::album_total(&self.state.library, cx);
+        self.album_total.set(Some(total));
+        total
+    }
+
+    /// What the library's number counts, with the bar's own menu under it, since the number
+    /// takes the press the bar would have had.
+    fn open_count_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let current = declared::LIBRARY_COUNT.now();
         let menu = PopupMenu::build(window, cx, move |mut menu, _, _| {
-            for (label, field) in rows {
-                let mut probe = current;
-                let checked = *field(&mut probe);
+            for (label, count) in crate::settings::window::library_counts() {
                 menu = menu.item(
-                    gpui_component::menu::PopupMenuItem::new(rox_i18n::t_static(label))
-                        .checked(checked)
-                        .on_click(move |_, _, cx| {
-                            let mut running = settings::menubar_buttons();
-                            Settings::update(|s| {
-                                let file = &mut s.look.bundle.appearance.menubar_buttons;
-                                flip_button(field, &mut running, file);
-                            });
-                            settings::set_menubar_buttons(running, cx);
-                        }),
+                    gpui_component::menu::PopupMenuItem::new(label)
+                        .checked(count == current)
+                        .on_click(move |_, _, cx| declared::LIBRARY_COUNT.set(count, cx)),
                 );
             }
-            menu
+
+            button_rows(menu.separator())
         });
         self.show_status_menu(at, menu, window, cx);
     }
@@ -2650,6 +2668,35 @@ fn menu_row(on_click: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static)
 }
 
 type ButtonField = fn(&mut MenubarButtons) -> &mut bool;
+
+/// The bar's own buttons, as checks to show or hide each.
+fn button_rows(mut menu: PopupMenu) -> PopupMenu {
+    let current = settings::menubar_buttons();
+    let rows: [(&str, ButtonField); 3] = [
+        ("menubar-button-tasks", |b| &mut b.tasks),
+        ("menubar-button-sleep", |b| &mut b.sleep),
+        ("menubar-button-rescan", |b| &mut b.rescan),
+    ];
+
+    for (label, field) in rows {
+        let mut probe = current;
+        let checked = *field(&mut probe);
+        menu = menu.item(
+            gpui_component::menu::PopupMenuItem::new(rox_i18n::t_static(label))
+                .checked(checked)
+                .on_click(move |_, _, cx| {
+                    let mut running = settings::menubar_buttons();
+                    Settings::update(|s| {
+                        let file = &mut s.look.bundle.appearance.menubar_buttons;
+                        flip_button(field, &mut running, file);
+                    });
+                    settings::set_menubar_buttons(running, cx);
+                }),
+        );
+    }
+
+    menu
+}
 
 /// The file takes this one button only, so an edit to the others waits there for the watch.
 fn flip_button(field: ButtonField, running: &mut MenubarButtons, file: &mut MenubarButtons) {

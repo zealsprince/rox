@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
@@ -642,6 +643,9 @@ pub struct Workspace {
     _clock_ticked: Subscription,
     _library_changed: Subscription,
     selection_status: Option<(usize, Option<u64>)>,
+    /// How many albums the library has, counted when the menubar first shows it and dropped
+    /// when the library changes.
+    album_total: Cell<Option<usize>>,
     _selection_changed: Subscription,
     _history_changed: Subscription,
     _backdrop_changed: Subscription,
@@ -937,6 +941,7 @@ impl Workspace {
             this.titled_track = None;
 
             if this.state.library.read(cx).busy().is_none() {
+                this.album_total.set(None);
                 this.refresh_selection_status(cx);
             }
             cx.notify();
@@ -1104,6 +1109,7 @@ impl Workspace {
             media,
             post_shader: None,
             selection_status: None,
+            album_total: Cell::new(None),
         };
 
         this.refresh_selection_status(cx);

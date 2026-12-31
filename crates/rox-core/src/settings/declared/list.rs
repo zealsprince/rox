@@ -7,10 +7,10 @@ use rox_design::tokens;
 
 use super::{Bounds, Choice, Count, Live, Range, Seed, Toggle};
 use crate::settings::{
-    AppearanceBundle, ChromeSide, ChromeStyle, DEFAULT_LEADING_ZERO, GroupingAdd, RESUME_MINUTES,
-    RESUME_MINUTES_MAX, RESUME_MINUTES_MIN, RatingStyle, ReduceMotion, SearchTrack, SearchWhole,
-    Settings, ShowIn, Theme, ToastPlace, UiScale, menu_states_moved, reduce_motion_choice,
-    set_reduce_motion, set_theme, theme, visuals,
+    AppearanceBundle, ChromeSide, ChromeStyle, DEFAULT_LEADING_ZERO, GroupingAdd, LibraryCount,
+    RESUME_MINUTES, RESUME_MINUTES_MAX, RESUME_MINUTES_MIN, RatingStyle, ReduceMotion, SearchTrack,
+    SearchWhole, Settings, ShowIn, Theme, ToastPlace, UiScale, menu_states_moved,
+    reduce_motion_choice, set_reduce_motion, set_theme, theme, visuals,
 };
 
 fn nothing(_: &mut App) {}
@@ -799,6 +799,19 @@ pub static HIGH_DPI: Toggle<Settings> = Toggle {
     app: OnceLock::new(),
 };
 
+pub static LIBRARY_COUNT: Choice<Settings, LibraryCount> = Choice {
+    name: "library_count",
+    label: "settings-appearance-library-count",
+    search: &["menu bar", "number", "total", "tracks", "albums"],
+    shape: (),
+    get: |s| s.library_count,
+    put: |s, count| s.library_count = count,
+    live: Live::Own(AtomicU8::new(0)),
+    after: refresh,
+    socket: true,
+    app: OnceLock::new(),
+};
+
 pub static SHOW_IN: Choice<Settings, ShowIn> = Choice {
     name: "show_in",
     label: "settings-application-show-in",
@@ -926,6 +939,7 @@ pub static CORE: &[&dyn Seed<Settings>] = &[
     &LOWER_IN_BACKGROUND,
     &BACKGROUND_FPS,
     &HIGH_DPI,
+    &LIBRARY_COUNT,
     &SHOW_IN,
     &SEARCH_WHOLE,
     &SEARCH_TRACK,

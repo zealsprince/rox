@@ -447,6 +447,19 @@ fn selected_ids(selection: &Entity<Selection>, cx: &App) -> HashSet<i64> {
     selection.read(cx).tracks().iter().copied().collect()
 }
 
+/// How many albums the library has, as its tooltip counts them.
+pub fn album_total(library: &Entity<Library>, cx: &App) -> usize {
+    let Some(projection) = library.read(cx).projection() else {
+        return 0;
+    };
+    let albums: HashSet<(u32, u32)> = (0..projection.db_id.len())
+        .filter(|&ix| !projection.is_dead(ix as u32) && projection.is_browsable(ix as u32))
+        .map(|ix| (projection.album_artist[ix], projection.album[ix]))
+        .collect();
+
+    albums.len()
+}
+
 pub fn library_tooltip(library: &Entity<Library>, cx: &mut App) -> AnyView {
     let (_, _, _, rows) = scope_totals(library, &HashSet::new(), cx);
     cx.new(|_| TotalsTooltip {

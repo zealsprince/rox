@@ -279,6 +279,9 @@ pub struct Settings {
     pub search_whole: SearchWhole,
     #[serde(deserialize_with = "lenient::or_default")]
     pub show_in: ShowIn,
+    /// What the menubar counts the library in.
+    #[serde(deserialize_with = "lenient::or_default")]
+    pub library_count: LibraryCount,
     #[serde(deserialize_with = "lenient::or_default")]
     pub search_track: SearchTrack,
     /// Whether the search over the main window stays up after a pick.
@@ -641,6 +644,15 @@ pub enum ShowIn {
     Adaptive,
     /// Always opens Search.
     Search,
+}
+
+/// What the menubar counts the library in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LibraryCount {
+    #[default]
+    Tracks,
+    Albums,
 }
 
 /// What picking an album, artist or genre does in a search.
@@ -1956,6 +1968,7 @@ impl Default for Settings {
             keymap: BTreeMap::new(),
             search_whole: SearchWhole::default(),
             show_in: ShowIn::default(),
+            library_count: LibraryCount::default(),
             search_track: SearchTrack::default(),
             search_keep_open: false,
             queue_groupings: GroupingAdd::default(),

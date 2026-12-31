@@ -1151,6 +1151,18 @@ impl Library {
     }
 
     pub fn status(&self) -> SharedString {
+        self.status_in(None)
+    }
+
+    /// Whether `status` counts the library, and isn't a message in the count's place.
+    pub fn status_counts(&self) -> bool {
+        self.locked.is_none()
+            && self.held.is_none()
+            && matches!(self.status, StatusLine::Scan { .. })
+    }
+
+    /// `status`, led by the number of albums where it's given.
+    pub fn status_in(&self, albums: Option<usize>) -> SharedString {
         if let Some(locked) = &self.locked {
             return locked.clone();
         }
@@ -1172,7 +1184,7 @@ impl Library {
                 total,
                 summary,
                 watch,
-            } => status_line(*total, summary.as_ref(), watch.as_ref()).into(),
+            } => status_line(*total, albums, summary.as_ref(), watch.as_ref()).into(),
         }
     }
 
@@ -4927,6 +4939,7 @@ fn reason(error: &rusqlite::Error) -> SharedString {
 
 fn status_line(
     total: usize,
+    albums: Option<usize>,
     summary: Option<&ScanSummary>,
     watch: Option<&WatchSummary>,
 ) -> String {
@@ -4952,7 +4965,10 @@ fn status_line(
         part(&mut parts, "library-status-removed", w.removed);
         part(&mut parts, "library-status-renamed", w.renamed);
     }
-    let tracks = rox_i18n::t!("status-count-tracks", count = total as u64);
+    let tracks = match albums {
+        Some(albums) => rox_i18n::t!("status-count-albums", count = albums as u64),
+        None => rox_i18n::t!("status-count-tracks", count = total as u64),
+    };
     if parts.is_empty() {
         return tracks.to_string();
     }
@@ -5946,6 +5962,24 @@ mod tests {
             names
         }
 
+        #[test]
+        fn a_status_in_albums_swaps_only_the_total() {
+            use crate::catalog::{WatchSummary, status_line};
+
+            rox_i18n::pin_thread_locale("en-CA");
+            let updated = WatchSummary {
+                updated: 2,
+                ..Default::default()
+            };
+
+            assert_eq!(status_line(30, None, None, None), "30 tracks");
+            assert_eq!(status_line(30, Some(4), None, None), "4 albums");
+            assert_eq!(
+                status_line(30, Some(4), None, Some(&updated)),
+                "4 albums (2 updated)"
+            );
+        }
+
         #[gpui::test]
         fn a_batch_of_writes_holds_the_watchers_news_until_its_done(cx: &mut TestAppContext) {
             let tmp = tempfile::tempdir().unwrap();
@@ -6452,7 +6486,7 @@ mod tests {
             cx.executor().advance_clock(FAILURE_HOLD);
             let back = status(&library, cx);
             assert_ne!(back, twice);
-            assert_eq!(back, crate::catalog::status_line(1, None, None));
+            assert_eq!(back, crate::catalog::status_line(1, None, None, None));
             assert!(!library.read_with(cx, |library, _| library.failure_held()));
         }
 

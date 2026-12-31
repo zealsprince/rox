@@ -3,7 +3,7 @@ use crate::canvas::{target, target_settings};
 use crate::enable_card::EnableCard;
 use gpui::ScrollAnchor;
 use rox_core::settings::languages::{self, Stored};
-use rox_core::settings::{UiScale, visuals};
+use rox_core::settings::{LibraryCount, UiScale, visuals};
 use rox_design::palette::{ArtTint, HighContrast, WindowBackground};
 use rox_panel_api::pace::{self, VisualRows as _};
 
@@ -984,6 +984,16 @@ impl SettingsWindow {
                     .toggle(&declared::DESIGN_MODE, cx)
                     .toggle(&declared::RESIZE_LOCK, cx)
                     .toggle(&declared::HIDE_MENUBAR, cx)
+                    .keyed(
+                        declared::LIBRARY_COUNT.label,
+                        declared::LIBRARY_COUNT.search,
+                        panel::choices_shared(
+                            &library_counts(),
+                            declared::LIBRARY_COUNT.now(),
+                            |_, count, cx| declared::LIBRARY_COUNT.set(count, cx),
+                            cx,
+                        ),
+                    )
                     .keyed(
                         declared::UI_SCALE.label,
                         declared::UI_SCALE.search,
@@ -2260,6 +2270,14 @@ impl SettingsWindow {
         )
         .named(rox_panel_api::picker::APP_COLORS)
     }
+}
+
+/// What the menubar can count the library in, by name.
+pub(crate) fn library_counts() -> [(SharedString, LibraryCount); 2] {
+    [
+        (rox_i18n::t!("order-key-tracks"), LibraryCount::Tracks),
+        (rox_i18n::t!("order-key-albums"), LibraryCount::Albums),
+    ]
 }
 
 #[cfg(test)]

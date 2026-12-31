@@ -40,33 +40,46 @@ start in under a second, it isn't rox.
 
 ## Benchmarks
 
-All first-party numbers: the same machine (Ryzen 9 5950X, Linux/Wayland), the same
-50k-track library on an external SSD, every player with the library loaded and
-measured through one harness. Memory is PSS across the app's full process tree,
-"loaded" is when CPU settles after launch, idle is a paused player with the window
-visible.
+All first-party numbers: one machine (Ryzen 9 5950X), the same 60,000-track
+library on a hard drive, every player measured through one harness. Window up,
+fully loaded and memory are the median of five launches with the library already
+imported. "Loaded" is when CPU settles after launch, idle is a player with its
+window visible and nothing playing, and the first import is one run from an
+empty profile. Memory is PSS across the full process tree on Linux and the
+private working set on Windows, so compare within one table.
 
-| Player     | Window up | Fully loaded  | Memory  | Idle CPU |
-| ---------- | --------- | ------------- | ------- | -------- |
-| rox        | 0.3 s     | 2.3 s         | 180 MB  | 0.5%     |
-| Elisa      | 0.7 s     | never settles | 206 MB  | 74%      |
-| fooyin     | 0.3 s     | 18 s          | 364 MB  | 0%       |
-| Quod Libet | -         | 19 s          | 384 MB  | 0.2%     |
-| Strawberry | 0.3 s     | 32 s          | 434 MB  | 0.8%     |
-| Museeks    | -         | 3 s           | 436 MB  | 0%       |
-| Tauon      | 8.7 s     | 12 s          | 2.8 GB  | 0%       |
+Linux:
 
-DeaDBeeF would come in at 44 MB, but it never got a row: its MP3 parser
-segfaults partway through importing this library, every attempt. rox indexes all
-50k tracks, including the truncated files that trip it.
+| Player     | Window up | Fully loaded | Memory | Idle CPU | First import |
+| ---------- | --------- | ------------ | ------ | -------- | ------------ |
+| rox        | 0.20 s    | 0.76 s       | 164 MB | 0.3%     | 11 min 28 s  |
+| Elisa\*    | 1.3 s     | 10 s         | 180 MB | 16%      | 21 min 55 s  |
+| fooyin     | 1.4 s     | 4.8 s        | 425 MB | 0.05%    | 15 min 37 s  |
+| Museeks\*  | 1.1 s     | 7.0 s        | 469 MB | 0.03%    | 23 min 00 s  |
+| Quod Libet | 5.1 s     | 8.3 s        | 455 MB | 0.1%     | 14 min 22 s  |
+| Strawberry | 0.79 s    | 5.8 s        | 506 MB | 4.2%     | 17 min 02 s  |
+| Tauon      | 0.72 s    | 2.5 s        | 393 MB | 0.03%    | 19 min 40 s  |
+
+\* Left out part of the library.
+
+Windows:
+
+| Player      | Window up | Fully loaded | Memory | First import |
+| ----------- | --------- | ------------ | ------ | ------------ |
+| rox         | 0.13 s    | 1.3 s        | 92 MB  | 14 min 59 s  |
+| AIMP        | 0.66 s    | 1.2 s        | 111 MB | 32 min 39 s  |
+| foobar2000  | 0.09 s    | 5.2 s        | 113 MB | 25 min 18 s  |
+| MediaMonkey | 1.5 s     | 7.1 s        | 153 MB | 30 min 47 s  |
+| MusicBee    | 1.9 s     | 1 min 13 s   | 84 MB  | 51 min 49 s  |
+
+The same players with 10,000 tracks on an SSD, every run behind these figures and
+the data as CSV are at [rox.music/benchmarks](https://rox.music/benchmarks).
 
 rox pulls full tags and true durations from every file on import instead of
 skimming headers, so the library you browse matches what's actually in the
-files. The scanner is parallel and outruns storage: with file data cached, a
-full import of this library takes about 3 seconds; from a cold external SSD it's
-around 3 minutes, the drive maxed out with CPU to spare. Like for like, fooyin
-re-imports the same collection from a reset in about 30 seconds where rox takes
-3. In every rox run the ceiling was the disk, never the player.
+files. Importing the 60,000 tracks it read 14.5 GB from the drive, where the
+other Linux players read between 54 and 94 GB. With 10,000 tracks on an SSD the
+import takes 9 seconds.
 
 rox ships as one binary: a 56 MB download that unpacks to 167 MB. Tauon's Flatpak is a
 [135 MB download](https://flathub.org/apps/com.github.taiko2k.tauonmb), the

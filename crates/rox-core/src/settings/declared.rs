@@ -12,8 +12,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::{
-    AppearanceBundle, ChromeSide, ChromeStyle, GroupingAdd, LibraryCount, RatingStyle,
-    ReduceMotion, SearchTrack, SearchWhole, Settings, ShowIn, Theme, ToastPlace, UiScale,
+    AppearanceBundle, ChromeSide, ChromeStyle, GroupingAdd, RatingStyle, ReduceMotion, SearchTrack,
+    SearchWhole, Settings, ShowIn, Theme, ToastPlace, UiScale,
 };
 
 /// The part of the settings a declared field lives in: the settings file, or the look a workspace
@@ -257,13 +257,6 @@ impl Pick for HighContrast {
         (HighContrast::Controls, "controls"),
         (HighContrast::Colors, "colors"),
         (HighContrast::Both, "both"),
-    ];
-}
-
-impl Pick for LibraryCount {
-    const NAMES: &'static [(Self, &'static str)] = &[
-        (LibraryCount::Tracks, "tracks"),
-        (LibraryCount::Albums, "albums"),
     ];
 }
 

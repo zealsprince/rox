@@ -6,10 +6,11 @@ use gpui_component::menu::SubmenuAim;
 use crate::menu_hover::{HoverRow as _, MenuHover};
 use gpui_component::Sizable as _;
 use gpui_component::scroll::Scrollbar;
+use rox_core::settings::MenubarButtons;
 use rox_core::settings::declared;
 use rox_core::settings::panel_presets::PresetEntry;
-use rox_core::settings::{LibraryCount, MenubarButtons};
 use rox_panel_kit::bar_control;
+use rox_panels::status::LibraryTotal;
 
 pub(crate) type NavSlot = (usize, Option<usize>);
 
@@ -1038,9 +1039,9 @@ impl Workspace {
             .then_some(self.selection_status)
             .flatten();
 
-        let in_albums = counts && declared::LIBRARY_COUNT.now() == LibraryCount::Albums;
-        let albums = in_albums.then(|| self.album_total(cx));
-        let status = self.state.library.read(cx).status_in(albums);
+        let lead = (counts && !LibraryTotal::only_tracks()).then(|| self.totals(cx).line());
+        let long = failure || lead.is_some();
+        let status = self.state.library.read(cx).status_in(lead);
         let status = match selection {
             Some((picked, None)) => SharedString::from(format!(
                 "{status} ({})",
@@ -1089,7 +1090,7 @@ impl Workspace {
                         } else {
                             px(64.)
                         })
-                        .max_w(px(if failure { 960. } else { 480. }))
+                        .max_w(px(if long { 960. } else { 480. }))
                         .truncate()
                         .text_color(palette::text_muted())
                         .when(scanning, |d| d.text_xs())
@@ -1098,7 +1099,7 @@ impl Workspace {
                                 MouseButton::Right,
                                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
                                     cx.stop_propagation();
-                                    this.open_count_menu(event.position, window, cx);
+                                    this.open_totals_menu(event.position, window, cx);
                                 }),
                             )
                         })
@@ -1279,26 +1280,25 @@ impl Workspace {
         self.show_status_menu(at, menu, window, cx);
     }
 
-    fn album_total(&self, cx: &App) -> usize {
-        if let Some(total) = self.album_total.get() {
-            return total;
+    fn totals(&self, cx: &App) -> LibraryTotals {
+        if let Some(totals) = self.library_totals.get() {
+            return totals;
         }
 
-        let total = rox_panels::status::album_total(&self.state.library, cx);
-        self.album_total.set(Some(total));
-        total
+        let totals = LibraryTotals::of(&self.state.library, cx);
+        self.library_totals.set(Some(totals));
+        totals
     }
 
-    /// What the library's number counts, with the bar's own menu under it, since the number
+    /// Which of the library's totals show, with the bar's own menu under it, since the number
     /// takes the press the bar would have had.
-    fn open_count_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let current = declared::LIBRARY_COUNT.now();
+    fn open_totals_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let menu = PopupMenu::build(window, cx, move |mut menu, _, _| {
-            for (label, count) in crate::settings::window::library_counts() {
+            for total in LibraryTotal::ALL {
                 menu = menu.item(
-                    gpui_component::menu::PopupMenuItem::new(label)
-                        .checked(count == current)
-                        .on_click(move |_, _, cx| declared::LIBRARY_COUNT.set(count, cx)),
+                    gpui_component::menu::PopupMenuItem::new(total.label())
+                        .checked(total.shown())
+                        .on_click(move |_, _, cx| total.flip(cx)),
                 );
             }
 

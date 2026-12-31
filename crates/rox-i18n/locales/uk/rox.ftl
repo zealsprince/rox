@@ -1410,8 +1410,8 @@ settings-appearance-font-size = Розмір шрифту
     .description = Базовий розмір тексту, від якого масштабується текст кожної панелі; елементи й значки тримають свій розмір
 settings-appearance-hide-menubar = Ховати смугу меню
     .description = Ховати смугу меню й показувати її над доком, поки затиснуто Alt. Подвійне натискання Alt лишає її на екрані
-settings-appearance-library-count = Лічба медіатеки
-    .description = Що смуга меню рахує в медіатеці. Це можна змінити й правим клацанням по числу
+settings-appearance-library-totals = Підсумки медіатеки
+    .description = Що смуга меню показує про медіатеку. Це можна змінити й правим клацанням по числу
 settings-appearance-inverse-from-dark = Інверсія з темної теми
 settings-appearance-inverse-from-light = Інверсія зі світлої теми
 settings-appearance-keep-theme = Тримати тему
@@ -5889,6 +5889,12 @@ status-count-artists = { $count ->
     [few] { $count } виконавці
     [many] { $count } виконавців
    *[other] { $count } виконавця
+}
+status-count-genres = { $count ->
+    [one] { $count } жанр
+    [few] { $count } жанри
+    [many] { $count } жанрів
+   *[other] { $count } жанру
 }
 status-count-plays = { $count ->
     [one] { $count } прослуховування

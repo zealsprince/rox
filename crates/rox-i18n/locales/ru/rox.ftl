@@ -1405,8 +1405,8 @@ settings-appearance-font-size = Размер шрифта
     .description = Базовый размер текста, от которого масштабируется текст каждой панели; элементы и значки держат свой размер
 settings-appearance-hide-menubar = Скрывать строку меню
     .description = Скрывать строку меню и показывать её над доком, пока зажат Alt. Двойное нажатие Alt оставляет её на экране
-settings-appearance-library-count = Счёт медиатеки
-    .description = Что строка меню считает в медиатеке. Это можно изменить и правым щелчком по числу
+settings-appearance-library-totals = Итоги медиатеки
+    .description = Что строка меню показывает о медиатеке. Это можно изменить и правым щелчком по числу
 settings-appearance-inverse-from-dark = Инверсия из тёмной темы
 settings-appearance-inverse-from-light = Инверсия из светлой темы
 settings-appearance-keep-theme = Держать тему
@@ -5867,6 +5867,12 @@ status-count-artists = { $count ->
     [few] { $count } исполнителя
     [many] { $count } исполнителей
    *[other] { $count } исполнителя
+}
+status-count-genres = { $count ->
+    [one] { $count } жанр
+    [few] { $count } жанра
+    [many] { $count } жанров
+   *[other] { $count } жанра
 }
 status-count-plays = { $count ->
     [one] { $count } прослушивание

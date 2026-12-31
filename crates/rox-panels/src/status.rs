@@ -6,6 +6,8 @@ use gpui::{
     Focusable, Pixels, SharedString, Subscription, WeakEntity, Window, div, prelude::*, px,
 };
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
+use rox_core::settings::Settings;
+use rox_core::settings::declared::{self, Toggle};
 use rox_dock::{Panel, PanelEvent, TabPanel};
 use rox_panel_api::piece_actions::{ActionSlots, PieceActions, PieceSlot};
 use serde::{Deserialize, Serialize};
@@ -398,13 +400,130 @@ fn genre_count(syms: HashSet<u32>, strings: &[String]) -> usize {
     genres.len()
 }
 
-fn scope_totals(
-    library: &Entity<Library>,
-    selected: &HashSet<i64>,
-    cx: &App,
-) -> (usize, usize, u64, Vec<(SharedString, SharedString)>) {
+/// Totals over the library or a selection of it.
+#[derive(Clone, Copy, Default)]
+pub struct LibraryTotals {
+    tracks: usize,
+    albums: usize,
+    artists: usize,
+    genres: usize,
+    total_ms: u64,
+    plays: u64,
+    live: usize,
+}
+
+impl LibraryTotals {
+    pub fn of(library: &Entity<Library>, cx: &App) -> LibraryTotals {
+        scope_totals(library, &HashSet::new(), cx)
+    }
+
+    fn rows(&self) -> Vec<(SharedString, SharedString)> {
+        totals_rows(
+            self.tracks,
+            self.albums,
+            self.artists,
+            self.genres,
+            self.total_ms,
+            self.plays,
+        )
+    }
+
+    /// The totals the menubar is set to show, on one line.
+    pub fn line(&self) -> SharedString {
+        let shown: Vec<String> = LibraryTotal::ALL
+            .into_iter()
+            .filter(|total| total.shown())
+            .map(|total| total.text(self))
+            .collect();
+
+        shown.join(&rox_i18n::t!("library-status-joiner")).into()
+    }
+}
+
+/// One of the library's totals, as the menubar offers it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum LibraryTotal {
+    Tracks,
+    Albums,
+    Artists,
+    Genres,
+    Time,
+    Plays,
+}
+
+impl LibraryTotal {
+    /// In the tooltip's order.
+    pub const ALL: [LibraryTotal; 6] = [
+        LibraryTotal::Tracks,
+        LibraryTotal::Albums,
+        LibraryTotal::Artists,
+        LibraryTotal::Genres,
+        LibraryTotal::Time,
+        LibraryTotal::Plays,
+    ];
+
+    pub fn label(self) -> SharedString {
+        match self {
+            LibraryTotal::Tracks => rox_i18n::t!("head-piece-tracks"),
+            LibraryTotal::Albums => rox_i18n::t!("status-item-albums"),
+            LibraryTotal::Artists => rox_i18n::t!("status-item-artists"),
+            LibraryTotal::Genres => rox_i18n::t!("content-total-genres"),
+            LibraryTotal::Time => rox_i18n::t!("content-total-time"),
+            LibraryTotal::Plays => rox_i18n::t!("status-item-plays"),
+        }
+    }
+
+    fn setting(self) -> &'static Toggle<Settings> {
+        match self {
+            LibraryTotal::Tracks => &declared::LIBRARY_TRACKS,
+            LibraryTotal::Albums => &declared::LIBRARY_ALBUMS,
+            LibraryTotal::Artists => &declared::LIBRARY_ARTISTS,
+            LibraryTotal::Genres => &declared::LIBRARY_GENRES,
+            LibraryTotal::Time => &declared::LIBRARY_TIME,
+            LibraryTotal::Plays => &declared::LIBRARY_PLAYS,
+        }
+    }
+
+    /// Tracks stand in where a settings file has every total off.
+    pub fn shown(self) -> bool {
+        self.setting().now()
+            || (self == LibraryTotal::Tracks && Self::ALL.iter().all(|t| !t.setting().now()))
+    }
+
+    /// The last one shown stays: without it there'd be no number left to right-click.
+    pub fn flip(self, cx: &mut App) {
+        let shown = self.shown();
+        if shown && Self::ALL.iter().filter(|total| total.shown()).count() == 1 {
+            return;
+        }
+
+        self.setting().set(!shown, cx);
+    }
+
+    /// Whether the menubar shows the number of tracks alone, which needs no totals.
+    pub fn only_tracks() -> bool {
+        Self::ALL
+            .iter()
+            .all(|total| total.shown() == (*total == LibraryTotal::Tracks))
+    }
+
+    fn text(self, totals: &LibraryTotals) -> String {
+        let (key, count) = match self {
+            LibraryTotal::Tracks => ("status-count-tracks", totals.tracks as u64),
+            LibraryTotal::Albums => ("status-count-albums", totals.albums as u64),
+            LibraryTotal::Artists => ("status-count-artists", totals.artists as u64),
+            LibraryTotal::Genres => ("status-count-genres", totals.genres as u64),
+            LibraryTotal::Time => return group_head::fmt_total(totals.total_ms),
+            LibraryTotal::Plays => ("status-count-plays", totals.plays),
+        };
+
+        rox_i18n::t!(key, count = count).to_string()
+    }
+}
+
+fn scope_totals(library: &Entity<Library>, selected: &HashSet<i64>, cx: &App) -> LibraryTotals {
     let Some(projection) = library.read(cx).projection() else {
-        return (0, 0, 0, Vec::new());
+        return LibraryTotals::default();
     };
     let mut tracks = 0usize;
     let mut live = 0usize;
@@ -432,36 +551,24 @@ fn scope_totals(
         artists.extend(projection.album_artists.held(&projection.album_artist[ix]));
         genre_syms.insert(projection.genre[ix]);
     }
-    let rows = totals_rows(
+
+    LibraryTotals {
         tracks,
-        albums.len(),
-        artists.len(),
-        genre_count(genre_syms, &projection.genres.strings),
+        albums: albums.len(),
+        artists: artists.len(),
+        genres: genre_count(genre_syms, &projection.genres.strings),
         total_ms,
         plays,
-    );
-    (tracks, live, total_ms, rows)
+        live,
+    }
 }
 
 fn selected_ids(selection: &Entity<Selection>, cx: &App) -> HashSet<i64> {
     selection.read(cx).tracks().iter().copied().collect()
 }
 
-/// How many albums the library has, as its tooltip counts them.
-pub fn album_total(library: &Entity<Library>, cx: &App) -> usize {
-    let Some(projection) = library.read(cx).projection() else {
-        return 0;
-    };
-    let albums: HashSet<(u32, u32)> = (0..projection.db_id.len())
-        .filter(|&ix| !projection.is_dead(ix as u32) && projection.is_browsable(ix as u32))
-        .map(|ix| (projection.album_artist[ix], projection.album[ix]))
-        .collect();
-
-    albums.len()
-}
-
 pub fn library_tooltip(library: &Entity<Library>, cx: &mut App) -> AnyView {
-    let (_, _, _, rows) = scope_totals(library, &HashSet::new(), cx);
+    let rows = LibraryTotals::of(library, cx).rows();
     cx.new(|_| TotalsTooltip {
         scope: rox_i18n::t!("panel-title-library"),
         rows,
@@ -475,7 +582,7 @@ pub fn selection_tooltip(
     selection: &Entity<Selection>,
     cx: &mut App,
 ) -> AnyView {
-    let (_, _, _, rows) = scope_totals(library, &selected_ids(selection, cx), cx);
+    let rows = scope_totals(library, &selected_ids(selection, cx), cx).rows();
     cx.new(|_| TotalsTooltip {
         scope: rox_i18n::t!("status-scope-selection"),
         rows,
@@ -493,10 +600,10 @@ pub fn selection_summary(
     if selected.is_empty() {
         return None;
     }
-    let (tracks, live, total_ms, _) = scope_totals(library, &selected, cx);
-    let picked = tracks + live;
+    let totals = scope_totals(library, &selected, cx);
+    let picked = totals.tracks + totals.live;
 
-    (picked > 0).then_some((picked, (tracks > 0).then_some(total_ms)))
+    (picked > 0).then_some((picked, (totals.tracks > 0).then_some(totals.total_ms)))
 }
 
 struct TotalsTooltip {

@@ -7,10 +7,10 @@ use rox_design::tokens;
 
 use super::{Bounds, Choice, Count, Live, Range, Seed, Toggle};
 use crate::settings::{
-    AppearanceBundle, ChromeSide, ChromeStyle, DEFAULT_LEADING_ZERO, GroupingAdd, LibraryCount,
-    RESUME_MINUTES, RESUME_MINUTES_MAX, RESUME_MINUTES_MIN, RatingStyle, ReduceMotion, SearchTrack,
-    SearchWhole, Settings, ShowIn, Theme, ToastPlace, UiScale, menu_states_moved,
-    reduce_motion_choice, set_reduce_motion, set_theme, theme, visuals,
+    AppearanceBundle, ChromeSide, ChromeStyle, DEFAULT_LEADING_ZERO, GroupingAdd, RESUME_MINUTES,
+    RESUME_MINUTES_MAX, RESUME_MINUTES_MIN, RatingStyle, ReduceMotion, SearchTrack, SearchWhole,
+    Settings, ShowIn, Theme, ToastPlace, UiScale, menu_states_moved, reduce_motion_choice,
+    set_reduce_motion, set_theme, theme, visuals,
 };
 
 fn nothing(_: &mut App) {}
@@ -799,18 +799,33 @@ pub static HIGH_DPI: Toggle<Settings> = Toggle {
     app: OnceLock::new(),
 };
 
-pub static LIBRARY_COUNT: Choice<Settings, LibraryCount> = Choice {
-    name: "library_count",
-    label: "settings-appearance-library-count",
-    search: &["menu bar", "number", "total", "tracks", "albums"],
-    shape: (),
-    get: |s| s.library_count,
-    put: |s, count| s.library_count = count,
-    live: Live::Own(AtomicU8::new(0)),
-    after: refresh,
-    socket: true,
-    app: OnceLock::new(),
-};
+/// One of the library's totals in the menubar. They share a settings row.
+macro_rules! library_total {
+    ($name:ident, $field:ident, $stock:literal) => {
+        pub static $name: Toggle<Settings> = Toggle {
+            name: concat!("library_totals.", stringify!($field)),
+            label: "settings-appearance-library-totals",
+            search: &[
+                "menu bar", "number", "count", "tracks", "albums", "artists", "genres", "time",
+                "plays",
+            ],
+            shape: (),
+            get: |s| s.library_totals.$field,
+            put: |s, on| s.library_totals.$field = on,
+            live: Live::Own(AtomicBool::new($stock)),
+            after: refresh,
+            socket: false,
+            app: OnceLock::new(),
+        };
+    };
+}
+
+library_total!(LIBRARY_TRACKS, tracks, true);
+library_total!(LIBRARY_ALBUMS, albums, false);
+library_total!(LIBRARY_ARTISTS, artists, false);
+library_total!(LIBRARY_GENRES, genres, false);
+library_total!(LIBRARY_TIME, time, false);
+library_total!(LIBRARY_PLAYS, plays, false);
 
 pub static SHOW_IN: Choice<Settings, ShowIn> = Choice {
     name: "show_in",
@@ -939,7 +954,12 @@ pub static CORE: &[&dyn Seed<Settings>] = &[
     &LOWER_IN_BACKGROUND,
     &BACKGROUND_FPS,
     &HIGH_DPI,
-    &LIBRARY_COUNT,
+    &LIBRARY_TRACKS,
+    &LIBRARY_ALBUMS,
+    &LIBRARY_ARTISTS,
+    &LIBRARY_GENRES,
+    &LIBRARY_TIME,
+    &LIBRARY_PLAYS,
     &SHOW_IN,
     &SEARCH_WHOLE,
     &SEARCH_TRACK,

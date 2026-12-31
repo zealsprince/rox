@@ -63,11 +63,11 @@ pub use rox_panel_kit::{
     locked_unless, mode_list, paint_slider, paint_volume_slider, paint_volume_slider_vertical,
     panel_nav_context, pattern_input, picker, scrub_on_paint, scrub_on_paint_vertical,
     setting_block, setting_block_noted, setting_row, setting_row_dyn, setting_row_noted,
-    setting_row_wrap, title_text, toggle, toggle_face, toggle_locked, tracking_rows,
-    type_ahead_context, type_ahead_fade, type_ahead_grow, type_ahead_hit, type_ahead_live,
-    type_ahead_overlay, type_ahead_scan, valign_rows, value_dial_edit, value_slider_edit,
-    value_slider_edit_between, value_slider_edit_over, value_slider_edit_sized, valued,
-    window_body, workspace_body,
+    setting_row_wrap, title_text, toggle, toggle_face, toggle_locked, toggles_shared,
+    tracking_rows, type_ahead_context, type_ahead_fade, type_ahead_grow, type_ahead_hit,
+    type_ahead_live, type_ahead_overlay, type_ahead_scan, valign_rows, value_dial_edit,
+    value_slider_edit, value_slider_edit_between, value_slider_edit_over, value_slider_edit_sized,
+    valued, window_body, workspace_body,
 };
 
 #[derive(Clone)]

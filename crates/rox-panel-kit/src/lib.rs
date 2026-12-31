@@ -1947,6 +1947,16 @@ pub fn choices_shared<P: 'static, V: PartialEq + Copy + 'static>(
     )
 }
 
+/// `choices_shared` where any number can be on.
+pub fn toggles_shared<P: 'static, V: PartialEq + Copy + 'static>(
+    options: &[(SharedString, V)],
+    active: impl Fn(V) -> bool,
+    on_toggle: impl Fn(&mut P, V, &mut Context<P>) + Clone + 'static,
+    cx: &mut Context<P>,
+) -> Div {
+    segments(options, active, |_| true, segment_label, on_toggle, cx)
+}
+
 fn segment_label(label: SharedString, picked: bool) -> AnyElement {
     div()
         .text_color(if picked {

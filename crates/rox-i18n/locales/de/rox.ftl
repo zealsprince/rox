@@ -1371,8 +1371,8 @@ settings-appearance-font-size = Schriftgröße
     .description = Die Basisgröße, von der aus der Text jedes Panels skaliert; Steuerelemente und Symbole behalten ihre Größe
 settings-appearance-hide-menubar = Menüleiste ausblenden
     .description = Die Menüleiste ausblenden und über dem Dock zeigen, solange Alt gehalten wird. Zweimal Alt tippen, um sie eingeblendet zu lassen
-settings-appearance-library-count = Zählung der Bibliothek
-    .description = Was die Menüleiste in der Bibliothek zählt. Ein Rechtsklick auf die Zahl ändert es dort
+settings-appearance-library-totals = Bibliothekszahlen
+    .description = Was die Menüleiste über die Bibliothek zeigt. Ein Rechtsklick auf die Zahl ändert es dort
 settings-appearance-inverse-from-dark = Aus dunklem Farbschema invertieren
 settings-appearance-inverse-from-light = Aus hellem Farbschema invertieren
 settings-appearance-keep-theme = Farbschema halten
@@ -5740,6 +5740,10 @@ status-count-albums = { $count ->
 status-count-artists = { $count ->
     [one] 1 Interpret
    *[other] { $count } Interpreten
+}
+status-count-genres = { $count ->
+    [one] 1 Genre
+   *[other] { $count } Genres
 }
 status-count-plays = { $count ->
     [one] 1 Wiedergabe

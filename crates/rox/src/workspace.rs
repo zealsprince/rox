@@ -94,6 +94,7 @@ use rox_panels::spectrogram::SpectrogramPanel;
 use rox_panels::spectrum::SpectrumPanel;
 use rox_panels::stations::StationsPanel;
 use rox_panels::stats_widget::StatsWidgetPanel;
+use rox_panels::status::LibraryTotals;
 use rox_panels::status::StatusPanel;
 use rox_panels::theme_toggle::ThemeTogglePanel;
 use rox_panels::transport::{SeekStripPanel, TrackInfoPanel, TransportPanel, VolumePanel};
@@ -643,9 +644,9 @@ pub struct Workspace {
     _clock_ticked: Subscription,
     _library_changed: Subscription,
     selection_status: Option<(usize, Option<u64>)>,
-    /// How many albums the library has, counted when the menubar first shows it and dropped
-    /// when the library changes.
-    album_total: Cell<Option<usize>>,
+    /// The library's totals, counted when the menubar first shows more than its tracks and
+    /// dropped when the library changes.
+    library_totals: Cell<Option<LibraryTotals>>,
     _selection_changed: Subscription,
     _history_changed: Subscription,
     _backdrop_changed: Subscription,
@@ -941,7 +942,7 @@ impl Workspace {
             this.titled_track = None;
 
             if this.state.library.read(cx).busy().is_none() {
-                this.album_total.set(None);
+                this.library_totals.set(None);
                 this.refresh_selection_status(cx);
             }
             cx.notify();
@@ -1109,7 +1110,7 @@ impl Workspace {
             media,
             post_shader: None,
             selection_status: None,
-            album_total: Cell::new(None),
+            library_totals: Cell::new(None),
         };
 
         this.refresh_selection_status(cx);

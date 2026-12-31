@@ -1161,8 +1161,8 @@ impl Library {
             && matches!(self.status, StatusLine::Scan { .. })
     }
 
-    /// `status`, led by the number of albums where it's given.
-    pub fn status_in(&self, albums: Option<usize>) -> SharedString {
+    /// `status`, with `lead` where the number of tracks would be.
+    pub fn status_in(&self, lead: Option<SharedString>) -> SharedString {
         if let Some(locked) = &self.locked {
             return locked.clone();
         }
@@ -1184,7 +1184,7 @@ impl Library {
                 total,
                 summary,
                 watch,
-            } => status_line(*total, albums, summary.as_ref(), watch.as_ref()).into(),
+            } => status_line(*total, lead, summary.as_ref(), watch.as_ref()).into(),
         }
     }
 
@@ -4939,7 +4939,7 @@ fn reason(error: &rusqlite::Error) -> SharedString {
 
 fn status_line(
     total: usize,
-    albums: Option<usize>,
+    lead: Option<SharedString>,
     summary: Option<&ScanSummary>,
     watch: Option<&WatchSummary>,
 ) -> String {
@@ -4965,10 +4965,7 @@ fn status_line(
         part(&mut parts, "library-status-removed", w.removed);
         part(&mut parts, "library-status-renamed", w.renamed);
     }
-    let tracks = match albums {
-        Some(albums) => rox_i18n::t!("status-count-albums", count = albums as u64),
-        None => rox_i18n::t!("status-count-tracks", count = total as u64),
-    };
+    let tracks = lead.unwrap_or_else(|| rox_i18n::t!("status-count-tracks", count = total as u64));
     if parts.is_empty() {
         return tracks.to_string();
     }
@@ -5963,7 +5960,7 @@ mod tests {
         }
 
         #[test]
-        fn a_status_in_albums_swaps_only_the_total() {
+        fn a_lead_replaces_only_the_track_count() {
             use crate::catalog::{WatchSummary, status_line};
 
             rox_i18n::pin_thread_locale("en-CA");
@@ -5973,9 +5970,8 @@ mod tests {
             };
 
             assert_eq!(status_line(30, None, None, None), "30 tracks");
-            assert_eq!(status_line(30, Some(4), None, None), "4 albums");
             assert_eq!(
-                status_line(30, Some(4), None, Some(&updated)),
+                status_line(30, Some("4 albums".into()), None, Some(&updated)),
                 "4 albums (2 updated)"
             );
         }

@@ -1346,8 +1346,8 @@ settings-appearance-font-size = フォントサイズ
     .description = すべてのパネルの文字が基準にするサイズ。コントロールとアイコンの大きさは変わらない
 settings-appearance-hide-menubar = メニューバーを隠す
     .description = メニューバーを隠し、Alt を押しているあいだドックの上に表示する。Alt を二度押すと表示したままになる
-settings-appearance-library-count = ライブラリの件数
-    .description = メニューバーがライブラリの何を数えるか。数字を右クリックしても変更できる
+settings-appearance-library-totals = ライブラリの合計
+    .description = メニューバーにライブラリの何を表示するか。数字を右クリックしても変更できる
 settings-appearance-inverse-from-dark = ダークテーマから反転
 settings-appearance-inverse-from-light = ライトテーマから反転
 settings-appearance-keep-theme = テーマを固定
@@ -5550,6 +5550,9 @@ status-count-albums = { $count ->
 }
 status-count-artists = { $count ->
    *[other] { $count } アーティスト
+}
+status-count-genres = { $count ->
+   *[other] { $count } ジャンル
 }
 status-count-plays = { $count ->
    *[other] { $count } 回再生

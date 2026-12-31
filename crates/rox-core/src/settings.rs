@@ -279,9 +279,8 @@ pub struct Settings {
     pub search_whole: SearchWhole,
     #[serde(deserialize_with = "lenient::or_default")]
     pub show_in: ShowIn,
-    /// What the menubar counts the library in.
     #[serde(deserialize_with = "lenient::or_default")]
-    pub library_count: LibraryCount,
+    pub library_totals: LibraryTotalsShown,
     #[serde(deserialize_with = "lenient::or_default")]
     pub search_track: SearchTrack,
     /// Whether the search over the main window stays up after a pick.
@@ -646,13 +645,29 @@ pub enum ShowIn {
     Search,
 }
 
-/// What the menubar counts the library in.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum LibraryCount {
-    #[default]
-    Tracks,
-    Albums,
+/// Which of the library's totals the menubar shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LibraryTotalsShown {
+    pub tracks: bool,
+    pub albums: bool,
+    pub artists: bool,
+    pub genres: bool,
+    pub time: bool,
+    pub plays: bool,
+}
+
+impl Default for LibraryTotalsShown {
+    fn default() -> Self {
+        LibraryTotalsShown {
+            tracks: true,
+            albums: false,
+            artists: false,
+            genres: false,
+            time: false,
+            plays: false,
+        }
+    }
 }
 
 /// What picking an album, artist or genre does in a search.
@@ -1968,7 +1983,7 @@ impl Default for Settings {
             keymap: BTreeMap::new(),
             search_whole: SearchWhole::default(),
             show_in: ShowIn::default(),
-            library_count: LibraryCount::default(),
+            library_totals: LibraryTotalsShown::default(),
             search_track: SearchTrack::default(),
             search_keep_open: false,
             queue_groupings: GroupingAdd::default(),

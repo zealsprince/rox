@@ -1378,8 +1378,8 @@ settings-appearance-font-size = Dimensione carattere
     .description = La dimensione base del testo da cui scala il testo di ogni pannello; controlli e icone tengono la loro
 settings-appearance-hide-menubar = Nascondi la barra dei menu
     .description = Nascondi la barra dei menu e mostrala sopra il dock mentre Alt è premuto. Doppio tocco su Alt per tenerla visibile
-settings-appearance-library-count = Conteggio della libreria
-    .description = Che cosa conta la barra dei menu nella libreria. Fai clic destro sul numero per cambiarlo
+settings-appearance-library-totals = Totali della libreria
+    .description = Che cosa mostra la barra dei menu sulla libreria. Fai clic destro sul numero per cambiarlo
 settings-appearance-inverse-from-dark = Inverti dal tema scuro
 settings-appearance-inverse-from-light = Inverti dal tema chiaro
 settings-appearance-keep-theme = Mantieni il tema
@@ -5796,6 +5796,10 @@ status-count-albums = { $count ->
 status-count-artists = { $count ->
     [one] 1 artista
    *[other] { $count } artisti
+}
+status-count-genres = { $count ->
+    [one] 1 genere
+   *[other] { $count } generi
 }
 status-count-plays = { $count ->
     [one] 1 ascolto

@@ -1377,8 +1377,8 @@ settings-appearance-font-size = Tamanho da fonte
     .description = O tamanho base a partir do qual o texto de cada painel escala; controles e ícones mantêm o tamanho
 settings-appearance-hide-menubar = Ocultar a barra de menus
     .description = Ocultar a barra de menus e mostrá-la sobre o dock enquanto o Alt estiver pressionado. Dois toques no Alt a mantêm à mostra
-settings-appearance-library-count = Contagem da biblioteca
-    .description = O que a barra de menus conta na biblioteca. Clique com o botão direito no número para mudar por lá
+settings-appearance-library-totals = Totais da biblioteca
+    .description = O que a barra de menus mostra sobre a biblioteca. Clique com o botão direito no número para mudar por lá
 settings-appearance-inverse-from-dark = Inverter a partir do tema escuro
 settings-appearance-inverse-from-light = Inverter a partir do tema claro
 settings-appearance-keep-theme = Manter o tema
@@ -5763,6 +5763,11 @@ status-count-artists = { $count ->
     [0] { $count } artistas
     [one] 1 artista
    *[other] { $count } artistas
+}
+status-count-genres = { $count ->
+    [0] { $count } gêneros
+    [one] 1 gênero
+   *[other] { $count } gêneros
 }
 status-count-plays = { $count ->
     [0] { $count } reproduções

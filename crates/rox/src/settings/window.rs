@@ -74,7 +74,6 @@ use rox_viz::signal::Route;
 
 mod analysis;
 mod appearance_page;
-pub(crate) use appearance_page::library_counts;
 mod application_page;
 mod asset_previews;
 mod audio_page;

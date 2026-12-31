@@ -1346,8 +1346,8 @@ settings-appearance-font-size = 字号
     .description = 每个面板文字缩放的基准大小；控件和图标保持原尺寸
 settings-appearance-hide-menubar = 隐藏菜单栏
     .description = 隐藏菜单栏，按住 Alt 时在停靠区上方显示。连按两下 Alt 让它保持显示
-settings-appearance-library-count = 媒体库计数
-    .description = 菜单栏统计媒体库的什么。也可以右键点击数字来更改
+settings-appearance-library-totals = 媒体库总计
+    .description = 菜单栏显示媒体库的哪些总数。也可以右键点击数字来更改
 settings-appearance-inverse-from-dark = 从深色主题反相
 settings-appearance-inverse-from-light = 从浅色主题反相
 settings-appearance-keep-theme = 保持主题
@@ -5549,6 +5549,9 @@ status-count-albums = { $count ->
 }
 status-count-artists = { $count ->
    *[other] { $count } 位艺术家
+}
+status-count-genres = { $count ->
+   *[other] { $count } 个流派
 }
 status-count-plays = { $count ->
    *[other] { $count } 次播放

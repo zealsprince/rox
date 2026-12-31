@@ -1405,8 +1405,8 @@ settings-appearance-font-size = Font Size
     .description = The base text size every panel's text scales from; controls and icons hold their size
 settings-appearance-hide-menubar = Hide Menubar
     .description = Hide the menubar and show it over the dock while Alt is held. Double-tap Alt to keep it shown
-settings-appearance-library-count = Library Count
-    .description = What the menubar counts the library in. Right-click the number to change it there
+settings-appearance-library-totals = Library Totals
+    .description = What the menubar shows about the library. Right-click the number to change it there
 settings-appearance-inverse-from-dark = Inverse From Dark Theme
 settings-appearance-inverse-from-light = Inverse From Light Theme
 settings-appearance-keep-theme = Keep Theme
@@ -5826,6 +5826,10 @@ status-count-albums = { $count ->
 status-count-artists = { $count ->
     [one] { $count } artist
    *[other] { $count } artists
+}
+status-count-genres = { $count ->
+    [one] { $count } genre
+   *[other] { $count } genres
 }
 status-count-plays = { $count ->
     [one] { $count } play

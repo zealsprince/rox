@@ -104,6 +104,7 @@ struct CoverMatch {
     backdrop: WindowBackdrop,
     _input_events: Vec<Subscription>,
     _backdrop_changed: Subscription,
+    _retire_on_drop: Subscription,
 }
 
 impl CoverMatch {
@@ -154,6 +155,7 @@ impl CoverMatch {
             backdrop: WindowBackdrop::default(),
             _input_events,
             _backdrop_changed,
+            _retire_on_drop: cx.on_release(|this, cx| this.retire_thumbs(cx)),
         };
         this.search_soon(false, cx);
         this
@@ -170,6 +172,7 @@ impl CoverMatch {
 
     fn search_soon(&mut self, debounce: bool, cx: &mut Context<Self>) {
         let query = self.query(cx);
+        self.retire_thumbs(cx);
         self.phase = Phase::Searching;
         self.selected = None;
         cx.notify();
@@ -183,6 +186,17 @@ impl CoverMatch {
                 .await;
             this.update(cx, |this, cx| this.fill(result, cx)).ok();
         }));
+    }
+
+    /// gpui's asset cache never evicts, so without this every search leaves its covers decoded.
+    fn retire_thumbs(&mut self, cx: &mut App) {
+        let Phase::Ready(loaded) = &mut self.phase else {
+            return;
+        };
+
+        for image in loaded.iter_mut().filter_map(|slot| slot.thumb.take()) {
+            image.remove_asset(cx);
+        }
     }
 
     fn fill(&mut self, result: Result<Vec<ArtCandidate>, String>, cx: &mut Context<Self>) {

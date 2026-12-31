@@ -27,6 +27,30 @@ pub(super) fn note_arena_overflow() {
 }
 
 impl Arena {
+    pub(super) fn with_capacity(rows: usize, bytes: usize) -> Self {
+        let mut offsets = Vec::with_capacity(rows + 1);
+        offsets.push(0);
+
+        Arena {
+            bytes: String::with_capacity(bytes),
+            offsets,
+        }
+    }
+
+    /// How many strings it holds.
+    pub(crate) fn count(&self) -> usize {
+        self.offsets.len() - 1
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &str> {
+        (0..self.count()).map(|i| self.get(i))
+    }
+
+    pub(crate) fn shrink_to_fit(&mut self) {
+        self.bytes.shrink_to_fit();
+        self.offsets.shrink_to_fit();
+    }
+
     pub(super) fn checked_end(current: usize, added: usize) -> Option<u32> {
         u32::try_from(current.checked_add(added)?).ok()
     }
@@ -41,7 +65,7 @@ impl Arena {
 
     /// On false the caller must drop the whole row: the columns are positional, so a partial row
     /// shifts every row after it.
-    pub(super) fn push(&mut self, s: &str) -> bool {
+    pub(crate) fn push(&mut self, s: &str) -> bool {
         let Some(end) = Self::checked_end(self.bytes.len(), s.len()) else {
             note_arena_overflow();
             return false;
@@ -87,7 +111,7 @@ impl Arena {
         &self.bytes[self.offsets[i] as usize..self.offsets[i + 1] as usize]
     }
 
-    pub(super) fn append(&mut self, other: &Arena) -> bool {
+    pub(crate) fn append(&mut self, other: &Arena) -> bool {
         let Some(_) = Self::checked_end(self.bytes.len(), other.bytes.len()) else {
             note_arena_overflow();
             return false;
@@ -308,13 +332,14 @@ pub struct SymTable {
 
 impl From<Interner> for SymTable {
     fn from(mut interner: Interner) -> Self {
-        let strings: Vec<String> = if interner.fold {
+        let mut strings: Vec<String> = if interner.fold {
             (0..interner.table.len())
                 .map(|sym| interner.display(sym).to_string())
                 .collect()
         } else {
             std::mem::take(&mut interner.table)
         };
+        strings.shrink_to_fit();
         let lower = strings.par_iter().map(|s| crate::fold::fold(s)).collect();
 
         let mut parts = HashMap::new();

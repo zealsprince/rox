@@ -1,5 +1,6 @@
 pub mod format;
 pub mod import;
+mod plain;
 
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -459,7 +460,12 @@ fn ftl_text(loc: &LocaleInfo) -> Cow<'static, str> {
 }
 
 // Built on first use, so a session parses only the locales its chain reaches.
-static BUNDLES: [OnceLock<Bundle>; LOCALES.len()] = [const { OnceLock::new() }; LOCALES.len()];
+static BUILT: [OnceLock<Built>; LOCALES.len()] = [const { OnceLock::new() }; LOCALES.len()];
+
+struct Built {
+    plain: plain::Plain,
+    bundle: Bundle,
+}
 
 /// One step of the fallback chain.
 #[derive(Clone)]
@@ -496,8 +502,16 @@ impl Slot {
 
     fn bundle(&self) -> &Bundle {
         match self {
-            Slot::Built(index) => bundle(*index),
+            Slot::Built(index) => &built(*index).bundle,
             Slot::Imported(import) => &import.bundle,
+        }
+    }
+
+    /// The text of a message with nothing to fill in. An import has them all in its bundle.
+    fn plain(&self, id: &str, attr: Option<&str>) -> Option<&'static str> {
+        match self {
+            Slot::Built(index) => built(*index).plain.get(id, attr),
+            Slot::Imported(_) => None,
         }
     }
 }
@@ -533,10 +547,17 @@ fn parsed(id: &str) -> LanguageIdentifier {
     id.parse().expect("registry ids are checked on the way in")
 }
 
-fn bundle(index: usize) -> &'static Bundle {
-    BUNDLES[index].get_or_init(|| {
+fn built(index: usize) -> &'static Built {
+    BUILT[index].get_or_init(|| {
         let loc = &LOCALES[index];
-        let resource = match FluentResource::try_new(ftl_text(loc).into_owned()) {
+        // A debug build's text is read from disk, and kept for good as the binary's is.
+        let text: &'static str = match ftl_text(loc) {
+            Cow::Borrowed(text) => text,
+            Cow::Owned(text) => Box::leak(text.into_boxed_str()),
+        };
+        let split = plain::split(text);
+
+        let resource = match FluentResource::try_new(split.rest) {
             Ok(resource) => resource,
             Err((resource, errors)) => {
                 for error in errors {
@@ -546,7 +567,10 @@ fn bundle(index: usize) -> &'static Bundle {
             }
         };
 
-        bundle_of(loc.id, resource)
+        Built {
+            plain: split.plain,
+            bundle: bundle_of(loc.id, resource),
+        }
     })
 }
 
@@ -755,6 +779,10 @@ fn look_up(key: &str, args: Option<&FluentArgs>) -> Option<SharedString> {
     let slots = with_chain(|chain| chain.slots.clone());
 
     slots.iter().find_map(|slot| {
+        if let Some(text) = slot.plain(id, attr) {
+            return Some(shown_as_is(text));
+        }
+
         let bundle = slot.bundle();
         let message = bundle.get_message(id)?;
         let pattern = match attr {
@@ -823,15 +851,25 @@ impl<T: Clone> Default for LocaleCache<T> {
     }
 }
 
-fn decorate(text: String) -> String {
-    // Never under test: a var inherited from the dev shell would break assertions.
-    if cfg!(test) {
-        return text;
-    }
+fn pseudo() -> bool {
     static PSEUDO: OnceLock<bool> = OnceLock::new();
-    if !*PSEUDO.get_or_init(|| std::env::var_os("ROX_PSEUDOLOCALE").is_some()) {
+
+    // Never under test: a var inherited from the dev shell would break assertions.
+    !cfg!(test) && *PSEUDO.get_or_init(|| std::env::var_os("ROX_PSEUDOLOCALE").is_some())
+}
+
+fn shown_as_is(text: &'static str) -> SharedString {
+    if pseudo() {
+        return decorate(text.to_string()).into();
+    }
+    SharedString::new_static(text)
+}
+
+fn decorate(text: String) -> String {
+    if !pseudo() {
         return text;
     }
+
     let pad = "~".repeat(text.chars().count().div_ceil(3));
     format!("⟦{text}{pad}⟧")
 }

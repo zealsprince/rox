@@ -1,0 +1,24 @@
+On Linux a font compiled into the binary is used where it lies.
+
+`add_fonts` copied each borrowed face into a fresh Vec, which kept a
+second copy of every embedded font on the heap for the whole run. The
+font database takes anything that derefs to bytes, so it can hold the
+static slice itself.
+
+Diffed against the tree with every earlier patch applied.
+
+--- a/src/platform/linux/text_system.rs
++++ b/src/platform/linux/text_system.rs
+@@ -204,8 +204,11 @@
+         let db = self.font_system.db_mut();
+         for bytes in fonts {
+             match bytes {
++                // rox patch: a font compiled into the binary is read where it lies, not copied.
+                 Cow::Borrowed(embedded_font) => {
+-                    db.load_font_data(embedded_font.to_vec());
++                    db.load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(
++                        embedded_font,
++                    )));
+                 }
+                 Cow::Owned(bytes) => {
+                     db.load_font_data(bytes);

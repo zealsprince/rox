@@ -555,6 +555,17 @@ impl Projection {
         out.composer.reserve(total);
         out.original.reserve(total);
 
+        // Sized up front, since growing by doubling can leave half of the space unused.
+        let sized = |arena: fn(&Builder) -> &Arena| {
+            let bytes = shards.iter().map(|shard| arena(shard).bytes_len()).sum();
+            Arena::with_capacity(total, bytes)
+        };
+        out.title = sized(|shard| &shard.title);
+        out.title_lower = sized(|shard| &shard.title_lower);
+        out.title_sort = sized(|shard| &shard.title_sort);
+        out.title_sort_lower = sized(|shard| &shard.title_sort_lower);
+        out.file_name = sized(|shard| &shard.file_name);
+
         for shard in shards {
             if !out.title.fits(shard.title.bytes_len())
                 || !out.title_lower.fits(shard.title_lower.bytes_len())
@@ -592,7 +603,8 @@ impl Projection {
                     (Some(column), None) => column.resize(before + shard.db_id.len(), 0),
 
                     (None, Some(from)) => {
-                        let mut column = vec![0; before];
+                        let mut column = Vec::with_capacity(total);
+                        column.resize(before, 0);
                         column.extend(from.iter().map(|&s| map[s as usize]));
                         text[at] = Some(column);
                     }
@@ -646,6 +658,8 @@ impl Projection {
                 .extend(shard.composer.iter().map(|&s| map_cp[s as usize]));
             out.original.extend_from_slice(&shard.original);
         }
+
+        extras.shrink_to_fit();
 
         let rows = out.db_id.len();
         let plays = (0..rows).map(|_| AtomicU32::new(0)).collect();

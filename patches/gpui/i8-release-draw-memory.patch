@@ -1,0 +1,103 @@
+The buffers a draw fills can be given back.
+
+A draw fills the element arena, the layout tree and the next frame, then
+empties them and keeps their capacity for the next one. After one draw of
+a full window at 1920x1080 they hold 8 to 10 MB with nothing in it, and
+an app sitting still keeps that for the whole run.
+
+`App::release_draw_memory` frees them, down to the arena's first 1 MB
+chunk. The next draw allocates what it needs. When to call it is the
+app's choice, since a draw right after pays for fresh pages.
+
+Diffed against the tree with every earlier patch applied.
+
+--- a/src/app.rs
++++ b/src/app.rs
+@@ -841,6 +841,20 @@
+         self.entities.accessed_entities.borrow_mut().remove(&entity);
+     }
+ 
++    /// rox patch: frees the buffers a draw fills and leaves empty, for every window. They keep
++    /// the size of the largest frame drawn, which an app that has gone still never needs back.
++    /// The next draw allocates them again. Call it from outside a draw.
++    pub fn release_draw_memory(&mut self) {
++        crate::ELEMENT_ARENA.with_borrow_mut(|arena| arena.shrink());
++
++        // A window in the middle of an update is out of its slot and skipped.
++        for handle in self.windows() {
++            handle
++                .update(self, |_, window, cx| window.release_draw_memory(cx))
++                .ok();
++        }
++    }
++
+     pub(crate) fn record_entities_accessed(
+         &mut self,
+         window_handle: AnyWindowHandle,
+--- a/src/arena.rs
++++ b/src/arena.rs
+@@ -109,6 +109,17 @@
+         self.current_chunk_index = 0;
+     }
+ 
++    /// rox patch: frees every chunk but the first. An arena still holding elements is left alone.
++    pub fn shrink(&mut self) {
++        if !self.elements.is_empty() {
++            return;
++        }
++
++        self.chunks.truncate(1);
++        self.chunks.shrink_to_fit();
++        self.elements.shrink_to_fit();
++    }
++
+     #[inline(always)]
+     pub fn alloc<T>(&mut self, f: impl FnOnce() -> T) -> ArenaBox<T> {
+         #[inline(always)]
+@@ -259,6 +270,27 @@
+     }
+ 
+     #[test]
++    fn test_arena_shrink() {
++        let mut arena = Arena::new(8);
++        let held = arena.alloc(|| 1u64);
++        let _ = arena.alloc(|| 2u64);
++        assert_eq!(arena.capacity(), 16);
++
++        arena.shrink();
++        assert_eq!(arena.capacity(), 16);
++        assert_eq!(*held, 1);
++
++        arena.clear();
++        arena.shrink();
++        assert_eq!(arena.capacity(), 8);
++
++        let _ = arena.alloc(|| 3u64);
++        let grown = arena.alloc(|| 4u64);
++        assert_eq!(*grown, 4);
++        assert_eq!(arena.capacity(), 16);
++    }
++
++    #[test]
+     fn test_arena_alignment() {
+         let mut arena = Arena::new(256);
+         let x1 = arena.alloc(|| 1u8);
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -2049,6 +2049,16 @@
+         }
+     }
+ 
++    /// rox patch: see [`App::release_draw_memory`]. Between draws both of these are empty, so
++    /// only their capacity goes. What's on screen lives in `rendered_frame`.
++    pub(crate) fn release_draw_memory(&mut self, cx: &App) {
++        self.next_frame = Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone()));
++
++        if let Some(layout_engine) = self.layout_engine.as_mut() {
++            *layout_engine = TaffyLayoutEngine::new();
++        }
++    }
++
+     /// Produces a new frame and assigns it to `rendered_frame`. To actually show
+     /// the contents of the new [`Scene`], use [`Self::present`].
+     #[profiling::function]

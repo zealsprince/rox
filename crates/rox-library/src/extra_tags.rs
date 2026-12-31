@@ -7,6 +7,7 @@ use std::sync::{LazyLock, RwLock};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::projection::Arena;
 use crate::text_tags::TextTag;
 
 /// Makes the table, and drops a track's tags with the track. SQLite reuses row ids, and a new
@@ -170,15 +171,16 @@ impl<'de> Deserialize<'de> for ExtraTag {
 /// One tag's values, and the rows that have one.
 #[derive(Default)]
 pub struct TagColumn {
-    /// Can repeat a value: rows added later bring their own.
-    values: Vec<Box<str>>,
+    /// Can repeat a value: rows added later bring their own. In one arena, since most are short
+    /// and many are a track's own, like its ISRC.
+    values: Arena,
     /// Each row with a value and the value's place, in row order.
     rows: Vec<(u32, u32)>,
 }
 
 impl TagColumn {
     pub fn value(&self, row: u32) -> &str {
-        self.place(row).map_or("", |at| &self.values[at])
+        self.place(row).map_or("", |at| self.values.get(at))
     }
 
     /// The place among `values` of the row's value.
@@ -189,7 +191,7 @@ impl TagColumn {
     }
 
     pub fn values(&self) -> impl Iterator<Item = &str> {
-        self.values.iter().map(|value| &**value)
+        self.values.iter()
     }
 
     /// A flag for each of `len` rows: whether it has a value `hit` takes, `none` for one with
@@ -227,9 +229,7 @@ impl TagColumn {
     }
 
     fn heap_bytes(&self) -> usize {
-        self.values.capacity() * std::mem::size_of::<Box<str>>()
-            + self.values.iter().map(|value| value.len()).sum::<usize>()
-            + self.rows.capacity() * std::mem::size_of::<(u32, u32)>()
+        self.values.heap_bytes() + self.rows.capacity() * std::mem::size_of::<(u32, u32)>()
     }
 }
 
@@ -260,15 +260,24 @@ impl TagColumns {
     pub(crate) fn absorb(&mut self, other: TagColumns, offset: u32) {
         for (tag, column) in other.0 {
             let into = self.0.entry(tag).or_default();
-            let base = into.values.len() as u32;
+            let base = into.values.count() as u32;
 
-            into.values.extend(column.values);
+            if !into.values.append(&column.values) {
+                continue;
+            }
             into.rows.extend(
                 column
                     .rows
                     .into_iter()
                     .map(|(row, value)| (row + offset, value + base)),
             );
+        }
+    }
+
+    pub(crate) fn shrink_to_fit(&mut self) {
+        for column in self.0.values_mut() {
+            column.values.shrink_to_fit();
+            column.rows.shrink_to_fit();
         }
     }
 
@@ -292,8 +301,10 @@ impl Collector {
         let at = match seen.get(value) {
             Some(&at) => at,
             None => {
-                let at = column.values.len() as u32;
-                column.values.push(value.into());
+                let at = column.values.count() as u32;
+                if !column.values.push(value) {
+                    return;
+                }
                 seen.insert(value.into(), at);
                 at
             }
@@ -439,6 +450,32 @@ mod tests {
 
         let saved = serde_json::to_string(&odd).unwrap();
         assert_eq!(serde_json::from_str::<ExtraTag>(&saved).unwrap(), odd);
+    }
+
+    #[test]
+    fn a_run_joined_to_another_keeps_its_own_values() {
+        let mood = ExtraTag::Custom(CustomTag::spelled("Mood").unwrap());
+        let run = |values: [&str; 3]| {
+            let mut run = Collector::default();
+            for (row, value) in values.into_iter().enumerate() {
+                if !value.is_empty() {
+                    run.push(mood, row as u32, value);
+                }
+            }
+            run.columns
+        };
+
+        let mut joined = run(["Calm", "", "Calm"]);
+        joined.absorb(run(["", "Wärme", "Calm"]), 3);
+        joined.shrink_to_fit();
+
+        let column = &joined.0[&mood];
+        let read: Vec<&str> = (0..6).map(|row| column.value(row)).collect();
+        assert_eq!(read, ["Calm", "", "Calm", "", "Wärme", "Calm"]);
+        assert_eq!(
+            column.values().collect::<Vec<_>>(),
+            ["Calm", "Wärme", "Calm"]
+        );
     }
 
     #[test]

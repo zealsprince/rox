@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -143,15 +143,20 @@ pub fn set_artist_online(on: bool) {
     ARTIST_ONLINE.store(on, Ordering::Relaxed);
 }
 
+/// How many answers a [`SessionCache`] keeps. With lyrics looked up as a track starts, every track
+/// played adds one, and it holds several whole sheets.
+const ANSWERS_KEPT: usize = 128;
+
 struct SessionCache<T> {
-    entries: Mutex<HashMap<String, T>>,
+    /// The oldest first.
+    entries: Mutex<VecDeque<(String, T)>>,
     inflight: Mutex<HashMap<String, Arc<Mutex<()>>>>,
 }
 
 impl<T> Default for SessionCache<T> {
     fn default() -> Self {
         Self {
-            entries: Mutex::new(HashMap::new()),
+            entries: Mutex::new(VecDeque::new()),
             inflight: Mutex::new(HashMap::new()),
         }
     }
@@ -163,9 +168,10 @@ impl<T: Clone> SessionCache<T> {
         key: String,
         compute: impl FnOnce() -> Result<T, String>,
     ) -> Result<T, String> {
-        if let Some(hit) = self.entries.lock().unwrap().get(&key) {
-            return Ok(hit.clone());
+        if let Some(hit) = self.held(&key) {
+            return Ok(hit);
         }
+
         let gate = self
             .inflight
             .lock()
@@ -173,13 +179,40 @@ impl<T: Clone> SessionCache<T> {
             .entry(key.clone())
             .or_default()
             .clone();
-        let _held = gate.lock().unwrap();
-        if let Some(hit) = self.entries.lock().unwrap().get(&key) {
-            return Ok(hit.clone());
+        let answer = {
+            let _held = gate.lock().unwrap();
+
+            match self.held(&key) {
+                Some(hit) => Ok(hit),
+                None => compute().inspect(|value| self.keep(&key, value.clone())),
+            }
+        };
+
+        // The map's own and this one: nobody else is waiting on the gate, and nobody can start
+        // to without the lock held here.
+        let mut inflight = self.inflight.lock().unwrap();
+        if Arc::strong_count(&gate) == 2 {
+            inflight.remove(&key);
         }
-        let value = compute()?;
-        self.entries.lock().unwrap().insert(key, value.clone());
-        Ok(value)
+        answer
+    }
+
+    fn held(&self, key: &str) -> Option<T> {
+        self.entries
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(held, _)| held == key)
+            .map(|(_, value)| value.clone())
+    }
+
+    fn keep(&self, key: &str, value: T) {
+        let mut entries = self.entries.lock().unwrap();
+
+        if entries.len() >= ANSWERS_KEPT {
+            entries.pop_front();
+        }
+        entries.push_back((key.to_string(), value));
     }
 }
 
@@ -1158,5 +1191,25 @@ mod tests {
         search_lyrics(&q, &[&first, &second]).unwrap();
         assert_eq!(first.calls(), 2);
         assert_eq!(second.calls(), 1);
+    }
+
+    #[test]
+    fn the_session_cache_forgets_the_oldest_answer() {
+        let cache = SessionCache::<usize>::default();
+        for at in 0..=ANSWERS_KEPT {
+            assert_eq!(cache.get_or_compute(at.to_string(), || Ok(at)), Ok(at));
+        }
+
+        assert_eq!(cache.entries.lock().unwrap().len(), ANSWERS_KEPT);
+        assert!(cache.inflight.lock().unwrap().is_empty());
+
+        // The newest is still held, the first is asked for again.
+        let newest = ANSWERS_KEPT.to_string();
+        assert_eq!(cache.get_or_compute(newest, || Ok(0)), Ok(ANSWERS_KEPT));
+        assert_eq!(cache.get_or_compute("0".into(), || Ok(7)), Ok(7));
+
+        let failed = cache.get_or_compute("bad".into(), || Err("no".into()));
+        assert_eq!(failed, Err("no".to_string()));
+        assert!(cache.inflight.lock().unwrap().is_empty());
     }
 }

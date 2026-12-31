@@ -623,6 +623,7 @@ fn main() {
         rox_panel_kit::ui::init(cx);
         rox_panel_api::windows::follow_foreground(cx);
         rox_panel_api::windows::follow_displays(cx);
+        startup::memory::install(cx);
         rox_dock::init(cx);
         workspace::init(cx);
         share::init(cx);

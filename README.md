@@ -72,8 +72,10 @@ Windows:
 | MediaMonkey | 1.5 s     | 7.1 s        | 153 MB | 30 min 47 s  |
 | MusicBee    | 1.9 s     | 1 min 13 s   | 84 MB  | 51 min 49 s  |
 
-The same players with 10,000 tracks on an SSD, every run behind these figures and
-the data as CSV are at [rox.music/benchmarks](https://rox.music/benchmarks).
+The same players with 10,000 tracks, every run behind these figures and the data
+as CSV are at [rox.music/benchmarks](https://rox.music/benchmarks). On Linux each
+library was measured on an SSD and on a hard drive. From the SSD, rox imports the
+60,000 tracks in 37 seconds.
 
 rox pulls full tags and true durations from every file on import instead of
 skimming headers, so the library you browse matches what's actually in the

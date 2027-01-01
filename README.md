@@ -41,41 +41,41 @@ start in under a second, it isn't rox.
 ## Benchmarks
 
 All first-party numbers: one machine (Ryzen 9 5950X), the same 60,000-track
-library on a hard drive, every player measured through one harness. Window up,
-fully loaded and memory are the median of five launches with the library already
-imported. "Loaded" is when CPU settles after launch, idle is a player with its
-window visible and nothing playing, and the first import is one run from an
-empty profile. Memory is PSS across the full process tree on Linux and the
-private working set on Windows, so compare within one table.
+library, every player measured through one harness. Window up, fully loaded and
+memory are the median of five launches with the library already imported, from
+the hard drive. "Loaded" is when CPU settles after launch, and idle is a player
+with its window visible and nothing playing. The first import is one run from an
+empty profile, with the library on an SSD and on a hard drive. Memory is PSS
+across the full process tree on Linux and the private working set on Windows, so
+compare within one table.
 
 Linux:
 
-| Player     | Window up | Fully loaded | Memory | Idle CPU | First import |
-| ---------- | --------- | ------------ | ------ | -------- | ------------ |
-| rox        | 0.20 s    | 0.76 s       | 164 MB | 0.3%     | 11 min 28 s  |
-| Elisa\*    | 1.3 s     | 10 s         | 180 MB | 16%      | 21 min 55 s  |
-| fooyin     | 1.4 s     | 4.8 s        | 425 MB | 0.05%    | 15 min 37 s  |
-| Museeks\*  | 1.1 s     | 7.0 s        | 469 MB | 0.03%    | 23 min 00 s  |
-| Quod Libet | 5.1 s     | 8.3 s        | 455 MB | 0.1%     | 14 min 22 s  |
-| Strawberry | 0.79 s    | 5.8 s        | 506 MB | 4.2%     | 17 min 02 s  |
-| Tauon      | 0.72 s    | 2.5 s        | 393 MB | 0.03%    | 19 min 40 s  |
+| Player     | Window up | Fully loaded | Memory | Idle CPU | First import SSD | First import HDD |
+| ---------- | --------- | ------------ | ------ | -------- | ---------------- | ---------------- |
+| rox        | 0.20 s    | 0.76 s       | 164 MB | 0.3%     | 37 s             | 11 min 28 s      |
+| Elisa\*    | 1.3 s     | 10 s         | 180 MB | 16%      | 2 min 32 s       | 21 min 55 s      |
+| fooyin     | 1.4 s     | 4.8 s        | 425 MB | 0.05%    | 1 min 14 s       | 15 min 37 s      |
+| Museeks\*  | 1.1 s     | 7.0 s        | 469 MB | 0.03%    | 3 min 43 s       | 23 min 00 s      |
+| Quod Libet | 5.1 s     | 8.3 s        | 455 MB | 0.1%     | 1 min 56 s       | 14 min 22 s      |
+| Strawberry | 0.79 s    | 5.8 s        | 506 MB | 4.2%     | 1 min 17 s       | 17 min 02 s      |
+| Tauon      | 0.72 s    | 2.5 s        | 393 MB | 0.03%    | 4 min 24 s       | 19 min 40 s      |
 
 \* Left out part of the library.
 
 Windows:
 
-| Player      | Window up | Fully loaded | Memory | First import |
-| ----------- | --------- | ------------ | ------ | ------------ |
-| rox         | 0.29 s    | 0.94 s       | 98 MB  | 7 min 16 s   |
-| AIMP        | 0.67 s    | 1.3 s        | 165 MB | 22 min 17 s  |
-| foobar2000  | 0.11 s    | 5.7 s        | 28 MB  | 19 min 19 s  |
-| MediaMonkey | 1.4 s     | 10 s         | 174 MB | 25 min 02 s  |
-| MusicBee    | 2.2 s     | 3.7 s        | 64 MB  | 21 min 10 s  |
+| Player      | Window up | Fully loaded | Memory | First import SSD | First import HDD |
+| ----------- | --------- | ------------ | ------ | ---------------- | ---------------- |
+| rox         | 0.29 s    | 0.94 s       | 98 MB  | 1 min 09 s       | 7 min 16 s       |
+| AIMP        | 0.67 s    | 1.3 s        | 165 MB | 8 min 38 s       | 22 min 17 s      |
+| foobar2000  | 0.11 s    | 5.7 s        | 28 MB  | 6 min 49 s       | 19 min 19 s      |
+| MediaMonkey | 1.4 s     | 10 s         | 174 MB | 11 min 16 s      | 25 min 02 s      |
+| MusicBee    | 2.2 s     | 3.7 s        | 64 MB  | 7 min 13 s       | 21 min 10 s      |
 
-The same players with 10,000 tracks, every run behind these figures and the data
-as CSV are at [rox.music/benchmarks](https://rox.music/benchmarks). Each library
-was measured on an SSD and on a hard drive. From the SSD, rox imports the 60,000
-tracks in 37 seconds on Linux and in 69 on Windows.
+The same players with 10,000 tracks, the launch figures from the SSD, every run
+behind these figures and the data as CSV are at
+[rox.music/benchmarks](https://rox.music/benchmarks).
 
 rox pulls full tags and true durations from every file on import instead of
 skimming headers, so the library you browse matches what's actually in the

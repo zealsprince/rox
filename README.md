@@ -66,16 +66,16 @@ Windows:
 
 | Player      | Window up | Fully loaded | Memory | First import |
 | ----------- | --------- | ------------ | ------ | ------------ |
-| rox         | 0.13 s    | 1.3 s        | 92 MB  | 14 min 59 s  |
-| AIMP        | 0.66 s    | 1.2 s        | 111 MB | 32 min 39 s  |
-| foobar2000  | 0.09 s    | 5.2 s        | 113 MB | 25 min 18 s  |
-| MediaMonkey | 1.5 s     | 7.1 s        | 153 MB | 30 min 47 s  |
-| MusicBee    | 1.9 s     | 1 min 13 s   | 84 MB  | 51 min 49 s  |
+| rox         | 0.29 s    | 0.94 s       | 98 MB  | 7 min 16 s   |
+| AIMP        | 0.67 s    | 1.3 s        | 165 MB | 22 min 17 s  |
+| foobar2000  | 0.11 s    | 5.7 s        | 28 MB  | 19 min 19 s  |
+| MediaMonkey | 1.4 s     | 10 s         | 174 MB | 25 min 02 s  |
+| MusicBee    | 2.2 s     | 3.7 s        | 64 MB  | 21 min 10 s  |
 
 The same players with 10,000 tracks, every run behind these figures and the data
-as CSV are at [rox.music/benchmarks](https://rox.music/benchmarks). On Linux each
-library was measured on an SSD and on a hard drive. From the SSD, rox imports the
-60,000 tracks in 37 seconds.
+as CSV are at [rox.music/benchmarks](https://rox.music/benchmarks). Each library
+was measured on an SSD and on a hard drive. From the SSD, rox imports the 60,000
+tracks in 37 seconds on Linux and in 69 on Windows.
 
 rox pulls full tags and true durations from every file on import instead of
 skimming headers, so the library you browse matches what's actually in the

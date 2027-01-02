@@ -1,4 +1,6 @@
 //! The installer (`scripts/rox.iss`) writes the same ProgIDs and scheme: change them together.
+//! The audio formats are the installer's alone, since their icons only exist where it put them and
+//! only its uninstaller takes their keys out again.
 
 use std::path::Path;
 
@@ -217,6 +219,46 @@ mod tests {
                 DOCUMENTS.iter().any(|(extension, ..)| *extension == ext),
                 "{ext}"
             );
+        }
+    }
+
+    /// The installer's `Audio` table as (extension, ProgID, type name).
+    fn installer_audio() -> Vec<[&'static str; 3]> {
+        let script = include_str!("../../../../scripts/rox.iss");
+        let (_, table) = script.split_once("#dim Audio[").unwrap();
+        let (size, table) = table.split_once("] {").unwrap();
+        let (table, _) = table.split_once('}').unwrap();
+
+        let cells: Vec<&str> = table.split('"').skip(1).step_by(2).collect();
+        assert_eq!(size, cells.len().to_string(), "the array's size");
+
+        let (rows, rest) = cells.as_chunks::<3>();
+        assert!(rest.is_empty(), "every row has three cells");
+        rows.to_vec()
+    }
+
+    #[test]
+    fn the_installer_registers_every_format_the_scanner_takes() {
+        let rows = installer_audio();
+
+        let extensions: Vec<&str> = rows.iter().map(|[extension, ..]| *extension).collect();
+        assert_eq!(extensions, rox_library::scanner::EXTENSIONS);
+
+        for [extension, prog_id, type_name] in &rows {
+            assert!(
+                DOCUMENTS.iter().all(|(_, own, _)| own != prog_id),
+                "{extension} takes one of rox's own ProgIDs"
+            );
+
+            // The icon goes in once per run of a ProgID, so a split run installs it twice.
+            let of_type: Vec<usize> = (0..rows.len())
+                .filter(|&ix| rows[ix][1] == *prog_id)
+                .collect();
+            assert!(
+                of_type.windows(2).all(|pair| pair[0] + 1 == pair[1]),
+                "{prog_id}'s extensions sit together"
+            );
+            assert!(of_type.iter().all(|&ix| rows[ix][2] == *type_name));
         }
     }
 

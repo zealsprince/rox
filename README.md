@@ -237,6 +237,11 @@ offered to the canvas in front. A plugin or a renderer lists on its own settings
 switched off until you switch it on.
 Shaders inside a workspace or an object are approved the same way.
 
+The Windows installer also offers rox for the audio formats it plays, in Open with and under
+Windows' Default apps, and leaves the player you have as the default. Once rox is the default
+for a format, its files take the icon in the `icons` folder beside `rox.exe`, such as
+`mp3.ico`. Replace one to restyle that format: an update leaves the icons alone.
+
 ## Languages
 
 rox follows the system's language, and Settings > Appearance > Language picks another. The

@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, TimeZone};
+use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, TimeZone, Timelike};
 use gpui::{
     AnyElement, App, Bounds, Context, Div, Entity, FocusHandle, FontWeight, Global, Image,
     MouseButton, ObjectFit, ScrollHandle, SharedString, Stateful, Subscription, Task, WeakEntity,
@@ -1457,26 +1457,14 @@ impl StatsWindow {
         let pickable = !self.data.range.single_day();
         let picked = self.bar_hover.index().and_then(|ix| {
             let count = *self.data.bars.get(ix)?;
-            let began = *self.data.chart.edges.get(ix)?;
-            let ago = fmt_ago(now - began);
-            let date = if self.data.chart.bucket < DAY {
-                fmt_stamp(began)
-            } else {
-                fmt_date(began)
-            };
+            let date = bar_when(&self.data.chart, ix, &chrono::Local)?;
             let line = match self.data.measure {
-                Measure::Plays => rox_i18n::t!(
-                    "stats-bucket-listens",
-                    count = count,
-                    ago = ago,
-                    date = date
-                ),
-                Measure::Time => rox_i18n::t!(
-                    "stats-bucket-time",
-                    time = fmt_listened(count),
-                    ago = ago,
-                    date = date
-                ),
+                Measure::Plays => {
+                    rox_i18n::t!("stats-bucket-listens", count = count, date = date)
+                }
+                Measure::Time => {
+                    rox_i18n::t!("stats-bucket-time", time = fmt_listened(count), date = date)
+                }
             };
             Some(line.to_string())
         });
@@ -2125,7 +2113,7 @@ pub(crate) fn fmt_listened(ms: u64) -> String {
 }
 
 fn fmt_stamp(unix: i64) -> String {
-    use chrono::{Datelike, Local, Timelike};
+    use chrono::Local;
     let Some(local) = Local.timestamp_opt(unix, 0).single() else {
         return String::new();
     };
@@ -2137,6 +2125,39 @@ fn fmt_stamp(unix: i64) -> String {
         local.minute() as u8,
         local.second() as u8,
     )
+}
+
+/// The stretch bar `ix` counts, both ends named: its start alone would read as the moment of a
+/// listen that came hours or days after it.
+fn bar_when<Tz: TimeZone>(chart: &Chart, ix: usize, tz: &Tz) -> Option<String> {
+    use rox_i18n::format::{format_date, format_time};
+
+    let at = |unix: i64| Some(tz.timestamp_opt(unix, 0).single()?.naive_local());
+    let date = |at: NaiveDateTime| format_date(at.year(), at.month() as u8, at.day() as u8);
+    let time = |at: NaiveDateTime| format_time(at.hour() as u8, at.minute() as u8);
+
+    let (since, until) = (*chart.edges.get(ix)?, *chart.edges.get(ix + 1)?);
+    let (began, ended) = (at(since)?, at(until)?);
+
+    if chart.bucket < DAY {
+        return Some(
+            rox_i18n::t!(
+                "stats-bucket-hours",
+                date = date(began),
+                from = time(began),
+                to = time(ended)
+            )
+            .to_string(),
+        );
+    }
+
+    // The bar ends on a midnight, so the last day it counts is the one before.
+    let last = at(until - 1)?;
+    if began.date() == last.date() {
+        return Some(date(began));
+    }
+
+    Some(rox_i18n::t!("stats-bucket-days", from = date(began), to = date(last)).to_string())
 }
 
 fn bars_note(bucket: i64, pickable: bool) -> AnyElement {
@@ -2991,7 +3012,7 @@ impl Render for StatsWindow {
 mod tests {
     use std::path::PathBuf;
 
-    use chrono::{Days, FixedOffset, Timelike};
+    use chrono::{Days, FixedOffset};
     use rox_library::listens::Listen;
     use rox_library::rusqlite::Connection;
     use rox_library::store;
@@ -3131,6 +3152,47 @@ mod tests {
             fresh.edges.len(),
             2,
             "a first listen this morning makes one day bar"
+        );
+    }
+
+    #[test]
+    fn a_bar_is_named_by_the_stretch_it_counts() {
+        rox_i18n::pin_thread_locale("de");
+        // Five hours behind UTC, with one listen at ten past ten in the morning.
+        let tz = FixedOffset::west_opt(5 * 3600).unwrap();
+        let at = |hour, minute| {
+            tz.with_ymd_and_hms(2027, 1, 1, hour, minute, 0)
+                .unwrap()
+                .timestamp()
+        };
+        let now = at(11, 14);
+        let conn = listens_at(&[at(10, 10)]);
+        let (since, until) = (at(0, 0), at(0, 0) + DAY);
+
+        // The bar that holds the listen, in each view.
+        let when = |range: StatsRange| {
+            let chart = range.chart(now, None, Measure::Time, &tz);
+            let bars = listens::histogram(&conn, &chart.edges, i64::MAX).unwrap();
+            let ix = bars.iter().position(|&count| count == 1).unwrap();
+            bar_when(&chart, ix, &tz).unwrap()
+        };
+
+        let day = rox_i18n::format::format_date(2027, 1, 1);
+        assert_eq!(
+            when(StatsRange::Span { since, until }),
+            format!("{day}, 10:00 bis 11:00")
+        );
+        assert_eq!(when(StatsRange::Week), format!("{day}, 06:00 bis 12:00"));
+        assert_eq!(when(StatsRange::Month), day);
+
+        // A year starts on January 1 2026, and its 53rd week on December 31.
+        assert_eq!(
+            when(StatsRange::Year),
+            format!(
+                "{} bis {}",
+                rox_i18n::format::format_date(2026, 12, 31),
+                rox_i18n::format::format_date(2027, 1, 6)
+            )
         );
     }
 

@@ -23,6 +23,7 @@ struct Formatters {
     month_short: FixedCalendarDateTimeFormatter<Gregorian, M>,
     weekday: DateTimeFormatter<E>,
     hour: NoCalendarFormatter<T>,
+    time: NoCalendarFormatter<T>,
 }
 
 static FORMATTERS: OnceLock<RwLock<Formatters>> = OnceLock::new();
@@ -56,6 +57,11 @@ fn build(id: &str) -> Formatters {
         hour: NoCalendarFormatter::try_new(
             (&locale).into(),
             T::short().with_time_precision(TimePrecision::Hour),
+        )
+        .expect("time data is compiled in"),
+        time: NoCalendarFormatter::try_new(
+            (&locale).into(),
+            T::short().with_time_precision(TimePrecision::Minute),
         )
         .expect("time data is compiled in"),
     }
@@ -145,6 +151,14 @@ pub fn format_hour(hour: u8) -> String {
         return hour.to_string();
     };
     with(|f| f.hour.format(&time).to_string())
+}
+
+/// A time of day to the minute on the locale's clock: "9:30 PM" or "21:30".
+pub fn format_time(hour: u8, minute: u8) -> String {
+    let Ok(time) = Time::try_new(hour, minute, 0, 0) else {
+        return format!("{hour:02}:{minute:02}");
+    };
+    with(|f| f.time.format(&time).to_string())
 }
 
 pub fn format_datetime(year: i32, month: u8, day: u8, hour: u8, minute: u8) -> String {
@@ -296,11 +310,13 @@ mod tests {
         assert_eq!(format_weekday(0), "Monday");
         assert_eq!(format_weekday(3), "Thursday");
         assert!(format_hour(21).contains('9'), "{}", format_hour(21));
+        assert!(format_time(21, 30).contains("9:30"));
 
         crate::pin_thread_locale("de");
         assert_eq!(format_month(3), "März");
         assert_eq!(format_weekday(6), "Sonntag");
         assert!(format_hour(21).contains("21"), "{}", format_hour(21));
+        assert_eq!(format_time(21, 30), "21:30");
     }
 
     #[test]

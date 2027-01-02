@@ -2957,11 +2957,13 @@ stats-bars-days = Barres de { $days } jours, cliquez sur l'une pour l'ouvrir
 stats-bars-hourly = Barres horaires, la vue la plus fine
 stats-bars-hours = Barres de { $hours } heures, cliquez sur l'une pour ouvrir son jour
 stats-bars-weekly = Barres hebdomadaires, cliquez sur l'une pour l'ouvrir
+stats-bucket-days = du { $from } au { $to }
+stats-bucket-hours = { $date }, de { $from } à { $to }
 stats-bucket-listens = { $count ->
-    [one] { $count } écoute, { $ago } ({ $date })
-   *[other] { $count } écoutes, { $ago } ({ $date })
+    [one] { $count } écoute ({ $date })
+   *[other] { $count } écoutes ({ $date })
 }
-stats-bucket-time = { $time }, { $ago } ({ $date })
+stats-bucket-time = { $time } ({ $date })
 stats-card-and = et { $rest }
 stats-change-against = { $period ->
     [week] par rapport à la semaine d'avant

@@ -2894,11 +2894,13 @@ stats-bars-days = { $days }-Tage-Balken, ein Klick öffnet den Zeitraum
 stats-bars-hourly = Stundenbalken, die nächste Ansicht
 stats-bars-hours = { $hours }-Stunden-Balken, ein Klick öffnet den Tag
 stats-bars-weekly = Wochenbalken, ein Klick öffnet die Woche
+stats-bucket-days = { $from } bis { $to }
+stats-bucket-hours = { $date }, { $from } bis { $to }
 stats-bucket-listens = { $count ->
-    [one] { $count } Hörvorgang, { $ago } ({ $date })
-   *[other] { $count } Hörvorgänge, { $ago } ({ $date })
+    [one] { $count } Hörvorgang ({ $date })
+   *[other] { $count } Hörvorgänge ({ $date })
 }
-stats-bucket-time = { $time }, { $ago } ({ $date })
+stats-bucket-time = { $time } ({ $date })
 stats-card-and = und { $rest }
 stats-change-against = { $period ->
     [week] gegenüber der Woche davor

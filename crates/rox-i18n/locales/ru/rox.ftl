@@ -2936,13 +2936,15 @@ stats-bars-days = Столбцы по { $days } дн., щёлкните по о�
 stats-bars-hourly = Столбцы по часам, ближе не приблизить
 stats-bars-hours = Столбцы по { $hours } ч, щёлкните по одному, чтобы открыть его день
 stats-bars-weekly = Столбцы по неделям, щёлкните по одному, чтобы открыть неделю
+stats-bucket-days = с { $from } по { $to }
+stats-bucket-hours = { $date }, с { $from } до { $to }
 stats-bucket-listens = { $count ->
-    [one] { $count } прослушивание, { $ago } ({ $date })
-    [few] { $count } прослушивания, { $ago } ({ $date })
-    [many] { $count } прослушиваний, { $ago } ({ $date })
-   *[other] { $count } прослушивания, { $ago } ({ $date })
+    [one] { $count } прослушивание ({ $date })
+    [few] { $count } прослушивания ({ $date })
+    [many] { $count } прослушиваний ({ $date })
+   *[other] { $count } прослушивания ({ $date })
 }
-stats-bucket-time = { $time }, { $ago } ({ $date })
+stats-bucket-time = { $time } ({ $date })
 stats-card-and = и { $rest }
 stats-change-against = { $period ->
     [week] по сравнению с неделей до этого

@@ -2951,13 +2951,15 @@ stats-bars-days = Стовпці по { $days } дн., клацніть один
 stats-bars-hourly = Стовпці по годинах, ближче не наблизити
 stats-bars-hours = Стовпці по { $hours } год, клацніть один, щоб відкрити його день
 stats-bars-weekly = Стовпці по тижнях, клацніть один, щоб відкрити тиждень
+stats-bucket-days = з { $from } по { $to }
+stats-bucket-hours = { $date }, з { $from } до { $to }
 stats-bucket-listens = { $count ->
-    [one] { $count } прослуховування, { $ago } ({ $date })
-    [few] { $count } прослуховування, { $ago } ({ $date })
-    [many] { $count } прослуховувань, { $ago } ({ $date })
-   *[other] { $count } прослуховування, { $ago } ({ $date })
+    [one] { $count } прослуховування ({ $date })
+    [few] { $count } прослуховування ({ $date })
+    [many] { $count } прослуховувань ({ $date })
+   *[other] { $count } прослуховування ({ $date })
 }
-stats-bucket-time = { $time }, { $ago } ({ $date })
+stats-bucket-time = { $time } ({ $date })
 stats-card-and = і { $rest }
 stats-change-against = { $period ->
     [week] порівняно з тижнем до того

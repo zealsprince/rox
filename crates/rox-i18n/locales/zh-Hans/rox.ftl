@@ -2826,10 +2826,12 @@ stats-bars-days = 每 { $days } 天一根柱，点击可打开该时段
 stats-bars-hourly = 每小时一根柱，已是最细视图
 stats-bars-hours = 每 { $hours } 小时一根柱，点击可打开对应的一天
 stats-bars-weekly = 每周一根柱，点击可打开那一周
+stats-bucket-days = { $from } 至 { $to }
+stats-bucket-hours = { $date } { $from } 至 { $to }
 stats-bucket-listens = { $count ->
-   *[other] { $count } 次收听，{ $ago }（{ $date }）
+   *[other] { $count } 次收听（{ $date }）
 }
-stats-bucket-time = { $time }，{ $ago }（{ $date }）
+stats-bucket-time = { $time }（{ $date }）
 stats-card-and = { $rest }
 stats-change-against = { $period ->
     [week] 与前一周相比

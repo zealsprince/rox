@@ -2826,10 +2826,12 @@ stats-bars-days = { $days }日ごとのバー、クリックでその期間を�
 stats-bars-hourly = 1時間ごとのバー、これ以上は拡大できません
 stats-bars-hours = { $hours }時間ごとのバー、クリックでその日を開きます
 stats-bars-weekly = 1週間ごとのバー、クリックでその週を開きます
+stats-bucket-days = { $from } から { $to }
+stats-bucket-hours = { $date } { $from } から { $to }
 stats-bucket-listens = { $count ->
-   *[other] { $count } 回再生、{ $ago }（{ $date }）
+   *[other] { $count } 回再生（{ $date }）
 }
-stats-bucket-time = { $time }、{ $ago }（{ $date }）
+stats-bucket-time = { $time }（{ $date }）
 stats-card-and = { $rest }
 stats-change-against = { $period ->
     [week] 前の週と比べて

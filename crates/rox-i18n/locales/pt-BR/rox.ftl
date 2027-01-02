@@ -2903,11 +2903,13 @@ stats-bars-days = Barras de { $days } dias, clique em uma para abri-las
 stats-bars-hourly = Barras por hora, a visão mais próxima
 stats-bars-hours = Barras de { $hours } horas, clique em uma para abrir o dia
 stats-bars-weekly = Barras semanais, clique em uma para abri-la
+stats-bucket-days = de { $from } a { $to }
+stats-bucket-hours = { $date }, das { $from } às { $to }
 stats-bucket-listens = { $count ->
-    [one] { $count } audição, { $ago } ({ $date })
-   *[other] { $count } audições, { $ago } ({ $date })
+    [one] { $count } audição ({ $date })
+   *[other] { $count } audições ({ $date })
 }
-stats-bucket-time = { $time }, { $ago } ({ $date })
+stats-bucket-time = { $time } ({ $date })
 stats-card-and = e { $rest }
 stats-change-against = { $period ->
     [week] em relação à semana anterior

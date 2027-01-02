@@ -2974,11 +2974,13 @@ stats-bars-days = { $days }-day bars, click one to open them
 stats-bars-hourly = Hourly bars, the closest view
 stats-bars-hours = { $hours }-hour bars, click one to open its day
 stats-bars-weekly = Weekly bars, click one to open it
+stats-bucket-days = { $from } to { $to }
+stats-bucket-hours = { $date }, { $from } to { $to }
 stats-bucket-listens = { $count ->
-    [one] { $count } listen, { $ago } ({ $date })
-   *[other] { $count } listens, { $ago } ({ $date })
+    [one] { $count } listen ({ $date })
+   *[other] { $count } listens ({ $date })
 }
-stats-bucket-time = { $time }, { $ago } ({ $date })
+stats-bucket-time = { $time } ({ $date })
 stats-card-and = & { $rest }
 stats-change-against = { $period ->
     [week] against the week before
